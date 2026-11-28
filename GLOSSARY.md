@@ -61,8 +61,20 @@ The single label a Transaction's spending or income falls under, from the Almira
 _Avoid_: Tag, bucket, envelope
 
 **Bill**:
-An expected recurring payment with a schedule and an expected amount, matched to the Transaction that pays each cycle.
+An expected recurring payment with a schedule and an expected amount, matched to the Transaction that pays each Cycle.
 _Avoid_: Subscription, recurring transaction, standing instruction
+
+**Cycle**:
+One occurrence of a Bill, with a due date, an expected amount and a status: upcoming, due, paid, overdue or skipped.
+_Avoid_: Instance, installment, period
+
+**Payee**:
+The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees.
+_Avoid_: Merchant, vendor, counterparty, beneficiary
+
+**Balance snapshot**:
+An Account's balance on a given date, taken from a statement, an alert or entered by hand.
+_Avoid_: Statement balance, checkpoint
 
 **Instrument**:
 A tradable thing identified by its ISIN or ticker: a stock, an ETF, a mutual fund scheme.
@@ -85,6 +97,10 @@ _Avoid_: Integration, connector, feed, provider
 **Observation**:
 One raw capture from a Source, such as an alert email, a statement row or a CAS line. Observations are kept and merged into Transactions or Holdings.
 _Avoid_: Import, raw transaction, event
+
+**Review**:
+The queue of Observations that need a Member's decision: unmatched, low confidence, or a suspected duplicate.
+_Avoid_: Inbox, triage, pending
 
 **Aggregator**:
 A third-party app that already collects a Person's accounts and holdings, such as INDmoney or a bank's all-accounts view. To the Almirah it is a Source, not a finance engine.
