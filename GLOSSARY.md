@@ -37,3 +37,13 @@ _Avoid_: Hidden, locked, secret
 **Area**:
 A self-contained part of life the Almirah manages, such as Finance or Health.
 _Avoid_: Module, vertical, domain, plugin
+
+## Capture
+
+**Source**:
+A place records enter the Almirah from, such as a Member's alert emails, an uploaded statement or CAS, or an Aggregator.
+_Avoid_: Integration, connector, feed, provider
+
+**Aggregator**:
+A third-party app that already collects a Person's accounts and holdings, such as INDmoney or a bank's all-accounts view. To the Almirah it is a Source, not a finance engine.
+_Avoid_: Tracker, finance app, finance engine
