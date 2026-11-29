@@ -32,6 +32,10 @@ _Avoid_: Creator, author
 A record visible only to its Owner (and, for a Dependent, their Guardians). Records are visible to every Member unless marked Private.
 _Avoid_: Hidden, locked, secret
 
+**Viewer**:
+The Member a read is done for. Everything returned, including totals and AI answers, is filtered to what that Member may see.
+_Avoid_: Current user, requester, principal
+
 ## Areas
 
 **Area**:
