@@ -35,6 +35,6 @@ Almirah runs as a single Docker container on any Linux box (home server, mini PC
 
 ## Consequences
 
-- Without Cloudflare Email Workers, bank emails are best forwarded by Gmail filter to a dedicated Almirah mailbox that the server polls over IMAP.
+- Without Cloudflare Email Workers, the server reads each Member's Gmail directly through the Gmail API (see ADR 0005).
 - Losing the backup encryption password makes every backup useless, so setup must make the owner store it.
 - Plan on the better-sqlite3 driver. Whether boringnode works with `node:sqlite` is undocumented.

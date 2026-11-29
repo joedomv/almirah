@@ -98,6 +98,14 @@ _Avoid_: Base currency, reporting currency, default currency
 A place records enter the Almirah from, such as a Member's alert emails, an uploaded statement or CAS, or an Aggregator.
 _Avoid_: Integration, connector, feed, provider
 
+**Tracked sender**:
+An email sender whose messages the Almirah reads, on one list shared by all Members.
+_Avoid_: Filter, whitelist, known sender
+
+**Cross-check**:
+A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records.
+_Avoid_: Sync, reconciliation, validation
+
 **Observation**:
 One raw capture from a Source, such as an alert email, a statement row or a CAS line. Observations are kept and merged into Transactions or Holdings.
 _Avoid_: Import, raw transaction, event
