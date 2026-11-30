@@ -39,6 +39,8 @@ A family Almirah has a few Members, all equal. The risk worth designing against 
   - With Tailscale, use `*.ts.net` certificates.
   - With Headscale, use your own domain and a DNS-challenge certificate (Caddy or Traefik).
   - Moving domains means Members register their passkeys again.
+- **Native passkeys in the iOS app don't work against a `*.ts.net` host that only the tailnet can reach.** Apple fetches the associated-domains file through its CDN. Passkeys in the web app and the password fallback still work. A public domain makes native passkeys possible.
+- **A public App Store app** (deferred) would need in-app account deletion (App Review 5.1.1(v)) and a demo login for App Review.
 
 ## Considered Options
 
