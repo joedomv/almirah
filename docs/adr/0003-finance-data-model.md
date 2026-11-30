@@ -2,20 +2,20 @@
 status: accepted
 ---
 
-# Finance v1 data model: Observations merge into Transactions, and privacy lives on Accounts
+# Finance v1 data model: Captures merge into Transactions, and privacy lives on Accounts
 
 Finance data arrives from several overlapping Sources: alert emails, statements, CAS. It must respect Owner and Private for a family. So the v1 model separates raw captures from canonical records, and puts visibility on the Account. Terms are defined in `GLOSSARY.md`.
 
 ## Decision
 
-- **Observations → Transactions.** Every capture from a Source is kept as an Observation. Observations with the same Account and amount, dates within ±3 days, and matching reference numbers (when both have one) merge into one Transaction.
+- **Captures → Transactions.** Every raw item from a Source is kept as a Capture. Captures with the same Account and amount, dates within ±3 days, and matching reference numbers (when both have one) merge into one Transaction.
   - Alerts are provisional. The statement confirms them and wins on amount and date.
   - Member edits (category, Spender, notes, Transfer links) are never overwritten by a Source.
-  - Unmatched, low-confidence or suspected-duplicate Observations go to Review: the Account's Owner reviews, or any Member for Almirah-owned Accounts.
+  - Unmatched, low-confidence or suspected-duplicate Captures go to Review: the Account's Owner reviews, or any Member for Almirah-owned Accounts.
 - **Accounts:**
   - **Visibility lives on the Account only.** Owner (a Person or the Almirah) and Private are set on the Account, and Transactions inherit them. There is no per-Transaction privacy: it would leak through balances and statements anyway.
   - **Spender is separate from Owner**, so add-on cards and joint accounts still answer "who spent what".
-  - **Routing:** Accounts carry identifiers (account last-4, card last-4s, UPI IDs) that route Observations to them.
+  - **Routing:** Accounts carry identifiers (account last-4, card last-4s, UPI IDs) that route Captures to them.
   - **Balances:** Balance snapshots give the value of balance-only Accounts (EPF, PPF, FD, NPS, loans) and are used to check running balances.
 - **Net worth is per viewer.** Each Member's totals use only the Accounts they can see, so another Member's Private Account never leaks through a household total. Almirah-owned Accounts count once. Dependents' Accounts count by default.
 - **Spending:**

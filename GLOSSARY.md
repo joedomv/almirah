@@ -49,7 +49,7 @@ Anything with a balance held at an institution, in one currency: a savings or cu
 _Avoid_: Wallet (except the kind), folio, portfolio
 
 **Transaction**:
-One canonical movement of money in an Account, merged from one or more Observations. It inherits Owner and Private from its Account.
+One canonical movement of money in an Account, merged from one or more Captures. It inherits Owner and Private from its Account.
 _Avoid_: Entry, activity, record
 
 **Spender**:
@@ -106,12 +106,16 @@ _Avoid_: Filter, whitelist, known sender
 A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records.
 _Avoid_: Sync, reconciliation, validation
 
-**Observation**:
-One raw capture from a Source, such as an alert email, a statement row or a CAS line. Observations are kept and merged into Transactions or Holdings.
-_Avoid_: Import, raw transaction, event
+**Capture**:
+One raw item from a Source, such as an alert email, a statement row or a CAS line. Captures are kept and merged into Transactions or Holdings.
+_Avoid_: Observation (a FHIR lab measurement in Health), import, raw transaction, event
+
+**Document**:
+A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.
+_Avoid_: Attachment, file, upload
 
 **Review**:
-The queue of Observations that need a Member's decision: unmatched, low confidence, or a suspected duplicate.
+The queue of Captures that need a Member's decision: unmatched, low confidence, or a suspected duplicate.
 _Avoid_: Inbox, triage, pending
 
 **Aggregator**:
