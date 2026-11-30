@@ -27,6 +27,8 @@ Finance data arrives from several overlapping Sources: alert emails, statements,
   - **Holdings** are units of an Instrument on a date. Monthly CAS snapshots are kept as history, and the detailed CAS gives investment Transactions for cost basis and XIRR. All of a Person's mutual funds form one investment Account, with the folio kept on the Holding.
 - **Money:** INR and USD from v1, with any ISO currency allowed by the model. Amounts are stored in minor units with a currency code. Each Account has one currency, and a Transaction may keep its original amount and currency. Totals are shown in the Almirah's Home currency, at each day's rate.
 
+- **Groundwork for later planning (ADR 0006):** loan Accounts have optional interest rate, tenure and EMI fields; the built-in Categories include income (salary, interest, dividends); every Holding carries an asset class.
+
 ## Out of scope for v1
 
 Split transactions, the principal/interest split on EMIs, and tax (capital gains, Schedule FA, LRS).
