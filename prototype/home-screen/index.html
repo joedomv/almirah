@@ -1,100 +1,109 @@
 <!doctype html>
-<!-- PROTOTYPE, throwaway. Three variants of the family home screen, switchable via ?variant=A|B|C.
-     Question: what should the family home look like, and how do Private and "as visible to you" read?
+<!-- PROTOTYPE, throwaway. Three variants of the family home, switchable via ?variant=A|B|C.
+     Question: what does the home look like as a shell that any Area plugs into (ADR 0009),
+     so adding Health or Homelab needs no rework? Health and Homelab here are invented mock-ups.
      All data is made up. Not production code. -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Almirah home prototype</title>
 <style>
   *{box-sizing:border-box} body{margin:0;background:#e9e6df;font:15px/1.4 -apple-system,system-ui,sans-serif;color:#1d1b16}
-  .phone{width:390px;min-height:780px;margin:24px auto 120px;background:#faf8f3;border-radius:36px;padding:18px 16px 28px;box-shadow:0 10px 40px #0003}
-  h1{font-size:22px;margin:4px 0 12px} h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:#7a7466;margin:18px 0 8px}
+  .phone{width:390px;height:800px;margin:20px auto 0;background:#faf8f3;border-radius:36px;box-shadow:0 10px 40px #0003;display:flex;flex-direction:column;overflow:hidden}
+  .scroll{flex:1;overflow-y:auto;padding:18px 16px 16px}
+  .tabs{display:flex;border-top:1px solid #e6e0d3;background:#fff}.tabs div{flex:1;text-align:center;padding:8px 0 14px;font-size:11px;color:#7a7466;cursor:pointer}.tabs div.on{color:#1d1b16;font-weight:700}.tabs b{display:block;font-size:19px;font-weight:400}
+  h1{font-size:22px;margin:2px 0 12px} h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#7a7466;margin:16px 0 8px}
   .card{background:#fff;border-radius:16px;padding:14px;margin-bottom:10px;box-shadow:0 1px 2px #0001}
-  .row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #f0ece3}.row:last-child{border:0}
-  .big{font-size:32px;font-weight:700;letter-spacing:-.02em}.muted{color:#7a7466;font-size:13px}.neg{color:#a23b2a}.pos{color:#2f7d4f}
-  .chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}.chip{border:1px solid #d8d2c4;background:#fff;border-radius:999px;padding:6px 12px;white-space:nowrap;cursor:pointer;font-size:13px}
-  .chip.on{background:#1d1b16;color:#fff;border-color:#1d1b16}
-  .pill{font-size:11px;border-radius:999px;padding:2px 8px;background:#f0ece3;color:#5c5648}.pill.warn{background:#fbe9d0;color:#8a5a00}.pill.lock{background:#e7e3f5;color:#4b3c8f}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.bar{height:8px;border-radius:4px;background:#efeadf;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:#c9793b}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #f0ece3}.row:last-child{border:0}
+  .big{font-size:28px;font-weight:700;letter-spacing:-.02em}.muted{color:#7a7466;font-size:13px}.neg{color:#a23b2a}.pos{color:#2f7d4f}
+  .chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}.chip{border:1px solid #d8d2c4;background:#fff;border-radius:999px;padding:6px 12px;white-space:nowrap;cursor:pointer;font-size:13px}.chip.on{background:#1d1b16;color:#fff;border-color:#1d1b16}
+  .pill{font-size:11px;border-radius:999px;padding:2px 8px;background:#f0ece3;color:#5c5648;white-space:nowrap}.pill.warn{background:#fbe9d0;color:#8a5a00}.pill.lock{background:#e7e3f5;color:#4b3c8f}
+  .area{font-size:11px;border-radius:6px;padding:1px 6px;color:#fff;margin-right:6px}.finance{background:#3d6b52}.health{background:#a8475a}.homelab{background:#3f6491}
+  .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;cursor:pointer}.head b{font-size:15px}
   .ask{width:100%;border:1px solid #d8d2c4;border-radius:14px;padding:14px;font-size:16px;background:#fff}
-  .link{cursor:pointer}.back{cursor:pointer;color:#7a7466;margin-bottom:6px;display:inline-block}
-  .visible-note{font-size:12px;color:#4b3c8f;margin-top:2px}
-  #proto{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;padding:8px 10px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 24px #0006;font-size:13px;z-index:9}
-  #proto button,#proto select{background:#333;color:#fff;border:0;border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer}
-  pre#state{width:390px;margin:-100px auto 90px;font-size:11px;color:#5c5648;white-space:pre-wrap}
+  .link{cursor:pointer}.note{font-size:12px;color:#4b3c8f;margin-top:2px}
+  #proto{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;padding:8px 10px;display:flex;gap:8px;align-items:center;box-shadow:0 6px 24px #0006;font-size:12px;z-index:9;white-space:nowrap}
+  #proto button,#proto select{background:#333;color:#fff;border:0;border-radius:999px;padding:6px 10px;font-size:12px;cursor:pointer}
+  pre#state{width:390px;margin:8px auto 80px;font-size:11px;color:#5c5648;white-space:pre-wrap}
 </style>
-<div class="phone" id="app"></div>
+<div class="phone"><div class="scroll" id="app"></div><div class="tabs" id="tabs"></div></div>
 <pre id="state"></pre>
 <div id="proto">
   <button onclick="cycle(-1)">←</button><span id="vlabel"></span><button onclick="cycle(1)">→</button>
-  <span>Signed in as</span><select id="viewer" onchange="S.viewer=this.value;S.screen=null;render()"><option value="ravi">Ravi</option><option value="asha">Asha</option></select>
+  <select onchange="S.areas=this.value.split(',');S.tab='home';render()"><option value="finance">v1: Finance only</option><option value="finance,health" selected>+ Health</option><option value="finance,health,homelab">+ Health + Homelab</option></select>
+  <select onchange="S.viewer=this.value;render()"><option value="ravi">as Ravi</option><option value="asha">as Asha</option></select>
 </div>
 <script>
-const NAMES={A:'Cards',B:'Needs you, then feed',C:'Ask first'};
-const P={ravi:{name:'Ravi',member:1},asha:{name:'Asha',member:1},mira:{name:'Mira',dep:1,guardians:['ravi','asha']},almirah:{name:'Joint'}};
-const ACC=[
- {id:1,name:'HDFC Savings ••41',kind:'Savings',owner:'ravi',bal:412300},
- {id:2,name:'ICICI Savings ••07',kind:'Savings',owner:'asha',bal:268900},
- {id:3,name:'Kotak Joint ••88',kind:'Savings',owner:'almirah',bal:154000},
- {id:4,name:'ICICI Amazon Pay ••12',kind:'Credit card',owner:'ravi',bal:-48250},
- {id:5,name:'Mutual funds',kind:'Investments',owner:'ravi',bal:2310000},
- {id:6,name:'Mutual funds',kind:'Investments',owner:'asha',bal:1420000},
- {id:7,name:'US stocks',kind:'Investments',owner:'ravi',bal:640000,usd:7520},
- {id:8,name:'IDFC Savings ••30',kind:'Savings',owner:'asha',bal:310000,private:1},
- {id:9,name:'Mira PPF',kind:'Retirement',owner:'mira',bal:185000},
- {id:10,name:'Home loan',kind:'Loan',owner:'almirah',bal:-3250000},
-];
-const TX=[
- {d:'Today',payee:'Swiggy',cat:'Food › Delivery',amt:-640,spender:'asha',acc:4},
- {d:'Today',payee:'Indian Oil',cat:'Transport › Fuel',amt:-3200,spender:'ravi',acc:4},
- {d:'Yesterday',payee:'BigBasket',cat:'Food › Groceries',amt:-2890,spender:'asha',acc:3},
- {d:'Yesterday',payee:'Salary',cat:'Income › Salary',amt:185000,spender:'ravi',acc:1},
- {d:'Yesterday',payee:'Nykaa',cat:'Shopping',amt:-4100,spender:'asha',acc:8},
- {d:'Mon',payee:'SIP Parag Parikh Flexi Cap',cat:'Transfer',amt:-25000,spender:'ravi',acc:1,transfer:1},
- {d:'Mon',payee:'Amazon',cat:'Shopping',amt:-7460,spender:'ravi',acc:4},
-];
-const BILLS=[{name:'Electricity (BESCOM)',due:'in 2 days',amt:2340,status:'due'},{name:'ICICI Amazon Pay card',due:'in 6 days',amt:48250,status:'upcoming'},{name:'Home loan EMI',due:'5 Jan',amt:38400,status:'upcoming'},{name:'Health insurance',due:'overdue 1 day',amt:24000,status:'overdue'}];
-const CATS=[['Food',18400,15000],['Shopping',14200,9000],['Transport',6100,7000],['Bills',9800,10000]];
-const REVIEW=[{t:'New sender: alerts@axisbank.com',s:'3 emails like "Transaction alert on card XX55"'},{t:'Possible duplicate',s:'Amazon ₹7,460 alert and statement row'},{t:'Cross-check',s:'INDmoney shows 440.1 units of PPFAS; Almirah has 412.3'}];
-const S={variant:new URLSearchParams(location.search).get('variant')||'A',viewer:'ravi',scope:'household',screen:null};
+const NAMES={A:'One card per Area',B:'Needs you, then one feed',C:'People first'};
+const P={ravi:{name:'Ravi'},asha:{name:'Asha'},mira:{name:'Mira',dep:1,guardians:['ravi','asha']},almirah:{name:'Joint'}};
+const S={variant:new URLSearchParams(location.search).get('variant')||'A',viewer:'ravi',scope:'household',tab:'home',areas:['finance','health']};
 const inr=n=>(n<0?'−':'')+'₹'+Math.abs(n).toLocaleString('en-IN');
-const canSee=a=>!a.private||a.owner===S.viewer||(P[a.owner].dep&&P[a.owner].guardians.includes(S.viewer));
-const inScope=a=>S.scope==='household'||a.owner===S.scope;
-const accs=()=>ACC.filter(a=>canSee(a)&&inScope(a));
-const hidden=()=>ACC.some(a=>!canSee(a)&&inScope(a));
-const txs=()=>TX.filter(t=>canSee(ACC.find(a=>a.id===t.acc))&&(S.scope==='household'||t.spender===S.scope));
-const nw=()=>accs().reduce((s,a)=>s+a.bal,0);
-const scopeChips=()=>`<div class="chips">${[['household','Household'],['ravi','Ravi'],['asha','Asha'],['mira','Mira']].map(([k,l])=>`<span class="chip ${S.scope===k?'on':''}" onclick="S.scope='${k}';render()">${l}</span>`).join('')}</div>`;
-const note=()=>hidden()?`<div class="visible-note">🔒 As visible to you</div>`:'';
-const lock=a=>a.private?' <span class="pill lock">🔒 Private</span>':'';
-const accRow=a=>`<div class="row link" onclick="S.screen=${a.id};render()"><div>${a.name}${lock(a)}<div class="muted">${a.kind} · ${P[a.owner].name}</div></div><div class="${a.bal<0?'neg':''}">${inr(a.bal)}${a.usd?`<div class="muted">$${a.usd.toLocaleString()}</div>`:''}</div></div>`;
-const txRow=t=>`<div class="row"><div>${t.payee}<div class="muted">${t.cat} · ${P[t.spender].name}${t.transfer?' · not spending':''}</div></div><div class="${t.amt>0?'pos':''}">${inr(t.amt)}</div></div>`;
-const billRow=b=>`<div class="row"><div>${b.name}<div class="muted">${b.due}</div></div><div>${inr(b.amt)} <span class="pill ${b.status!=='upcoming'?'warn':''}">${b.status}</span></div></div>`;
-const spend=()=>-txs().filter(t=>t.amt<0&&!t.transfer).reduce((s,t)=>s+t.amt,0);
+// The one visibility rule, shared by every Area (ADR 0004, 0008).
+const canSee=r=>!r.private||r.owner===S.viewer||(P[r.owner].dep&&P[r.owner].guardians.includes(S.viewer));
+const inScope=r=>S.scope==='household'||r.owner===S.scope||r.who===S.scope;
+const vis=list=>list.filter(r=>canSee(r)&&inScope(r));
+const hid=list=>list.some(r=>!canSee(r)&&inScope(r));
+const lock=r=>r.private?' <span class="pill lock">🔒 Private</span>':'';
+const note=list=>hid(list)?'<div class="note">🔒 As visible to you</div>':'';
+const tag=a=>`<span class="area ${a}">${AREAS[a].name}</span>`;
+const row=(l,sub,r)=>`<div class="row"><div>${l}<div class="muted">${sub}</div></div><div style="text-align:right">${r}</div></div>`;
 
+// ---- Each Area contributes: card (home summary), needs (attention items), feed, person rows, tab. Nothing else.
+const ACC=[
+ {name:'HDFC Savings ••41',kind:'Savings',owner:'ravi',bal:412300},{name:'ICICI Savings ••07',kind:'Savings',owner:'asha',bal:268900},
+ {name:'Kotak Joint ••88',kind:'Savings',owner:'almirah',bal:154000},{name:'ICICI Amazon Pay ••12',kind:'Credit card',owner:'ravi',bal:-48250},
+ {name:'Mutual funds',kind:'Investments',owner:'ravi',bal:2310000},{name:'Mutual funds',kind:'Investments',owner:'asha',bal:1420000},
+ {name:'IDFC Savings ••30',kind:'Savings',owner:'asha',bal:310000,private:1},{name:'Mira PPF',kind:'Retirement',owner:'mira',bal:185000}];
+const TX=[{d:'Today',t:'Swiggy',s:'Food › Delivery',amt:-640,who:'asha',owner:'ravi'},{d:'Today',t:'Indian Oil',s:'Transport › Fuel',amt:-3200,who:'ravi',owner:'ravi'},
+ {d:'Yesterday',t:'Apollo Pharmacy',s:'Health › Medicines',amt:-1180,who:'asha',owner:'almirah',link:'Thyronorm refill'},{d:'Yesterday',t:'Salary',s:'Income',amt:185000,who:'ravi',owner:'ravi'}];
+const BILLS=[{t:'Health insurance premium',s:'overdue 1 day',amt:24000,st:'overdue',owner:'almirah',link:'Policy: Optima Secure'},{t:'Electricity',s:'due in 2 days',amt:2340,st:'due',owner:'almirah'},{t:'Card bill',s:'in 6 days',amt:48250,st:'upcoming',owner:'ravi'}];
+const HEALTH=[
+ {d:'Today',kind:'Medication',t:'Thyronorm 50 mcg',s:'Daily · refill in 5 days',owner:'asha',need:'Refill soon'},
+ {d:'Yesterday',kind:'Lab report',t:'Lipid panel',s:'LDL 132 mg/dL ▲ from 118',owner:'ravi',need:'Out of range'},
+ {d:'Mon',kind:'Lab report',t:'Gynaecology report',s:'Dr. Menon',owner:'asha',private:1},
+ {d:'14 Dec',kind:'Vaccination',t:'MMR dose 2',s:'Due 14 Dec',owner:'mira',need:'Due soon'},
+ {d:'Mon',kind:'Policy',t:'Optima Secure',s:'₹10L cover · 3 insured',owner:'almirah',link:'Paid by: Health insurance premium'}];
+const LAB=[{t:'Water tank',s:'Terrace',v:'34%',need:'Low'},{t:'Living room',s:'Temperature',v:'24°C'},{t:'UPS',s:'Battery',v:'On mains'}].map(x=>({...x,owner:'almirah',d:'Today'}));
+const AREAS={
+ finance:{name:'Finance',icon:'₹',
+  card:()=>{const a=vis(ACC);return `<div class="big">${inr(a.reduce((s,x)=>s+x.bal,0))}</div><div class="muted">Net worth · ${vis(BILLS).filter(b=>b.st!=='upcoming').length} bills due</div>${note(ACC)}`},
+  needs:()=>vis(BILLS).filter(b=>b.st!=='upcoming').map(b=>({a:'finance',t:b.t,s:b.s+(b.link?' · 🔗 '+b.link:''),r:inr(b.amt)})),
+  feed:()=>vis(TX).map(x=>({a:'finance',d:x.d,t:x.t,s:x.s+' · '+P[x.who].name+(x.link?' · 🔗 '+x.link:''),r:`<span class="${x.amt>0?'pos':''}">${inr(x.amt)}</span>`})),
+  person:p=>{const a=ACC.filter(x=>x.owner===p&&canSee(x));return a.length?[{a:'finance',t:inr(a.reduce((s,x)=>s+x.bal,0)),s:a.length+' accounts'}]:[]},
+  tab:()=>`<h1>Finance</h1>${chips()}<div class="card">${AREAS.finance.card()}</div><h2>Bills</h2><div class="card">${vis(BILLS).map(b=>row(b.t,b.s+(b.link?' · 🔗 '+b.link:''),inr(b.amt)+` <span class="pill ${b.st!=='upcoming'?'warn':''}">${b.st}</span>`)).join('')}</div><h2>Accounts</h2><div class="card">${vis(ACC).map(a=>row(a.name+lock(a),a.kind+' · '+P[a.owner].name,`<span class="${a.bal<0?'neg':''}">${inr(a.bal)}</span>`)).join('')}</div>`},
+ health:{name:'Health',icon:'✚',
+  card:()=>{const h=vis(HEALTH);return `<div><b>${h.filter(x=>x.need).length}</b> need attention · <b>${h.filter(x=>x.kind==='Medication').length}</b> active medication</div><div class="muted">Latest: ${h[0]?h[0].t+' ('+P[h[0].owner].name+')':'nothing yet'}</div>${note(HEALTH)}`},
+  needs:()=>vis(HEALTH).filter(x=>x.need).map(x=>({a:'health',t:x.t+' · '+P[x.owner].name,s:x.s,r:`<span class="pill warn">${x.need}</span>`})),
+  feed:()=>vis(HEALTH).filter(x=>x.kind!=='Vaccination').map(x=>({a:'health',d:x.d,t:x.t+lock(x),s:x.kind+' · '+P[x.owner].name+' · '+x.s+(x.link?' · 🔗 '+x.link:''),r:''})),
+  person:p=>HEALTH.filter(x=>x.owner===p&&canSee(x)).slice(0,2).map(x=>({a:'health',t:x.t+lock(x),s:x.kind+' · '+x.s})),
+  tab:()=>`<h1>Health</h1>${chips()}${note(HEALTH)}<div class="card">${vis(HEALTH).map(x=>row(x.t+lock(x),x.kind+' · '+P[x.owner].name+' · '+x.s+(x.link?' · 🔗 '+x.link:''),x.need?`<span class="pill warn">${x.need}</span>`:'')).join('')||'<span class="muted">Nothing here</span>'}</div>`},
+ homelab:{name:'Home',icon:'⌂',
+  card:()=>`<div>${LAB.map(x=>x.t+' <b>'+x.v+'</b>').join(' · ')}</div>`,
+  needs:()=>S.scope==='household'?LAB.filter(x=>x.need).map(x=>({a:'homelab',t:x.t,s:x.s,r:`<span class="pill warn">${x.v} ${x.need}</span>`})):[],
+  feed:()=>[],person:()=>[],
+  tab:()=>`<h1>Home</h1><div class="card">${LAB.map(x=>row(x.t,x.s,x.v)).join('')}</div>`}};
+const on=()=>S.areas.map(k=>AREAS[k]);
+const REVIEW=()=>[{a:'finance',t:'New sender: alerts@axisbank.com',s:'3 emails like "Transaction alert on card XX55"'},{a:'finance',t:'Possible duplicate',s:'Amazon ₹7,460: alert and statement row'},...(S.areas.includes('health')?[{a:'health',t:'New sender: reports@thyrocare.com',s:'2 emails like "Your report is ready"'}]:[])];
+const chips=()=>`<div class="chips">${[['household','Household'],['ravi','Ravi'],['asha','Asha'],['mira','Mira']].map(([k,l])=>`<span class="chip ${S.scope===k?'on':''}" onclick="S.scope='${k}';render()">${l}</span>`).join('')}</div>`;
+const item=x=>row((S.areas.length>1?tag(x.a):'')+x.t,x.s,x.r||'');
+const needs=()=>on().flatMap(a=>a.needs());
+const needsCard=()=>{const n=needs(),r=REVIEW().length;return `<h2>Needs you</h2><div class="card">${n.map(item).join('')}<div class="row link" onclick="S.tab='review';render()"><div>Review</div><span class="pill warn">${r} items</span></div></div>`};
+
+// ---- Home variants: the core shell only arranges what Areas contribute.
 const V={
-A:()=>`<h1>Home</h1>${scopeChips()}
-  <div class="card"><div class="muted">Net worth</div><div class="big">${inr(nw())}</div>${note()}<div class="muted pos">▲ ₹42,300 this month</div></div>
-  <div class="grid"><div class="card"><div class="muted">Spent this week</div><b>${inr(spend())}</b></div><div class="card link"><div class="muted">Review</div><b>${REVIEW.length} items</b> <span class="pill warn">needs you</span></div></div>
-  <h2>Bills</h2><div class="card">${BILLS.slice(0,3).map(billRow).join('')}</div>
-  <h2>Accounts</h2><div class="card">${accs().map(accRow).join('')}</div>`,
-B:()=>`<div class="row" style="border:0"><h1 style="margin:0">Today</h1><div style="text-align:right"><b>${inr(nw())}</b><div class="muted">net worth</div>${note()}</div></div>${scopeChips()}
-  <h2>Needs you</h2><div class="card">${BILLS.filter(b=>b.status!=='upcoming').map(billRow).join('')}${REVIEW.map(r=>`<div class="row"><div>${r.t}<div class="muted">${r.s}</div></div><span class="pill warn">Review</span></div>`).join('')}</div>
-  ${[...new Set(txs().map(t=>t.d))].map(d=>`<h2>${d}</h2><div class="card">${txs().filter(t=>t.d===d).map(txRow).join('')}</div>`).join('')}`,
-C:()=>`<h1>Ask Almirah</h1><input class="ask" placeholder="Why is my card bill so high?">
-  <div class="chips" style="margin-top:10px"><span class="chip">Any unusual spending?</span><span class="chip">Bills due this week</span><span class="chip">Our net worth trend</span></div>
-  ${scopeChips()}
-  <div class="grid"><div class="card"><div class="muted">Net worth</div><b>${inr(nw())}</b>${note()}</div><div class="card"><div class="muted">Due soon</div><b>${BILLS.filter(b=>b.status!=='upcoming').length} bills</b></div></div>
-  <h2>Spending vs usual</h2><div class="card">${CATS.map(([c,v,u])=>`<div style="margin-bottom:10px"><div class="row" style="border:0;padding:0"><span>${c}</span><span class="${v>u*1.2?'neg':''}">${inr(v)} <span class="muted">usual ${inr(u)}</span></span></div><div class="bar"><i style="width:${Math.min(100,v/u*60)}%"></i></div></div>`).join('')}</div>
-  <h2>People</h2><div class="card">${['ravi','asha','mira'].map(p=>`<div class="row link" onclick="S.scope='${p}';render()"><span>${P[p].name}${P[p].dep?' <span class="pill">Dependent</span>':''}</span><span>${inr(ACC.filter(a=>a.owner===p&&canSee(a)).reduce((s,a)=>s+a.bal,0))}</span></div>`).join('')}</div>`
-};
-function account(id){const a=ACC.find(x=>x.id===id);const t=TX.filter(x=>x.acc===id);
-  return `<span class="back" onclick="S.screen=null;render()">‹ Back</span><h1>${a.name}${lock(a)}</h1><div class="card"><div class="muted">${a.kind} · Owner: ${P[a.owner].name}${a.owner==='almirah'?' (never Private)':''}</div><div class="big">${inr(a.bal)}</div>${a.private?'<div class="visible-note">Hidden from other Members. Not hidden from whoever runs the server.</div>':''}</div><h2>Transactions</h2><div class="card">${t.length?t.map(txRow).join(''):'<div class="muted">Balance snapshots only</div>'}</div><div class="chip" style="display:inline-block">Ask about this</div>`}
-function render(){document.getElementById('app').innerHTML=S.screen?account(S.screen):V[S.variant]();
+A:()=>`<h1>Home</h1>${chips()}${needsCard()}${S.areas.map(k=>`<div class="card"><div class="head" onclick="S.tab='${k}';render()"><b>${AREAS[k].icon} ${AREAS[k].name}</b><span class="muted">›</span></div>${AREAS[k].card()}</div>`).join('')}`,
+B:()=>{const f=on().flatMap(a=>a.feed());const days=[...new Set(f.map(x=>x.d))];return `<h1>Today</h1>${chips()}${needsCard()}${days.map(d=>`<h2>${d}</h2><div class="card">${f.filter(x=>x.d===d).map(item).join('')}</div>`).join('')}`},
+C:()=>`<h1>Family</h1><input class="ask" placeholder="Ask about anything in the Almirah"><div style="height:10px"></div>${needsCard()}${['ravi','asha','mira'].map(p=>{const r=on().flatMap(a=>a.person(p));return `<div class="card"><div class="head" onclick="S.scope='${p}';S.variant='A';render()"><b>${P[p].name}${P[p].dep?' <span class="pill">Dependent</span>':''}</b><span class="muted">›</span></div>${r.map(item).join('')||'<span class="muted">Nothing visible to you</span>'}</div>`}).join('')}${S.areas.includes('homelab')?`<div class="card"><div class="head" onclick="S.tab='homelab';render()"><b>⌂ The house</b><span class="muted">›</span></div>${AREAS.homelab.card()}</div>`:''}`};
+const SCREENS={home:()=>V[S.variant](),
+ review:()=>`<h1>Review</h1><div class="card">${REVIEW().map(x=>row((S.areas.length>1?tag(x.a):'')+x.t,x.s,'<span class="pill">Track · Ignore</span>')).join('')}</div>`,
+ ask:()=>`<h1>Ask</h1><input class="ask" placeholder="Why is my card bill so high?"><h2>Try</h2><div class="card">${['Any unusual spending this month?','Which bills are due this week?',...(S.areas.includes('health')?["When was Ravi's last lipid test, and is LDL rising?",'How much do we pay for health insurance, and what does it cover?']:[])].map(q=>`<div class="row">${q}</div>`).join('')}</div>`};
+function render(){if(!SCREENS[S.tab]&&!S.areas.includes(S.tab))S.tab='home';
+  document.getElementById('app').innerHTML=(SCREENS[S.tab]||AREAS[S.tab].tab)();
+  const tabs=[['home','Home','◉'],...S.areas.map(k=>[k,AREAS[k].name,AREAS[k].icon]),['review','Review','☑'],['ask','Ask','✦']];
+  document.getElementById('tabs').innerHTML=tabs.map(([k,l,i])=>`<div class="${S.tab===k?'on':''}" onclick="S.tab='${k}';render()"><b>${i}</b>${l}</div>`).join('');
   document.getElementById('vlabel').textContent=S.variant+' ('+NAMES[S.variant]+')';
-  document.getElementById('state').textContent='state: '+JSON.stringify(S)+'\nvisible accounts: '+accs().length+'/'+ACC.filter(inScope).length+(hidden()?' (some hidden from this Viewer)':'');
+  document.getElementById('state').textContent='state: '+JSON.stringify(S)+'\nneeds: '+needs().length+' · review: '+REVIEW().length+' · tabs: '+tabs.length;
   history.replaceState(null,'','?variant='+S.variant)}
-function cycle(n){const k=Object.keys(V);S.variant=k[(k.indexOf(S.variant)+n+k.length)%k.length];S.screen=null;render()}
+function cycle(n){const k=Object.keys(V);S.variant=k[(k.indexOf(S.variant)+n+k.length)%k.length];S.tab='home';render()}
 addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;if(e.key==='ArrowLeft')cycle(-1);if(e.key==='ArrowRight')cycle(1)});
 render();
 </script>
