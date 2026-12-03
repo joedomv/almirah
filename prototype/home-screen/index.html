@@ -26,14 +26,13 @@
   pre#state{width:390px;margin:8px auto 80px;font-size:11px;color:#5c5648;white-space:pre-wrap}
 </style>
 <div class="phone"><div class="scroll" id="app"></div><div class="tabs" id="tabs"></div></div>
-<pre id="state"></pre>
 <div id="proto">
   <button onclick="cycle(-1)">←</button><span id="vlabel"></span><button onclick="cycle(1)">→</button>
   <select onchange="S.areas=this.value.split(',');S.tab='home';render()"><option value="finance">v1: Finance only</option><option value="finance,health" selected>+ Health</option><option value="finance,health,homelab">+ Health + Homelab</option></select>
   <select onchange="S.viewer=this.value;render()"><option value="ravi">as Ravi</option><option value="asha">as Asha</option></select>
 </div>
 <script>
-const NAMES={A:'One card per Area',B:'Needs you, then one feed',C:'People first'};
+const NAMES={A:'One card per Area',B:'One feed across Areas',C:'People first'};
 const P={ravi:{name:'Ravi'},asha:{name:'Asha'},mira:{name:'Mira',dep:1,guardians:['ravi','asha']},almirah:{name:'Joint'}};
 const S={variant:new URLSearchParams(location.search).get('variant')||'A',viewer:'ravi',scope:'household',tab:'home',areas:['finance','health']};
 const inr=n=>(n<0?'−':'')+'₹'+Math.abs(n).toLocaleString('en-IN');
@@ -86,22 +85,21 @@ const REVIEW=()=>[{a:'finance',t:'New sender: alerts@axisbank.com',s:'3 emails l
 const chips=()=>`<div class="chips">${[['household','Household'],['ravi','Ravi'],['asha','Asha'],['mira','Mira']].map(([k,l])=>`<span class="chip ${S.scope===k?'on':''}" onclick="S.scope='${k}';render()">${l}</span>`).join('')}</div>`;
 const item=x=>row((S.areas.length>1?tag(x.a):'')+x.t,x.s,x.r||'');
 const needs=()=>on().flatMap(a=>a.needs());
-const needsCard=()=>{const n=needs(),r=REVIEW().length;return `<h2>Needs you</h2><div class="card">${n.map(item).join('')}<div class="row link" onclick="S.tab='review';render()"><div>Review</div><span class="pill warn">${r} items</span></div></div>`};
 
 // ---- Home variants: the core shell only arranges what Areas contribute.
 const V={
-A:()=>`<h1>Home</h1>${chips()}${needsCard()}${S.areas.map(k=>`<div class="card"><div class="head" onclick="S.tab='${k}';render()"><b>${AREAS[k].icon} ${AREAS[k].name}</b><span class="muted">›</span></div>${AREAS[k].card()}</div>`).join('')}`,
-B:()=>{const f=on().flatMap(a=>a.feed());const days=[...new Set(f.map(x=>x.d))];return `<h1>Today</h1>${chips()}${needsCard()}${days.map(d=>`<h2>${d}</h2><div class="card">${f.filter(x=>x.d===d).map(item).join('')}</div>`).join('')}`},
-C:()=>`<h1>Family</h1><input class="ask" placeholder="Ask about anything in the Almirah"><div style="height:10px"></div>${needsCard()}${['ravi','asha','mira'].map(p=>{const r=on().flatMap(a=>a.person(p));return `<div class="card"><div class="head" onclick="S.scope='${p}';S.variant='A';render()"><b>${P[p].name}${P[p].dep?' <span class="pill">Dependent</span>':''}</b><span class="muted">›</span></div>${r.map(item).join('')||'<span class="muted">Nothing visible to you</span>'}</div>`}).join('')}${S.areas.includes('homelab')?`<div class="card"><div class="head" onclick="S.tab='homelab';render()"><b>⌂ The house</b><span class="muted">›</span></div>${AREAS.homelab.card()}</div>`:''}`};
+A:()=>`<h1>Home</h1>${chips()}${S.areas.map(k=>`<div class="card"><div class="head" onclick="S.tab='${k}';render()"><b>${AREAS[k].icon} ${AREAS[k].name}</b><span class="muted">›</span></div>${AREAS[k].card()}</div>`).join('')}`,
+B:()=>{const f=on().flatMap(a=>a.feed());const days=[...new Set(f.map(x=>x.d))];return `<h1>Today</h1>${chips()}${days.map(d=>`<h2>${d}</h2><div class="card">${f.filter(x=>x.d===d).map(item).join('')}</div>`).join('')}`},
+C:()=>`<h1>Family</h1><input class="ask" placeholder="Ask about anything in the Almirah"><div style="height:10px"></div>${['ravi','asha','mira'].map(p=>{const r=on().flatMap(a=>a.person(p));return `<div class="card"><div class="head" onclick="S.scope='${p}';S.variant='A';render()"><b>${P[p].name}${P[p].dep?' <span class="pill">Dependent</span>':''}</b><span class="muted">›</span></div>${r.map(item).join('')||'<span class="muted">Nothing visible to you</span>'}</div>`}).join('')}${S.areas.includes('homelab')?`<div class="card"><div class="head" onclick="S.tab='homelab';render()"><b>⌂ The house</b><span class="muted">›</span></div>${AREAS.homelab.card()}</div>`:''}`};
 const SCREENS={home:()=>V[S.variant](),
- review:()=>`<h1>Review</h1><div class="card">${REVIEW().map(x=>row((S.areas.length>1?tag(x.a):'')+x.t,x.s,'<span class="pill">Track · Ignore</span>')).join('')}</div>`,
+ notifications:()=>`<h1>Notifications</h1><h2>Needs you</h2><div class="card">${needs().map(item).join('')||'<span class="muted">All clear</span>'}</div><h2>Review</h2><div class="card">${REVIEW().map(x=>row((S.areas.length>1?tag(x.a):'')+x.t,x.s,'<span class="pill">Track · Ignore</span>')).join('')}</div>`,
+ manage:()=>`<h1>Manage</h1><div class="card">${[['People','Ravi, Asha · Mira (Dependent)'],['Accounts',ACC.filter(canSee).length+' visible to you'],['Sources','Gmail connected for 2 Members · 14 Tracked senders'],['Documents','Statements, CAS, reports'],['Areas',S.areas.map(k=>AREAS[k].name).join(', ')],['AI models','Ask: cloud · Discovery: local'],['Backups','Last backup 02:10 · 2 targets'],['Devices and sign-in','3 devices']].map(([t,s])=>row(t,s,'<span class="muted">›</span>')).join('')}</div>`,
  ask:()=>`<h1>Ask</h1><input class="ask" placeholder="Why is my card bill so high?"><h2>Try</h2><div class="card">${['Any unusual spending this month?','Which bills are due this week?',...(S.areas.includes('health')?["When was Ravi's last lipid test, and is LDL rising?",'How much do we pay for health insurance, and what does it cover?']:[])].map(q=>`<div class="row">${q}</div>`).join('')}</div>`};
 function render(){if(!SCREENS[S.tab]&&!S.areas.includes(S.tab))S.tab='home';
-  document.getElementById('app').innerHTML=(SCREENS[S.tab]||AREAS[S.tab].tab)();
-  const tabs=[['home','Home','◉'],...S.areas.map(k=>[k,AREAS[k].name,AREAS[k].icon]),['review','Review','☑'],['ask','Ask','✦']];
-  document.getElementById('tabs').innerHTML=tabs.map(([k,l,i])=>`<div class="${S.tab===k?'on':''}" onclick="S.tab='${k}';render()"><b>${i}</b>${l}</div>`).join('');
+  document.getElementById('app').innerHTML=SCREENS[S.tab]?SCREENS[S.tab]():`<span class="link muted" onclick="S.tab='home';render()">‹ Home</span>`+AREAS[S.tab].tab();
+  const tabs=[['home','Home','◉'],['ask','Ask','✦'],['notifications','Notifications','🔔'],['manage','Manage','⚙']],badge=needs().length+REVIEW().length;
+  document.getElementById('tabs').innerHTML=tabs.map(([k,l,i])=>`<div class="${S.tab===k||(k==='home'&&!SCREENS[S.tab])?'on':''}" onclick="S.tab='${k}';render()"><b>${i}${k==='notifications'&&badge?' <span class="pill warn">'+badge+'</span>':''}</b>${l}</div>`).join('');
   document.getElementById('vlabel').textContent=S.variant+' ('+NAMES[S.variant]+')';
-  document.getElementById('state').textContent='state: '+JSON.stringify(S)+'\nneeds: '+needs().length+' · review: '+REVIEW().length+' · tabs: '+tabs.length;
   history.replaceState(null,'','?variant='+S.variant)}
 function cycle(n){const k=Object.keys(V);S.variant=k[(k.indexOf(S.variant)+n+k.length)%k.length];S.tab='home';render()}
 addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;if(e.key==='ArrowLeft')cycle(-1);if(e.key==='ArrowRight')cycle(1)});
