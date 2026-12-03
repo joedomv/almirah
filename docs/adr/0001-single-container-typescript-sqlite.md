@@ -1,0 +1,40 @@
+---
+status: accepted
+---
+
+# One Docker container: TypeScript, SQLite, Kysely, no Cloudflare
+
+Almirah runs as a single Docker container on any Linux box (home server, mini PC, Raspberry Pi, cheap VPS). There is no Cloudflare build: the owner wants no tight dependency on one vendor, something lightweight that's easy to maintain, and typed languages only. Two deployment targets would mean maintaining two sets of storage, job and email adapters.
+
+## Decision
+
+- **Runtime:** TypeScript on Node 24 LTS, so types are shared with the Expo app and the AI layer (Vercel AI SDK).
+- **Server:** Hono. Its RPC client gives the app end-to-end types with no codegen.
+- **Database:** one SQLite file. One server holds one Almirah, and a family's data is tiny.
+- **Data access:** Kysely, with hand-written migrations. Every query is built from one shared visibility filter (Private, Almirah-owned, Guardian).
+- **Background jobs:** `@boringnode/queue` on SQLite via Kysely. It gives backoff, schedules stored in the database, and dedup, with no Redis.
+- **Documents:** a folder on the mounted volume.
+- **Backups and redundancy:** rclone is bundled for off-server copies to any number of targets (Google Drive, B2, SFTP, USB disk…), always encrypted with rclone crypt.
+  - **Documents:** files are immutable and stored by content hash. Each new document is copied to every target by a job within minutes. A missing or corrupt local file is fetched from a target and repaired, and a weekly scrub checks every hash against a target.
+  - **Database:** Litestream streams SQLite changes continuously to one S3-style target (e.g. Backblaze B2). A nightly `VACUUM INTO` snapshot also goes to every target (keep 7 daily, 4 weekly, 12 monthly). Without an S3-style target, snapshots run hourly instead.
+  - **Disk:** a mirrored disk pair (RAID1 / ZFS mirror) is recommended in the setup docs, not required.
+  - **Phones:** the apps cache pinned and recently viewed documents, so key documents open while the server is down.
+  - **Restore:** one documented command rebuilds a fresh server.
+- **Google Drive:** a backup target and an import source, never the main document store.
+- **No Python:** parsers we need (casparser, bank-email-parser) are ported to TypeScript or replaced by LLM extraction.
+
+## Considered Options
+
+- **Cloudflare Workers ($5/month):** rejected. Email Workers, D1 and Queues are Cloudflare-only, and a Worker can't reach a home Ollama.
+- **Go:** rejected. No comparable AI SDK, and no shared types with the app.
+- **Postgres:** rejected. A second container to run and upgrade, for no benefit at family scale.
+- **Drizzle:** rejected for Kysely. Drizzle changes fast, and @boringnode/queue needs Kysely or Knex, so Drizzle would mean two query layers. Raw SQL loses checked types and makes the shared visibility filter easy to forget.
+- **Hand-rolled jobs table plus croner:** kept as the fallback if `@boringnode/queue` (still 0.x) stalls.
+- **Nightly-only backups:** rejected. They risk losing a day of data, and nothing can be viewed until a restore. Litestream only targets S3-style storage, so it runs alongside the snapshots rather than replacing them.
+- **Documents stored primarily in Google Drive or S3:** rejected. Every view would depend on a remote API and its rate limits, and encrypted files can't be browsed in Drive anyway.
+
+## Consequences
+
+- Without Cloudflare Email Workers, the server reads each Member's Gmail directly through the Gmail API (see ADR 0005).
+- Losing the backup encryption password makes every backup useless, so setup must make the owner store it.
+- Plan on the better-sqlite3 driver. Whether boringnode works with `node:sqlite` is undocumented.

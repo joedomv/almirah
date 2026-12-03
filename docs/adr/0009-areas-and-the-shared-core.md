@@ -1,0 +1,43 @@
+---
+status: accepted
+---
+
+# Areas are compiled-in users of a deep core, not plugins
+
+Finance ships first; Health and Homelab follow. With one Area there is nothing to vary across an "Area plugin" interface, so we don't design one. We make the core's modules deep and let an Area be code that uses them. Health, the second user, proves the seam.
+
+## Decision
+
+- **An Area is a folder** (`apps/server/src/areas/<name>`, `apps/client/areas/<name>`) with one `register(core)` function, compiled in. No runtime plugins and no third-party Areas in v1. Turning Areas on or off per Almirah comes after v1.
+- **Dependency rule:** the core never imports an Area, and Areas never import each other. Only the composition root (`main.ts`) lists the Areas. A dependency-cruiser rule enforces this in CI.
+- **The core's modules,** each with a small interface: People, Visibility, Sources and Captures (including discovery, Tracked senders and Review), Documents, Jobs, Ask, Secrets, DB.
+- **Visibility by declaration.** An Area registering a table declares either "has Owner + Private" or "inherits from <table>". Undeclared tables can't be read through `scoped(viewer)`, and the core's privacy test suite runs against every declared table automatically.
+- **Captures route by kind.** Every Tracked sender and upload type belongs to an Area and carries a kind (`finance.alert.hdfc`, `finance.cas.cdsl`). The Area registers one handler per kind. Unknown kinds go to Review.
+- **The client side of an Area:** its screens, home-screen cards and Review item views. Navigation is built from the registered Areas.
+- **Cross-Area links** (a premium Bill ↔ an insurance Policy, a pharmacy Transaction ↔ a prescription) are a core `Link` table joining two UUIDv7 IDs with a kind. Each Area registers a summary card per record type, and the core renders linked records from any Area. A link is visible only when the Viewer may see both records. Links are made by Members, or suggested by the core when both sides share a Tracked sender. **Built when Health arrives**, not in v1.
+- **Repo layout:** a pnpm workspace with `apps/server` and `apps/client` (Expo, named `client` because Expo Router owns the `app/` folder inside it). Types flow through Hono's RPC client, with no shared package until something needs one.
+
+```text
+apps/server/src/
+├── core/        people, visibility, sources, documents, jobs, ask, secrets, db
+├── areas/finance/
+│   ├── register.ts
+│   ├── schema/      tables + migrations, with visibility declarations
+│   ├── parsers/     HDFC, ICICI, IDFC, Kotak; CAS; statements
+│   ├── captures/    one handler per kind
+│   ├── model/       Accounts, merge, Transfers, Bills, Holdings, net worth
+│   ├── tools/       Ask tools
+│   └── routes.ts
+├── setup/       server-rendered /setup
+└── main.ts      composition root
+apps/client/
+├── app/         Expo Router routes, kept thin
+├── core/        sign-in, API client, home shell, Review, Documents, Ask
+└── areas/finance/   screens, home cards, Review item views
+```
+
+## Considered Options
+
+- **A formal Area plugin interface now:** rejected. One adapter is a hypothetical seam.
+- **Runtime-loaded plugins:** rejected for v1. Compiled-in Areas keep types, migrations and the privacy suite in one build.
+- **`apps/app` for the client:** rejected. It clashes with Expo Router's `app/` directory.

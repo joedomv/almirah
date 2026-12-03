@@ -1,0 +1,123 @@
+# Almirah
+
+A self-hosted app a family uses to keep track of its health and wealth together, filled in mostly by automatic capture.
+
+## Household
+
+**Almirah**:
+The shared household space a family's records live in. One self-hosted server holds one Almirah.
+_Avoid_: Home, household, family, group, workspace
+
+**Person**:
+Anyone whose records an Almirah tracks: either a Member or a Dependent.
+_Avoid_: User, profile, individual
+
+**Member**:
+A Person with a login to the Almirah.
+_Avoid_: User, account, admin
+
+**Dependent**:
+A Person tracked in the Almirah who has no login, such as a child or an elderly parent.
+_Avoid_: Child, guest, sub-profile
+
+**Guardian**:
+A Member responsible for a Dependent, who sees that Dependent's Private records.
+_Avoid_: Parent, caretaker, manager
+
+**Owner**:
+The single Person, or the Almirah itself, a record belongs to. Almirah-owned records (a joint account, a family insurance policy) are never Private.
+_Avoid_: Creator, author
+
+**Private**:
+A record visible only to its Owner (and, for a Dependent, their Guardians). Records are visible to every Member unless marked Private.
+_Avoid_: Hidden, locked, secret
+
+**Viewer**:
+The Member a read is done for. Everything returned, including totals and AI answers, is filtered to what that Member may see.
+_Avoid_: Current user, requester, principal
+
+## Areas
+
+**Area**:
+A self-contained part of life the Almirah manages, such as Finance or Health.
+_Avoid_: Module, vertical, domain, plugin
+
+## Finance
+
+**Account**:
+Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, wallet, investment or retirement account, or cash. All of a Person's mutual funds form one investment Account.
+_Avoid_: Wallet (except the kind), folio, portfolio
+
+**Transaction**:
+One canonical movement of money in an Account, merged from one or more Captures. It inherits Owner and Private from its Account.
+_Avoid_: Entry, activity, record
+
+**Spender**:
+The Person who made a Transaction, which can differ from the Account's Owner (an add-on card).
+_Avoid_: Payer, cardholder, user
+
+**Transfer**:
+A pair of Transactions moving money between two of the Almirah's own Accounts, such as paying the credit card bill or an SIP. It is never spending.
+_Avoid_: Internal payment, self-transfer
+
+**Category**:
+The single label a Transaction's spending or income falls under, from the Almirah's editable two-level list.
+_Avoid_: Tag, bucket, envelope
+
+**Bill**:
+An expected recurring payment with a schedule and an expected amount, matched to the Transaction that pays each Cycle.
+_Avoid_: Subscription, recurring transaction, standing instruction
+
+**Cycle**:
+One occurrence of a Bill, with a due date, an expected amount and a status: upcoming, due, paid, overdue or skipped.
+_Avoid_: Instance, installment, period
+
+**Payee**:
+The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees.
+_Avoid_: Merchant, vendor, counterparty, beneficiary
+
+**Balance snapshot**:
+An Account's balance on a given date, taken from a statement, an alert or entered by hand.
+_Avoid_: Statement balance, checkpoint
+
+**Instrument**:
+A tradable thing identified by its ISIN or ticker: a stock, an ETF, a mutual fund scheme.
+_Avoid_: Security, asset, scheme, ticker
+
+**Holding**:
+The units of one Instrument in an investment Account on a given date.
+_Avoid_: Position, investment, lot
+
+**Home currency**:
+The single currency the Almirah reports totals in. Other currencies are converted at each day's rate.
+_Avoid_: Base currency, reporting currency, default currency
+
+## Capture
+
+**Source**:
+A place records enter the Almirah from, such as a Member's alert emails, an uploaded statement or CAS, or an Aggregator.
+_Avoid_: Integration, connector, feed, provider
+
+**Tracked sender**:
+An email sender whose messages the Almirah reads, on one list shared by all Members.
+_Avoid_: Filter, whitelist, known sender
+
+**Cross-check**:
+A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records.
+_Avoid_: Sync, reconciliation, validation
+
+**Capture**:
+One raw item from a Source, such as an alert email, a statement row or a CAS line. Captures are kept and merged into Transactions or Holdings.
+_Avoid_: Observation (a FHIR lab measurement in Health), import, raw transaction, event
+
+**Document**:
+A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.
+_Avoid_: Attachment, file, upload
+
+**Review**:
+The queue of Captures that need a Member's decision: unmatched, low confidence, or a suspected duplicate.
+_Avoid_: Inbox, triage, pending
+
+**Aggregator**:
+A third-party app that already collects a Person's accounts and holdings, such as INDmoney or a bank's all-accounts view. To the Almirah it is a Source, not a finance engine.
+_Avoid_: Tracker, finance app, finance engine

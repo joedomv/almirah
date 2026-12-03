@@ -1,0 +1,23 @@
+---
+status: accepted
+---
+
+# The app shell: navigation by function, Areas reached from Home
+
+The first home-screen prototype was a Finance dashboard and would have needed a redesign when Health arrived. A bottom bar with one tab per Area also grows with every Area. So the shell is organised by what a Member does, and it knows nothing about any one Area.
+
+## Decision
+
+- **Bottom bar, fixed:** Home · Ask · Notifications · Manage. On a wide web screen the same items form a sidebar.
+- **Home** shows the Household and Person chips, then one summary card per registered Area. Tapping a card opens that Area, with a link back to Home. With Finance alone, Home shows one card.
+- **Notifications** holds the "needs you" items from every Area plus the Review queue, with a count badge on the tab.
+- **Manage** holds People, Accounts, Sources, Documents, Areas, AI models, Backups, and Devices and sign-in.
+- **What an Area contributes to the shell:** a summary card, its "needs you" items, its rows for a Person, its Review item views and its own screens. This refines the client side of ADR 0009: Areas no longer add navigation entries.
+- **Private** looks the same everywhere: a lock pill on the record, and "As visible to you" on any total or list that leaves something out.
+
+## Considered Options
+
+- **One tab per Area:** rejected. The bar changes with every Area and passes five tabs at three Areas.
+- **One feed across Areas, or a card per Person, as the home:** not chosen for v1. Either can become a view inside Home later.
+
+The prototype is on the unmerged `prototype/home-screen` branch.
