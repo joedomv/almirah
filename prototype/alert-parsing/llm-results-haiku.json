@@ -1,0 +1,19 @@
+[
+  {"id": "hdfc.card.debit", "kind": "transaction", "direction": "debit", "amount": "4821.37", "account": "7302", "date": "2026-12-03", "payee": "CLOUDHOST SERVICES C", "ref": null},
+  {"id": "hdfc.emandate.paid", "kind": "transaction", "direction": "debit", "amount": "4821.37", "account": "7302", "date": "2026-12-03", "payee": "CLOUDHOST SERVICES", "ref": "AbCdEfGh1J"},
+  {"id": "hdfc.card.no-otp", "kind": "transaction", "direction": "debit", "amount": "1499.50", "account": "7302", "date": "2026-12-03", "payee": "OFFICESUITE", "ref": "012345"},
+  {"id": "hdfc.account.nach", "kind": "transaction", "direction": "debit", "amount": "50000.00", "account": "9914", "date": "2026-12-06", "payee": "Sample Clearing Corp Ltd", "ref": "HDFC0000000000012345"},
+  {"id": "hdfc.upi.debit.1", "kind": "transaction", "direction": "debit", "amount": "200.00", "account": "9914", "date": "2026-12-05", "payee": "RAVI KUMAR", "ref": "100000000001"},
+  {"id": "hdfc.upi.debit.2", "kind": "transaction", "direction": "debit", "amount": "420.00", "account": "9914", "date": "2026-12-03", "payee": "MEENA DEVI STORES", "ref": "100000000002"},
+  {"id": "icici.card.debit", "kind": "transaction", "direction": "debit", "amount": "5568.00", "account": "5521", "date": "2026-12-04", "payee": "SHOPMART PAY IN E COMMERCE", "ref": null},
+  {"id": "icici.si.paid", "kind": "transaction", "direction": "debit", "amount": "274.55", "account": "5521", "date": "2026-11-29", "payee": "Shopmart", "ref": "Qw3rTy7UiO"},
+  {"id": "icici.si.upcoming", "kind": "upcoming", "direction": "debit", "amount": "274.55", "account": "5521", "date": "2026-11-29", "payee": "Shopmart", "ref": "Qw3rTy7UiO"},
+  {"id": "icici.fastag", "kind": "transaction", "direction": "debit", "amount": "100.00", "account": "5678", "date": "2026-11-28", "payee": "Sample Toll Plaza", "ref": null},
+  {"id": "icici.card.payment", "kind": "transaction", "direction": "credit", "amount": "28750.40", "account": "5521", "date": "2026-11-22", "payee": null, "ref": null},
+  {"id": "idfc.account.credit", "kind": "transaction", "direction": "credit", "amount": "1250000.50", "account": "8842", "date": "2026-12-02", "payee": "SAMPLE TECHNOLOGIES", "ref": "ABCDR52026120200000123"},
+  {"id": "idfc.beneficiary", "kind": "transaction", "direction": "debit", "amount": "1000000.00", "account": null, "date": "2026-11-04", "payee": "RAVI KUMAR", "ref": "IDFBR62026110400000001"},
+  {"id": "hdfc.otp (synthetic)", "kind": "ignore", "direction": null, "amount": null, "account": null, "date": null, "payee": null, "ref": null},
+  {"id": "UNSEEN hdfc.upi.debit, older wording", "kind": "transaction", "direction": "debit", "amount": "350.00", "account": "9914", "date": "2026-12-05", "payee": "SAMPLE CAFE", "ref": "100000000009"},
+  {"id": "UNSEEN hdfc.upi.credit", "kind": "transaction", "direction": "credit", "amount": "15000.00", "account": "9914", "date": "2026-12-05", "payee": "ANITA SHARMA", "ref": "100000000010"},
+  {"id": "UNSEEN bank (Axis-style)", "kind": "transaction", "direction": "debit", "amount": "1250.00", "account": "4410", "date": "2026-12-05", "payee": "SAMPLE BAKERY", "ref": "123456789012"}
+]
