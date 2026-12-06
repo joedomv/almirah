@@ -1,0 +1,30 @@
+---
+status: accepted
+---
+
+# Categorising Transactions and detecting Bills: remembered answers, then code, then the LLM, and ask when only a Member can know
+
+Categories and Bills make the data useful, but a wrong guess is worse than a blank, and a Review queue that floods gets ignored. The order mirrors alert parsing (ADR 0013): what the Almirah has already learned first, plain code second, the hourly LLM job last.
+
+## Decision
+
+- **Payee names** are cleaned by, in order: the Almirah's alias table (raw text → Payee); code that strips noise (city codes, trailing digits, "PVT LTD", gateway prefixes); the LLM for a raw name seen for the first time, whose answer goes into the alias table.
+- **A Category** comes from, in order: the Payee's rule set by a Member; a built-in list of common Indian merchants; signals in code (salary by narration; Transfers have no Category); an LLM suggestion for a new Payee.
+- **LLM suggestions are applied at once and marked "suggested".** One tap corrects one. The correction becomes the Payee's rule and re-categorises that Payee's past Transactions. Only suggested Categories on large amounts go to Review.
+- **Payments to people are never guessed.** They sit under "Uncategorised › People", and the Almirah asks the Spender in Notifications what the payment was for. The answer is one tap, with a choice of "always for this person" or "just this payment". Questions are grouped, and small payments are not asked about.
+- **Bills are detected from two signals,** neither needing an LLM:
+  - explicit: standing-instruction, e-mandate, NACH and biller emails carry the payee, amount, due date and an instruction id;
+  - inferred: the same Payee three or more times at a steady interval with similar amounts.
+
+  Both make a suggestion a Member confirms (ADR 0003).
+- **A payment matches a Bill Cycle** by Payee or instruction id, date near the due date, and amount near the expected one (exact for fixed Bills such as EMIs). Unmatched Cycles become due, then overdue, and can be linked by hand.
+- **SIPs and card-bill payments are Transfers,** recognised in code from known counterparties and by pairing the two sides (same amount, within three days).
+- **The Category list** is built in, two levels, India-tuned and editable. It is written at build time with the owner reviewing it.
+
+## Starting thresholds
+
+All untested, to be tuned on real data: Review above ₹10,000 for a suggested Category; no question for payments to people under ₹200; inferred Bills need 3 repeats, monthly ±4 days, amounts within 20%; Cycle matching within ±5 days and 20%.
+
+## Consequences
+
+- In v1 the question about a payment to a person appears in the Notifications tab, not as an instant ping, because v1 has no push service (ADR 0010).
