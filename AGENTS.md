@@ -4,6 +4,8 @@ A self-hosted app a family uses to keep track of its health and wealth together.
 
 **State:** the design is decided and recorded; application code has not been started. The target layout is in ADR 0009.
 
+Start with `docs/ARCHITECTURE.md`: the parts, how they connect, and how data moves.
+
 ## Language
 
 `GLOSSARY.md` is the vocabulary. Use its terms exactly, in code, UI text, commits and docs. When you introduce a concept, add it to the glossary in the same change.
