@@ -89,5 +89,9 @@ else if (cmd === 'check') {
     s.tokens = { ...s.tokens, ...t }; save(s); // refresh tokens may rotate, so keep the new one
     await open(s); await rpc(s, 'tools/list', {});
     console.log(`Still valid ${days} days after sign-in (no OTP needed).`);
+    // One more fact for Cross-check: is investment_code an ISIN? Prints counts and masked patterns only.
+    for (const t of ['MF', 'IND_STOCK', 'US_STOCK']) { const r = await rpc(s, 'tools/call', { name: 'networth_holdings', arguments: { asset_type: t } });
+      const codes = JSON.parse(r.structuredContent.result).holdings.map(h => String(h.investment_code));
+      console.log(t, 'codes:', codes.length, '| look like ISINs:', codes.filter(c => /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(c)).length, '| patterns:', [...new Set(codes.map(c => c.replace(/[a-z]/gi, 'A').replace(/\d/g, '9')))].slice(0, 4).join(' ')); }
   } catch (e) { console.log(`Session ended ${days} days after sign-in:\n${e.message}`); }
 }
