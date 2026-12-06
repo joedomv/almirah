@@ -7,6 +7,7 @@
 //   node check.mjs discover            read INDmoney's public OAuth metadata (no sign-in)
 //   node check.mjs login               register a client, sign in (OTP + MPIN in your browser), list tools, show the snapshot's shape
 //   node check.mjs call <tool> '<json>'  show the shape of any tool's result, e.g. call networth_holdings '{"asset_class":"MF"}'
+//   node check.mjs shapes              show the result shape of the portfolio and family tools in one go
 //   node check.mjs check               later: refresh the token and report how long the session has lasted
 import http from 'node:http'; import crypto from 'node:crypto'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import assert from 'node:assert';
 
@@ -16,7 +17,13 @@ const STORE = path.join(os.homedir(), '.almirah-indmoney-check.json');
 const SCOPE = 'portfolio:read market:read'; // read scopes only; never insights:write
 
 // Replace every value with its type so nothing personal is printed.
-const shape = v => Array.isArray(v) ? (v.length ? [shape(v[0]), `(${v.length} items)`] : []) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)])) : typeof v;
+// A string may hide JSON or a markdown table. Show its structure, with every letter and digit masked unless it is a JSON key or a table header.
+const str = v => { const t = v.trim();
+  if (/^[\[{]/.test(t)) try { return { '(JSON inside a string)': shape(JSON.parse(t)) }; } catch {}
+  const rows = t.split('\n').filter(l => l.trim().startsWith('|'));
+  if (rows.length > 1) return { '(markdown table)': rows[0].trim(), rows: rows.length - 2 };
+  return v.length < 80 ? 'string' : { '(text)': v.length + ' chars, ' + t.split('\n').length + ' lines', skeleton: t.slice(0, 300).replace(/[a-z]/gi, 'a').replace(/\d/g, '9') }; };
+const shape = v => typeof v === 'string' ? str(v) : Array.isArray(v) ? (v.length ? [shape(v[0]), `(${v.length} items)`] : []) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)])) : typeof v;
 assert.deepEqual(shape({ a: 1, b: [{ c: 'x' }, { c: 'y' }] }), { a: 'number', b: [{ c: 'string' }, '(2 items)'] });
 
 const j = async (url, init) => { const r = await fetch(url, init); const t = await r.text(); if (!r.ok) throw new Error(`${init?.method || 'GET'} ${url} -> ${r.status}\n${t.slice(0, 500)}`); return JSON.parse(t); };
@@ -67,6 +74,10 @@ if (cmd === 'login') {
   await callShape(s, 'networth_snapshot', {}); save(s);
   console.log(`\nSaved to ${STORE}. Run "node check.mjs check" each day to measure the session length.`);
 }
+
+if (cmd === 'shapes') { const s = load(); await open(s);
+  for (const [n, a] of [['networth_snapshot', {}], ['get_family_members', {}], ['get_family_portfolio', {}], ...['MF', 'IND_STOCK', 'US_STOCK', 'SA', 'EPF'].map(t => ['networth_holdings', { asset_type: t }])])
+    try { console.log('\n# ' + n + ' ' + JSON.stringify(a)); await callShape(s, n, a); } catch (e) { console.log('failed: ' + e.message.slice(0, 200)); } }
 
 if (cmd === 'call') { const s = load(); await open(s); await callShape(s, a1, JSON.parse(a2 || '{}')); }
 
