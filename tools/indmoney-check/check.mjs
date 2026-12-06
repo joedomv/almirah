@@ -3,13 +3,15 @@
 // No dependencies; needs Node 22+. Prints field NAMES and types only, never your values.
 // Tokens are saved to ~/.almirah-indmoney-check.json (mode 600), outside the repo. Delete that file when done.
 //
+// On atlas, prefix each line with: docker exec -it runner run indmoney-check
 //   node check.mjs discover            read INDmoney's public OAuth metadata (no sign-in)
 //   node check.mjs login               register a client, sign in (OTP + MPIN in your browser), list tools, show the snapshot's shape
 //   node check.mjs call <tool> '<json>'  show the shape of any tool's result, e.g. call networth_holdings '{"asset_class":"MF"}'
 //   node check.mjs check               later: refresh the token and report how long the session has lasted
 import http from 'node:http'; import crypto from 'node:crypto'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import assert from 'node:assert';
 
-const MCP = 'https://mcp.indmoney.com/mcp', PORT = 8765, REDIRECT = `http://127.0.0.1:${PORT}/callback`;
+// On atlas the runner sets PORT and CALLBACK_URL (tailnet-only), so sign-in works from a phone. Without them it falls back to this machine.
+const MCP = 'https://mcp.indmoney.com/mcp', PORT = process.env.PORT || 8765, ORIGIN = process.env.CALLBACK_URL, REDIRECT = `${(ORIGIN || `http://127.0.0.1:${PORT}`).replace(/\/$/, '')}/callback`;
 const STORE = path.join(os.homedir(), '.almirah-indmoney-check.json');
 const SCOPE = 'portfolio:read market:read'; // read scopes only; never insights:write
 
@@ -55,8 +57,8 @@ if (cmd === 'login') {
   console.log('1. Registration accepted for a non-Claude client with redirect', REDIRECT);
   const verifier = crypto.randomBytes(32).toString('base64url'), state = crypto.randomBytes(16).toString('hex');
   const url = `${meta.authorization_endpoint}?` + new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, scope: SCOPE, state, resource, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
-  console.log('\n2. Open this URL in a browser on this machine and sign in:\n\n' + url + '\n');
-  const code = await new Promise((ok, bad) => { const srv = http.createServer((q, r) => { const u = new URL(q.url, REDIRECT); if (u.pathname !== '/callback') return r.end(); r.end('Done. Go back to the terminal.'); srv.close(); u.searchParams.get('state') === state && u.searchParams.get('code') ? ok(u.searchParams.get('code')) : bad(new Error('callback: ' + u.search)); }).listen(PORT, '127.0.0.1'); });
+  console.log('\n2. Open this URL and sign in with OTP + MPIN:\n\n' + url + '\n');
+  const code = await new Promise((ok, bad) => { const srv = http.createServer((q, r) => { const u = new URL(q.url, REDIRECT); if (!u.pathname.endsWith('/callback')) return r.end(); r.end('Done. Go back to the terminal.'); srv.close(); u.searchParams.get('state') === state && u.searchParams.get('code') ? ok(u.searchParams.get('code')) : bad(new Error('callback: ' + u.search)); }).listen(PORT, ORIGIN ? '0.0.0.0' : '127.0.0.1'); });
   const tokens = await j(meta.token_endpoint, form({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: client.client_id, client_secret: client.client_secret ?? '', code_verifier: verifier, resource }));
   const s = { client, tokens, token_endpoint: meta.token_endpoint, resource, signed_in_at: new Date().toISOString() }; save(s);
   console.log('3. Signed in. access token expires_in:', tokens.expires_in, '| refresh token issued:', !!tokens.refresh_token, '| scope:', tokens.scope);
@@ -68,7 +70,8 @@ if (cmd === 'login') {
 
 if (cmd === 'call') { const s = load(); await open(s); await callShape(s, a1, JSON.parse(a2 || '{}')); }
 
-if (cmd === 'check') {
+if (cmd === 'check' && !fs.existsSync(STORE)) console.log('Not signed in yet. Run login first.');
+else if (cmd === 'check') {
   const s = load(), days = ((Date.now() - new Date(s.signed_in_at)) / 864e5).toFixed(1);
   try {
     const t = await j(s.token_endpoint, form({ grant_type: 'refresh_token', refresh_token: s.tokens.refresh_token, client_id: s.client.client_id, client_secret: s.client.client_secret ?? '', resource: s.resource }));
