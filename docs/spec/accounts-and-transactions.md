@@ -1,0 +1,121 @@
+# Spec: Accounts and Transactions
+
+**Status:** draft, for review. Decisions come from [ADR 0003](../adr/0003-finance-data-model.md), [ADR 0012](../adr/0012-onboarding.md), [ADR 0013](../adr/0013-parsing-alert-emails.md) and [ADR 0014](../adr/0014-categorising-and-detecting-bills.md).
+
+## Purpose
+
+Turn Captures into one trustworthy list of Transactions per Account, without counting anything twice, and without losing what a Member has corrected.
+
+## Scope
+
+- **In:** Accounts and their identifiers, proposed Accounts, routing Captures, merging, Transfers, refunds, Balance snapshots, bank and card statements, the spending total.
+- **Out:** how a Capture is made (see *Sources and capture*), Payees, Categories and Bills (see *Categories, Payees and Bills*), investment Accounts' Holdings (see *Holdings and net worth*).
+
+## Requirements
+
+### Accounts
+
+- **TXN-1** An Account has a name, a kind, an institution, one currency, an Owner, a Private flag, an "include in household totals" flag, and identifiers.
+- **TXN-2** The kinds are: savings or current, credit card, deposit (FD, RD), loan, wallet, investment, retirement (EPF, PPF, NPS), cash.
+- **TXN-3** An identifier is an account's last four digits, a card's last four digits, a UPI ID or a tag number. A card identifier can name the Person who holds that card. **(new: the holder)**
+- **TXN-4** A loan Account can hold an interest rate, a tenure and an EMI amount. All three are optional.
+- **TXN-5** A Member can add an Account by hand, for anything that sends no email.
+
+### Proposed Accounts
+
+- **TXN-6** A Capture whose institution and identifier match no Account creates or joins a **proposed Account** for that pair.
+- **TXN-7** A proposed Account, and its Captures, are visible only to the Member whose inbox they came from.
+- **TXN-8** That Member confirms it by giving a name, an Owner and a Private setting, or attaches the identifier to an existing Account. Its waiting Captures are then merged.
+- **TXN-9** A Capture that names no account at all goes to Review, where a Member picks the Account.
+
+### Merging Captures into Transactions
+
+- **TXN-10** A transaction Capture joins an existing Transaction when all of these hold: same Account; same amount; same direction; dates within three days; and matching references when both carry one. Otherwise it creates a new Transaction. **(new: same direction)**
+- **TXN-11** Merging applies to Captures from the same Source as well as different ones, so two emails about one payment make one Transaction.
+- **TXN-12** When more than one Transaction qualifies, the Capture goes to Review as a suspected duplicate.
+- **TXN-13** A Transaction made only from alerts is **provisional**. A statement row that merges into it makes it **confirmed**, and the statement's amount and date replace the alert's.
+- **TXN-14** Fields a Member has set (Payee, Category, Spender, notes, Transfer link) are never changed by a later Capture.
+- **TXN-15** Every Capture stays linked to its Transaction. A Member can undo a merge, which splits the chosen Capture into its own Transaction. **(new: the undo)**
+
+### Transaction fields
+
+- **TXN-16** A Transaction has: Account, date, optional time, amount in minor units, currency, direction, Payee, Category, Spender, notes, status, and an optional original amount and currency.
+- **TXN-17** The Spender is the holder of the card identifier when one is named. Otherwise it is the Account's Owner when that is a Person, and otherwise the Member whose inbox the Capture came from. **(new: the order)**
+
+### Transfers and refunds
+
+- **TXN-18** A debit in one of the Almirah's Accounts and a credit in another, for the same amount within three days, are paired as a Transfer. A Transfer is never counted as spending or income.
+- **TXN-19** Three patterns are recognised from their counterparty: a credit card bill payment; a debit to a clearing corporation, which is a Transfer into that Person's investment Account; an EMI, which is a Transfer into the loan Account.
+- **TXN-20** A Member can link two Transactions as a Transfer, or unlink them.
+- **TXN-21** A movement whose other side is in no tracked Account is ordinary spending or income.
+- **TXN-22** A credit from a Payee the Account has paid before is treated as a refund: it takes that Payee's Category and reduces that Category's spending. A Member can link it to the original purchase.
+
+### Balances
+
+- **TXN-23** A Balance snapshot comes from an alert that states a balance, from a statement's closing balance, or from a Member.
+- **TXN-24** When a new snapshot differs from the previous snapshot plus the Transactions between them, the Account is flagged "balance doesn't add up" in Notifications, with the gap. **(new)**
+
+### Statements
+
+- **TXN-25** A bank or card statement arrives as a Document, by email or upload. Each row becomes a Capture, and the closing balance becomes a Balance snapshot.
+- **TXN-26** Statement parsers are rules, one per bank and file format, each with a made-up fixture. No model reads statements in v1. **(new)**
+- **TXN-27** A statement no parser can read is kept as a Document and raises a Review item saying so.
+- **TXN-28** A statement row with no earlier alert creates a confirmed Transaction. This is how history from before the Almirah existed is loaded.
+
+### Money and totals
+
+- **TXN-29** Amounts are whole minor units with an ISO currency code. v1 is built and tested for INR and USD.
+- **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date.
+- **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender.
+
+## Data (new)
+
+| Table | Holds | Visibility |
+|---|---|---|
+| `account` | the fields in TXN-1 and TXN-4, proposed or confirmed, proposed-for Member | has Owner and Private |
+| `account_identifier` | Account, type, value, holder Person | inherits from `account` |
+| `transaction` | the fields in TXN-16, which fields a Member set | inherits from `account` |
+| `transaction_capture` | Transaction, Capture | inherits from `account` |
+| `transfer` | debit Transaction, credit Transaction, how it was linked | visible when both sides are |
+| `balance_snapshot` | Account, date, amount, where it came from | inherits from `account` |
+
+## API (new)
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/finance/accounts`, `POST`, `PATCH /:id` | List, add, edit Accounts |
+| `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts |
+| `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope |
+| `PATCH /api/finance/transactions/:id` | A Member's edits |
+| `POST /api/finance/transactions/:id/unmerge` | Undo a merge |
+| `POST /api/finance/transfers`, `DELETE /:id` | Link and unlink a Transfer |
+| `POST /api/finance/accounts/:id/snapshots` | Add a Balance snapshot by hand |
+| `GET /api/finance/spending` | Totals by Category, Payee, Spender or Account |
+
+## Screens
+
+- **Finance → Accounts:** grouped by kind, with a lock on Private ones and each one's last alert date.
+- **Account:** balance, Transactions, identifiers, Owner and Private, "Ask about this".
+- **Transaction:** its fields, and "How we know": the Captures behind it, with undo merge.
+- **Spending:** by Category for a period, with the Household and Person chips.
+- **Notifications:** proposed Accounts, suspected duplicates, Captures with no account, balance gaps, unreadable statements.
+
+## Acceptance
+
+1. Two alerts for one payment (same Account, amount and day) produce one Transaction with two Captures.
+2. An alert followed by its statement row produces one confirmed Transaction carrying the statement's amount and date.
+3. A Member's Category survives a later statement row merging into that Transaction.
+4. Undoing a merge yields two Transactions, each with its own Capture.
+5. A card bill payment seen in the savings Account and on the card produces one Transfer, and spending is unchanged by it.
+6. A debit to a clearing corporation is a Transfer and is absent from spending.
+7. A refund reduces its Category's spending for the period.
+8. A proposed Account from Member A's inbox, and its Captures, are absent from every response to Member B until A confirms it.
+9. A Capture with no account number produces a Review item and no Transaction.
+10. A snapshot that doesn't match the running balance raises the flag with the right gap.
+11. A USD Transaction is converted at its own date's rate in an INR total.
+
+## Open questions
+
+1. **Statement samples.** Rules for the four banks' statements need a real statement from each, to learn the format and the password pattern.
+2. **A model for statements.** TXN-26 keeps models away from statements in v1, because a statement is long and a wrong row is costly. Is that right, or should the hourly job try unknown formats?
+3. **The three-day window** in TXN-10 and TXN-18 is a starting value, to be tuned on real data.

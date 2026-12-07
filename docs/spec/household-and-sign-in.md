@@ -1,0 +1,109 @@
+# Spec: Household and sign-in
+
+**Status:** draft, for review. Decisions come from [ADR 0004](../adr/0004-sign-in-and-private-enforcement.md), [ADR 0008](../adr/0008-shared-core-ready-for-health.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+
+## Purpose
+
+Let a family create its Almirah, sign in on their devices, and trust that a Private record is seen only by the people allowed to see it.
+
+## Scope
+
+- **In:** first run, sign-in, devices, invites, Persons, Dependents, Guardians, the visibility rules and how they are enforced, a Member leaving.
+- **Out:** the onboarding checklist after sign-in (see *App shell and onboarding*), where secrets are stored (see *Backups and operations*).
+
+## Requirements
+
+### First run
+
+- **HH-1** While no Member exists, the server serves a `/setup` page that it renders itself.
+- **HH-2** On start, the server generates a 128-bit setup token and prints it in its logs. Every setup action requires the token.
+- **HH-3** The page shows a QR code, carrying the server URL, the token and the server's public key, only to a request that comes directly from a loopback, private or tailnet address and carries no proxy header. Any other request sees a form asking for the code from the logs.
+- **HH-4** Setup mode closes 30 minutes after the container starts. Restarting the container reopens it.
+- **HH-5** Once the first Member exists, `/setup` returns 404, permanently.
+- **HH-6** Setup creates the Almirah (a name and a Home currency, INR by default) and the first Member. **(new: the name and default)**
+
+### Sign-in and devices
+
+- **HH-7** A Member signs in with a password of at least 12 characters. **(new: the length)**
+- **HH-8** A Member can add a passkey and TOTP. The password always remains usable.
+- **HH-9** Each device gets its own long-lived session. The iOS app keeps it in the Keychain, and the web app in an HTTP-only cookie. **(new: the cookie)**
+- **HH-10** A Member can list their devices and revoke any one. A revoked device is signed out on its next request.
+- **HH-11** After 5 failed sign-ins for one account, further attempts are refused for 15 minutes. **(new)**
+- **HH-12** A Member who forgot their password is helped by another Member, who creates a single-use reset link, or by the server operator running `almirah reset-password`. **(new)**
+
+### Members and invites
+
+- **HH-13** All Members are equal. There is no admin role.
+- **HH-14** A Member creates an invite as a QR code and a link. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
+- **HH-15** Accepting an invite creates a Person and a Member with their own password.
+- **HH-16** A Member can cancel an invite that has not been used.
+
+### Persons, Dependents and Guardians
+
+- **HH-17** A Person has a name, a date of birth and a relationship within the family. Nothing else is held on the Person.
+- **HH-18** A Member can add a Dependent, and must name at least one Member as Guardian.
+- **HH-19** Guardians can be changed. A Dependent always has at least one.
+- **HH-20** A Dependent becomes a Member through an invite bound to that Person. They keep their records and ownership. From then on, their former Guardians cannot see their Private records. **(new: the bound invite)**
+
+### Visibility
+
+- **HH-21** A Viewer can see a record when any of these holds: it is not Private; the Viewer is its Owner; its Owner is a Dependent and the Viewer is one of that Dependent's Guardians.
+- **HH-22** Only a record's Owner, or a Guardian when the Owner is a Dependent, can mark it Private. A record owned by the Almirah cannot be Private.
+- **HH-23** Every read goes through `scoped(viewer)`. Routes and Ask tools are never given the raw database.
+- **HH-24** Every table declares either "has Owner and Private" or "inherits from" another table. A table with no declaration cannot be read through `scoped(viewer)`.
+- **HH-25** A privacy test suite runs against every declared table, every endpoint and every Ask tool. It fails if one Member can get another Member's Private record by any path, including totals, search and counts.
+- **HH-26** Wherever a Member marks something Private, the app says: "Private hides this from other Members in Almirah. It doesn't hide it from whoever runs the server."
+
+### Leaving
+
+- **HH-27** A Member can deactivate their own login. Their sessions end and their Person stays, so history still adds up.
+- **HH-28** On leaving, the Member's Private records are exported to them as one archive of JSON and Documents, then deleted. Records owned by the Almirah or shared stay. **(new: the archive format)**
+
+## Data (new)
+
+| Table | Holds |
+|---|---|
+| `almirah` | name, Home currency, the server's key pair |
+| `person` | name, date of birth, relationship, Member or Dependent |
+| `member` | Person, password hash, status (managed by better-auth) |
+| `session` | Member, device name, last seen |
+| `passkey`, `totp` | Member's second factors |
+| `invite` | token hash, created by, bound Person if any, expiry, used at |
+| `guardian` | Dependent, Member |
+
+## API (new)
+
+| Endpoint | Does |
+|---|---|
+| `GET /setup`, `POST /setup` | First run |
+| `/api/auth/*` | Sign-in, passkeys, TOTP, sessions (better-auth) |
+| `GET /api/devices`, `DELETE /api/devices/:id` | List and revoke devices |
+| `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites |
+| `GET /api/people`, `POST /api/people`, `PATCH /api/people/:id` | Persons and Dependents |
+| `PUT /api/people/:id/guardians` | Set a Dependent's Guardians |
+| `POST /api/members/me/leave` | Export Private records and deactivate |
+
+## Screens
+
+- **`/setup`:** the QR code, or the code form.
+- **Sign-in:** server address (or scan a QR code), password, then passkey or TOTP if set.
+- **Manage → People:** Members, Dependents and their Guardians, invites.
+- **Manage → Devices and sign-in:** devices, passkeys, TOTP, change password, leave.
+
+## Acceptance
+
+1. A request to `/setup` carrying an `X-Forwarded-For` header never receives the QR code or the token.
+2. A setup action without the token fails. One made 31 minutes after start fails.
+3. After the first Member exists, `/setup` returns 404, including after a restart.
+4. An invite works once. A second use fails, and so does a use after 24 hours.
+5. The privacy suite passes: for every declared table, endpoint and Ask tool, Member B never receives Member A's Private record, and B's totals exclude it.
+6. A Guardian sees their Dependent's Private record. A Member who is not a Guardian does not.
+7. After a Dependent becomes a Member, their former Guardian no longer sees their Private records.
+8. Marking an Almirah-owned record Private is refused.
+9. A revoked device's next request is rejected.
+10. Six wrong passwords in a row produce a refusal on the sixth, even if it is correct.
+
+## Open questions
+
+1. **Removing another Member.** HH-27 covers leaving by choice. With all Members equal, may one Member deactivate another? Proposal: no in v1; the server operator can, with `almirah deactivate-member`.
+2. **Native passkeys** don't work on a tailnet-only `ts.net` address (ADR 0004). Should the iOS app hide the passkey option there, or offer it and explain?

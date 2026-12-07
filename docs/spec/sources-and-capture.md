@@ -1,6 +1,6 @@
 # Spec: Sources and capture
 
-**Status:** draft, for review. Decisions come from [ADR 0005](../adr/0005-v1-capture-sources.md), [ADR 0013](../adr/0013-parsing-alert-emails.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md).
+**Status:** reviewed by the owner on 2026-12-07. Decisions come from [ADR 0005](../adr/0005-v1-capture-sources.md), [ADR 0013](../adr/0013-parsing-alert-emails.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md).
 
 ## Purpose
 

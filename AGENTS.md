@@ -6,6 +6,8 @@ A self-hosted app a family uses to keep track of its health and wealth together.
 
 Start with `docs/ARCHITECTURE.md`: the parts, how they connect, and how data moves.
 
+`docs/spec/` says exactly what each feature does: numbered requirements, tables, endpoints and acceptance checks. Build to the spec, cite requirement ids (`TXN-10`) in commits and tests, and change the spec in the same change when behaviour changes.
+
 ## Language
 
 `GLOSSARY.md` is the vocabulary. Use its terms exactly, in code, UI text, commits and docs. When you introduce a concept, add it to the glossary in the same change.

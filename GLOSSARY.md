@@ -32,6 +32,10 @@ _Avoid_: Creator, author
 A record visible only to its Owner (and, for a Dependent, their Guardians). Records are visible to every Member unless marked Private.
 _Avoid_: Hidden, locked, secret
 
+**Scope**:
+Whose records a view, total or question covers: one or more Persons, or the whole Almirah. It narrows what the Viewer is already allowed to see, and never widens it.
+_Avoid_: Filter, context, profile
+
 **Viewer**:
 The Member a read is done for. Everything returned, including totals and AI answers, is filtered to what that Member may see.
 _Avoid_: Current user, requester, principal
@@ -47,6 +51,10 @@ _Avoid_: Module, vertical, domain, plugin
 **Account**:
 Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, wallet, investment or retirement account, or cash. All of a Person's mutual funds form one investment Account.
 _Avoid_: Wallet (except the kind), folio, portfolio
+
+**Proposed Account**:
+An Account the Almirah has inferred from Captures and not yet confirmed. It is visible only to the Member whose inbox it came from, until they set its Owner and Private.
+_Avoid_: Draft account, pending account, detected account
 
 **Transaction**:
 One canonical movement of money in an Account, merged from one or more Captures. It inherits Owner and Private from its Account.
@@ -109,6 +117,10 @@ _Avoid_: Sync, reconciliation, validation
 **Capture**:
 One raw item from a Source, such as an alert email, a statement row or a CAS line. Captures are kept and merged into Transactions or Holdings.
 _Avoid_: Observation (a FHIR lab measurement in Health), import, raw transaction, event
+
+**Kind**:
+What a Capture is, named by its Area and type, such as `finance.alert.hdfc.upi-debit`. The kind decides which handler receives it.
+_Avoid_: Type, template, format
 
 **Document**:
 A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.

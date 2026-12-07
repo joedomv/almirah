@@ -1,0 +1,117 @@
+# Spec: App shell and onboarding
+
+**Status:** draft, for review. Decisions come from [ADR 0011](../adr/0011-app-shell-and-navigation.md), [ADR 0012](../adr/0012-onboarding.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+
+## Purpose
+
+Give the family one app, on iOS and the web, that stays the same shape as Areas are added, and that takes a new Member from sign-in to a useful Almirah without typing their finances in.
+
+## Scope
+
+- **In:** connecting the app to a server, navigation, Home, Notifications, Manage, how Private looks, the offline cache, the onboarding checklist.
+- **Out:** each Area's own screens (see the Finance specs), sign-in itself (see *Household and sign-in*).
+
+## Requirements
+
+### One app, two targets
+
+- **APP-1** One Expo codebase builds the iOS app and the web app. The web app does everything the iOS app does.
+- **APP-2** The server serves the web app at `/`. The iOS app is told its server by scanning a setup or invite QR code, or by typing the address.
+- **APP-3** All calls to the server go through one transport module in the client.
+- **APP-4** The app only talks to its server over HTTPS, apart from `localhost` during development.
+
+### Navigation
+
+- **APP-5** The bottom bar has four fixed items: Home, Ask, Notifications, Manage. On a wide screen they form a sidebar. **(new: wide means 900 px or more)**
+- **APP-6** No Area adds an item to the bar. An Area is entered from its card on Home.
+- **APP-7** Inside an Area, a link leads back to Home.
+
+### Home
+
+- **APP-8** Home shows scope chips: Household, then each Person the Viewer can see anything of. The chosen scope applies to every card.
+- **APP-9** Home shows one summary card for each registered Area. In v1 that is the Finance card: net worth, spending this month, and Bills due.
+- **APP-10** A total or list that leaves out something the Viewer cannot see is labelled "As visible to you".
+
+### Notifications
+
+- **APP-11** Notifications lists two groups: "Needs you" (items each Area raises, such as an overdue Cycle) and Review (Captures that need a decision).
+- **APP-12** A Member sees only items meant for them, or about records they can see.
+- **APP-13** The Notifications item on the bar carries a badge with the count.
+- **APP-14** Each item opens its own view, supplied by the Area that raised it, where the Member acts on it.
+
+### Manage
+
+- **APP-15** Manage lists: People, Accounts, Sources, Documents, Categories, Areas, AI models, Backups, Devices and sign-in, and Status.
+
+### Private
+
+- **APP-16** A Private record shows a lock mark wherever it appears.
+- **APP-17** The control that sets Private shows the sentence from HH-26.
+
+### What an Area gives the shell
+
+- **APP-18** An Area registers: a summary card; its "needs you" items; its rows for a Person; a view for each kind of Review item it raises; its screens.
+
+### Offline
+
+- **APP-19** The app keeps a read-only copy of what it last loaded, and shows it when the server cannot be reached, with a "last updated" time.
+- **APP-20** Offline, anything that changes data is disabled. Nothing is queued to send later.
+- **APP-21** A Member can pin a Document. Pinned Documents, and the 20 most recently opened, are kept on the device. **(new: the 20)**
+- **APP-22** Signing out, or a revoked session, deletes the device's copy.
+
+### Accessibility
+
+- **APP-23** Every control has a label for screen readers. Text follows the device's text size setting. Colour is never the only sign of a state: a status always has words or an icon too. **(new)**
+
+### Onboarding
+
+- **APP-24** After the first Member signs in, Home shows a "Get started" card with these steps: set up backups; invite the other Member; add Dependents and their Guardians; connect Gmail; confirm Tracked senders; confirm Accounts; PDF passwords; load history; connect INDmoney.
+- **APP-25** Steps can be done in any order or skipped, except backups. The card goes when every step is done or the Member dismisses it. It can be reopened from Manage. **(new: reopening)**
+- **APP-26** Before any Source can be connected, a Member must choose a backup target and confirm they saved the backup password. Choosing "later" is allowed, and leaves a warning on Home until it is done.
+- **APP-27** An invited Member's card starts at "connect Gmail".
+- **APP-28** After Gmail connects, the Almirah lists the built-in senders it found mail from, with a count and the earliest date, for the Member to confirm.
+- **APP-29** It then lists proposed Accounts, each with its email count, for the Member to name and to set Owner and Private.
+- **APP-30** Loading history runs in the background and shows progress as a count of messages handled.
+- **APP-31** Before any data exists, Home shows the "Get started" card and a Finance card that says "Connect Gmail to begin". No sample data is shown.
+- **APP-32** Each Account shows the date of its last alert email. An Account with statement rows but no alert for 30 days shows a warning that alerts may not be reaching this inbox.
+
+## Data (new)
+
+| Table | Holds | Visibility |
+|---|---|---|
+| `onboarding` | Member, each step's state, dismissed or not | visible to that Member |
+| `notification_item` | Area, kind, the record it is about, for which Member, state | to its Member, and only if they can see the record |
+| `pinned_document` | Member, Document | visible to that Member |
+
+## API (new)
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/home?scope=…` | The cards for a scope |
+| `GET /api/notifications`, `PATCH /:id` | Items, and marking one done or dismissed |
+| `GET /api/onboarding`, `PATCH` | The checklist |
+| `PUT /api/documents/:id/pin`, `DELETE` | Pin and unpin |
+| `GET /api/sync` | What changed since a given time, for the offline copy |
+
+## Screens
+
+Home; Ask; Notifications; Manage and its sections; the "Get started" card and each step; the Finance Area's screens, defined in the Finance specs.
+
+## Acceptance
+
+1. With Finance as the only Area, the bar has four items and Home has one card. Registering a second Area in a test adds a card and leaves the bar unchanged.
+2. Choosing a Person chip changes every card on Home to that Person's scope.
+3. A Review item about Member A's proposed Account is absent from Member B's Notifications.
+4. With the server unreachable, the last loaded Home and a pinned Document open, and every editing control is disabled.
+5. After sign-out, the device holds no copy of the Almirah's data.
+6. Connecting Gmail before choosing a backup target or "later" is refused.
+7. After choosing "later", Home shows the backup warning until a target is set.
+8. A fresh Almirah shows no sample data anywhere.
+9. Every screen passes an automated accessibility check, and the whole flow can be done with VoiceOver.
+10. The web app, at a width of 1,200 px, shows the four items as a sidebar.
+
+## Open questions
+
+1. **The offline copy's size.** APP-19 keeps "what it last loaded". Should it also fetch the last 90 days of Transactions ahead of time, so they are there offline even if never opened?
+2. **Web Push** for the Home Screen web app on iOS needs checking on a real device.
+3. **The Finance card's three figures** in APP-9 are a first choice, to be judged once real data is on screen.
