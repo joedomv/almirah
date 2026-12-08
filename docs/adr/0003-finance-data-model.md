@@ -11,7 +11,7 @@ Finance data arrives from several overlapping Sources: alert emails, statements,
 - **Captures → Transactions.** Every raw item from a Source is kept as a Capture. Captures with the same Account and amount, dates within ±3 days, and matching reference numbers (when both have one) merge into one Transaction.
   - Alerts are provisional. The statement confirms them and wins on amount and date.
   - Member edits (category, Spender, notes, Transfer links) are never overwritten by a Source.
-  - Unmatched, low-confidence or suspected-duplicate Captures go to Review: the Account's Owner reviews, or any Member for Almirah-owned Accounts.
+  - Unmatched, low-confidence or suspected-duplicate Captures go to Review: the Account's Owner reviews, or any Full Member for Almirah-owned Accounts.
 - **Accounts:**
   - **Visibility lives on the Account only.** Owner (a Person or the Almirah) and Private are set on the Account, and Transactions inherit them. There is no per-Transaction privacy: it would leak through balances and statements anyway.
   - **Spender is separate from Owner**, so add-on cards and joint accounts still answer "who spent what".

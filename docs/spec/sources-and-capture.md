@@ -23,7 +23,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 ### Tracked senders
 
 - **CAP-5** The Almirah keeps one list of Tracked senders, shared by all Members. Each entry has an address or domain, the Area it belongs to, and who added it.
-- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Member confirms it during onboarding.
+- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it during onboarding.
 - **CAP-7** Adding a Tracked sender starts a backfill of that sender's mail for every connected Member.
 - **CAP-8** Backfill reaches back 24 months by default. A Member can choose a different depth when they add the sender. **(new)**
 
@@ -62,6 +62,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-26** Once a day, for each Member who has discovery turned on, the Almirah reads From and Subject, never the body, of new mail from senders that are neither Tracked nor dismissed.
 - **CAP-27** Likely senders become Review items for the Member whose inbox they came from, with three answers: Track, Ignore, Ask later.
 - **CAP-28** Each Member can turn discovery off. A Member's dismissed senders are their own.
+- **CAP-33** Only a Full Member changes the Tracked sender list. Discovery does not run for a Limited Member in v1: their inbox is searched for the shared Tracked senders only, so their subject lines are never shown to anyone else. **(new)**
 
 ### Uploads and Documents
 

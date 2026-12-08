@@ -13,15 +13,23 @@ Anyone whose records an Almirah tracks: either a Member or a Dependent.
 _Avoid_: User, profile, individual
 
 **Member**:
-A Person with a login to the Almirah.
-_Avoid_: User, account, admin
+A Person with a login to the Almirah: either a Full Member or a Limited Member.
+_Avoid_: User, account
+
+**Full Member**:
+A Member who sees every record that isn't Private and can change what the Almirah shares, such as Sources, backups and People. Full Members are equal to each other.
+_Avoid_: Admin, owner, adult, parent
+
+**Limited Member**:
+A Member who sees and manages only the records they own, such as a child or a parent with a login.
+_Avoid_: Child account, junior, restricted user, guest
 
 **Dependent**:
 A Person tracked in the Almirah who has no login, such as a child or an elderly parent.
 _Avoid_: Child, guest, sub-profile
 
 **Guardian**:
-A Member responsible for a Dependent, who sees that Dependent's Private records.
+A Full Member responsible for a Dependent or a Limited Member, who sees everything that person owns, Private records included.
 _Avoid_: Parent, caretaker, manager
 
 **Owner**:
@@ -29,7 +37,7 @@ The single Person, or the Almirah itself, a record belongs to. Almirah-owned rec
 _Avoid_: Creator, author
 
 **Private**:
-A record visible only to its Owner (and, for a Dependent, their Guardians). Records are visible to every Member unless marked Private.
+A record visible only to its Owner and the Owner's Guardians. Records are visible to every Full Member unless marked Private.
 _Avoid_: Hidden, locked, secret
 
 **Scope**:

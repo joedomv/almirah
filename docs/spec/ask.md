@@ -36,7 +36,7 @@ Let a Member ask about the family's money in plain language and get an answer wh
   | `explain_card_cycle` | one card statement Cycle against that card's average Cycle, by Category, with its largest Transactions |
 
 - **ASK-6** Every tool takes a **scope**: one or more Persons, or the Almirah. Spending tools apply it to Spender. `accounts`, `net_worth` and `holdings` apply it to Owner.
-- **ASK-7** Every tool call runs as the asking Member's Viewer, through `scoped(viewer)`.
+- **ASK-7** Every tool call runs as the asking Member's Viewer, through `scoped(viewer)`. For a Limited Member, every scope resolves to themselves.
 - **ASK-8** Tool inputs are validated against a schema. An invalid call is returned to the model as an error it can correct.
 - **ASK-9** A tool returns aggregates by default, and rows only when asked, to keep results small.
 - **ASK-10** A result that leaves out records the Viewer cannot see carries the flag "as visible to you", and the answer repeats it.
@@ -64,8 +64,8 @@ Let a Member ask about the family's money in plain language and get an answer wh
 - **ASK-20** Each job has its own model setting, written `provider:model`: Ask, Discovery, Parse fallback, and Categorise. A provider is Anthropic, OpenAI, Ollama, or any service that speaks the OpenAI API. **(new: Categorise as its own job)**
 - **ASK-21** A job can be marked local-only. A local-only job never calls a cloud provider. If its model is down, it waits.
 - **ASK-22** A job falls back from a local model to a cloud one only when that is switched on for the job.
-- **ASK-23** Changing a job's model first runs that job's eval and shows the score. The Member then confirms or cancels.
-- **ASK-24** The Almirah has a monthly spend cap for cloud models, counted from each call's reported usage. At 80% all Members are told. At 100%, Ask is refused and the hourly job waits for the next month or a higher cap. **(new: the behaviour at 100%)**
+- **ASK-23** Only a Full Member changes a job's model. Changing it first runs that job's eval and shows the score. The Member then confirms or cancels.
+- **ASK-24** The Almirah has a monthly spend cap for cloud models, counted from each call's reported usage. At 80% all Full Members are told. At 100%, Ask is refused and the hourly job waits for the next month or a higher cap. **(new: the behaviour at 100%)**
 - **ASK-25** The defaults are Sonnet 5.5 for Ask, and Haiku 5.5 for the other jobs.
 
 ### Eval

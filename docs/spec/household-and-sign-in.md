@@ -31,24 +31,28 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-11** After 5 failed sign-ins for one account, further attempts are refused for 15 minutes. **(new)**
 - **HH-12** A Member who forgot their password is helped by another Member, who creates a single-use reset link, or by the server operator running `almirah reset-password`. **(new)**
 
-### Members and invites
+### Roles and invites
 
-- **HH-13** All Members are equal. There is no admin role.
-- **HH-14** A Member creates an invite as a QR code and a link. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
+- **HH-13** A Member is a **Full Member** or a **Limited Member**. The first Member is a Full Member, and there is always at least one.
+- **HH-29** A Full Member sees every record that is not Private, and can change what the Almirah shares: People, invites, roles, Tracked senders, Categories and Payees, backup targets, model settings and secrets held by the Almirah.
+- **HH-30** A Limited Member sees only the records they own. They can connect their own Gmail and INDmoney, confirm their own Accounts, set their own PDF passwords, act on their own Review items, manage their own devices, and use Ask over their own records. Every other change is refused.
+- **HH-31** A Full Member can raise a Limited Member to Full. A Full Member's role can be lowered only by that Member, and never when they are the last Full Member.
+- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request. **(new)**
+- **HH-14** A Full Member creates an invite as a QR code and a link, choosing its role and, for a Limited Member, any Guardians. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
 - **HH-15** Accepting an invite creates a Person and a Member with their own password.
-- **HH-16** A Member can cancel an invite that has not been used.
+- **HH-16** A Full Member can cancel an invite that has not been used.
 
 ### Persons, Dependents and Guardians
 
 - **HH-17** A Person has a name, a date of birth and a relationship within the family. Nothing else is held on the Person.
-- **HH-18** A Member can add a Dependent, and must name at least one Member as Guardian.
-- **HH-19** Guardians can be changed. A Dependent always has at least one.
-- **HH-20** A Dependent becomes a Member through an invite bound to that Person. They keep their records and ownership. From then on, their former Guardians cannot see their Private records. **(new: the bound invite)**
+- **HH-18** A Full Member can add a Dependent, and must name at least one Full Member as Guardian.
+- **HH-19** A Full Member can change Guardians. A Dependent always has at least one. A Limited Member can have Guardians, and the app shows them who their Guardians are.
+- **HH-20** A Dependent gets a login through an invite bound to that Person, as a Limited or a Full Member. They keep their records and ownership. Guardianship ends when a person becomes a Full Member, and from then on their former Guardians cannot see their Private records. **(new: the bound invite)**
 
 ### Visibility
 
-- **HH-21** A Viewer can see a record when any of these holds: it is not Private; the Viewer is its Owner; its Owner is a Dependent and the Viewer is one of that Dependent's Guardians.
-- **HH-22** Only a record's Owner, or a Guardian when the Owner is a Dependent, can mark it Private. A record owned by the Almirah cannot be Private.
+- **HH-21** A Viewer can see a record when any of these holds: the Viewer is its Owner; the Viewer is a Guardian of its Owner; the Viewer is a Full Member and the record is not Private. A record owned by the Almirah is therefore seen by Full Members only.
+- **HH-22** Only a record's Owner, or a Guardian of its Owner, can mark it Private. A record owned by the Almirah cannot be Private.
 - **HH-23** Every read goes through `scoped(viewer)`. Routes and Ask tools are never given the raw database.
 - **HH-24** Every table declares either "has Owner and Private" or "inherits from" another table. A table with no declaration cannot be read through `scoped(viewer)`.
 - **HH-25** A privacy test suite runs against every declared table, every endpoint and every Ask tool. It fails if one Member can get another Member's Private record by any path, including totals, search and counts.
@@ -65,11 +69,11 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 |---|---|
 | `almirah` | name, Home currency, the server's key pair |
 | `person` | name, date of birth, relationship, Member or Dependent |
-| `member` | Person, password hash, status (managed by better-auth) |
+| `member` | Person, role (Full or Limited), password hash, status (managed by better-auth) |
 | `session` | Member, device name, last seen |
 | `passkey`, `totp` | Member's second factors |
 | `invite` | token hash, created by, bound Person if any, expiry, used at |
-| `guardian` | Dependent, Member |
+| `guardian` | the Dependent or Limited Member, the Full Member who is their Guardian |
 
 ## API (new)
 
@@ -80,7 +84,8 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `GET /api/devices`, `DELETE /api/devices/:id` | List and revoke devices |
 | `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites |
 | `GET /api/people`, `POST /api/people`, `PATCH /api/people/:id` | Persons and Dependents |
-| `PUT /api/people/:id/guardians` | Set a Dependent's Guardians |
+| `PUT /api/people/:id/guardians` | Set a Person's Guardians |
+| `PATCH /api/members/:id/role` | Raise a Limited Member, or lower your own role |
 | `POST /api/members/me/leave` | Export Private records and deactivate |
 
 ## Screens
@@ -98,12 +103,17 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 4. An invite works once. A second use fails, and so does a use after 24 hours.
 5. The privacy suite passes: for every declared table, endpoint and Ask tool, Member B never receives Member A's Private record, and B's totals exclude it.
 6. A Guardian sees their Dependent's Private record. A Member who is not a Guardian does not.
-7. After a Dependent becomes a Member, their former Guardian no longer sees their Private records.
+7. After a person becomes a Full Member, their former Guardian no longer sees their Private records. While they are a Limited Member with that Guardian, the Guardian does.
 8. Marking an Almirah-owned record Private is refused.
 9. A revoked device's next request is rejected.
 10. Six wrong passwords in a row produce a refusal on the sixth, even if it is correct.
+11. A Limited Member receives no record they do not own from any endpoint or Ask tool, including records owned by the Almirah, and their totals count only their own Accounts.
+12. A Limited Member's request to any endpoint that changes something shared is refused. The test calls every such endpoint.
+13. A Full Member cannot lower another Full Member's role, and the last Full Member cannot lower their own.
+14. An endpoint added without a role declaration refuses every request.
 
 ## Open questions
 
-1. **Removing another Member.** HH-27 covers leaving by choice. With all Members equal, may one Member deactivate another? Proposal: no in v1; the server operator can, with `almirah deactivate-member`.
+1. **Removing another Member.** HH-27 covers leaving by choice. Proposal: a Full Member can deactivate a Limited Member; a Full Member is deactivated only by themselves, or by the server operator with `almirah deactivate-member`.
+3. **A Limited Member's spending on a Full Member's card** belongs to an Account they do not own, so they cannot see it. Is that right for an add-on card given to a teenager?
 2. **Native passkeys** don't work on a tailnet-only `ts.net` address (ADR 0004). Should the iOS app hide the passkey option there, or offer it and explain?

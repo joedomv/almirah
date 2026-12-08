@@ -34,7 +34,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 
 ### Backups
 
-- **OPS-14** A backup target is an rclone remote. A Member adds targets in Manage, and there can be several.
+- **OPS-14** A backup target is an rclone remote. A Full Member adds targets in Manage, and there can be several.
 - **OPS-15** Everything sent to a target is encrypted with rclone crypt under the backup password.
 - **OPS-16** The backup password is set once, in Manage. The app shows it once, asks the Member to confirm they saved it, and never shows it again.
 - **OPS-17** Each new Document is copied to every target by a job, within minutes of arriving.
@@ -42,8 +42,8 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-19** Snapshots are kept for 7 days, 4 weeks and 12 months. Older ones are removed from each target.
 - **OPS-20** When Litestream is on, it streams database changes continuously to one S3-style target. When it is off, snapshots are taken hourly.
 - **OPS-21** A Document missing from disk, or whose hash is wrong, is fetched from a target, verified and restored when it is next read.
-- **OPS-22** Once a week a job checks every Document's hash on disk and its presence on one target, and reports what is missing in Status and to all Members.
-- **OPS-23** A backup that has failed for 24 hours raises an item for all Members.
+- **OPS-22** Once a week a job checks every Document's hash on disk and its presence on one target, and reports what is missing in Status and to all Full Members.
+- **OPS-23** A backup that has failed for 24 hours raises an item for all Full Members.
 
 ### Restore
 

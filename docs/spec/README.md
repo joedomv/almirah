@@ -15,8 +15,8 @@ A line marked **(new)** is detail first written in the spec. It is a proposal un
 
 | Spec | Requirements | Status |
 |---|---|---|
-| [Household and sign-in](household-and-sign-in.md) | HH-1 to HH-28 | draft, for review |
-| [Sources and capture](sources-and-capture.md) | CAP-1 to CAP-32 | reviewed 2026-12-07 |
+| [Household and sign-in](household-and-sign-in.md) | HH-1 to HH-32 | draft, for review |
+| [Sources and capture](sources-and-capture.md) | CAP-1 to CAP-33 | reviewed 2026-12-07 |
 | [Accounts and Transactions](accounts-and-transactions.md) | TXN-1 to TXN-31 | draft, for review |
 | [Categories, Payees and Bills](categories-payees-and-bills.md) | CAT-1 to CAT-28 | draft, for review |
 | [Holdings and net worth](holdings-and-net-worth.md) | HLD-1 to HLD-28 | draft, for review |

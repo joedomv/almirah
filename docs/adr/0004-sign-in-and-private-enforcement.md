@@ -4,7 +4,7 @@ status: accepted
 
 # Sign-in, first run, and enforcing Private in one data-access layer
 
-A family Almirah has a few Members, all equal. The risk worth designing against is one Member's Private records leaking to another, through a screen, a total or the AI. A second risk is a stranger claiming a freshly started server. Remote access stays outside the app: the household uses Tailscale, and Headscale is a drop-in later.
+A family Almirah has a few Members. The risk worth designing against is one Member's Private records leaking to another, through a screen, a total or the AI. A second risk is a stranger claiming a freshly started server. Remote access stays outside the app: the household uses Tailscale, and Headscale is a drop-in later.
 
 ## Decision
 
@@ -12,7 +12,11 @@ A family Almirah has a few Members, all equal. The risk worth designing against 
   - A password, with an optional passkey and TOTP. The password is the fallback that always works, because passkeys are bound to the server's domain.
   - Built on better-auth, stored in SQLite via Kysely.
   - Each device gets a long-lived session in the iOS Keychain. Devices are listed in settings and revocable one by one.
-- **All Members are equal.** There is no admin role in v1. Every Member can do everything except see another Member's Private records.
+- **Two roles** (amended 2026-12-08; the first version made all Members equal):
+  - A **Full Member** sees every record that isn't Private and can change everything the Almirah shares: People, invites, Sources, Categories, backups, AI models. Full Members are equal to each other.
+  - A **Limited Member** (a child or a parent with a login) sees only the records they own, and manages only their own things: their Gmail, their Accounts, their Review items, Ask over their own records.
+  - A Full Member sets the role when inviting, and can raise a Limited Member to Full. A Full Member's role can be lowered only by that Member. There is always at least one Full Member.
+  - Roles and their checks are in the code from the start. Permissions added later are how leaks happen.
 - **First run:**
   - While no Member exists, the server renders a `/setup` page itself (not part of the Expo app). The page shows a QR code that carries the server URL and a one-time setup token. The iOS app scans it, or setup completes in the browser.
   - Protection, in layers:
@@ -20,10 +24,12 @@ A family Almirah has a few Members, all equal. The risk worth designing against 
     2. **"Looks local" check:** the QR is shown only to requests coming directly from a loopback, private or tailnet (100.64.0.0/10) address with no proxy headers (`X-Forwarded-For`, `Forwarded`, `CF-Connecting-IP`, Tailscale Funnel's header). Anyone else must type the code from the logs.
     3. **Short window:** setup mode closes 30 minutes after the container starts. Restarting reopens it.
     4. **Closed for good:** `/setup` returns 404 once the first Member exists.
-- **Invites:** a Member creates a single-use QR or link that expires in 24 hours.
+- **Invites:** a Full Member creates a single-use QR or link that expires in 24 hours, and chooses the role.
 - **Guardians and Private:**
-  - Each Dependent has at least one Guardian.
-  - Only an Owner, or a Dependent's Guardians, can mark a record Private. Almirah-owned records can't be Private.
+  - Each Dependent has at least one Guardian. A Limited Member may have Guardians too, and is told who they are.
+  - Guardians are Full Members. They see everything their Dependent or Limited Member owns, Private records included.
+  - Guardianship ends when the person becomes a Full Member.
+  - Only an Owner, or their Guardians, can mark a record Private. Almirah-owned records can't be Private.
 - **When a Member leaves:** their login is deactivated and their Person stays. Their Private records are exported to them, then deleted.
 - **Enforcement:**
   - Every read goes through one data-access layer that requires a Viewer and applies the shared visibility filter.
@@ -46,6 +52,8 @@ A family Almirah has a few Members, all equal. The risk worth designing against 
 
 - **Magic links:** rejected for v1. They need outgoing mail.
 - **OIDC (Authelia, Pocket ID):** after v1.
-- **An admin role:** rejected. A family of two doesn't need one.
+- **All Members equal:** the first decision, replaced. Anyone given a login, such as a teenager, would have seen the family's whole net worth and could have changed backups and Sources. Marking Accounts Private would have hidden them from a spouse too.
+- **An admin above the other adults:** rejected. Full Members are equal, so neither spouse outranks the other.
+- **Sharing chosen Accounts with a Limited Member:** after v1.
 - **Setup code in the logs only:** rejected. Scanning a QR code is easier, so the logs code is kept only as the fallback.
 - **Encrypting Private records with each Owner's key:** after v1. Search, totals and the AI would all need the key.

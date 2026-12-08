@@ -18,11 +18,11 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 - **CAT-1** A Payee is the cleaned-up counterparty of a Transaction. The raw text is kept on the Capture.
 - **CAT-2** A raw name is resolved in this order: the alias table; code that strips noise (city codes, trailing digits, "PVT LTD", gateway prefixes); the hourly job's model, for a raw name seen for the first time. A model's answer is added to the alias table.
 - **CAT-3** A Payee is marked as a person or a business. A UPI payment to an individual's name is a person. **(new: how it is told)**
-- **CAT-4** A Member can rename a Payee, or merge two Payees into one. Their aliases and Transactions follow.
+- **CAT-4** A Full Member can rename a Payee, or merge two Payees into one. Their aliases and Transactions follow.
 
 ### Categories
 
-- **CAT-5** The Almirah has one two-level Category list. It ships with a built-in India-tuned list, including income Categories, and any Member can edit it.
+- **CAT-5** The Almirah has one two-level Category list. It ships with a built-in India-tuned list, including income Categories, and any Full Member can edit it.
 - **CAT-6** A Transaction has at most one Category. A Transfer has none.
 - **CAT-7** A Category is chosen in this order: the Payee's rule, set by a Member; the built-in merchant list; signals in code (salary from the narration); the hourly job's model, for a Payee with no rule.
 - **CAT-8** A model's Category is applied at once and marked "suggested".

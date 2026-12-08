@@ -33,7 +33,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 - **HLD-11** Once a day the Almirah fetches: AMFI's NAV file; NSE and BSE daily price files; NPS Trust's NAV file; Tiingo end-of-day prices for the US tickers held; the RBI reference rate for USD/INR.
 - **HLD-12** Only prices for Instruments the Almirah holds are stored, with their date. **(new)**
-- **HLD-13** When a feed fails, the last known price is used, and every value built on it shows its "as of" date. A feed that has failed for three days raises an item for all Members. **(new)**
+- **HLD-13** When a feed fails, the last known price is used, and every value built on it shows its "as of" date. A feed that has failed for three days raises an item for all Full Members. **(new)**
 - **HLD-14** The Tiingo key is the self-hoster's own, stored as a secret. Without it, US holdings are valued at their last statement price.
 - **HLD-15** When the RBI rate is unavailable, the Almirah falls back to FBIL's published rate, then to the ECB's.
 
