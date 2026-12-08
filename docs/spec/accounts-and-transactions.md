@@ -23,11 +23,12 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 ### Overdraft loans
 
-- **TXN-32** An Overdraft loan is a loan the borrower can pay into and draw from, such as a home loan with an overdraft. It has a limit, which the lender lowers over time, and it holds Transactions like a bank account. What is owed is its balance, shown as negative.
-- **TXN-33** The Account shows "available to withdraw": the limit minus what is owed. This figure is never added to net worth, because the money parked already lowers the debt.
+- **TXN-32** An Overdraft loan is a loan the borrower can pay into and draw from, such as a home loan with an overdraft. It has a limit, which the lender lowers over time, and it holds Transactions like a bank account. What is owed is the limit minus the surplus parked in it. What is owed can fall below zero, when more is parked than is owed, and the Account then counts as an asset.
+- **TXN-33** The Account shows "available to withdraw": the surplus parked in it, which is the limit minus what is owed. This figure is never added to net worth, because it already lowers the debt.
 - **TXN-34** Money paid in or drawn out pairs with the other Account's Transaction as a Transfer (TXN-18). It is never spending, income or a permanent repayment.
 - **TXN-35** Each interest entry the lender charges is spending, under the built-in Category "Loan interest". It is the one kind of spending that happens inside a loan Account.
-- **TXN-36** The limit is read from each statement and kept with its date, so "available to withdraw" is right for any past date. A Member can also set it by hand.
+- **TXN-36** Each statement states the principal outstanding, the surplus held in the account, and the net of the two. The Almirah keeps them with the statement's date: the principal outstanding is the limit, and the net is what is owed. A Member can also set them by hand.
+- **TXN-38** The statement also states the rate of interest, the interest for the month and the interest saved by the surplus. The rate is kept on the Account and feeds the interest Bill's estimate (CAT-29). The interest saved is shown on the Account. **(new)**
 - **TXN-37** An Overdraft loan that sends no alerts is updated from its monthly statement, and between statements its balance carries the statement's date. A Member can mark a Transaction in another Account as a Transfer to the loan ahead of the statement. The statement row then merges with it. **(new)**
 
 ### Proposed Accounts
@@ -67,7 +68,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 ### Statements
 
 - **TXN-25** A bank or card statement arrives as a Document, by email or upload. Each row becomes a Capture, and the closing balance becomes a Balance snapshot.
-- **TXN-26** Statement parsers are rules, one per bank and file format, each with a made-up fixture. No model reads statements in v1. **(new)**
+- **TXN-26** Statement parsers are rules, one per bank and file format, each with a made-up fixture. No model reads statements in v1. A parser tells a withdrawal from a deposit by where the amount sits on the page, because the text alone does not say which column it was in. **(new)**
 - **TXN-27** A statement no parser can read is kept as a Document and raises a Review item saying so.
 - **TXN-28** A statement row with no earlier alert creates a confirmed Transaction. This is how history from before the Almirah existed is loaded.
 
@@ -82,7 +83,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | Table | Holds | Visibility |
 |---|---|---|
 | `account` | the fields in TXN-1 and TXN-4, proposed or confirmed, proposed-for Member | has Owner and Private |
-| `account_limit` | Overdraft loan Account, date, limit, where it came from | inherits from `account` |
+| `account_limit` | Overdraft loan Account, date, limit, surplus, rate, interest saved, where it came from | inherits from `account` |
 | `account_identifier` | Account, type, value, holder Person | inherits from `account` |
 | `transaction` | the fields in TXN-16, which fields a Member set | inherits from `account` |
 | `transaction_capture` | Transaction, Capture | inherits from `account` |
@@ -133,4 +134,4 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 1. **Statement samples.** Rules for the four banks' statements need a real statement from each, to learn the format and the password pattern.
 2. **A model for statements.** TXN-26 keeps models away from statements in v1, because a statement is long and a wrong row is costly. Is that right, or should the hourly job try unknown formats?
 3. **The three-day window** in TXN-10 and TXN-18 is a starting value, to be tuned on real data.
-4. **The overdraft loan statement.** Its rule needs one real statement to learn the format, where the limit is stated, and the password pattern. A search of the owner's inbox on 2026-12-08 found monthly statements for the loan and no transaction alerts for it, so TXN-37 applies.
+4. **The overdraft loan statement.** One real statement was read on 2026-12-08. Its layout is known: a summary row (sanction amount, principal outstanding, surplus, net balance, rate, principal and interest for the month, interest saved) and a table of value date, transaction date, remarks, withdrawal and deposit. Its password is the 12-digit account number. It is encrypted with AES-128, and pdf.js opened it. Still unseen: a row for a deposit or a withdrawal, since that month held only interest entries. No transaction alerts for the loan were found in the owner's inbox, so TXN-37 applies.
