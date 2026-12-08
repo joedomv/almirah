@@ -44,7 +44,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 - **HLD-16** A Holding's value on a date is its units times the Instrument's price on that date, converted to the Home currency at that date's rate.
 - **HLD-17** Cost basis and XIRR are computed in code from investment Transactions. Where a Holding has no Transactions (a depository CAS only), the Almirah shows its value and marks the return as unavailable.
-- **HLD-18** A balance-only Account (EPF, PPF, NPS, deposits, plain loans) is valued from its latest Balance snapshot. An Overdraft loan is valued from its Transactions, checked against each statement's balance (TXN-32).
+- **HLD-18** A balance-only Account (EPF, PPF, NPS, deposits, plain loans, other assets) is valued from its latest Balance snapshot. An Overdraft loan is valued from its Transactions, checked against each statement's balance (TXN-32).
 
 ### Net worth
 

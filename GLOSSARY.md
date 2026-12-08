@@ -57,7 +57,7 @@ _Avoid_: Module, vertical, domain, plugin
 ## Finance
 
 **Account**:
-Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, Overdraft loan, wallet, investment or retirement account, or cash. All of a Person's mutual funds form one investment Account.
+Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, Overdraft loan, wallet, investment or retirement account, cash, or another asset valued by hand. All of a Person's mutual funds form one investment Account.
 _Avoid_: Wallet (except the kind), folio, portfolio
 
 **Proposed Account**:
