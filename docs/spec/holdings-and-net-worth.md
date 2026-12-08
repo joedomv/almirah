@@ -51,7 +51,10 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 - **HLD-19** Net worth is the sum of the values of the Accounts the Viewer can see that are flagged "include in household totals", with loans and card balances negative. An Account owned by the Almirah counts once.
 - **HLD-20** A scope of Persons filters on Owner. Accounts owned by the Almirah appear only in the Almirah scope.
 - **HLD-21** When the Viewer's total leaves out an Account they cannot see, it is labelled "As visible to you". It never says what is hidden.
-- **HLD-22** The Almirah stores each Account's value once a day, so the net worth trend is built from each day's own prices and rates. A stored day is not rewritten, with one exception: a day valued with a missing price is worked out again when that day's price arrives. **(new: stored per Account)**
+- **HLD-22** The Almirah stores each Account's value once a day. A day's value is built from what was held on that day and that day's own prices and rates, so a later change in prices never alters it. **(new: stored per Account)**
+- **HLD-32** When anything dated in the past is added or corrected, the affected Account's stored values are worked out again from that date forward. This covers a Holding added with an earlier date, a statement that arrives late, a Transaction or Balance snapshot that is added, merged or corrected, and a price that arrives late (HLD-13).
+- **HLD-33** When an Instrument is first held, the Almirah fetches its price history back to the earliest date it was held. A past day with no price is tagged as in HLD-13.
+- **HLD-34** Net worth for a past date is always the sum of the stored Account values for that date, so a recalculation shows in the trend at once, for every Viewer who can see that Account.
 
 ### INDmoney Cross-check
 
@@ -100,6 +103,8 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 4. A US holding is valued in INR at the price and rate of the chosen date.
 5. With a price feed unavailable on a trading day, the Holdings it covers are tagged "No current price", their last values stay in net worth, and the total says how many holdings lack a current price. On a Sunday with Friday's prices, nothing is tagged.
 6. Yesterday's stored net worth does not change when today's prices arrive. A day stored with a missing price is corrected when that day's price arrives.
+13. Adding a Holding dated six months ago raises net worth on every day since that date, each day at its own price, and leaves earlier days unchanged.
+14. A statement that arrives late changes the stored values from its date forward only.
 12. A Holding no feed covers shows its statement value tagged "valued from statement". One with no value at all is tagged "not valued" and is absent from the total.
 7. Member B's net worth excludes Member A's Private Account and is labelled "As visible to you". Member A's is not labelled.
 8. An Account owned by the Almirah is counted once in the Almirah scope and not at all in a Person scope.
