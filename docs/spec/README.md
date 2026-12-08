@@ -1,30 +1,51 @@
-# v1 specs
+# The v1 specs
 
-One spec per feature. A spec says exactly what the feature does and how we know it is done. It decides nothing that an ADR already decided: it links to the ADR and adds the detail needed to build.
+These documents say exactly what the first version of Almirah does. New to Almirah? Read [Almirah in plain words](../OVERVIEW.md) first: it explains the whole thing in a few minutes, with no technical background needed.
 
-Every spec has the same parts:
+## What each spec covers
 
-- **Purpose** and **scope**.
-- **Requirements**, numbered (`CAP-1`), each one testable.
-- **Data** and **API**: the tables and endpoints the feature owns.
-- **Screens**.
-- **Acceptance**: the checks that must pass before the feature is called done.
-- **Open questions**.
+Each spec opens with its purpose in a sentence or two. Read the specs in this order to follow the story from setting up to daily use.
 
-A line marked **(new)** is detail first written in the spec. It is a proposal until the owner has reviewed that spec.
+| # | Spec | In plain words |
+|---|---|---|
+| 1 | [Household and sign-in](household-and-sign-in.md) | Setting up the family's Almirah, who can sign in, what each person can see, and how Private is enforced. |
+| 2 | [App shell and onboarding](app-shell-and-onboarding.md) | The four sections of the app, and the steps a new person goes through to get started. |
+| 3 | [Sources and capture](sources-and-capture.md) | How bank emails and files get into Almirah, and what it will and won't read. |
+| 4 | [Accounts and Transactions](accounts-and-transactions.md) | How emails and statements become one accurate list of what happened in each account, including loans and things valued by hand. |
+| 5 | [Categories, Payees and Bills](categories-payees-and-bills.md) | How each payment gets a category, when Almirah asks instead of guessing, and how bills and reminders work. |
+| 6 | [Holdings and net worth](holdings-and-net-worth.md) | Investments, what everything is worth, the net worth figure and its history, and the cross-check against INDmoney. |
+| 7 | [Ask](ask.md) | Asking questions in plain words, what the AI is and isn't shown, and how its answers are kept honest. |
+| 8 | [Backups and operations](backups-and-operations.md) | Running Almirah at home, keeping backups, and recovering if the computer is lost. |
+
+## How to read a spec
+
+Every spec has the same parts, in the same order:
+
+- **Purpose** and **scope:** what it is for, and what it leaves to other specs. Reading these two is enough to understand the feature.
+- **Requirements:** the rules, one per line, each with an id such as `TXN-10`.
+- **Data** and **API:** for the people building it.
+- **Screens:** what appears in the app.
+- **Acceptance:** how we will check it works.
+- **Open questions:** what is still undecided.
+
+A line marked **(new)** is a detail first written in the spec, not in an earlier decision. It is a proposal until the owner has reviewed that spec.
+
+## For builders
 
 | Spec | Requirements | Status |
 |---|---|---|
-| [Household and sign-in](household-and-sign-in.md) | HH-1 to HH-32 | draft, for review |
-| [Sources and capture](sources-and-capture.md) | CAP-1 to CAP-33 | reviewed 2026-12-07 |
-| [Accounts and Transactions](accounts-and-transactions.md) | TXN-1 to TXN-39 | draft, for review |
-| [Categories, Payees and Bills](categories-payees-and-bills.md) | CAT-1 to CAT-29 | draft, for review |
-| [Holdings and net worth](holdings-and-net-worth.md) | HLD-1 to HLD-34 | draft, for review |
-| [Ask](ask.md) | ASK-1 to ASK-27 | draft, for review |
-| [App shell and onboarding](app-shell-and-onboarding.md) | APP-1 to APP-32 | draft, for review |
-| [Backups and operations](backups-and-operations.md) | OPS-1 to OPS-40 | draft, for review |
+| Household and sign-in | HH-1 to HH-32 | draft, for review |
+| Sources and capture | CAP-1 to CAP-33 | reviewed 2026-12-07 |
+| Accounts and Transactions | TXN-1 to TXN-39 | draft, for review |
+| Categories, Payees and Bills | CAT-1 to CAT-29 | draft, for review |
+| Holdings and net worth | HLD-1 to HLD-34 | draft, for review |
+| Ask | ASK-1 to ASK-27 | draft, for review |
+| App shell and onboarding | APP-1 to APP-32 | draft, for review |
+| Backups and operations | OPS-1 to OPS-40 | draft, for review |
 
-## Suggested build order
+A spec decides nothing that an ADR already decided: it links to the ADR and adds the detail needed to build. The reasons behind each decision are in [`docs/adr/`](../adr/), and the way the parts fit together is in [`ARCHITECTURE.md`](../ARCHITECTURE.md).
+
+### Suggested build order
 
 Each step leaves something that runs.
 
