@@ -16,10 +16,18 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 ### Accounts
 
 - **TXN-1** An Account has a name, a kind, an institution, one currency, an Owner, a Private flag, an "include in household totals" flag, and identifiers.
-- **TXN-2** The kinds are: savings or current, credit card, deposit (FD, RD), loan, wallet, investment, retirement (EPF, PPF, NPS), cash.
+- **TXN-2** The kinds are: savings or current, credit card, deposit (FD, RD), loan, overdraft loan, wallet, investment, retirement (EPF, PPF, NPS), cash.
 - **TXN-3** An identifier is an account's last four digits, a card's last four digits, a UPI ID or a tag number. A card identifier can name the Person who holds that card. **(new: the holder)**
 - **TXN-4** A loan Account can hold an interest rate, a tenure and an EMI amount. All three are optional.
 - **TXN-5** A Member can add an Account by hand, for anything that sends no email.
+
+### Overdraft loans
+
+- **TXN-32** An Overdraft loan is a loan the borrower can pay into and draw from, such as a home loan with an overdraft. It has a limit, which the lender lowers over time, and it holds Transactions like a bank account. What is owed is its balance, shown as negative.
+- **TXN-33** The Account shows "available to withdraw": the limit minus what is owed. This figure is never added to net worth, because the money parked already lowers the debt.
+- **TXN-34** Money paid in or drawn out pairs with the other Account's Transaction as a Transfer (TXN-18). It is never spending, income or a permanent repayment.
+- **TXN-35** Each interest entry the lender charges is spending, under the built-in Category "Loan interest". It is the one kind of spending that happens inside a loan Account.
+- **TXN-36** The limit is read from each statement and kept with its date, so "available to withdraw" is right for any past date. A Member can also set it by hand.
 
 ### Proposed Accounts
 
@@ -73,6 +81,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | Table | Holds | Visibility |
 |---|---|---|
 | `account` | the fields in TXN-1 and TXN-4, proposed or confirmed, proposed-for Member | has Owner and Private |
+| `account_limit` | Overdraft loan Account, date, limit, where it came from | inherits from `account` |
 | `account_identifier` | Account, type, value, holder Person | inherits from `account` |
 | `transaction` | the fields in TXN-16, which fields a Member set | inherits from `account` |
 | `transaction_capture` | Transaction, Capture | inherits from `account` |
@@ -113,9 +122,14 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 9. A Capture with no account number produces a Review item and no Transaction.
 10. A snapshot that doesn't match the running balance raises the flag with the right gap.
 11. A USD Transaction is converted at its own date's rate in an INR total.
+12. Paying ₹5,00,000 into an Overdraft loan and drawing it out a month later leaves spending unchanged in both months. Net worth changes only by the interest charged.
+13. An interest entry on an Overdraft loan appears in spending under "Loan interest".
+14. "Available to withdraw" equals the limit on that date minus what was owed on that date.
 
 ## Open questions
 
 1. **Statement samples.** Rules for the four banks' statements need a real statement from each, to learn the format and the password pattern.
 2. **A model for statements.** TXN-26 keeps models away from statements in v1, because a statement is long and a wrong row is costly. Is that right, or should the hourly job try unknown formats?
 3. **The three-day window** in TXN-10 and TXN-18 is a starting value, to be tuned on real data.
+4. **The overdraft loan statement.** Its rule needs one real statement to learn the format, where the limit is stated, and the password pattern. The sender of its deposit and withdrawal alerts is also not yet known.
+5. **Interest as a Bill.** Should the monthly interest on an Overdraft loan be a Bill, so the next charge shows as upcoming? It varies with the balance, so the expected amount would be an estimate.

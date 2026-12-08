@@ -57,12 +57,16 @@ _Avoid_: Module, vertical, domain, plugin
 ## Finance
 
 **Account**:
-Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, wallet, investment or retirement account, or cash. All of a Person's mutual funds form one investment Account.
+Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, Overdraft loan, wallet, investment or retirement account, or cash. All of a Person's mutual funds form one investment Account.
 _Avoid_: Wallet (except the kind), folio, portfolio
 
 **Proposed Account**:
 An Account the Almirah has inferred from Captures and not yet confirmed. It is visible only to the Member whose inbox it came from, until they set its Owner and Private.
 _Avoid_: Draft account, pending account, detected account
+
+**Overdraft loan**:
+A loan Account the borrower can pay into and draw from, up to a limit the lender lowers over time. It holds Transactions like a bank account, and what is owed is its balance.
+_Avoid_: OD account, home saver, flexi loan, credit line
 
 **Transaction**:
 One canonical movement of money in an Account, merged from one or more Captures. It inherits Owner and Private from its Account.
