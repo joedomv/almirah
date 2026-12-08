@@ -28,6 +28,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 - **TXN-34** Money paid in or drawn out pairs with the other Account's Transaction as a Transfer (TXN-18). It is never spending, income or a permanent repayment.
 - **TXN-35** Each interest entry the lender charges is spending, under the built-in Category "Loan interest". It is the one kind of spending that happens inside a loan Account.
 - **TXN-36** The limit is read from each statement and kept with its date, so "available to withdraw" is right for any past date. A Member can also set it by hand.
+- **TXN-37** An Overdraft loan that sends no alerts is updated from its monthly statement, and between statements its balance carries the statement's date. A Member can mark a Transaction in another Account as a Transfer to the loan ahead of the statement. The statement row then merges with it. **(new)**
 
 ### Proposed Accounts
 
@@ -125,11 +126,11 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 12. Paying ₹5,00,000 into an Overdraft loan and drawing it out a month later leaves spending unchanged in both months. Net worth changes only by the interest charged.
 13. An interest entry on an Overdraft loan appears in spending under "Loan interest".
 14. "Available to withdraw" equals the limit on that date minus what was owed on that date.
+15. A Transaction a Member marked as a Transfer to the loan merges with the statement row when the statement arrives, leaving one Transfer.
 
 ## Open questions
 
 1. **Statement samples.** Rules for the four banks' statements need a real statement from each, to learn the format and the password pattern.
 2. **A model for statements.** TXN-26 keeps models away from statements in v1, because a statement is long and a wrong row is costly. Is that right, or should the hourly job try unknown formats?
 3. **The three-day window** in TXN-10 and TXN-18 is a starting value, to be tuned on real data.
-4. **The overdraft loan statement.** Its rule needs one real statement to learn the format, where the limit is stated, and the password pattern. The sender of its deposit and withdrawal alerts is also not yet known.
-5. **Interest as a Bill.** Should the monthly interest on an Overdraft loan be a Bill, so the next charge shows as upcoming? It varies with the balance, so the expected amount would be an estimate.
+4. **The overdraft loan statement.** Its rule needs one real statement to learn the format, where the limit is stated, and the password pattern. A search of the owner's inbox on 2026-12-08 found monthly statements for the loan and no transaction alerts for it, so TXN-37 applies.

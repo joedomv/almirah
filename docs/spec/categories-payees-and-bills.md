@@ -45,6 +45,7 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 - **CAT-19** A suggestion becomes a Bill only when a Member confirms it. A dismissed suggestion is not made again for that Payee.
 - **CAT-20** A credit card Account has a Bill of its own. Each Cycle's amount is the total due on that statement. **(new: stated outright)**
 - **CAT-21** A Member can add, edit, pause or delete a Bill by hand.
+- **CAT-29** A loan Account has a Bill of its own. For a plain loan it is the EMI, a fixed Bill paid by a Transfer into the loan. For an Overdraft loan it is the monthly interest: it is not fixed, any interest entry in that Account pays its Cycle, and its expected amount is what is owed times the yearly rate divided by twelve, or the last charge when no rate is known. The expected amount is worked out again whenever what is owed changes. **(new: the estimate)**
 
 ### Cycles
 
@@ -104,6 +105,7 @@ A Payee is shared, but a Viewer only ever sees Payees through Transactions and B
 9. A payment four days after the due date, 10% above the expected amount, marks the Cycle paid. For a fixed Bill it does not.
 10. An unpaid Cycle shows as overdue the day after its due date.
 11. A Transfer never receives a Category or a Category suggestion.
+12. After a withdrawal from an Overdraft loan, the expected amount of its next interest Cycle is higher than before. The interest entry on the next statement marks that Cycle paid, whatever its amount.
 
 ## Open questions
 

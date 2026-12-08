@@ -17,7 +17,7 @@ Finance data arrives from several overlapping Sources: alert emails, statements,
   - **Spender is separate from Owner**, so add-on cards and joint accounts still answer "who spent what".
   - **Routing:** Accounts carry identifiers (account last-4, card last-4s, UPI IDs) that route Captures to them.
   - **Balances:** Balance snapshots give the value of balance-only Accounts (EPF, PPF, FD, NPS, plain loans) and are used to check running balances.
-  - **Overdraft loans** (added 2026-12-08) are loans the borrower can pay into and draw from. They hold Transactions and have a limit that steps down. Money moved in or out is a Transfer, never a repayment or spending. Each interest entry is spending. What is owed counts as debt in net worth; "available to withdraw" (limit minus owed) is shown but never added.
+  - **Overdraft loans** (added 2026-12-08) are loans the borrower can pay into and draw from. They hold Transactions and have a limit that steps down. Money moved in or out is a Transfer, never a repayment or spending. Each interest entry is spending. What is owed counts as debt in net worth; "available to withdraw" (limit minus owed) is shown but never added. The monthly interest is a Bill whose expected amount is an estimate that moves with what is owed.
 - **Net worth is per viewer.** Each Member's totals use only the Accounts they can see, so another Member's Private Account never leaks through a household total. Almirah-owned Accounts count once. Dependents' Accounts count by default.
 - **Spending:**
   - **Transfers** pair two Transactions between the Almirah's own Accounts and are never spending. An SIP is a Transfer into an investment Account, and an EMI is a Bill paid by a Transfer into a loan Account.
