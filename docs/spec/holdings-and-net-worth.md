@@ -33,7 +33,10 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 - **HLD-11** Once a day the Almirah fetches: AMFI's NAV file; NSE and BSE daily price files; NPS Trust's NAV file; Tiingo end-of-day prices for the US tickers held; the RBI reference rate for USD/INR.
 - **HLD-12** Only prices for Instruments the Almirah holds are stored, with their date. **(new)**
-- **HLD-13** When a feed fails, the last known price is used, and every value built on it shows its "as of" date. A feed that has failed for three days raises an item for all Full Members. **(new)**
+- **HLD-13** A Holding with no price for the most recent trading day is tagged "No current price". It shows its last known value and that value's date, marked as old. A price from the last trading day is current on a weekend or a market holiday.
+- **HLD-29** A tagged Holding's last known value stays in every total. A total that includes one says so: "includes 3 holdings without a current price". The `holdings` and `net_worth` tools carry the same note, and an answer repeats it.
+- **HLD-30** A Holding that no feed covers is valued from the value printed on its latest statement, and tagged "valued from statement". With no statement value either, it is tagged "not valued" and left out of totals.
+- **HLD-31** A feed that has failed for three days raises an item for all Full Members.
 - **HLD-14** The Tiingo key is the self-hoster's own, stored as a secret. Without it, US holdings are valued at their last statement price.
 - **HLD-15** When the RBI rate is unavailable, the Almirah falls back to FBIL's published rate, then to the ECB's.
 
@@ -48,7 +51,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 - **HLD-19** Net worth is the sum of the values of the Accounts the Viewer can see that are flagged "include in household totals", with loans and card balances negative. An Account owned by the Almirah counts once.
 - **HLD-20** A scope of Persons filters on Owner. Accounts owned by the Almirah appear only in the Almirah scope.
 - **HLD-21** When the Viewer's total leaves out an Account they cannot see, it is labelled "As visible to you". It never says what is hidden.
-- **HLD-22** The Almirah stores each Account's value once a day, so the net worth trend is built from each day's own prices and rates and is never rewritten. **(new: stored per Account)**
+- **HLD-22** The Almirah stores each Account's value once a day, so the net worth trend is built from each day's own prices and rates. A stored day is not rewritten, with one exception: a day valued with a missing price is worked out again when that day's price arrives. **(new: stored per Account)**
 
 ### INDmoney Cross-check
 
@@ -95,8 +98,9 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 2. A detailed CAS fixture produces the expected investment Transactions, and XIRR matches a value computed by hand.
 3. A password-protected CAS opens with the stored password, for RC4 and AES fixtures.
 4. A US holding is valued in INR at the price and rate of the chosen date.
-5. With a price feed unavailable, values still show, carrying the earlier "as of" date.
-6. Yesterday's stored net worth does not change when today's prices arrive.
+5. With a price feed unavailable on a trading day, the Holdings it covers are tagged "No current price", their last values stay in net worth, and the total says how many holdings lack a current price. On a Sunday with Friday's prices, nothing is tagged.
+6. Yesterday's stored net worth does not change when today's prices arrive. A day stored with a missing price is corrected when that day's price arrives.
+12. A Holding no feed covers shows its statement value tagged "valued from statement". One with no value at all is tagged "not valued" and is absent from the total.
 7. Member B's net worth excludes Member A's Private Account and is labelled "As visible to you". Member A's is not labelled.
 8. An Account owned by the Almirah is counted once in the Almirah scope and not at all in a Person scope.
 9. A Cross-check with a unit difference raises a Review item for the connected Member only.

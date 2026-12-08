@@ -19,7 +19,7 @@ A line marked **(new)** is detail first written in the spec. It is a proposal un
 | [Sources and capture](sources-and-capture.md) | CAP-1 to CAP-33 | reviewed 2026-12-07 |
 | [Accounts and Transactions](accounts-and-transactions.md) | TXN-1 to TXN-38 | draft, for review |
 | [Categories, Payees and Bills](categories-payees-and-bills.md) | CAT-1 to CAT-29 | draft, for review |
-| [Holdings and net worth](holdings-and-net-worth.md) | HLD-1 to HLD-28 | draft, for review |
+| [Holdings and net worth](holdings-and-net-worth.md) | HLD-1 to HLD-31 | draft, for review |
 | [Ask](ask.md) | ASK-1 to ASK-27 | draft, for review |
 | [App shell and onboarding](app-shell-and-onboarding.md) | APP-1 to APP-32 | draft, for review |
 | [Backups and operations](backups-and-operations.md) | OPS-1 to OPS-40 | draft, for review |
