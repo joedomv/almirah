@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { html, raw } from 'hono/html'
 import QRCode from 'qrcode'
@@ -45,8 +45,9 @@ export async function createSetup({ db, auth, secrets, setupPassword, log, now }
   else if (setupPassword) log('Open /setup within 30 minutes and enter the setup password from .env.')
   else log(`Setup password: ${password}  Open /setup within 30 minutes to create your Almirah.`)
 
-  const matches = (given: unknown, secret: string) =>
-    typeof given === 'string' && given.length === secret.length && timingSafeEqual(Buffer.from(given), Buffer.from(secret))
+  // Digests are always the same length, so any string, of any length or bytes, compares safely.
+  const digest = (text: string) => createHash('sha256').update(text).digest()
+  const matches = (given: unknown, secret: string) => typeof given === 'string' && timingSafeEqual(digest(given), digest(secret))
   // The one live pairing token. Showing a new QR code replaces it; starting to create the Almirah uses it up.
   let pairing: { token: string; until: number } | null = null
   const failures = { count: 0, lockedUntil: 0 }

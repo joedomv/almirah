@@ -68,6 +68,13 @@ test('a wrong setup password shows no QR code and no form (HH-2)', async () => {
   expect(page).not.toContain('name="almirahName"')
 })
 
+test('a setup password or pairing token of the right length but with a multibyte character is refused, not an error (HH-2)', async () => {
+  const s = await start()
+  expect((await s.unlock('é'.padEnd(setupPassword.length, 'x'))).status).toBe(403)
+  await s.pair()
+  expect((await s.setUp({ ...firstMember, token: 'é'.padEnd(32, 'f') })).status).toBe(403)
+})
+
 test('with no setup password set, the server logs a 128-bit code that works as one (HH-2)', async () => {
   const a = await start({ setupPassword: null })
   const b = await start({ setupPassword: null })
