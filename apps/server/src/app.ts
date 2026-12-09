@@ -27,7 +27,7 @@ export interface AppOptions {
   clientDir?: string
   /** The setup password from `.env` (HH-2). Left out, the server makes one and logs it. */
   setupPassword?: string
-  /** Where the setup code is printed, when there is no setup password (HH-2). */
+  /** Where a generated setup password is printed, when `.env` sets none (HH-2). */
   log?: (line: string) => void
   now?: () => number
 }
