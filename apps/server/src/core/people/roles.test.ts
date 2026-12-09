@@ -68,8 +68,8 @@ test("the web app's fallback never authorizes an /api route, even one added afte
 test('of the sign-in endpoints, only those the app uses are reachable, each with the access it needs (HH-32)', async () => {
   const s = await startSignedIn()
   const origin = 'http://almirah.example.test'
-  const post = (path: string, init: RequestInit = {}) =>
-    s.app.request(`${origin}/api/auth${path}`, { ...init, method: 'POST', headers: { ...(init.headers as Record<string, string>), 'content-type': 'application/json', origin }, body: '{}' })
+  const post = (path: string, headers: Record<string, string> = {}) =>
+    s.app.request(`${origin}/api/auth${path}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', origin }, body: '{}' })
   const reachable = Object.values((await createAuth(s.db, s.secrets)).api).flatMap((endpoint) => ('path' in endpoint && endpoint.path ? [endpoint.path] : []))
   for (const path of reachable) {
     const access = signInEndpoints[path]
@@ -78,6 +78,6 @@ test('of the sign-in endpoints, only those the app uses are reachable, each with
     if (access === 'member') expect(res.status, `${path} needs a signed-in Member`).toBe(401)
   }
   // Refused even to a signed-in Full Member: changing the name here would part it from their Person.
-  expect((await post('/update-user', s.signedIn())).status).toBe(404)
+  expect((await post('/update-user', s.signedIn().headers)).status).toBe(404)
   expect(Object.keys(signInEndpoints).filter((path) => !reachable.includes(path)), 'the list names only real endpoints').toEqual([])
 })
