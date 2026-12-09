@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { GmailNotice, Sources } from './Sources'
+
+vi.mock('expo-router', () => ({
+  // Like the real Link on the web: an anchor that keeps its label.
+  Link: ({ href, children, accessibilityLabel }: { href: string; children: React.ReactNode; accessibilityLabel?: string }) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
+const asha = { personId: 'p1', name: 'Asha Example', address: 'asha@example.test', status: 'connected', testingClient: false }
+const ravi = { personId: 'p2', name: 'Ravi Example', address: 'ravi@example.test', status: 'rejected', testingClient: true }
+const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
+const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
+
+/** A made-up server with Sources' endpoints. */
+function server({ connections = [asha], clientSet = true, senders = [] as unknown[], builtIn = [hdfc] } = {}) {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    const path = new URL(request.url).pathname
+    const body = ['POST', 'PUT'].includes(request.method) ? await request.text() : ''
+    calls.push(`${request.method} ${path}${body ? ' ' + body : ''}`)
+    if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
+    if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
+    if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
+    if (path === '/api/sources/gmail/connect') return Response.json({ url: consent })
+    if (request.method === 'DELETE') {
+      connections = connections.map((c) => ({ ...c, status: 'disconnected' }))
+      return new Response(null, { status: 204 })
+    }
+    if (path.startsWith('/api/secrets/')) {
+      clientSet = true
+      return new Response(null, { status: 204 })
+    }
+    if (path === '/api/sources/senders') {
+      const { address }: { address: string } = JSON.parse(body)
+      senders = [...senders, { id: 's9', address, area: 'finance', addedBy: 'Asha Example', builtIn: address === hdfc.address }]
+      builtIn = builtIn.filter((b) => b.address !== address)
+      return Response.json({ id: 's9' }, { status: 201 })
+    }
+    return Response.json({ error: 'unknown' }, { status: 404 })
+  })
+  return calls
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('the Google setup guide walks through the client, gives the redirect address, and takes the id and secret (OPS-36, OPS-37)', async () => {
+  const calls = server({ clientSet: false })
+  render(<Sources personId="p1" open={() => {}} />)
+  const steps = within(await screen.findByRole('list', { name: 'Google setup guide' })).getAllByRole('listitem')
+  expect(steps.length).toBeGreaterThan(4)
+  expect(steps.map((s) => s.textContent).join(' ')).toContain('https://almirah.example.ts.net/api/sources/gmail/callback')
+  expect(steps.map((s) => s.textContent).join(' ')).toMatch(/In production/)
+  expect(screen.getByText('The Google client is not set up yet.')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'made-up-client.example' } })
+  fireEvent.change(screen.getByLabelText('Client secret'), { target: { value: 'made-up-client-secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save the Google client' }))
+  expect(await screen.findByText('The Google client is set up.')).toBeTruthy()
+  expect(calls).toContain('PUT /api/secrets/google-client-id {"value":"made-up-client.example"}')
+  expect(calls).toContain('PUT /api/secrets/google-client-secret {"value":"made-up-client-secret"}')
+})
+
+test("each Member's Gmail is listed with its state in words, and a Member connects their own (CAP-1, APP-23)", async () => {
+  server({ connections: [ravi] })
+  const opened: string[] = []
+  render(<Sources personId="p1" open={(url) => opened.push(url)} />)
+  const items = within(await screen.findByRole('list', { name: 'Gmail connections' })).getAllByRole('listitem')
+  expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Ravi Example: Google no longer accepts this connection')])
+  expect(items[0]!.textContent).toContain('In production')
+  // Enabled once the server says the Google client is set up.
+  await screen.findByText('The Google client is set up.')
+  fireEvent.click(screen.getByRole('button', { name: 'Connect my Gmail' }))
+  await vi.waitFor(() => expect(opened).toEqual([consent]))
+})
+
+test('a connected Member can disconnect (CAP-3)', async () => {
+  const calls = server()
+  render(<Sources personId="p1" open={() => {}} />)
+  expect(await screen.findByText('Asha Example: connected as asha@example.test')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Disconnect my Gmail' }))
+  expect(await screen.findByText('Asha Example: disconnected')).toBeTruthy()
+  expect(calls).toContain('DELETE /api/sources/gmail')
+})
+
+test('coming back from Google, the outcome is said in words', async () => {
+  server()
+  render(<Sources personId="p1" open={() => {}} outcome="failed" />)
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Gmail could not be connected. Try again.')
+})
+
+test('Tracked senders are listed; a built-in one is tracked when confirmed, and another is added with a backfill depth (CAP-5, CAP-6, CAP-8)', async () => {
+  const calls = server({ senders: [{ id: 's1', address: 'made-up-card.example', area: 'finance', addedBy: 'Ravi Example', builtIn: false }] })
+  render(<Sources personId="p1" open={() => {}} />)
+  const list = await screen.findByRole('list', { name: 'Tracked senders' })
+  expect(within(list).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['made-up-card.example, finance, added by Ravi Example'])
+  fireEvent.click(screen.getByRole('button', { name: 'Track HDFC Bank (hdfcbank.net)' }))
+  await screen.findByText('hdfcbank.net, finance, built in, added by Asha Example')
+  expect(calls).toContain('POST /api/sources/senders {"address":"hdfcbank.net","area":"finance"}')
+
+  fireEvent.change(screen.getByLabelText('Sender address or domain'), { target: { value: 'alerts@made-up-bank.example' } })
+  fireEvent.change(screen.getByLabelText('Months of mail to fetch'), { target: { value: '6' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Track this sender' }))
+  await screen.findByText('alerts@made-up-bank.example, finance, added by Asha Example')
+  expect(calls).toContain('POST /api/sources/senders {"address":"alerts@made-up-bank.example","area":"finance","months":6}')
+})
+
+test('Notifications ask a Member to reconnect Gmail when Google refused it, and only them (CAP-4)', async () => {
+  server({ connections: [asha, ravi] })
+  render(<GmailNotice personId="p2" />)
+  expect(await screen.findByRole('link', { name: 'Reconnect Gmail' })).toBeTruthy()
+  cleanup()
+  render(<GmailNotice personId="p1" />)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.queryByRole('link', { name: 'Reconnect Gmail' })).toBeNull()
+})

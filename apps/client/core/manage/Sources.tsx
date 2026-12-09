@@ -1,0 +1,207 @@
+import { Link } from 'expo-router'
+import { useCallback, useEffect, useState } from 'react'
+import { Linking, Text, View } from 'react-native'
+import { api, refusal } from '../api'
+import { Body, Button, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
+
+interface Connection {
+  personId: string
+  name: string
+  address: string
+  status: string
+  testingClient: boolean
+}
+interface Sender {
+  id: string
+  address: string
+  area: string
+  addedBy: string | null
+  builtIn: boolean
+}
+interface BuiltIn {
+  name: string
+  address: string
+  area: string
+}
+
+const REFUSED = 'Google no longer accepts this connection. Reconnect Gmail.'
+// OPS-37: the mark of a Google client left in Testing.
+const TESTING = 'This happened about seven days after connecting: the Google client is probably still in Testing. Publish it In production (step 5 of the guide), then reconnect.'
+
+/** A connection's state, in words (APP-23). */
+const stateOf = (c: Connection) =>
+  c.status === 'connected' ? `connected as ${c.address}` : c.status === 'rejected' ? `${REFUSED}${c.testingClient ? ` ${TESTING}` : ''}` : 'disconnected'
+
+const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
+
+/**
+ * Manage → Sources: the Google setup guide (OPS-36, OPS-37), each Member's Gmail (CAP-1, CAP-3, CAP-4), and the Tracked senders (CAP-5 to CAP-8).
+ * `open` sends the Member to Google's consent screen; `outcome` is what the server said when Google sent them back.
+ * shortcut: no subjects, verdicts, "needs a rule" or discovery switch yet; they arrive with #45 and #46.
+ */
+export function Sources({ personId, open = Linking.openURL, outcome }: { personId: string; open?: (url: string) => unknown; outcome?: string }) {
+  const [gmail, setGmail] = useState<{ connections: Connection[]; clientSet: boolean; redirectUri: string }>()
+  const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [address, setAddress] = useState('')
+  const [months, setMonths] = useState('24')
+  const { busy, problem, setProblem, submit } = useSubmit()
+  const newest = useNewest()
+
+  const load = useCallback(
+    () =>
+      newest(
+        Promise.all([api().api.sources.gmail.$get(), api().api.sources.senders.$get()]).then(async ([g, s]) => {
+          if (!g.ok || !s.ok) throw new Error()
+          return [await g.json(), await s.json()] as const
+        }),
+        ([g, s]) => {
+          setGmail(g)
+          setSenders(s)
+        },
+        () => setProblem('Sources could not be loaded.'),
+      ),
+    [newest, setProblem],
+  )
+  useEffect(load, [load])
+
+  // Runs one change, then reloads. Its problem, if any, is said in words.
+  const change = (run: () => Promise<string | null>) =>
+    submit(async () => {
+      const failed = await run()
+      load()
+      return failed
+    })
+
+  const saveClient = () =>
+    change(async () => {
+      for (const [name, value] of [['google-client-id', clientId.trim()], ['google-client-secret', clientSecret.trim()]] as const) {
+        const res = await api().api.secrets[':name'].$put({ param: { name }, json: { value } })
+        if (!res.ok) return 'The Google client could not be saved. Check both fields and try again.'
+      }
+      setClientSecret('')
+      return null
+    })
+
+  const connect = () =>
+    submit(async () => {
+      const res = await api().api.sources.gmail.connect.$post()
+      if (res.status !== 200) return (await refusal(res)) ?? 'Gmail could not be connected. Try again.'
+      await open((await res.json()).url)
+      return null
+    })
+
+  const disconnect = () => change(async () => ((await api().api.sources.gmail.$delete()).ok ? null : 'Gmail could not be disconnected. Try again.'))
+
+  const track = (sender: { address: string; area: string; months?: number }) =>
+    change(async () => {
+      const res = await api().api.sources.senders.$post({ json: sender })
+      if (!res.ok) return (await refusal(res)) ?? 'The sender could not be tracked. Try again.'
+      setAddress('')
+      return null
+    })
+
+  const mine = gmail?.connections.find((c) => c.personId === personId)
+  const steps = [
+    'Open console.cloud.google.com and sign in with any Google account. Create a project, such as "Almirah".',
+    'In APIs & Services → Library, find the Gmail API and enable it.',
+    'In Google Auth Platform → Branding, fill in the app name and your email. Under Audience choose External, and add each Member\'s Gmail address as a test user for now.',
+    'In Data Access, add the scope https://www.googleapis.com/auth/gmail.modify. It reads and labels mail; it never deletes.',
+    'In Audience, press "Publish app" so the status is In production. A client left in Testing loses its connection every seven days. Google will say the app is unverified: that is expected for a family\'s own server.',
+    `In Clients, create a client of type "Web application", and add this authorised redirect URI: ${gmail?.redirectUri ?? '…'}. Google accepts only an https address (or localhost) here, so set PUBLIC_URL to your https address first.`,
+    'Copy the client ID and client secret into the fields below.',
+  ]
+
+  return (
+    <Screen title="Sources">
+      {outcome === 'connected' && <Body>Gmail is connected. Mail from Tracked senders is being fetched.</Body>}
+      {outcome === 'failed' && (
+        <Text accessibilityRole="alert" style={{ fontSize: size(1) }}>
+          Gmail could not be connected. Try again.
+        </Text>
+      )}
+
+      <Text accessibilityRole="header" aria-level={2} style={heading}>
+        Google setup guide
+      </Text>
+      <Body>Gmail is read with your own Google client, made once for this Almirah. A Full Member does this.</Body>
+      <View role="list" aria-label="Google setup guide" style={{ gap: 8 }}>
+        {steps.map((step, i) => (
+          <View role="listitem" key={i}>
+            <Body>
+              {i + 1}. {step}
+            </Body>
+          </View>
+        ))}
+      </View>
+      <Body>{gmail?.clientSet ? 'The Google client is set up.' : 'The Google client is not set up yet.'}</Body>
+      <Field label="Client ID" value={clientId} onChangeText={setClientId} autoCapitalize="none" autoCorrect={false} />
+      <Field label="Client secret" value={clientSecret} onChangeText={setClientSecret} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" />
+      <Button label="Save the Google client" onPress={saveClient} disabled={busy || !clientId.trim() || !clientSecret.trim()} />
+
+      <Text accessibilityRole="header" aria-level={2} style={heading}>
+        Gmail
+      </Text>
+      {gmail?.connections.length === 0 && <Body>No Member has connected Gmail yet.</Body>}
+      <View role="list" aria-label="Gmail connections" style={{ gap: 8 }}>
+        {gmail?.connections.map((c) => (
+          <View role="listitem" key={c.personId}>
+            <Body>
+              {c.name}: {stateOf(c)}
+            </Body>
+          </View>
+        ))}
+      </View>
+      {mine?.status === 'connected' ? (
+        <Button label="Disconnect my Gmail" onPress={disconnect} disabled={busy} />
+      ) : (
+        <Button label="Connect my Gmail" onPress={connect} disabled={busy || !gmail?.clientSet} />
+      )}
+
+      <Text accessibilityRole="header" aria-level={2} style={heading}>
+        Tracked senders
+      </Text>
+      <Body>Only mail from these senders is ever fetched, from every connected Gmail. Label a message Almirah/Include in Gmail to add it anyway, or Almirah/Skip to keep it out.</Body>
+      {senders?.senders.length === 0 && <Body>No senders are Tracked yet.</Body>}
+      <View role="list" aria-label="Tracked senders" style={{ gap: 8 }}>
+        {senders?.senders.map((s) => (
+          <View role="listitem" key={s.id}>
+            <Body>
+              {[s.address, s.area, ...(s.builtIn ? ['built in'] : []), ...(s.addedBy ? [`added by ${s.addedBy}`] : [])].join(', ')}
+            </Body>
+          </View>
+        ))}
+      </View>
+      {senders?.builtIn.map((b) => <Button key={b.address} label={`Track ${b.name} (${b.address})`} onPress={() => track({ address: b.address, area: b.area })} disabled={busy} />)}
+      <Field label="Sender address or domain" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} inputMode="email" />
+      <Field label="Months of mail to fetch" value={months} onChangeText={setMonths} inputMode="numeric" />
+      <Button label="Track this sender" onPress={() => track({ address: address.trim(), area: 'finance', months: Number(months) })} disabled={busy || !address.trim()} />
+      <Problem>{problem}</Problem>
+    </Screen>
+  )
+}
+
+/** For Notifications: "Reconnect Gmail" when Google refused this Member's connection (CAP-4), or that nothing needs them. */
+export function GmailNotice({ personId }: { personId: string }) {
+  const [refused, setRefused] = useState<Connection>()
+  useEffect(() => {
+    api()
+      .api.sources.gmail.$get()
+      .then(async (res) => (res.ok ? (await res.json()).connections : []))
+      .then((connections) => setRefused(connections.find((c) => c.personId === personId && c.status === 'rejected')))
+      .catch(() => setRefused(undefined))
+  }, [personId])
+  if (!refused) return <Body>Nothing needs you right now.</Body>
+  return (
+    <View style={{ gap: 8 }}>
+      <Body>
+        {REFUSED}
+        {refused.testingClient ? ` ${TESTING}` : ''}
+      </Body>
+      <Link href="/manage/sources" accessibilityLabel="Reconnect Gmail">
+        <Body>Reconnect Gmail</Body>
+      </Link>
+    </View>
+  )
+}

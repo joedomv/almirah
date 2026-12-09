@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { Hono } from 'hono'
+import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
@@ -250,11 +251,16 @@ export async function sourcesRoutes({ db, core, auth, visibility, secrets, jobs,
         return c.json({ senders, builtIn: builtInSenders.filter((b) => !senders.some((s) => s.address === b.address)) }, 200)
       })
       // CAP-5, CAP-7, CAP-8, CAP-33: a Full Member tracks a sender, and its mail is fetched back to the depth chosen.
-      .post('/senders', requireFullMember(auth), core.signedIn<SourcesTables>(), async (c) => {
-        const sent = await c.req.json<unknown>().catch(() => null)
-        const checked = checkedSender(sent)
-        if (typeof checked === 'string') return c.json({ error: checked }, 400)
-        const { address, area, months } = checked
+      .post(
+        '/senders',
+        requireFullMember(auth),
+        core.signedIn<SourcesTables>(),
+        validator('json', (body: unknown, c) => {
+          const checked = checkedSender(body)
+          return typeof checked === 'string' ? c.json({ error: checked }, 400) : checked
+        }),
+        async (c) => {
+        const { address, area, months = 24 } = c.req.valid('json')
         // Tracked already: nothing to do, and nothing wrong.
         const existing = await c.var.scoped.selectFrom('tracked_sender').select('id').where('address', '=', address).executeTakeFirst()
         if (existing) return c.json({ id: existing.id }, 200)
@@ -263,12 +269,13 @@ export async function sourcesRoutes({ db, core, auth, visibility, secrets, jobs,
         await c.var.scoped.insert('tracked_sender', { id, address, area, added_by: c.var.viewer.personId, built_in: builtIn ? 1 : 0 })
         await backfill([address], monthsBack(months))
         return c.json({ id }, 201)
-      })
+      },
+      )
   )
 }
 
 /** A sender to track: an address or a domain, its Area, and how many months to backfill (24 unless chosen). */
-function checkedSender(body: unknown): string | { address: string; area: string; months: number } {
+function checkedSender(body: unknown): string | { address: string; area: string; months?: number } {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Send the sender as a JSON object.'
   const { address, area, months = 24 }: Record<string, unknown> = { ...body }
   const value = typeof address === 'string' ? address.trim().toLowerCase() : ''
