@@ -57,7 +57,7 @@ test('a Member signs in with their email and password, and is told in words when
 })
 
 test('typing the server address connects the app to it (APP-2)', () => {
-  const onConnect = vi.fn()
+  const onConnect = vi.fn().mockResolvedValue(undefined)
   render(<Connect onConnect={onConnect} />)
   type("Or type your server's address", 'almirah.example.ts.net')
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -65,7 +65,7 @@ test('typing the server address connects the app to it (APP-2)', () => {
 })
 
 test('an address that is not HTTPS is refused in words (APP-4)', () => {
-  const onConnect = vi.fn()
+  const onConnect = vi.fn().mockResolvedValue(undefined)
   render(<Connect onConnect={onConnect} />)
   type("Or type your server's address", 'http://almirah.example.test')
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -74,7 +74,7 @@ test('an address that is not HTTPS is refused in words (APP-4)', () => {
 })
 
 test('when the camera is not allowed, the Member is told to type the address instead (APP-2)', async () => {
-  render(<Connect onConnect={vi.fn()} />)
+  render(<Connect onConnect={vi.fn().mockResolvedValue(undefined)} />)
   fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' }))
   expect((await screen.findByRole('alert')).textContent).toContain('type the address instead')
 })
@@ -97,7 +97,7 @@ test('first run in the app sends the Almirah and first Member, with INR as the H
 })
 
 test('every text box and button on the sign-in screens has a screen-reader label (APP-23)', () => {
-  for (const ui of [<AcceptInvite onAccept={vi.fn()} />, <SignIn onSignIn={vi.fn()} onCode={vi.fn()} />, <Connect onConnect={vi.fn()} />, <Setup onSetUp={vi.fn()} />]) {
+  for (const ui of [<AcceptInvite onAccept={vi.fn()} />, <SignIn onSignIn={vi.fn()} onCode={vi.fn()} />, <Connect onConnect={vi.fn().mockResolvedValue(undefined)} />, <Setup onSetUp={vi.fn()} />]) {
     const { container, unmount } = render(ui)
     const controls = [...container.querySelectorAll('input, [role="button"], button')]
     expect(controls.length).toBeGreaterThan(1)
@@ -119,7 +119,7 @@ test('a person accepting an invite gives their name, email and own password, and
 
 test('scanning an invite QR code in the app hands over the server, the invite token and the public key (APP-2, HH-14)', async () => {
   camera.allowed = true
-  const onConnect = vi.fn()
+  const onConnect = vi.fn().mockResolvedValue(undefined)
   render(<Connect onConnect={onConnect} />)
   fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' }))
   await screen.findByLabelText('Camera, looking for a QR code')
@@ -157,4 +157,11 @@ test('when the saved server cannot be reached, the app can try again or be point
 test('the web app, which is served by its server, offers no other server (APP-2)', () => {
   render(<Unreachable onRetry={vi.fn()} />)
   expect(screen.queryByRole('button', { name: 'Use another server' })).toBeNull()
+})
+
+test('when this device cannot save the address, Connect says so in words (APP-2)', async () => {
+  render(<Connect onConnect={vi.fn().mockRejectedValue(new Error('Keychain unavailable'))} />)
+  type("Or type your server's address", 'almirah.example.ts.net')
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: This device could not save the address. Try again.')
 })

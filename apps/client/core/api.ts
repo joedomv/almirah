@@ -70,9 +70,10 @@ export async function loadServer(): Promise<boolean> {
   return server !== ''
 }
 
+/** Points the app at a server. The address is used only once it is saved and the old session cleared, so no request carries one to the other. */
 export async function chooseServer(link: ServerLink): Promise<void> {
-  server = link.server
   await saveServer(link)
+  server = link.server
 }
 
 /** Forgets the server for this run, so the app asks for one again. Only where `changesServer`: the web is served by its server. */

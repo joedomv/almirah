@@ -6,7 +6,8 @@ import { parseServerLink, type ServerLink } from './serverLink'
 const NOT_AN_ADDRESS = 'That is not an Almirah address. It starts with https://, such as https://almirah.example.ts.net.'
 
 /** Tells the app its server: scan a setup or invite QR code, or type the address (APP-2). */
-export function Connect({ onConnect }: { onConnect: (link: ServerLink) => void }) {
+/** `onConnect` rejects when this device could not keep the address; nothing was switched then. */
+export function Connect({ onConnect }: { onConnect: (link: ServerLink) => Promise<void> }) {
   const [address, setAddress] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -14,7 +15,7 @@ export function Connect({ onConnect }: { onConnect: (link: ServerLink) => void }
 
   const use = (input: string) => {
     const link = parseServerLink(input)
-    if (link) onConnect(link)
+    if (link) onConnect(link).catch(() => setProblem('This device could not save the address. Try again.'))
     else setProblem(NOT_AN_ADDRESS)
     setScanning(false)
   }

@@ -61,11 +61,11 @@ export default function Root() {
         )}
         {state.at === 'connect' && (
           <Connect
-            onConnect={(link) => {
-              void chooseServer(link)
+            onConnect={async (link) => {
+              await chooseServer(link)
               if (link.pairingToken) setState({ at: 'setup', token: link.pairingToken })
               else if (link.inviteToken) setState({ at: 'invite', token: link.inviteToken })
-              else void refresh()
+              else await refresh()
             }}
           />
         )}
