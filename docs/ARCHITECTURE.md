@@ -66,7 +66,7 @@ apps/client/
 
 | Core module | Owns | ADR |
 |---|---|---|
-| People | Persons, Members, Dependents, Guardians, sessions, invites | [0004](adr/0004-sign-in-and-private-enforcement.md) |
+| People | Persons, Full and Limited Members, Dependents, Guardians, sessions, invites | [0004](adr/0004-sign-in-and-private-enforcement.md) |
 | Visibility | `scoped(viewer)`, the only way to read data; the privacy test suite | [0004](adr/0004-sign-in-and-private-enforcement.md), [0009](adr/0009-areas-and-the-shared-core.md) |
 | Sources | Gmail, uploads, Tracked senders, discovery, Captures, Review | [0005](adr/0005-v1-capture-sources.md), [0013](adr/0013-parsing-alert-emails.md) |
 | Documents | Files stored by content hash, replicated to backup targets | [0001](adr/0001-single-container-typescript-sqlite.md), [0008](adr/0008-shared-core-ready-for-health.md) |
@@ -130,7 +130,7 @@ Rules run on arrival and are exact. The LLM only ever runs in the hourly job, an
 
 ### A Member reads data
 
-Every request carries a session, which identifies the **Viewer**. Every query is built with `scoped(viewer)`, which applies the Owner, Private and Guardian rules. Routes and AI tools never get the raw database. Totals are computed per Viewer, and one that leaves something out is labelled "As visible to you". [ADR 0004](adr/0004-sign-in-and-private-enforcement.md)
+Every request carries a session, which identifies the **Viewer**. Every query is built with `scoped(viewer)`, which applies the role, Owner, Private and Guardian rules. A Limited Member sees only the records they own. Routes and AI tools never get the raw database. Totals are computed per Viewer, and one that leaves something out is labelled "As visible to you". [ADR 0004](adr/0004-sign-in-and-private-enforcement.md)
 
 ### A Member asks a question
 

@@ -12,6 +12,6 @@ Finance ships first, but Health (lab reports, medications, ABHA/ABDM FHIR record
 - **Visibility works on any record.** The shared filter applies to any record that has an Owner and a Private flag, and each Area picks which records carry them: Finance uses Accounts (Transactions inherit), Health uses each record or Document. Each Area sets its own default. Finance defaults to shared, and the Health map decides Health's default.
 - **Document is a core concept:** a file with an Owner, a Private flag, a Source, a content hash and the Captures read from it, used by every Area.
 - **Person holds only** a name, a date of birth and their relationship within the family. Area details belong to the Area: PAN to Finance (as a secret), blood group and allergies to Health.
-- **When a Dependent becomes a Member,** they keep their records and ownership. Guardians lose access to their Private records.
+- **When a Dependent gets a login,** they keep their records and ownership. Guardians lose access to their Private records once the person is a Full Member (ADR 0004).
 - **Every record has a UUIDv7 that is unique across all tables,** so cross-Area links (a pharmacy Transaction ↔ its prescription, a premium Bill ↔ its policy) can be added after v1 without a migration.
 - **The shared core owns:** Sources, discovery, Review, Captures, Documents and the visibility filter, all tagged by Area. Health alone owns measurements over time and their units.

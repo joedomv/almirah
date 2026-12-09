@@ -1,0 +1,119 @@
+# Spec: Ask
+
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0006](../adr/0006-asking-questions-with-ai.md) and [ADR 0004](../adr/0004-sign-in-and-private-enforcement.md).
+
+## Purpose
+
+Let a Member ask about the family's money in plain language and get an answer whose numbers are right, that shows where they came from, and that never reveals another Member's Private records.
+
+## Scope
+
+- **In:** the Ask screen, the tools, scope, what is sent to a model, citations, chat history, the model setting for each job, caps, the eval.
+- **Out:** the hourly job's use of models (see *Sources and capture* and *Categories, Payees and Bills*), planning questions ("should I", "what if"), which come after v1.
+
+## Requirements
+
+### Asking
+
+- **ASK-1** A Member types a question on the Ask screen and receives an answer in text.
+- **ASK-2** "Ask about this" on an Account, Transaction, Bill or Holding opens Ask with that record given to the model as context.
+- **ASK-3** The model answers by calling tools, for at most five steps. If it has no answer by then, it says so. It never answers from memory of earlier chats' data.
+- **ASK-4** In v1 the model cannot change anything. Every tool is read-only.
+
+### Tools
+
+- **ASK-5** The tools are:
+
+  | Tool | Returns |
+  |---|---|
+  | `accounts` | the Accounts in scope, with kind, Owner and latest value |
+  | `spending_summary` | totals for a period, grouped by Category, Payee, Spender or Account |
+  | `list_transactions` | Transactions matching filters, up to a limit |
+  | `net_worth` | a total as of a date, or a series |
+  | `holdings` | Holdings as of a date, with value and return |
+  | `bills` | Bills and their Cycles, by status and period |
+  | `spending_anomalies` | Categories far from their six-month median for a period, and the Payees behind each |
+  | `explain_card_cycle` | one card statement Cycle against that card's average Cycle, by Category, with its largest Transactions |
+
+- **ASK-6** Every tool takes a **scope**: one or more Persons, or the Almirah. Spending tools apply it to Spender. `accounts`, `net_worth` and `holdings` apply it to Owner.
+- **ASK-7** Every tool call runs as the asking Member's Viewer, through `scoped(viewer)`. For a Limited Member, every scope resolves to themselves.
+- **ASK-8** Tool inputs are validated against a schema. An invalid call is returned to the model as an error it can correct.
+- **ASK-9** A tool returns aggregates by default, and rows only when asked, to keep results small.
+- **ASK-10** A result that leaves out records the Viewer cannot see carries the flag "as visible to you", and the answer repeats it.
+
+### Numbers and citations
+
+- **ASK-11** Every calculation is done in a tool. The answer may contain only numbers that appear in a tool result. An answer with any other number is replaced by a message that the answer could not be verified.
+- **ASK-12** An answer links to the Accounts, Transactions, Bills or Holdings it used.
+- **ASK-13** "How I got this" shows each tool call and its result.
+- **ASK-14** Asked for a recommendation, the model describes what the data shows and says it cannot recommend.
+
+### What leaves the server
+
+- **ASK-15** A model receives the question, the conversation so far, and tool results. Tool results carry dates, amounts, Payees, Categories and Account names.
+- **ASK-16** Account and card numbers are masked in tool results ("ICICI ••12"). A PAN, a raw email, a Document, a password or a token is never sent.
+- **ASK-17** Each Member can turn AI off for themselves. With it off, the Ask screen says so and sends nothing.
+
+### Chat history
+
+- **ASK-18** A conversation is stored for its Member, Private to them. They can delete any conversation, or all of them.
+- **ASK-19** A stored conversation keeps the question, the answer and the links. It does not keep tool results.
+
+### Models
+
+- **ASK-20** Each job has its own model setting, written `provider:model`: Ask, Discovery, Parse fallback, and Categorise. A provider is Anthropic, OpenAI, Ollama, or any service that speaks the OpenAI API.
+- **ASK-21** A job can be marked local-only. A local-only job never calls a cloud provider. If its model is down, it waits.
+- **ASK-22** A job falls back from a local model to a cloud one only when that is switched on for the job.
+- **ASK-23** Only a Full Member changes a job's model. Changing it first runs that job's eval and shows the score. The Member then confirms or cancels.
+- **ASK-24** The Almirah has a monthly spend cap for cloud models, counted from each call's reported usage. At 80% all Full Members are told. At 100%, Ask is refused and the hourly job waits for the next month or a higher cap.
+- **ASK-25** The defaults are Sonnet 5.5 for Ask, and Haiku 5.5 for the other jobs.
+
+### Eval
+
+- **ASK-26** The repo carries a synthetic Almirah and about 20 questions for Ask, each with the tool calls and the answer expected. The first two are "is there an anomaly in spend, and which category is driving it?" and "why is my credit card bill so high?".
+- **ASK-27** The eval also contains questions asked by a Viewer who must not see a Private Account. They pass only when the answer leaves it out.
+
+## Data
+
+| Table | Holds | Visibility |
+|---|---|---|
+| `conversation` | Member, title, created at | Private to the Member |
+| `message` | conversation, question or answer, links | Private to the Member |
+| `model_setting` | job, `provider:model`, local-only, fallback allowed | shared by the Almirah |
+| `model_usage` | job, month, tokens, cost | shared by the Almirah |
+| `member_ai` | Member, AI on or off, discovery on or off | visible to that Member |
+
+Provider keys are secrets (see *Backups and operations*).
+
+## API
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/ask` | Ask a question; the answer streams back |
+| `GET /api/ask/conversations`, `DELETE /:id`, `DELETE` | History |
+| `GET /api/settings/models`, `PUT /:job` | Model settings; `PUT` runs the eval first |
+| `GET /api/settings/usage` | This month's spend against the cap |
+
+## Screens
+
+- **Ask:** the question box, suggested questions, the answer with links, "How I got this", past conversations.
+- **Manage → AI models:** one row per job with its model, local-only and fallback switches, the eval score, the cap and this month's spend, each Member's on/off switch.
+
+## Acceptance
+
+1. Each eval question produces the expected tool calls, and an answer whose numbers all match the tool results.
+2. Asked as Member B, "what is our net worth?" excludes Member A's Private Account and says "as visible to you".
+3. No request to a model contains a full account number, a card number, a PAN or a token. The test scans every request made during the eval.
+4. An answer containing a number that is in no tool result is not shown.
+5. A question needing more than five steps ends with a message that it could not be answered.
+6. With AI off for a Member, Ask sends no request.
+7. A local-only job makes no cloud request when its local model is down.
+8. Changing a model shows an eval score before it takes effect, and cancelling leaves the old model in place.
+9. At 100% of the cap, Ask is refused with a clear message.
+10. Deleting a conversation removes it for good.
+
+## Open questions
+
+1. **The cap's default.** No amount has been chosen. Proposal: $10 a month, shown in Manage.
+2. **Streaming on the Ask screen** is assumed. It should be confirmed against the client stack at build time.
+3. **Local models for Ask.** Research found small local models are noticeably weaker at multi-step tool use. The eval score in ASK-23 is how a self-hoster finds out.

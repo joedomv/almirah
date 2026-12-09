@@ -13,15 +13,23 @@ Anyone whose records an Almirah tracks: either a Member or a Dependent.
 _Avoid_: User, profile, individual
 
 **Member**:
-A Person with a login to the Almirah.
-_Avoid_: User, account, admin
+A Person with a login to the Almirah: either a Full Member or a Limited Member.
+_Avoid_: User, account
+
+**Full Member**:
+A Member who sees every record that isn't Private and can change what the Almirah shares, such as Sources, backups and People. Full Members are equal to each other.
+_Avoid_: Admin, owner, adult, parent
+
+**Limited Member**:
+A Member who sees and manages only the records they own, such as a child or a parent with a login.
+_Avoid_: Child account, junior, restricted user, guest
 
 **Dependent**:
 A Person tracked in the Almirah who has no login, such as a child or an elderly parent.
 _Avoid_: Child, guest, sub-profile
 
 **Guardian**:
-A Member responsible for a Dependent, who sees that Dependent's Private records.
+A Full Member responsible for a Dependent or a Limited Member, who sees everything that person owns, Private records included.
 _Avoid_: Parent, caretaker, manager
 
 **Owner**:
@@ -29,8 +37,12 @@ The single Person, or the Almirah itself, a record belongs to. Almirah-owned rec
 _Avoid_: Creator, author
 
 **Private**:
-A record visible only to its Owner (and, for a Dependent, their Guardians). Records are visible to every Member unless marked Private.
+A record visible only to its Owner and the Owner's Guardians. Records are visible to every Full Member unless marked Private.
 _Avoid_: Hidden, locked, secret
+
+**Scope**:
+Whose records a view, total or question covers: one or more Persons, or the whole Almirah. It narrows what the Viewer is already allowed to see, and never widens it.
+_Avoid_: Filter, context, profile
 
 **Viewer**:
 The Member a read is done for. Everything returned, including totals and AI answers, is filtered to what that Member may see.
@@ -45,8 +57,16 @@ _Avoid_: Module, vertical, domain, plugin
 ## Finance
 
 **Account**:
-Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, wallet, investment or retirement account, or cash. All of a Person's mutual funds form one investment Account.
+Anything with a balance held at an institution, in one currency: a savings or current account, credit card, deposit, loan, Overdraft loan, wallet, investment or retirement account, cash, or another asset valued by hand. All of a Person's mutual funds form one investment Account.
 _Avoid_: Wallet (except the kind), folio, portfolio
+
+**Proposed Account**:
+An Account the Almirah has inferred from Captures and not yet confirmed. It is visible only to the Member whose inbox it came from, until they set its Owner and Private.
+_Avoid_: Draft account, pending account, detected account
+
+**Overdraft loan**:
+A loan Account the borrower can pay into and draw from, up to a limit the lender lowers over time. It holds Transactions like a bank account, and what is owed is its balance.
+_Avoid_: OD account, home saver, flexi loan, credit line
 
 **Transaction**:
 One canonical movement of money in an Account, merged from one or more Captures. It inherits Owner and Private from its Account.
@@ -109,6 +129,10 @@ _Avoid_: Sync, reconciliation, validation
 **Capture**:
 One raw item from a Source, such as an alert email, a statement row or a CAS line. Captures are kept and merged into Transactions or Holdings.
 _Avoid_: Observation (a FHIR lab measurement in Health), import, raw transaction, event
+
+**Kind**:
+What a Capture is, named by its Area and type, such as `finance.alert.hdfc.upi-debit`. The kind decides which handler receives it.
+_Avoid_: Type, template, format
 
 **Document**:
 A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.

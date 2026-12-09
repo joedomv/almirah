@@ -1,0 +1,132 @@
+# Spec: Backups and operations
+
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0001](../adr/0001-single-container-typescript-sqlite.md), [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+
+## Purpose
+
+Let someone run an Almirah on their own machine with one command, keep its data safe when a disk or the machine is lost, and know at a glance whether it is healthy.
+
+## Scope
+
+- **In:** installing, the container and its volumes, secrets, backups, restore, upgrades, health, background jobs, logs, the build pipeline.
+- **Out:** the Tailscale network itself, the host's disk encryption (documented, not built), what each job does (see the feature specs).
+
+## Requirements
+
+### Installing
+
+- **OPS-1** A self-hoster gets `compose.yml`, `.env.example` and a README. `docker compose up -d` starts the Almirah.
+- **OPS-2** The compose file has three services: `almirah`; `litestream`, optional; `tailscale`, optional. With the Tailscale sidecar, the Almirah shares its network and publishes no port on the host.
+- **OPS-3** The Tailscale sidecar accepts a custom login server, so it works with Headscale.
+- **OPS-4** The image is built for `amd64` and `arm64` and published to GHCR on every release tag, tagged `latest`, `1.x` and `1.x.y`.
+- **OPS-5** The host holds `data/` (the database and Documents) and `keys/` (the master key), mounted separately. `keys/` is mounted read-only once the key exists.
+- **OPS-6** `.env` holds nothing secret: the hostname, the timezone, and switches for the optional services.
+- **OPS-7** Without Tailscale, the Almirah serves HTTP on its internal port for a reverse proxy the self-hoster runs. It trusts proxy headers only when `TRUSTED_PROXY` is set.
+- **OPS-8** The documented minimum is 1 vCPU and 1 GB of memory.
+
+### Secrets
+
+- **OPS-9** On first start, if `keys/master.key` is missing, the server writes 32 random bytes there with mode `0400`.
+- **OPS-10** Secrets are encrypted with AES-256-GCM under the master key: Gmail refresh tokens, INDmoney tokens, PDF passwords, provider and Tiingo keys, the backup password, Web Push private keys, passkey and TOTP secrets.
+- **OPS-11** A secret is write-only. No endpoint returns one, and the app shows only that it is set.
+- **OPS-12** No log line contains a secret, a token, an account number or a message body.
+- **OPS-13** If the server starts with a database but no master key, it refuses to start and says why. It never generates a new key over existing data.
+
+### Backups
+
+- **OPS-14** A backup target is an rclone remote. A Full Member adds targets in Manage, and there can be several.
+- **OPS-15** Everything sent to a target is encrypted with rclone crypt under the backup password.
+- **OPS-16** The backup password is set once, in Manage. The app shows it once, asks the Member to confirm they saved it, and never shows it again.
+- **OPS-17** Each new Document is copied to every target by a job, within minutes of arriving.
+- **OPS-18** Each night the server takes a consistent snapshot of the database with `VACUUM INTO` and sends it to every target, with the master key inside the encrypted snapshot.
+- **OPS-19** Snapshots are kept for 7 days, 4 weeks and 12 months. Older ones are removed from each target.
+- **OPS-20** When Litestream is on, it streams database changes continuously to one S3-style target. When it is off, snapshots are taken hourly.
+- **OPS-21** A Document missing from disk, or whose hash is wrong, is fetched from a target, verified and restored when it is next read.
+- **OPS-22** Once a week a job checks every Document's hash on disk and its presence on one target, and reports what is missing in Status and to all Full Members.
+- **OPS-23** A backup that has failed for 24 hours raises an item for all Full Members.
+
+### Restore
+
+- **OPS-24** `almirah restore --from <target> --date <day>` rebuilds `data/` and `keys/` on a fresh host from a target, asking for the backup password.
+- **OPS-25** Restore refuses to run over an existing database unless `--force` is given.
+- **OPS-26** After a restore, Members sign in with their existing passwords, and Gmail and INDmoney stay connected.
+
+### Upgrades
+
+- **OPS-27** An upgrade is `docker compose pull && docker compose up -d`.
+- **OPS-28** On start, if migrations are pending, the server snapshots the database to `data/pre-upgrade/` and then runs them. If a migration fails, the server stops and names the snapshot to restore.
+- **OPS-29** The server refuses to start on a database written by a newer version.
+- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself.
+
+### Jobs
+
+- **OPS-31** Background jobs run inside the server process, stored in SQLite. There is no separate worker and no Redis.
+- **OPS-32** A failed job is retried with exponential backoff, up to five times, then marked failed and listed in Status.
+- **OPS-33** Scheduled jobs are stored in the database. A run missed while the server was down happens once when it comes back.
+
+### Health
+
+- **OPS-34** `GET /healthz` returns 200 when the database opens and the job runner is alive. It needs no sign-in and reveals nothing else.
+- **OPS-35** Manage → Status shows: free disk space; the last snapshot and the last Document copy for each target; Litestream's lag; each Gmail and INDmoney connection; failed jobs; the date of the latest prices; the version.
+
+### Google setup
+
+- **OPS-36** Each self-hoster uses their own Google Cloud OAuth client. A guide inside Manage walks through creating it, step by step, then takes the client id and secret, which are stored as secrets.
+- **OPS-37** The guide tells the self-hoster to publish the consent screen as "In production", and checks for the sign of a testing-mode client: a refresh token that stops working after seven days.
+
+### Building
+
+- **OPS-38** The repo is a pnpm workspace with `apps/server` and `apps/client`.
+- **OPS-39** CI runs on every pull request: type checks; tests, including every parser fixture and the privacy suite; the import rule (the core imports no Area, and no Area imports another); a scan that fails on anything resembling a real account number, PAN or token in the repo.
+- **OPS-40** The repo carries the AGPL-3.0 licence.
+
+## Data
+
+| Table | Holds |
+|---|---|
+| `secret` | name, owner (the Almirah or a Member), encrypted value |
+| `backup_target` | name, encrypted rclone config, last snapshot, last Document copy, status |
+| `job`, `schedule` | the queue and its schedules (managed by `@boringnode/queue`) |
+| `document_copy` | Document, target, copied at, verified at |
+
+## API
+
+| Endpoint | Does |
+|---|---|
+| `GET /healthz` | Health for Docker |
+| `GET /api/status` | Everything in OPS-35 |
+| `GET /api/backups/targets`, `POST`, `DELETE /:id` | Backup targets |
+| `POST /api/backups/password` | Set the backup password, once |
+| `POST /api/backups/run` | Take a snapshot now |
+| `PUT /api/secrets/:name` | Set a secret; nothing reads one back |
+
+Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-member`.
+
+## Screens
+
+- **Manage → Backups:** targets and their state, the backup password step, "back up now", how to restore.
+- **Manage → Status:** the list in OPS-35.
+- **Manage → Sources:** the Google setup guide.
+
+## Acceptance
+
+1. On a clean host, `docker compose up -d` leads to a working `/setup` page with no other step.
+2. The image runs on `amd64` and `arm64`.
+3. A leaked copy of `data/` alone cannot decrypt any secret. The test tries with the key absent.
+4. No endpoint returns a secret's value. The test calls every endpoint and scans the responses.
+5. A scan of the logs after the full test run finds no token, account number or message body.
+6. Deleting a Document's file from disk and then opening it restores it from a target.
+7. A restore onto an empty host, from last night's snapshot, yields an Almirah where a Member signs in and sees their data, with Gmail still connected.
+8. A failing migration leaves the pre-upgrade snapshot in place and the server stopped.
+9. A job that fails five times appears in Status as failed.
+10. A scheduled run missed during downtime happens once after restart.
+11. A pull request in which an Area imports another fails CI.
+12. Starting with a database and no master key fails with a clear message, and writes no new key.
+
+## Open questions
+
+1. **rclone and Google Drive.** Drive's rate limits, and whether rclone needs its own Google client id, have not been checked.
+2. **Litestream's supported targets and Backblaze's prices** are from memory and need checking.
+3. **The Google OAuth client type** (web application or desktop) is to be settled when building OPS-36.
+4. **The minimum hardware** in OPS-8 is an estimate. Nothing has been measured.
+5. **TPM sealing of the master key** is described in the docs as an option. Its exact steps are unverified.

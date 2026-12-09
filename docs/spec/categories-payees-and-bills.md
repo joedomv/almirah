@@ -1,0 +1,114 @@
+# Spec: Categories, Payees and Bills
+
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0014](../adr/0014-categorising-and-detecting-bills.md), [ADR 0003](../adr/0003-finance-data-model.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+
+## Purpose
+
+Say what each Transaction was for, and keep track of what the family has to pay and when, while asking a Member only for what the Almirah cannot work out.
+
+## Scope
+
+- **In:** Payees and their aliases, Categories, suggestions, the question about payments to people, Bills, Cycles, matching payments, reminders.
+- **Out:** making Transactions (see *Accounts and Transactions*), the hourly job's machinery (see *Sources and capture*).
+
+## Requirements
+
+### Payees
+
+- **CAT-1** A Payee is the cleaned-up counterparty of a Transaction. The raw text is kept on the Capture.
+- **CAT-2** A raw name is resolved in this order: the alias table; code that strips noise (city codes, trailing digits, "PVT LTD", gateway prefixes); the hourly job's model, for a raw name seen for the first time. A model's answer is added to the alias table.
+- **CAT-3** A Payee is marked as a person or a business. A UPI payment to an individual's name is a person.
+- **CAT-4** A Full Member can rename a Payee, or merge two Payees into one. Their aliases and Transactions follow.
+
+### Categories
+
+- **CAT-5** The Almirah has one two-level Category list. It ships with a built-in India-tuned list, including income Categories, and any Full Member can edit it.
+- **CAT-6** A Transaction has at most one Category. A Transfer has none.
+- **CAT-7** A Category is chosen in this order: the Payee's rule, set by a Member; the built-in merchant list; signals in code (salary from the narration); the hourly job's model, for a Payee with no rule.
+- **CAT-8** A model's Category is applied at once and marked "suggested".
+- **CAT-9** When a Member changes a Transaction's Category, the app offers "always for this Payee". Accepting sets the Payee's rule and applies it to that Payee's past Transactions whose Category a Member has not set.
+- **CAT-10** A Transaction above ₹10,000 with a suggested Category raises a Review item.
+- **CAT-11** Deleting a Category moves its Transactions to its parent, or to Uncategorised.
+
+### Payments to people
+
+- **CAT-12** A payment to a person Payee with no rule gets the Category "Uncategorised › People". No model guesses it.
+- **CAT-13** The Almirah asks the Spender, in Notifications, what the payment was for. Answers are one tap: the likeliest Categories, and "Pick another".
+- **CAT-14** With the answer, the Spender chooses "always for this person", which sets the Payee's rule, or "just this payment".
+- **CAT-15** Questions raised on the same day are shown as one item. A payment under ₹200 raises no question.
+
+### Bills
+
+- **CAT-16** A Bill has a Payee, a schedule (monthly, quarterly, yearly, or a custom interval), an expected amount, an Owner, whether the amount is fixed, and an instruction id if it has one.
+- **CAT-17** A Bill is suggested from an email that states it: a standing instruction, an e-mandate, a NACH mandate or a biller's notice. The suggestion carries the Payee, amount, due date and instruction id.
+- **CAT-18** A Bill is also suggested when one Payee has been paid at least three times at a steady interval (monthly within four days) with amounts within 20% of each other.
+- **CAT-19** A suggestion becomes a Bill only when a Member confirms it. A dismissed suggestion is not made again for that Payee.
+- **CAT-20** A credit card Account has a Bill of its own. Each Cycle's amount is the total due on that statement.
+- **CAT-21** A Member can add, edit, pause or delete a Bill by hand.
+- **CAT-29** A loan Account has a Bill of its own. For a plain loan it is the EMI, a fixed Bill paid by a Transfer into the loan. For an Overdraft loan it is the monthly interest: it is not fixed, any interest entry in that Account pays its Cycle, and its expected amount is what is owed times the yearly rate divided by twelve, or the last charge when no rate is known. The expected amount is worked out again whenever what is owed changes.
+
+### Cycles
+
+- **CAT-22** A Bill has Cycles. A Cycle has a due date, an expected amount and a status: upcoming, due, paid, overdue or skipped.
+- **CAT-23** An "upcoming payment" Capture, or a biller's notice, sets the amount and due date of the matching Cycle.
+- **CAT-24** A Transaction pays a Cycle when it has the same Payee or instruction id, falls within five days of the due date, and is within 20% of the expected amount. A fixed Bill needs the exact amount.
+- **CAT-25** A Cycle becomes due three days before its due date, and overdue the day after it, unless paid.
+- **CAT-26** A Member can mark a Cycle paid, link it to a Transaction, or skip it.
+
+### Reminders
+
+- **CAT-27** The iOS app schedules a local notification for each Cycle the Viewer can see: when it becomes due, and when it becomes overdue. It reschedules them whenever it refreshes.
+- **CAT-28** The web app shows the same items in Notifications, and sends Web Push where the browser allows it.
+
+## Data
+
+| Table | Holds | Visibility |
+|---|---|---|
+| `payee` | name, person or business, Category rule | shared by the Almirah |
+| `payee_alias` | raw text, Payee, who decided (code, model, Member) | shared by the Almirah |
+| `category` | name, parent, income or expense, built-in or not | shared by the Almirah |
+| `merchant_builtin` | name pattern, Category (ships with the app) | not family data |
+| `bill` | the fields in CAT-16, status, suggested or confirmed | has Owner and Private |
+| `cycle` | Bill, due date, expected amount, status, paying Transaction | inherits from `bill` |
+| `payee_question` | Transaction, Spender, answer | visible to the Spender |
+
+A Payee is shared, but a Viewer only ever sees Payees through Transactions and Bills they are allowed to see.
+
+## API
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/finance/payees`, `PATCH /:id`, `POST /:id/merge` | Payees |
+| `GET /api/finance/categories`, `POST`, `PATCH /:id`, `DELETE /:id` | The Category list |
+| `POST /api/finance/payee-questions/:id/answer` | Answer "what was this for?" |
+| `GET /api/finance/bills`, `POST`, `PATCH /:id`, `DELETE /:id` | Bills |
+| `POST /api/finance/bills/suggestions/:id/confirm`, `…/dismiss` | Bill suggestions |
+| `PATCH /api/finance/cycles/:id` | Mark paid, link, skip |
+
+## Screens
+
+- **Finance → Bills:** due and overdue first, then upcoming; each Bill's past Cycles.
+- **Transaction:** Category with a "suggested" mark, and "always for this Payee" on change.
+- **Notifications:** "what was this for?", Bill suggestions, due and overdue Cycles, large suggested Categories.
+- **Manage → Categories:** edit the list.
+
+## Acceptance
+
+1. A raw name already in the alias table resolves with no model call.
+2. A Payee with a rule gets its Category with no model call.
+3. A Member's correction with "always" re-categorises that Payee's past Transactions, except those a Member set by hand.
+4. A UPI payment to a person gets "Uncategorised › People" and raises one question for the Spender, not for other Members.
+5. Answering "always for this person" categorises the next payment to them with no question.
+6. Five such payments in a day show as one Notifications item. One of ₹150 raises none.
+7. A standing-instruction email produces a Bill suggestion carrying its Payee, amount, due date and instruction id.
+8. Three monthly payments to one Payee produce a Bill suggestion. Two do not.
+9. A payment four days after the due date, 10% above the expected amount, marks the Cycle paid. For a fixed Bill it does not.
+10. An unpaid Cycle shows as overdue the day after its due date.
+11. A Transfer never receives a Category or a Category suggestion.
+12. After a withdrawal from an Overdraft loan, the expected amount of its next interest Cycle is higher than before. The interest entry on the next statement marks that Cycle paid, whatever its amount.
+
+## Open questions
+
+1. **The built-in Category list and merchant list** are written at build time, with the owner reviewing them then.
+2. **Every threshold here** (₹10,000, ₹200, three repeats, four and five days, 20%) is a starting value, untested on real data.
+3. **Shared Payee names.** A Payee's name is visible to any Member who has a Transaction with it. A Private Account's Payee that nobody else uses stays unseen in practice, but the alias and rule tables are shared. Is that acceptable?

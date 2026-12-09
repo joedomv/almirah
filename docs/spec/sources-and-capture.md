@@ -1,0 +1,123 @@
+# Spec: Sources and capture
+
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0005](../adr/0005-v1-capture-sources.md), [ADR 0013](../adr/0013-parsing-alert-emails.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md).
+
+## Purpose
+
+Get a family's financial emails and files into the Almirah as Captures, with no manual entry, and without reading anything a Member didn't agree to.
+
+## Scope
+
+- **In:** connecting Gmail, Tracked senders, fetching mail, labelling it, uploads, Documents, turning emails into Captures, the hourly job, Review items raised by capture.
+- **Out:** what a Capture becomes (see *Accounts and Transactions*), Payee and Category suggestions (see *Categories, Payees and Bills*), INDmoney Cross-check and market data (see *Holdings and net worth*).
+
+## Requirements
+
+### Connecting Gmail
+
+- **CAP-1** A Member connects their own Gmail through Google's OAuth screen. The Almirah requests the `gmail.modify` scope only.
+- **CAP-2** The refresh token is stored as a secret (ADR 0007). The access token is kept in memory only.
+- **CAP-3** A Member can disconnect at any time. Disconnecting deletes the token, and keeps Captures already made.
+- **CAP-4** When Google rejects the token, the Almirah stops fetching for that Member and raises a "Reconnect Gmail" item in their Notifications.
+
+### Tracked senders
+
+- **CAP-5** The Almirah keeps one list of Tracked senders, shared by all Members. Each entry has an address or domain, the Area it belongs to, and who added it.
+- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it during onboarding.
+- **CAP-7** Adding a Tracked sender starts a backfill of that sender's mail for every connected Member.
+- **CAP-8** Backfill reaches back 24 months by default. A Member can choose a different depth when they add the sender.
+
+### Fetching and labelling
+
+- **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen.
+- **CAP-10** The Almirah fetches only messages that match a Tracked sender, or carry the `Almirah/Include` label. It never fetches or stores any other message.
+- **CAP-11** A message with the `Almirah/Skip` label is never fetched.
+- **CAP-12** A message is processed once. Its Gmail Message-ID is recorded, and a second arrival of the same ID is dropped.
+- **CAP-13** After handling a message, the Almirah labels it `Almirah/Processed`, or `Almirah/Failed` when no Capture could be made.
+- **CAP-14** The Person a message belongs to is the Member whose inbox it came from.
+
+### From message to Capture
+
+- **CAP-15** Each message gets a **kind**: an Area and a type, such as `finance.alert.hdfc.upi-debit`. The kind comes from the rule that matched.
+- **CAP-16** Rules run when the message arrives. A rule is one anchored pattern for one sender and one email type. A match produces a Capture at once.
+- **CAP-17** A Capture holds the kind, the raw text, the fields read from it, the Source, the Person, and which rule or model produced it.
+- **CAP-18** A one-time-password message is ignored. It is recognised from its body, never from its subject.
+- **CAP-19** An "upcoming payment" message produces a Capture of kind *upcoming*. It never produces a Transaction.
+- **CAP-20** Every rule has at least one fixture: a made-up message that keeps the real wording. The test suite runs every fixture.
+
+### The hourly job
+
+- **CAP-21** Once an hour, the Almirah handles the messages no rule matched, in this order:
+  1. look up the sender and subject in the verdict table;
+  2. if there is no verdict, run the keyword and domain check;
+  3. if it passes, ask the model for a verdict from From and Subject only, and store it;
+  4. for a "read it" verdict, ask the model to extract the fields from the body.
+- **CAP-22** A model's extraction becomes a Capture only if all of these hold: the amount appears verbatim in the message; the account's last four digits appear verbatim and belong to a known Account; the date is within three days of the message's date. Otherwise it becomes a Review item.
+- **CAP-23** The subject is normalised before lookup: digits, dates and names are replaced with placeholders, so "Statement for November-2026" and "Statement for October-2026" share one verdict.
+- **CAP-24** When the model has extracted the same sender and subject 5 times, the Almirah flags it "needs a rule" in Manage → Sources.
+- **CAP-25** If the model is unavailable, unmatched messages wait for the next run. Nothing is lost and nothing is guessed.
+
+### Discovery
+
+- **CAP-26** Once a day, for each Member who has discovery turned on, the Almirah reads From and Subject, never the body, of new mail from senders that are neither Tracked nor dismissed.
+- **CAP-27** Likely senders become Review items for the Member whose inbox they came from, with three answers: Track, Ignore, Ask later.
+- **CAP-28** Each Member can turn discovery off. A Member's dismissed senders are their own.
+- **CAP-33** Only a Full Member changes the Tracked sender list. Discovery does not run for a Limited Member in v1: their inbox is searched for the shared Tracked senders only, so their subject lines are never shown to anyone else.
+
+### Uploads and Documents
+
+- **CAP-29** A Member can upload a file from the web (drag and drop) or the iOS app (file picker).
+- **CAP-30** An attachment on a fetched message, or an uploaded file, is stored as a Document: named by its content hash, with an Owner and a Private flag.
+- **CAP-31** When a PDF needs a password, the Almirah tries the passwords stored for that Person. If none works, it raises a Review item asking for one, and stores the answer as a secret.
+- **CAP-32** Uploading the same file twice creates one Document.
+
+## Data
+
+| Table | Holds |
+|---|---|
+| `gmail_connection` | Member, Google account address, encrypted refresh token, last history position, status |
+| `tracked_sender` | address or domain, Area, added by, built-in or not |
+| `dismissed_sender` | Member, address |
+| `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model |
+| `message_seen` | Member, Gmail Message-ID, outcome |
+| `capture` | kind, Person, Source, raw text, extracted fields, produced by, status (new, merged, review, ignored), Document if any |
+| `document` | content hash, file type, Owner, Private, Source |
+| `pdf_password` | Person, encrypted password, hint |
+
+## API
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/sources/gmail/connect` | Starts the OAuth flow for the signed-in Member |
+| `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
+| `GET /api/sources/senders` | Lists Tracked senders with their subjects and verdicts |
+| `POST /api/sources/senders` | Tracks a sender, with a backfill depth |
+| `PATCH /api/sources/verdicts/:id` | A Member overrides a verdict |
+| `POST /api/documents` | Uploads a file |
+| `GET /api/review?area=…` | Lists Review items visible to the Viewer |
+
+## Screens
+
+- **Manage → Sources:** Gmail connection status per Member; Tracked senders, each listing its subjects as "parsed by rule", "read by AI" or "ignored"; the "needs a rule" flag; a discovery switch.
+- **Notifications:** Review items raised here: a new sender, a PDF that needs a password, an extraction that failed its checks, "Reconnect Gmail".
+- **Upload:** from Manage → Documents.
+
+## Acceptance
+
+1. With the fixtures for the v1 banks loaded as incoming mail, every fixture produces the Capture its test expects, and no model is called.
+2. A message from a sender that is not Tracked is never fetched. The test inspects the Gmail calls made.
+3. The same message delivered twice produces one Capture.
+4. A message titled "…without OTP" that reports a card spend produces a Capture. An OTP message produces none.
+5. A message in a wording no rule knows produces no Capture on arrival, and one Capture after the hourly job, when its extraction passes the checks.
+6. An extraction whose amount does not appear in the message becomes a Review item.
+7. After one model verdict for a subject, a second message with that subject makes no verdict call.
+8. With the model switched off, unmatched messages are still waiting after the hourly job, and are handled once it is back.
+9. A second Member cannot see Captures or Review items from the first Member's proposed Accounts before those are confirmed (ADR 0012).
+10. No log line and no model request contains an account number, a PAN or a token. The test scans both.
+
+## Open questions
+
+1. **Backfill depth (CAP-8):** is 24 months the right default?
+2. **Fetch interval (CAP-9):** is 5 minutes right, or should Gmail push notifications replace polling later?
+3. **Kotak:** the owner's inbox had no Kotak transaction alerts, so its rules can only be written once alerts arrive.
+4. **Statements and CAS PDFs:** their parsing is not specified here. It needs its own spec, or a section in *Accounts and Transactions* and *Holdings and net worth*.
