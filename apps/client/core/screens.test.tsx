@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { Bar } from './shell/Bar'
+import { Connect } from './sign-in/Connect'
+import { Setup } from './sign-in/Setup'
+import { SignIn } from './sign-in/SignIn'
+
+// The router and the camera belong to the device, so the tests stand in for them.
+let pathname = '/'
+vi.mock('expo-router', () => ({
+  usePathname: () => pathname,
+  // Like the real Link on the web: an anchor that keeps the label and aria-* props.
+  Link: ({ href, children, accessibilityLabel, 'aria-current': current }: any) => (
+    <a href={href} aria-label={accessibilityLabel} aria-current={current}>
+      {children}
+    </a>
+  ),
+}))
+vi.mock('expo-camera', () => ({
+  useCameraPermissions: () => [null, async () => ({ granted: false })],
+  CameraView: () => null,
+}))
+
+afterEach(cleanup)
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+test('the bar shows Home, Ask, Notifications and Manage, and marks the current one for screen readers (APP-5, APP-23)', () => {
+  pathname = '/ask'
+  render(<Bar wide={false} />)
+  const tabs = screen.getAllByRole('link')
+  expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual(['Home', 'Ask', 'Notifications', 'Manage'])
+  expect(tabs.map((tab) => tab.getAttribute('aria-current'))).toEqual([null, 'page', null, null])
+  // Not colour alone: the current item is also underlined.
+  expect(tabs[1]!.querySelector('[style*="underline"]')).not.toBeNull()
+  expect(tabs[0]!.querySelector('[style*="underline"]')).toBeNull()
+})
+
+test('a Member signs in with their email and password, and is told in words when it fails (HH-7, APP-23)', async () => {
+  const onSignIn = vi.fn().mockResolvedValue('The email or password is not right.')
+  render(<SignIn onSignIn={onSignIn} />)
+  type('Email', 'asha@example.test')
+  type('Password', 'made-up horse battery')
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  expect(onSignIn).toHaveBeenCalledWith('asha@example.test', 'made-up horse battery')
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: The email or password is not right.')
+})
+
+test('typing the server address connects the app to it (APP-2)', () => {
+  const onConnect = vi.fn()
+  render(<Connect onConnect={onConnect} />)
+  type("Or type your server's address", 'almirah.example.ts.net')
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  expect(onConnect).toHaveBeenCalledWith({ server: 'https://almirah.example.ts.net' })
+})
+
+test('an address that is not HTTPS is refused in words (APP-4)', () => {
+  const onConnect = vi.fn()
+  render(<Connect onConnect={onConnect} />)
+  type("Or type your server's address", 'http://almirah.example.test')
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  expect(onConnect).not.toHaveBeenCalled()
+  expect(screen.getByRole('alert').textContent).toContain('https://')
+})
+
+test('when the camera is not allowed, the Member is told to type the address instead (APP-2)', async () => {
+  render(<Connect onConnect={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('type the address instead')
+})
+
+test('first run in the app sends the Almirah and first Member, with INR as the Home currency (HH-6)', () => {
+  const onSetUp = vi.fn().mockResolvedValue(null)
+  render(<Setup onSetUp={onSetUp} />)
+  type('Name of your Almirah', 'The Example Family')
+  type('Your name', 'Asha Example')
+  type('Your email, to sign in with', 'asha@example.test')
+  type('Password, at least 12 characters', 'made-up horse battery')
+  fireEvent.click(screen.getByRole('button', { name: 'Create the Almirah' }))
+  expect(onSetUp).toHaveBeenCalledWith({
+    almirahName: 'The Example Family',
+    homeCurrency: 'INR',
+    name: 'Asha Example',
+    email: 'asha@example.test',
+    password: 'made-up horse battery',
+  })
+})
+
+test('every text box and button on the sign-in screens has a screen-reader label (APP-23)', () => {
+  for (const ui of [<SignIn onSignIn={vi.fn()} />, <Connect onConnect={vi.fn()} />, <Setup onSetUp={vi.fn()} />]) {
+    const { container, unmount } = render(ui)
+    const controls = [...container.querySelectorAll('input, [role="button"], button')]
+    expect(controls.length).toBeGreaterThan(1)
+    for (const control of controls) expect(control.getAttribute('aria-label')).toBeTruthy()
+    unmount()
+  }
+})
