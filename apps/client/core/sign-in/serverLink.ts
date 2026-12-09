@@ -22,10 +22,13 @@ export function parseServerLink(input: string): ServerLink | null {
   }
   const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalhost)) return null
-  const token = url.searchParams.get('token') ?? undefined
+  // A setup QR code keeps its pairing token in the fragment (HH-3); an invite link in the query (HH-14).
+  const fragment = new URLSearchParams(url.hash.slice(1))
+  const param = (name: string) => url.searchParams.get(name) ?? fragment.get(name) ?? undefined
+  const token = param('token')
   return {
     server: url.origin,
     ...(url.pathname === '/invite' ? { inviteToken: token } : { pairingToken: token }),
-    publicKey: url.searchParams.get('key') ?? undefined,
+    publicKey: param('key'),
   }
 }

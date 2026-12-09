@@ -55,6 +55,8 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
   const failures = { count: 0, lockedUntil: 0 }
 
   const guard: MiddlewareHandler = async (c, next) => {
+    // Setup pages can carry a pairing token: never kept by a browser or a proxy (HH-3).
+    c.header('Cache-Control', 'no-store')
     if (await memberExists()) return c.notFound()
     if (weak) return c.html(page('Set up Almirah', html`<p role="alert">Setup is shut until the setup password in .env is changed. See the server logs.</p>`), 503)
     if (now() - startedAt > WINDOW_MS) {
@@ -75,14 +77,14 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
     }
     failures.count = 0
     pairing = { token: randomBytes(16).toString('hex'), until: now() + PAIRING_MS }
+    // In the fragment, which no browser sends and no proxy logs. Only the app reads it, from the QR code.
     const link = new URL('/setup', publicUrl ?? c.req.url)
-    link.searchParams.set('token', pairing.token)
-    link.searchParams.set('key', publicKey)
+    link.hash = new URLSearchParams({ token: pairing.token, key: publicKey }).toString()
     const qr = await QRCode.toString(link.href, { type: 'svg', margin: 2 })
     return c.html(
       page('Set up Almirah', html`
         <p>Scan this with the Almirah app on your iPhone within 5 minutes, or fill in the form below.</p>
-        <a href="${link.href}" aria-label="Setup QR code. It opens this page with the pairing code filled in.">${raw(qr)}</a>
+        <div role="img" aria-label="Setup QR code, for the Almirah app on your iPhone">${raw(qr)}</div>
         ${form({ token: pairing.token })}
       `),
     )

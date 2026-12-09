@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server'
 import { randomBytes } from 'node:crypto'
+import QRCode from 'qrcode'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +17,9 @@ const withCookie =
   (cookie: string): As =>
   (init = {}) => ({ ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), cookie } })
 const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+/** The SVG the setup page draws for a QR code carrying `text`, so a test can check what a QR on a page holds. */
+export const qrOf = (text: string): Promise<string> => QRCode.toString(text, { type: 'svg', margin: 2 })
 
 /** The setup password every test server is started with. */
 export const SETUP_PASSWORD = 'made-up setup words'

@@ -7,6 +7,7 @@ import { createApp } from '../app.ts'
 import { openDatabase } from '../core/db/open.ts'
 import { createAuth } from '../core/people/auth.ts'
 import { ALMIRAH, createSecrets } from '../core/secrets/secrets.ts'
+import { qrOf } from '../test-support.ts'
 
 const MINUTE = 60_000
 // The master key lives outside the database, so a restart has the same one.
@@ -18,7 +19,7 @@ const placeholder = /^SETUP_PASSWORD=(.*)$/m.exec(readFileSync(new URL('../../..
 
 /**
  * A fresh server, with `setupPassword` from .env (null: none). `lines` is what it logged, `clock.now` is its time. `unlock(pw)` enters a setup password and
- * `pair()` returns the pairing token from the QR code that a right one shows.
+ * `pair()` returns the pairing token that a right one gives the setup form.
  */
 async function start({ dataDir = mkdtempSync(join(tmpdir(), 'almirah-')), setupPassword: given = setupPassword as string | null, clientDir = undefined as string | undefined, publicUrl = undefined as string | undefined } = {}) {
   const db = await openDatabase({ dataDir, version: '1.2.3' })
@@ -29,7 +30,7 @@ async function start({ dataDir = mkdtempSync(join(tmpdir(), 'almirah-')), setupP
   const unlock = (pw: string) => app.request('http://almirah.example.test/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: pw }) })
   const pair = async (pw = given ?? loggedCode()!) => {
     const page = await (await unlock(pw)).text()
-    return new URL(/href="([^"]+)"/.exec(page)![1]!.replaceAll('&amp;', '&'))
+    return /name="token" value="([0-9a-f]{32})"/.exec(page)![1]!
   }
   const loggedCode = () => /\b[0-9a-f]{32}\b/.exec(lines.join('\n'))?.[0]
   const setUp = (fields: Record<string, string>, headers: Record<string, string> = {}) => app.request('/setup', { method: 'POST', body: new URLSearchParams(fields), headers })
@@ -46,18 +47,29 @@ test('/setup shows nothing but a setup password field, whoever asks (HH-1, HH-3)
   expect(page).not.toContain('name="almirahName"')
 })
 
-test('the right setup password shows a QR code carrying the server URL, a pairing token and the public key (HH-2, HH-3)', async () => {
+test('the right setup password shows a QR code carrying the server URL, and the pairing token and public key in its fragment (HH-2, HH-3)', async () => {
   const s = await start()
   const res = await s.unlock(setupPassword)
   expect(res.status).toBe(200)
   const page = await res.text()
-  expect(page).toContain('<svg')
   expect(page).toContain('name="almirahName"')
-  const link = new URL(/href="([^"]+)"/.exec(page)![1]!.replaceAll('&amp;', '&'))
-  expect(link.origin).toBe('http://almirah.example.test')
-  expect(link.searchParams.get('token')).toMatch(/^[0-9a-f]{32}$/)
-  expect(link.searchParams.get('token')).not.toBe(setupPassword)
-  expect(link.searchParams.get('key')).toMatch(/^[\w-]{40,}$/)
+  const token = /name="token" value="([0-9a-f]{32})"/.exec(page)![1]!
+  expect(token).not.toBe(setupPassword)
+  // The public key is known once setup has saved it; the QR on the page must be exactly this link.
+  await s.setUp({ ...firstMember, token })
+  const { public_key } = await s.db.selectFrom('almirah').select('public_key').executeTakeFirstOrThrow()
+  const link = `http://almirah.example.test/setup#token=${token}&key=${public_key}`
+  expect(page).toContain(await qrOf(link))
+})
+
+test('the QR code is not a link, and no page carrying a pairing token may be cached (HH-3)', async () => {
+  const s = await start()
+  const unlocked = await s.unlock(setupPassword)
+  expect(unlocked.headers.get('cache-control')).toBe('no-store')
+  expect(await unlocked.text()).not.toMatch(/<a\b/)
+  const mistaken = await s.setUp({ ...firstMember, email: 'not an email', token: await s.pair() })
+  expect(mistaken.status).toBe(400)
+  expect(mistaken.headers.get('cache-control')).toBe('no-store')
 })
 
 test('a PUBLIC_URL that is not an http or https address stops the start, saying so (OPS-6)', async () => {
@@ -132,15 +144,15 @@ test('setup needs a pairing token, and a made-up one fails and creates nothing (
 
 test('a pairing token expires 5 minutes after it was shown (HH-3)', async () => {
   const s = await start()
-  const token = (await s.pair()).searchParams.get('token')!
+  const token = await s.pair()
   s.clock.now += 6 * MINUTE
   expect((await s.setUp({ ...firstMember, token })).status).toBe(403)
 })
 
 test('a pairing token works once: a second use, or a token shown before the latest, is refused (HH-3)', async () => {
   const s = await start()
-  const older = (await s.pair()).searchParams.get('token')!
-  const token = (await s.pair()).searchParams.get('token')!
+  const older = await s.pair()
+  const token = await s.pair()
   expect((await s.setUp({ ...firstMember, token: older })).status).toBe(403)
   // A mistake in the form does not use it up.
   expect((await s.setUp({ ...firstMember, email: 'not an email', token })).status).toBe(400)
@@ -150,7 +162,7 @@ test('a pairing token works once: a second use, or a token shown before the late
 
 test('setup 31 minutes after start fails, and a restart reopens it (HH-4, acceptance 2)', async () => {
   const s = await start()
-  const token = (await s.pair()).searchParams.get('token')!
+  const token = await s.pair()
   s.clock.now += 31 * MINUTE
   expect((await s.setUp({ ...firstMember, token })).status).toBe(403)
   expect((await s.app.request('/setup')).status).toBe(403)
@@ -158,12 +170,12 @@ test('setup 31 minutes after start fails, and a restart reopens it (HH-4, accept
 
   const restarted = await start({ dataDir: s.dataDir })
   expect((await restarted.setUp({ ...firstMember, token })).status).toBe(403) // the old token is dead
-  expect((await restarted.setUp({ ...firstMember, token: (await restarted.pair()).searchParams.get('token')! })).status).toBe(303)
+  expect((await restarted.setUp({ ...firstMember, token: await restarted.pair() })).status).toBe(303)
 })
 
 test('setup creates the Almirah and the first Member, and signs this device in (HH-6, HH-9)', async () => {
   const s = await start()
-  const res = await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  const res = await s.setUp({ ...firstMember, token: await s.pair() })
   expect(res.status).toBe(303)
   expect(res.headers.get('location')).toBe('/')
   const cookie = res.headers.get('set-cookie')!
@@ -178,7 +190,7 @@ test('setup creates the Almirah and the first Member, and signs this device in (
 
 test('setup takes a Home currency, and refuses a password under 12 characters (HH-6, HH-7)', async () => {
   const s = await start()
-  const token = (await s.pair()).searchParams.get('token')!
+  const token = await s.pair()
   const short = await s.setUp({ ...firstMember, token, password: 'elevenchars' })
   expect(short.status).toBe(400)
   expect(await short.text()).toContain('at least 12 characters')
@@ -191,7 +203,7 @@ test('setup takes a Home currency, and refuses a password under 12 characters (H
 
 test('once the first Member exists /setup is 404, including after a restart (HH-5, acceptance 3)', async () => {
   const s = await start()
-  await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  await s.setUp({ ...firstMember, token: await s.pair() })
   expect((await s.app.request('/setup')).status).toBe(404)
   expect((await s.unlock(setupPassword)).status).toBe(404)
   expect((await s.setUp({ ...firstMember, email: 'ravi@example.test', token: 'f'.repeat(32) })).status).toBe(404)
@@ -205,7 +217,7 @@ test('once the first Member exists /setup is 404, including after a restart (HH-
 
 test('/setup stays 404 after a restart when the server also serves the web app (HH-5)', async () => {
   const s = await start()
-  await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  await s.setUp({ ...firstMember, token: await s.pair() })
   const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
   writeFileSync(join(clientDir, 'index.html'), '<!doctype html><title>Made-up web app</title>')
 
@@ -217,7 +229,7 @@ test('/setup stays 404 after a restart when the server also serves the web app (
 
 test('a Member signs in with their password, each device getting its own session (HH-7, HH-9)', async () => {
   const s = await start()
-  await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  await s.setUp({ ...firstMember, token: await s.pair() })
   const signIn = (pw: string) =>
     s.app.request('http://almirah.example.test/api/auth/sign-in/email', {
       method: 'POST',
@@ -235,7 +247,7 @@ test('a Member signs in with their password, each device getting its own session
 
 test('nobody can sign themselves up, and /api/me refuses a request with no session', async () => {
   const s = await start()
-  await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  await s.setUp({ ...firstMember, token: await s.pair() })
   const res = await s.app.request('/api/auth/sign-up/email', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -247,7 +259,7 @@ test('nobody can sign themselves up, and /api/me refuses a request with no sessi
 
 test('the database file holds neither the cookie-signing secret nor the server private key in plain text (ADR 0007)', async () => {
   const s = await start()
-  const res = await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  const res = await s.setUp({ ...firstMember, token: await s.pair() })
   const authSecret = (await s.secrets.get('auth-secret', ALMIRAH))!
   const privateKey = (await s.secrets.get('server-private-key', ALMIRAH))!
   expect(authSecret.length).toBeGreaterThanOrEqual(32)
