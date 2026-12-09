@@ -7,7 +7,8 @@ import { openDatabase } from './core/db/open.ts'
 try {
   const db = await openDatabase({ dataDir: process.env.DATA_DIR ?? 'data', version: pkg.version })
   const port = Number(process.env.PORT ?? 8080)
-  serve({ fetch: createApp({ db, clientDir: process.env.CLIENT_DIR }).fetch, port })
+  const app = await createApp({ db, clientDir: process.env.CLIENT_DIR })
+  serve({ fetch: app.fetch, port })
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)
 } catch (e) {
   console.error(e instanceof Error ? e.message : e)

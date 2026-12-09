@@ -2,14 +2,20 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { sql } from 'kysely'
 import type { Db } from './core/db/open.ts'
+import { createAuth } from './core/people/auth.ts'
+import { createSetup } from './setup/setup.ts'
 
 export interface AppOptions {
   db: Db
   /** The folder holding the web app's built files. Left out, only the API is served. */
   clientDir?: string
+  /** Where the setup code is printed (HH-2). */
+  log?: (line: string) => void
+  now?: () => number
 }
 
-export function createApp({ db, clientDir }: AppOptions) {
+export async function createApp({ db, clientDir, log = console.log, now = Date.now }: AppOptions) {
+  const auth = await createAuth(db)
   const app = new Hono()
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', async (c) => {
@@ -24,6 +30,16 @@ export function createApp({ db, clientDir }: AppOptions) {
       const row = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
       return c.json({ version: row.value })
     })
+    .route('/', await createSetup({ db, auth, log, now }))
+    .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+    // Who is signed in on this device, and the Almirah they belong to.
+    .get('/api/me', async (c) => {
+      const session = await auth.api.getSession({ headers: c.req.raw.headers })
+      if (!session) return c.json({ error: 'Sign in first.' }, 401)
+      const almirah = await db.selectFrom('almirah').select(['name', 'home_currency']).executeTakeFirstOrThrow()
+      const { name, email, role } = session.user
+      return c.json({ member: { name, email, role }, almirah: { name: almirah.name, homeCurrency: almirah.home_currency } }, 200)
+    })
 
   if (clientDir) {
     app.use('*', serveStatic({ root: clientDir }))
@@ -33,4 +49,4 @@ export function createApp({ db, clientDir }: AppOptions) {
   return app
 }
 
-export type AppType = ReturnType<typeof createApp>
+export type AppType = Awaited<ReturnType<typeof createApp>>

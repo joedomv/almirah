@@ -7,6 +7,22 @@ import { migrations as coreMigrations } from './migrations/index.ts'
 
 export interface Database {
   meta: { key: string; value: string }
+  almirah: { id: number; name: string; home_currency: string; public_key: string; private_key: string }
+  person: { id: string; name: string; date_of_birth: string | null; relationship: string | null }
+  // The next three are better-auth's tables (ADR 0004), written here only by setup.
+  member: {
+    id: string
+    name: string
+    email: string
+    emailVerified: number
+    image: string | null
+    createdAt: string
+    updatedAt: string
+    personId: string
+    role: 'full' | 'limited'
+  }
+  session: { id: string; token: string; userId: string; expiresAt: string; createdAt: string; updatedAt: string }
+  account: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
 }
 
 export type Db = Kysely<Database>
