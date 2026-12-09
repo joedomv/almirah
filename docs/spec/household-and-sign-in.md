@@ -53,9 +53,10 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 
 - **HH-21** A Viewer can see a record when any of these holds: the Viewer is its Owner; the Viewer is a Guardian of its Owner; the Viewer is a Full Member and the record is not Private. A record owned by the Almirah is therefore seen by Full Members only.
 - **HH-22** Only a record's Owner, or a Guardian of its Owner, can mark it Private. A record owned by the Almirah cannot be Private.
-- **HH-23** Every read goes through `scoped(viewer)`. Routes and Ask tools are never given the raw database.
-- **HH-24** Every table declares either "has Owner and Private" or "inherits from" another table. A table with no declaration cannot be read through `scoped(viewer)`.
-- **HH-25** A privacy test suite runs against every declared table, every endpoint and every Ask tool. It fails if one Member can get another Member's Private record by any path, including totals, search and counts.
+- **HH-23** Every read goes through `scoped(viewer)`. Routes and Ask tools are never given the raw database. An Area is handed a core with no database in it, and an import rule stops it importing one. The exception is the core's sign-in code (setup, better-auth, devices, invites, reset links): it works on the sign-in tables, which have no declaration and so cannot be read through `scoped(viewer)` at all.
+- **HH-23a** Writes go through `scoped(viewer)` too. A Viewer can add or change only a record they can see, before and after the change.
+- **HH-24** Every table declares either "has Owner and Private" or "inherits from" another table. A table with no declaration cannot be read through `scoped(viewer)`. A table with no Owner column is owned by the Almirah, and a Person's own record is owned by that Person. A declaration carries a made-up example record, which the privacy suite uses.
+- **HH-25** A privacy test suite runs against every declared table, every endpoint and every Ask tool. It fails if one Member can get another Member's Private record by any path, including totals, search and counts. It finds the tables and endpoints by itself, and checks that every endpoint answers a Member the same whether or not another Member's Private records exist. The one thing an answer may say about hidden records is "As visible to you" (APP-10).
 - **HH-26** Wherever a Member marks something Private, the app says: "Private hides this from other Members in Almirah. It doesn't hide it from whoever runs the server."
 
 ### Leaving
@@ -70,7 +71,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `almirah` | name, Home currency, the server's key pair |
 | `person` | name, date of birth, relationship, Member or Dependent |
 | `member` | Person, name, email, role (Full or Limited), status (managed by better-auth) |
-| `account` | Member, password hash (managed by better-auth) |
+| `credential` | Member, password hash (managed by better-auth, which calls it `account`; renamed because an Account is something with a balance) |
 | `session` | Member, device name, last seen |
 | `passkey`, `totp` | Member's second factors |
 | `invite` | token hash, created by, bound Person if any, expiry, used at |

@@ -19,7 +19,7 @@ export function devicesRoutes(db: Db, auth: Auth) {
     .get('/', async (c) => {
       const signedIn = await auth.api.getSession({ headers: c.req.raw.headers })
       if (!signedIn) return c.json({ error: 'Sign in first.' }, 401)
-      // shortcut: filtered by Member here, because `scoped(viewer)` does not exist yet; #37 moves this behind it.
+      // Sign-in tables have no visibility declaration (HH-23), so this is filtered by Member here: a device is its Member's alone.
       const rows = await db
         .selectFrom('session')
         .select(['id', 'userAgent', 'createdAt', 'updatedAt'])
