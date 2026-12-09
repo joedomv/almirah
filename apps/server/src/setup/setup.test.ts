@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -182,6 +182,18 @@ test('once the first Member exists /setup is 404, including after a restart (HH-
   expect((await restarted.app.request('/setup')).status).toBe(404)
   expect((await restarted.unlock('f'.repeat(32))).status).toBe(404)
   expect((await restarted.setUp({ ...firstMember, token: 'f'.repeat(32) })).status).toBe(404)
+})
+
+test('/setup stays 404 after a restart when the server also serves the web app (HH-5)', async () => {
+  const s = await start()
+  await s.setUp({ ...firstMember, token: (await s.pair()).searchParams.get('token')! })
+  const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
+  writeFileSync(join(clientDir, 'index.html'), '<!doctype html><title>Made-up web app</title>')
+
+  const restarted = await start({ dataDir: s.dataDir, clientDir })
+  expect((await restarted.app.request('/')).status).toBe(200) // the web app is served
+  expect((await restarted.app.request('/setup')).status).toBe(404)
+  expect((await restarted.unlock(setupPassword)).status).toBe(404)
 })
 
 test('a Member signs in with their password, each device getting its own session (HH-7, HH-9)', async () => {

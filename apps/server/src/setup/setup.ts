@@ -33,8 +33,8 @@ export interface SetupOptions {
 export async function createSetup({ db, auth, secrets, setupPassword, log, now }: SetupOptions) {
   const memberExists = async () => (await db.selectFrom('member').select('id').limit(1).executeTakeFirst()) !== undefined
   const routes = new Hono()
-  // HH-5: with a Member already there, nothing is registered and /setup is a 404.
-  if (await memberExists()) return routes
+  // HH-5: with a Member already there, /setup is a 404, answered here so the web app's catch-all never serves it.
+  if (await memberExists()) return routes.all('/setup', (c) => c.notFound())
 
   const startedAt = now()
   const keys = generateKeyPairSync('ed25519')
