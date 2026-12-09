@@ -20,11 +20,11 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-3** The page shows a QR code, carrying the server URL, the token and the server's public key, only to a request that comes directly from a loopback, private or tailnet address and carries no proxy header. Any other request sees a form asking for the code from the logs.
 - **HH-4** Setup mode closes 30 minutes after the container starts. Restarting the container reopens it.
 - **HH-5** Once the first Member exists, `/setup` returns 404, permanently.
-- **HH-6** Setup creates the Almirah (a name and a Home currency, INR by default) and the first Member.
+- **HH-6** Setup creates the Almirah (a name and a Home currency, INR by default) and the first Member (a name, an email and a password).
 
 ### Sign-in and devices
 
-- **HH-7** A Member signs in with a password of at least 12 characters.
+- **HH-7** A Member signs in with their email and a password of at least 12 characters. The email only names the login: the Almirah never sends mail to it.
 - **HH-8** A Member can add a passkey and TOTP. The password always remains usable.
 - **HH-9** Each device gets its own long-lived session. The iOS app keeps it in the Keychain, and the web app in an HTTP-only cookie.
 - **HH-10** A Member can list their devices and revoke any one. A revoked device is signed out on its next request.
@@ -69,7 +69,8 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 |---|---|
 | `almirah` | name, Home currency, the server's key pair |
 | `person` | name, date of birth, relationship, Member or Dependent |
-| `member` | Person, role (Full or Limited), password hash, status (managed by better-auth) |
+| `member` | Person, name, email, role (Full or Limited), status (managed by better-auth) |
+| `account` | Member, password hash (managed by better-auth) |
 | `session` | Member, device name, last seen |
 | `passkey`, `totp` | Member's second factors |
 | `invite` | token hash, created by, bound Person if any, expiry, used at |
@@ -91,7 +92,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 ## Screens
 
 - **`/setup`:** the QR code, or the code form.
-- **Sign-in:** server address (or scan a QR code), password, then passkey or TOTP if set.
+- **Sign-in:** server address (or scan a QR code), email and password, then passkey or TOTP if set.
 - **Manage → People:** Members, Dependents and their Guardians, invites.
 - **Manage → Devices and sign-in:** devices, passkeys, TOTP, change password, leave.
 
