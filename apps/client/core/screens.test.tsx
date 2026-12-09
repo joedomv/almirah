@@ -6,6 +6,7 @@ import { AcceptInvite } from './sign-in/AcceptInvite'
 import { Connect } from './sign-in/Connect'
 import { Setup } from './sign-in/Setup'
 import { SignIn } from './sign-in/SignIn'
+import { Unreachable } from './sign-in/Unreachable'
 
 // The router and the camera belong to the device, so the tests stand in for them.
 let pathname = '/'
@@ -131,4 +132,19 @@ test('when the server cannot be reached, setup, joining and signing in say so an
     expect(screen.getByRole('button', { name: button }).getAttribute('aria-disabled')).not.toBe('true')
     unmount()
   }
+})
+
+test('when the saved server cannot be reached, the app can try again or be pointed at another server (APP-2)', () => {
+  const onRetry = vi.fn()
+  const onChangeServer = vi.fn()
+  render(<Unreachable onRetry={onRetry} onChangeServer={onChangeServer} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(onRetry).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Use another server' }))
+  expect(onChangeServer).toHaveBeenCalled()
+})
+
+test('the web app, which is served by its server, offers no other server (APP-2)', () => {
+  render(<Unreachable onRetry={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'Use another server' })).toBeNull()
 })

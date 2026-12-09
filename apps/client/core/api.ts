@@ -1,6 +1,6 @@
 import type { AppType } from '@almirah/server'
 import { hc } from 'hono/client'
-import { auth, leaveInvite, openedInvite, passkeysWork, savedServer, saveServer, session } from './device'
+import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveServer, session } from './device'
 import type { Safety } from './manage/DevicesAndSignIn'
 import type { InviteFields } from './sign-in/AcceptInvite'
 import type { ServerLink } from './sign-in/serverLink'
@@ -26,10 +26,17 @@ export async function loadServer(): Promise<boolean> {
   return server !== ''
 }
 
-export function useServer(link: ServerLink): void {
+export async function chooseServer(link: ServerLink): Promise<void> {
   server = link.server
-  saveServer(link)
+  await saveServer(link)
 }
+
+/** Forgets the server for this run, so the app asks for one again. Undefined on the web, which is served by its server. */
+export const leaveServer = changesServer
+  ? () => {
+      server = ''
+    }
+  : undefined
 
 export interface Me {
   member: { name: string; email: string; role: string; personId: string; totp: boolean }

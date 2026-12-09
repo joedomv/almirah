@@ -2,14 +2,15 @@ import { Slot } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { acceptInvite, leaveInvite, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, useServer, type Me } from '../core/api'
+import { acceptInvite, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
 import { Bar } from '../core/shell/Bar'
 import { SessionProvider } from '../core/shell/session'
 import { AcceptInvite } from '../core/sign-in/AcceptInvite'
 import { Connect } from '../core/sign-in/Connect'
 import { Setup } from '../core/sign-in/Setup'
 import { SignIn } from '../core/sign-in/SignIn'
-import { Body, Button, Screen } from '../core/ui'
+import { Unreachable } from '../core/sign-in/Unreachable'
+import { Screen } from '../core/ui'
 
 type State =
   | { at: 'loading' | 'connect' | 'signIn' | 'unreachable' }
@@ -46,15 +47,21 @@ export default function Root() {
       <SafeAreaView style={{ flex: 1, flexDirection: wide ? 'row' : 'column-reverse' }}>
         {state.at === 'loading' && <Screen title="Almirah" />}
         {state.at === 'unreachable' && (
-          <Screen title="Almirah">
-            <Body>The server cannot be reached.</Body>
-            <Button label="Try again" onPress={refresh} />
-          </Screen>
+          <Unreachable
+            onRetry={() => void refresh()}
+            onChangeServer={
+              leaveServer &&
+              (() => {
+                leaveServer()
+                setState({ at: 'connect' })
+              })
+            }
+          />
         )}
         {state.at === 'connect' && (
           <Connect
             onConnect={(link) => {
-              useServer(link)
+              void chooseServer(link)
               if (link.pairingToken) setState({ at: 'setup', token: link.pairingToken })
               else if (link.inviteToken) setState({ at: 'invite', token: link.inviteToken })
               else void refresh()

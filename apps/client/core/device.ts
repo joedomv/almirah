@@ -13,7 +13,10 @@ export const passkeysWork: boolean = typeof PublicKeyCredential !== 'undefined'
 
 export const savedServer = async (): Promise<string | null> => window.location.origin
 
-export const saveServer = (_link: ServerLink): void => {}
+export const saveServer = async (_link: ServerLink): Promise<void> => {}
+
+/** False: the web app always talks to the server that served it. */
+export const changesServer: boolean = false
 
 /** What a request to the server needs to carry the session. The browser sends the cookie by itself. */
 export const session = async (_server: string): Promise<{ headers: Record<string, string>; credentials?: RequestCredentials }> => ({ headers: {} })

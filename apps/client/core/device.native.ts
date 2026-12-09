@@ -19,9 +19,18 @@ export const savedServer = async (): Promise<string | null> => {
   return saved ? (JSON.parse(saved) as ServerLink).server : null
 }
 
-// The public key is kept with the address, for checking the server later.
-export const saveServer = (link: ServerLink): void =>
-  void SecureStore.setItemAsync(SERVER_KEY, JSON.stringify({ server: link.server, publicKey: link.publicKey }))
+// The expo client's own keys for the session (storagePrefix 'almirah'). Writing '{}' is how it clears them itself at sign-out.
+const SESSION_KEYS = ['almirah_cookie', 'almirah_session_data']
+
+// The public key is kept with the address, for checking the server later. A session belongs to the server it came
+// from, so pointing the app at a server drops any session it held.
+export const saveServer = async (link: ServerLink): Promise<void> => {
+  await Promise.all(SESSION_KEYS.map((key) => SecureStore.setItemAsync(key, '{}')))
+  await SecureStore.setItemAsync(SERVER_KEY, JSON.stringify({ server: link.server, publicKey: link.publicKey }))
+}
+
+/** True: the app can be pointed at another server, as when the saved one has moved (APP-2). */
+export const changesServer: boolean = true
 
 // 'omit' keeps the system's own cookie store out of it, so the Keychain copy is the only one.
 export const session = async (server: string): Promise<{ headers: Record<string, string>; credentials?: RequestCredentials }> => ({
