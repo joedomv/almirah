@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Image, Text, View } from 'react-native'
 import { api, serverAddress } from '../api'
-import { Body, Button, Problem, Screen, size } from '../ui'
+import { Body, Button, Problem, Screen, size, useSubmit } from '../ui'
 
 interface Person {
   id: string
@@ -28,8 +28,7 @@ export function People() {
   const [people, setPeople] = useState<Person[]>()
   const [invites, setInvites] = useState<Invite[]>()
   const [made, setMade] = useState<NewInvite | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, problem, setProblem, submit } = useSubmit()
 
   const load = async () => {
     const [p, i] = await Promise.all([api().api.people.$get(), api().api.invites.$get()])
@@ -39,20 +38,15 @@ export function People() {
   }
   useEffect(() => {
     load().catch(() => setProblem('The People of this Almirah could not be loaded.'))
-  }, [])
+  }, [setProblem])
 
   // Runs one change, then reloads the lists. A failure is said in words.
-  const change = async (what: string, run: () => Promise<boolean>) => {
-    setBusy(true)
-    setProblem(null)
-    try {
-      if (!(await run())) throw new Error()
+  const change = (what: string, run: () => Promise<boolean>) =>
+    submit(async () => {
+      if (!(await run().catch(() => false))) return what
       await load()
-    } catch {
-      setProblem(what)
-    }
-    setBusy(false)
-  }
+      return null
+    })
 
   const invite = () =>
     change('The invite could not be made. Try again.', async () => {
@@ -106,12 +100,12 @@ export function People() {
         {invites?.map((invite) => (
           <View role="listitem" key={invite.id} style={{ gap: 4 }}>
             <Body>Not used yet. Expires {when(invite.expiresAt)}.</Body>
-            <Button label={`Cancel the invite that expires ${when(invite.expiresAt)}`} onPress={() => void cancel(invite.id)} disabled={busy} />
+            <Button label={`Cancel the invite that expires ${when(invite.expiresAt)}`} onPress={() => cancel(invite.id)} disabled={busy} />
           </View>
         ))}
       </View>
       <Problem>{problem}</Problem>
-      <Button label="Invite a Member" onPress={() => void invite()} disabled={busy} />
+      <Button label="Invite a Member" onPress={invite} disabled={busy} />
     </Screen>
   )
 }

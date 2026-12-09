@@ -20,7 +20,7 @@ export function SignIn({ onSignIn, onCode, onPasskey }: Props) {
   const { busy, problem, submit: doing } = useSubmit()
 
   const submit = () =>
-    void doing(async () => {
+    doing(async () => {
       if (needsCode) return onCode(code.trim())
       const result = await onSignIn(email.trim(), password)
       if (result === null || typeof result === 'string') return result
@@ -47,7 +47,7 @@ export function SignIn({ onSignIn, onCode, onPasskey }: Props) {
       )}
       <Problem>{problem}</Problem>
       <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={submit} disabled={busy || (needsCode ? !code : !email || !password)} />
-      {onPasskey && !needsCode && <Button label="Sign in with a passkey" onPress={() => void doing(onPasskey)} disabled={busy} />}
+      {onPasskey && !needsCode && <Button label="Sign in with a passkey" onPress={() => doing(onPasskey)} disabled={busy} />}
     </Screen>
   )
 }

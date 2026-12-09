@@ -16,7 +16,7 @@ export function AcceptInvite({ onAccept }: { onAccept: (fields: InviteFields) =>
       <Field label="Your email, to sign in with" value={fields.email} onChangeText={set('email')} autoCapitalize="none" autoComplete="username" keyboardType="email-address" />
       <Field label="Password, at least 12 characters" value={fields.password} onChangeText={set('password')} secureTextEntry autoComplete="new-password" />
       <Problem>{problem}</Problem>
-      <Button label={busy ? 'Joining…' : 'Join'} onPress={() => void submit(() => onAccept({ ...fields, name: fields.name.trim(), email: fields.email.trim() }))} disabled={busy} />
+      <Button label={busy ? 'Joining…' : 'Join'} onPress={() => submit(() => onAccept({ ...fields, name: fields.name.trim(), email: fields.email.trim() }))} disabled={busy} />
     </Screen>
   )
 }

@@ -15,7 +15,8 @@ export default tseslint.config(
     linterOptions: { reportUnusedDisableDirectives: 'error' },
     plugins: { '@typescript-eslint': tseslint.plugin, 'react-hooks': reactHooks },
     rules: {
-      '@typescript-eslint/no-floating-promises': 'error',
+      // A promise discarded with `void` still counts: its rejection would go nowhere. Handle it, or await it.
+      '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
       '@typescript-eslint/no-unsafe-type-assertion': 'error',

@@ -17,7 +17,7 @@ export function Setup({ onSetUp }: { onSetUp: (fields: SetupFields) => Promise<s
       <Field label="Your email, to sign in with" value={fields.email} onChangeText={set('email')} autoCapitalize="none" autoComplete="username" keyboardType="email-address" />
       <Field label="Password, at least 12 characters" value={fields.password} onChangeText={set('password')} secureTextEntry autoComplete="new-password" />
       <Problem>{problem}</Problem>
-      <Button label={busy ? 'Creating…' : 'Create the Almirah'} onPress={() => void submit(() => onSetUp(fields))} disabled={busy} />
+      <Button label={busy ? 'Creating…' : 'Create the Almirah'} onPress={() => submit(() => onSetUp(fields))} disabled={busy} />
     </Screen>
   )
 }

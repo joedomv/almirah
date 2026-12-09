@@ -43,7 +43,9 @@ export function Connect({ onConnect }: { onConnect: (link: ServerLink) => Promis
 
   return (
     <Screen title="Find your Almirah">
-      <Button label="Scan a QR code" onPress={() => void scan()} />
+      <Button label="Scan a QR code" onPress={() => {
+          scan().catch(() => setProblem('The camera could not be opened. Type the address instead.'))
+        }} />
       <Field label="Or type your server's address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" onSubmitEditing={() => use(address)} />
       <Problem>{problem}</Problem>
       <Button label="Connect" onPress={() => use(address)} disabled={!address.trim()} />

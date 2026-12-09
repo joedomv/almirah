@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
 import { useMe } from '../../core/shell/session'
-import { AsVisibleToYou, Body, Button, Choice, Field, Lock, PRIVATE_MEANS, Problem, Screen, size, Toggle } from '../../core/ui'
+import { AsVisibleToYou, Body, Button, Choice, Field, Lock, PRIVATE_MEANS, Problem, Screen, size, Toggle, useSubmit } from '../../core/ui'
 import { money, toMinor } from './money'
 
 // TXN-2, in the order a Member is likeliest to want them.
@@ -43,8 +43,7 @@ export function Accounts() {
   const [asVisibleToYou, setAsVisibleToYou] = useState(false)
   const [people, setPeople] = useState<{ id: string; name: string }[]>([])
   const [form, setForm] = useState({ ...blank, currency: almirah.homeCurrency })
-  const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, problem, setProblem, submit } = useSubmit()
   const set = (change: Partial<typeof form>) => setForm((was) => ({ ...was, ...change }))
 
   const load = async () => {
@@ -57,30 +56,23 @@ export function Accounts() {
   }
   useEffect(() => {
     load().catch(() => setProblem('The Accounts could not be loaded.'))
-  }, [])
+  }, [setProblem])
 
   // Runs one change, then reloads the list. A refusal is said in the server's words.
-  const change = async (run: () => Promise<{ ok: boolean; json: () => Promise<unknown> }>, then?: () => void) => {
-    setBusy(true)
-    setProblem(null)
-    try {
+  const change = (run: () => Promise<{ ok: boolean; json: () => Promise<unknown> }>, then?: () => void) =>
+    submit(async () => {
       const res = await run()
-      if (!res.ok) setProblem((await refusal(res)) ?? 'The server refused. Try again.')
-      else {
-        then?.()
-        await load()
-      }
-    } catch {
-      setProblem('The server could not be reached. Try again.')
-    }
-    setBusy(false)
-  }
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      then?.()
+      await load()
+      return null
+    })
 
   const add = () => {
     const balanceMinor = form.balance.trim() ? toMinor(form.balance) : undefined
     if (!form.name.trim()) return setProblem('Give the Account a name.')
     if (balanceMinor === null) return setProblem('Write the balance as a number, such as 1250.50.')
-    void change(
+    change(
       () =>
         api().api.finance.accounts.$post({
           json: {
@@ -121,7 +113,7 @@ export function Accounts() {
               <Button
                 label={account.private ? `Stop keeping ${account.name} Private` : `Make ${account.name} Private`}
                 disabled={busy}
-                onPress={() => void change(() => api().api.finance.accounts[':id'].$patch({ param: { id: account.id }, json: { private: !account.private } }))}
+                onPress={() => change(() => api().api.finance.accounts[':id'].$patch({ param: { id: account.id }, json: { private: !account.private } }))}
               />
             )}
             {/* APP-17: the control that sets Private says what Private means. */}

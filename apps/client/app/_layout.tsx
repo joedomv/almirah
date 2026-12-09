@@ -21,24 +21,23 @@ export default function Root() {
   const [state, setState] = useState<State>({ at: 'loading' })
   const wide = useWindowDimensions().width >= 768
 
-  // Works out where this device stands: no server yet, not signed in, or signed in.
-  const refresh = async (): Promise<void> => {
-    try {
-      if (!(await loadServer())) return setState({ at: 'connect' })
+  // Works out where this device stands: no server yet, not signed in, or signed in. A server that does not answer is said.
+  const refresh = (): void => {
+    const where = async (): Promise<State> => {
+      if (!(await loadServer())) return { at: 'connect' }
       // An invite link opened in the browser goes to the join screen, until it has been used here (HH-15).
       const invite = openedInvite()
-      if (invite) return setState({ at: 'invite', token: invite })
+      if (invite) return { at: 'invite', token: invite }
       const signedIn = await me()
-      setState(signedIn ? { at: 'home', me: signedIn } : { at: 'signIn' })
-    } catch {
-      setState({ at: 'unreachable' })
+      return signedIn ? { at: 'home', me: signedIn } : { at: 'signIn' }
     }
+    where().then(setState, () => setState({ at: 'unreachable' }))
   }
-  useEffect(() => void refresh(), [])
+  useEffect(refresh, [])
 
   const passkey = signInWithPasskey
-  const then = async <T,>(problem: T) => {
-    if (!problem) await refresh()
+  const then = <T,>(problem: T) => {
+    if (!problem) refresh()
     return problem
   }
 
@@ -48,7 +47,7 @@ export default function Root() {
         {state.at === 'loading' && <Screen title="Almirah" />}
         {state.at === 'unreachable' && (
           <Unreachable
-            onRetry={() => void refresh()}
+            onRetry={refresh}
             onChangeServer={
               changesServer
                 ? () => {
@@ -65,7 +64,7 @@ export default function Root() {
               await chooseServer(link)
               if (link.pairingToken) setState({ at: 'setup', token: link.pairingToken })
               else if (link.inviteToken) setState({ at: 'invite', token: link.inviteToken })
-              else await refresh()
+              else refresh()
             }}
           />
         )}
@@ -88,7 +87,7 @@ export default function Root() {
           />
         )}
         {state.at === 'home' && (
-          <SessionProvider value={{ me: state.me, refresh: () => void refresh() }}>
+          <SessionProvider value={{ me: state.me, refresh }}>
             <Bar wide={wide} />
             <View style={{ flex: 1 }}>
               <Slot />

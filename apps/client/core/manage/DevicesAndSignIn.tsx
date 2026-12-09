@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Linking, ScrollView, Text, View } from 'react-native'
 import type { Device, Safety } from '../api'
-import { Body, Button, Field, Problem, Screen, size, useNewest } from '../ui'
+import { Body, Button, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
 
 interface Props {
   safety: Safety
@@ -50,16 +50,17 @@ const day = (iso: string) => new Date(iso).toLocaleDateString()
 
 function Devices({ safety }: { safety: Safety }) {
   const [devices, setDevices] = useState<Device[]>()
-  const [problem, setProblem] = useState<string | null>(null)
+  const { problem, setProblem, submit } = useSubmit()
   const newest = useNewest()
-  const load = useCallback(() => newest(safety.devices(), setDevices, () => setProblem('Your devices could not be loaded.')), [safety, newest])
-  useEffect(() => void load(), [load])
+  const load = useCallback(() => newest(safety.devices(), setDevices, () => setProblem('Your devices could not be loaded.')), [safety, newest, setProblem])
+  useEffect(load, [load])
 
-  const revoke = async (id: string) => {
-    const failed = await safety.revokeDevice(id)
-    setProblem(failed)
-    if (!failed) await load()
-  }
+  const revoke = (id: string) =>
+    submit(async () => {
+      const failed = await safety.revokeDevice(id)
+      if (!failed) load()
+      return failed
+    })
 
   return (
     <Section title="Devices">
@@ -70,7 +71,7 @@ function Devices({ safety }: { safety: Safety }) {
           <Body>
             Signed in {day(device.signedInAt)}, last used {day(device.lastSeenAt)}
           </Body>
-          {device.current ? <Body>This device</Body> : <Button label={`Sign out ${device.name}`} onPress={() => void revoke(device.id)} />}
+          {device.current ? <Body>This device</Body> : <Button label={`Sign out ${device.name}`} onPress={() => revoke(device.id)} />}
         </View>
       ))}
       <Problem>{problem}</Problem>
@@ -81,12 +82,12 @@ function Devices({ safety }: { safety: Safety }) {
 function Passkeys({ passkeys }: { passkeys: Safety['passkeys'] }) {
   const [list, setList] = useState<{ id: string; name: string }[]>([])
   const [name, setName] = useState('')
-  const [problem, setProblem] = useState<string | null>(null)
+  const { problem, setProblem, submit } = useSubmit()
   const newest = useNewest()
-  const load = useCallback(async () => {
-    if (passkeys) await newest(passkeys.list(), setList, () => setProblem('Your passkeys could not be loaded.'))
-  }, [passkeys, newest])
-  useEffect(() => void load(), [load])
+  const load = useCallback(() => {
+    if (passkeys) newest(passkeys.list(), setList, () => setProblem('Your passkeys could not be loaded.'))
+  }, [passkeys, newest, setProblem])
+  useEffect(load, [load])
 
   if (!passkeys) {
     return (
@@ -95,22 +96,24 @@ function Passkeys({ passkeys }: { passkeys: Safety['passkeys'] }) {
       </Section>
     )
   }
-  const change = async (doing: Promise<string | null>) => {
-    setProblem(await doing)
-    setName('')
-    await load()
-  }
+  const change = (doing: () => Promise<string | null>) =>
+    submit(async () => {
+      const failed = await doing()
+      setName('')
+      load()
+      return failed
+    })
   return (
     <Section title="Passkeys">
       <Body>Sign in with your fingerprint, face or device PIN. Your password always works too.</Body>
       {list.map((passkey) => (
         <View key={passkey.id} style={{ gap: 4 }}>
           <Body>{passkey.name}</Body>
-          <Button label={`Remove the passkey ${passkey.name}`} onPress={() => void change(passkeys.remove(passkey.id))} />
+          <Button label={`Remove the passkey ${passkey.name}`} onPress={() => change(() => passkeys.remove(passkey.id))} />
         </View>
       ))}
       <Field label="Name for the new passkey" value={name} onChangeText={setName} />
-      <Button label="Add a passkey" onPress={() => void change(passkeys.add(name.trim()))} />
+      <Button label="Add a passkey" onPress={() => change(() => passkeys.add(name.trim()))} />
       <Problem>{problem}</Problem>
     </Section>
   )
@@ -121,29 +124,32 @@ function Totp({ safety, startsOn }: { safety: Safety; startsOn: boolean }) {
   const [setup, setSetup] = useState<{ key: string; uri: string; backupCodes: string[] }>()
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [problem, setProblem] = useState<string | null>(null)
+  const { problem, setProblem, submit } = useSubmit()
 
-  const start = async () => {
-    const started = await safety.startTotp(password)
-    setPassword('')
-    if ('problem' in started) return setProblem(started.problem)
-    setProblem(null)
-    setSetup(started)
-  }
-  const confirm = async () => {
-    const failed = await safety.confirmTotp(code.trim())
-    setProblem(failed)
-    if (failed) return
-    setSetup(undefined)
-    setCode('')
-    setOn(true)
-  }
-  const stop = async () => {
-    const failed = await safety.stopTotp(password)
-    setPassword('')
-    setProblem(failed)
-    if (!failed) setOn(false)
-  }
+  const start = () =>
+    submit(async () => {
+      const started = await safety.startTotp(password)
+      setPassword('')
+      if ('problem' in started) return started.problem
+      setSetup(started)
+      return null
+    })
+  const confirm = () =>
+    submit(async () => {
+      const failed = await safety.confirmTotp(code.trim())
+      if (failed) return failed
+      setSetup(undefined)
+      setCode('')
+      setOn(true)
+      return null
+    })
+  const stop = () =>
+    submit(async () => {
+      const failed = await safety.stopTotp(password)
+      setPassword('')
+      if (!failed) setOn(false)
+      return failed
+    })
 
   return (
     <Section title="Authenticator codes">
@@ -152,22 +158,24 @@ function Totp({ safety, startsOn }: { safety: Safety; startsOn: boolean }) {
         <>
           <Body>Add this key to your authenticator app, then type the code the app shows.</Body>
           <Copyable label="Setup key">{setup.key}</Copyable>
-          <Button label="Open my authenticator app" onPress={() => void Linking.openURL(setup.uri)} />
+          <Button label="Open my authenticator app" onPress={() => {
+              Linking.openURL(setup.uri).catch(() => setProblem('No authenticator app opened. Add the setup key to it by hand.'))
+            }} />
           <Body>Backup codes. Each works once if you lose the app. Keep them somewhere safe: they are not shown again.</Body>
           <Copyable label="Backup codes">{setup.backupCodes.join('\n')}</Copyable>
           <Field label="Six-digit code from the app" value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" />
-          <Button label="Confirm the code" onPress={() => void confirm()} disabled={!code} />
+          <Button label="Confirm the code" onPress={confirm} disabled={!code} />
         </>
       ) : on ? (
         <>
           <Field label="Your password, to turn authenticator codes off" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" />
-          <Button label="Turn off authenticator codes" onPress={() => void stop()} disabled={!password} />
+          <Button label="Turn off authenticator codes" onPress={stop} disabled={!password} />
         </>
       ) : (
         <>
           <Body>After your password, signing in will also ask for a code from an authenticator app.</Body>
           <Field label="Your password, to turn authenticator codes on" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" />
-          <Button label="Turn on authenticator codes" onPress={() => void start()} disabled={!password} />
+          <Button label="Turn on authenticator codes" onPress={start} disabled={!password} />
         </>
       )}
       <Problem>{problem}</Problem>
@@ -178,18 +186,19 @@ function Totp({ safety, startsOn }: { safety: Safety; startsOn: boolean }) {
 function ResetLink({ safety }: { safety: Safety }) {
   const [email, setEmail] = useState('')
   const [link, setLink] = useState<string>()
-  const [problem, setProblem] = useState<string | null>(null)
+  const { problem, submit } = useSubmit()
 
-  const create = async () => {
-    const made = await safety.resetLink(email.trim())
-    setLink('link' in made ? made.link : undefined)
-    setProblem('problem' in made ? made.problem : null)
-  }
+  const create = () =>
+    submit(async () => {
+      const made = await safety.resetLink(email.trim())
+      setLink('link' in made ? made.link : undefined)
+      return 'problem' in made ? made.problem : null
+    })
   return (
     <Section title="A Member forgot their password">
       <Body>Create a link and send it to them yourself. Whoever opens it chooses that Member's new password, so send it only to them.</Body>
       <Field label="Email of the Member who forgot their password" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-      <Button label="Create a reset link" onPress={() => void create()} disabled={!email} />
+      <Button label="Create a reset link" onPress={create} disabled={!email} />
       {link && (
         <>
           <Copyable label="Reset link">{link}</Copyable>

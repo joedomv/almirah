@@ -179,3 +179,9 @@ test('an answer from server calls the screen no longer uses is ignored, even whe
   expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
   expect(screen.queryByText('Old key')).toBeNull()
 })
+
+test('a device sign-out that cannot reach the server is said in words, not dropped (HH-10, APP-23)', async () => {
+  render(<DevicesAndSignIn safety={safety({ revokeDevice: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) })} totpOn={false} onSignedOut={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out Almirah app' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: The server could not be reached. Try again.')
+})

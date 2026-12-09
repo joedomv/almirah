@@ -50,23 +50,21 @@ export function Button({ label, onPress, disabled }: { label: string; onPress: (
 }
 
 /**
- * A form's submit: `busy` while `work` runs, then `problem` holds what it resolved to (null when it worked).
- * A request that throws, such as a lost connection, is said in words, and the form can be sent again.
+ * What a button does when it talks to the server: `submit(work)` sets `busy` while `work` runs, then `problem` to
+ * what it resolved to (null when it worked). If `work` throws, such as on a lost connection, that is said in words,
+ * and the button can be pressed again. Nothing it starts is left unhandled.
  */
 export function useSubmit() {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const submit = async (work: () => Promise<string | null>) => {
+  const submit = (work: () => Promise<string | null>): void => {
     setBusy(true)
-    try {
-      setProblem(await work())
-    } catch {
-      setProblem('The server could not be reached. Try again.')
-    } finally {
-      setBusy(false)
-    }
+    setProblem(null)
+    work()
+      .finally(() => setBusy(false))
+      .then(setProblem, () => setProblem('The server could not be reached. Try again.'))
   }
-  return { busy, problem, submit }
+  return { busy, problem, setProblem, submit }
 }
 
 /**
@@ -75,9 +73,9 @@ export function useSubmit() {
  */
 export function useNewest() {
   const latest = useRef(0)
-  return useCallback(<T,>(answer: Promise<T>, keep: (value: T) => void, fail: () => void): Promise<void> => {
+  return useCallback(<T,>(answer: Promise<T>, keep: (value: T) => void, fail: () => void): void => {
     const mine = ++latest.current
-    return answer.then(
+    answer.then(
       (value) => void (mine === latest.current && keep(value)),
       () => void (mine === latest.current && fail()),
     )
