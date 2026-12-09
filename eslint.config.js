@@ -7,7 +7,8 @@ import tseslint from 'typescript-eslint'
 export default tseslint.config(
   { ignores: ['**/node_modules/', '**/dist/', '**/.expo/', 'scripts/fixtures/'] },
   {
-    files: ['apps/**/*.{ts,tsx}', 'scripts/**/*.ts'],
+    // The root tooling files are typed through the root tsconfig.json.
+    files: ['apps/**/*.{ts,tsx}', 'scripts/**/*.ts', '*.{ts,js,cjs}', '.dependency-cruiser.cjs'],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },

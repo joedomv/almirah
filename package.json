@@ -8,8 +8,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "typecheck": "tsc -p scripts && pnpm -r typecheck",
-    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p scripts && pnpm -r typecheck",
+    "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js .",
     "test": "vitest run",
     "import-rule": "depcruise apps",
     "secrets-scan": "node scripts/secrets-scan.ts",

@@ -10,3 +10,7 @@ const rulesBroken = async (code: string, filePath: string) =>
 test('a promise discarded with void is a lint error: its rejection would go nowhere', async () => {
   expect(await rulesBroken('const load = async () => 1\nvoid load()\n', 'apps/client/core/api.ts')).toContain('@typescript-eslint/no-floating-promises')
 }, 60_000)
+
+test.each(['vitest.config.ts', 'eslint.config.js', '.dependency-cruiser.cjs'])('the root tooling file %s gets the same rules', async (file) => {
+  expect(await rulesBroken('const load = async () => 1\nload()\n', file)).toContain('@typescript-eslint/no-floating-promises')
+}, 60_000)
