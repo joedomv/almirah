@@ -117,3 +117,10 @@ test('the database holds only a digest of a reset link, never the link itself (H
   expect(rows.length).toBeGreaterThan(0)
   expect(JSON.stringify(rows)).not.toContain(token)
 })
+
+test('with PUBLIC_URL set, a reset link is built from it, not from the address the request came in on (HH-12, OPS-6)', async () => {
+  const s = await startSignedIn(undefined, undefined, 'https://almirah.example.ts.net')
+  const res = await s.app.request('http://10.0.0.5:8080/api/reset-links', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'asha@example.test' }) }))
+  const { link }: { link: string } = await res.json()
+  expect(new URL(link).origin).toBe('https://almirah.example.ts.net')
+})

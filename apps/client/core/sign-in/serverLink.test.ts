@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { SETUP_PASSWORD, startFresh } from '@almirah/server/test-support'
 import { parseServerLink } from './serverLink'
 
 test('a typed address becomes an HTTPS server origin (APP-2)', () => {
@@ -28,4 +29,12 @@ test('a scanned invite QR code gives the server, the invite token and the public
     inviteToken: '0123abcd',
     publicKey: 'TWFkZS11cA',
   })
+})
+
+test('the QR code a real server shows behind an HTTPS proxy, with PUBLIC_URL set, is one the app accepts (APP-2, HH-3, OPS-6)', async () => {
+  const { app } = await startFresh({ publicUrl: 'https://almirah.example.ts.net' })
+  // The proxy ends HTTPS and speaks plain HTTP to the server.
+  const page = await (await app.request('http://10.0.0.5:8080/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
+  const link = /href="([^"]+)"/.exec(page)![1]!.replaceAll('&amp;', '&')
+  expect(parseServerLink(link)).toMatchObject({ server: 'https://almirah.example.ts.net', pairingToken: expect.stringMatching(/^[0-9a-f]{32}$/) })
 })

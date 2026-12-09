@@ -30,7 +30,7 @@ export async function createResetLink(db: Db, email: string, now: () => number =
   return `/reset-password?token=${token}`
 }
 
-export function resetRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () => number }) {
+export function resetRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth; publicUrl?: string; now: () => number }) {
   return (
     new Hono()
       // Whoever holds the link can take the account, so making one is a change to what the Almirah shares:
@@ -45,7 +45,7 @@ export function resetRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () => 
         async (c) => {
           const path = await createResetLink(db, c.req.valid('json').email, now)
           if (!path) return c.json({ error: 'No Member signs in with that email.' }, 404)
-          return c.json({ link: new URL(path, c.req.url).href }, 201)
+          return c.json({ link: new URL(path, publicUrl ?? c.req.url).href }, 201)
         },
       )
       // The page the link opens. Server-rendered, like /setup: the Member using it is signed in nowhere.

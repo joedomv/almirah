@@ -17,7 +17,8 @@ const RESET = 'reset-password:'
 export const storedResetIdentifier = (identifier: string) => RESET + createHash('sha256').update(identifier).digest('base64url')
 
 /** Sign-in and sessions, built on better-auth (ADR 0004). */
-export async function createAuth(db: Db, secrets: Secrets, now: () => number = Date.now) {
+/** `baseURL` is PUBLIC_URL; left out, better-auth takes the origin from each request. */
+export async function createAuth(db: Db, secrets: Secrets, now: () => number = Date.now, baseURL?: string) {
   // The key that signs session cookies. Kept encrypted, so a leaked database cannot forge a session (ADR 0007).
   let secret = await secrets.get('auth-secret', ALMIRAH)
   if (!secret) {
@@ -31,6 +32,7 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
   const typedEmail = (body: unknown) => (typeof body === 'object' && body !== null && 'email' in body ? String(body.email) : '').toLowerCase()
 
   return betterAuth({
+    baseURL,
     appName: 'Almirah', // the name an authenticator app shows beside the code
     database: { db, type: 'sqlite' },
     secret,

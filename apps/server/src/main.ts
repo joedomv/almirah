@@ -14,7 +14,7 @@ try {
   const secrets = createSecrets({ db, masterKey })
   const port = Number(process.env.PORT ?? 8080)
   // An empty SETUP_PASSWORD, as compose passes when .env has none, means none (HH-2).
-  const app = await createApp({ db, secrets, clientDir: process.env.CLIENT_DIR, setupPassword: process.env.SETUP_PASSWORD || undefined })
+  const app = await createApp({ db, secrets, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined })
   serve({ fetch: app.fetch, port })
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)
 } catch (e) {

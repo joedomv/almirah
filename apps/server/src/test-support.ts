@@ -17,19 +17,28 @@ const withCookie =
   (init = {}) => ({ ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), cookie } })
 const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
-/**
- * For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given.
- * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test.
- */
-export async function startSignedIn(now?: () => number, clientDir?: string) {
+/** The setup password every test server is started with. */
+export const SETUP_PASSWORD = 'made-up setup words'
+
+/** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL. */
+export async function startFresh({ now, clientDir, publicUrl }: { now?: () => number; clientDir?: string; publicUrl?: string } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const visibility = createVisibility(db)
   const clock = { now: Date.now() }
-  const setupPassword = 'made-up setup words'
-  const app = await createApp({ db, secrets, visibility, clientDir, setupPassword, now: now ?? (() => clock.now), log: () => {} })
-  const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword }) })).text()
+  const app = await createApp({ db, secrets, visibility, clientDir, publicUrl, setupPassword: SETUP_PASSWORD, now: now ?? (() => clock.now), log: () => {} })
+  return { app, db, secrets, visibility, dataDir, clock }
+}
+
+/**
+ * For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given.
+ * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test. `publicUrl` is PUBLIC_URL.
+ */
+export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string) {
+  const fresh = await startFresh({ now, clientDir, publicUrl })
+  const { app } = fresh
+  const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
   const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
   const res = await app.request('/setup', {
     method: 'POST',
@@ -51,5 +60,5 @@ export async function startSignedIn(now?: () => number, clientDir?: string) {
     new Promise<{ origin: string; close: () => void }>((resolve) => {
       const server = serve({ fetch: app.fetch, port: 0 }, ({ port }) => resolve({ origin: `http://localhost:${port}`, close: () => void server.close() }))
     })
-  return { app, db, secrets, visibility, signedIn, join: join_, listen, dataDir, clock }
+  return { ...fresh, signedIn, join: join_, listen }
 }

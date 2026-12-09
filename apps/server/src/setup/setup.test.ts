@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { createApp } from '../app.ts'
 import { openDatabase } from '../core/db/open.ts'
+import { createAuth } from '../core/people/auth.ts'
 import { ALMIRAH, createSecrets } from '../core/secrets/secrets.ts'
 
 const MINUTE = 60_000
@@ -19,12 +20,12 @@ const placeholder = /^SETUP_PASSWORD=(.*)$/m.exec(readFileSync(new URL('../../..
  * A fresh server, with `setupPassword` from .env (null: none). `lines` is what it logged, `clock.now` is its time. `unlock(pw)` enters a setup password and
  * `pair()` returns the pairing token from the QR code that a right one shows.
  */
-async function start({ dataDir = mkdtempSync(join(tmpdir(), 'almirah-')), setupPassword: given = setupPassword as string | null, clientDir = undefined as string | undefined } = {}) {
+async function start({ dataDir = mkdtempSync(join(tmpdir(), 'almirah-')), setupPassword: given = setupPassword as string | null, clientDir = undefined as string | undefined, publicUrl = undefined as string | undefined } = {}) {
   const db = await openDatabase({ dataDir, version: '1.2.3' })
   const lines: string[] = []
   const clock = { now: Date.parse('2026-01-01T00:00:00Z') }
   const secrets = createSecrets({ db, masterKey })
-  const app = await createApp({ db, secrets, clientDir, setupPassword: given ?? undefined, log: (line) => lines.push(line), now: () => clock.now })
+  const app = await createApp({ db, secrets, clientDir, publicUrl, setupPassword: given ?? undefined, log: (line) => lines.push(line), now: () => clock.now })
   const unlock = (pw: string) => app.request('http://almirah.example.test/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: pw }) })
   const pair = async (pw = given ?? loggedCode()!) => {
     const page = await (await unlock(pw)).text()
@@ -57,6 +58,17 @@ test('the right setup password shows a QR code carrying the server URL, a pairin
   expect(link.searchParams.get('token')).toMatch(/^[0-9a-f]{32}$/)
   expect(link.searchParams.get('token')).not.toBe(setupPassword)
   expect(link.searchParams.get('key')).toMatch(/^[\w-]{40,}$/)
+})
+
+test('a PUBLIC_URL that is not an http or https address stops the start, saying so (OPS-6)', async () => {
+  await expect(start({ publicUrl: 'almirah.example.ts.net' })).rejects.toThrow(/PUBLIC_URL/)
+})
+
+test('with PUBLIC_URL set, better-auth is given it as its base URL; without it, none (OPS-6)', async () => {
+  const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: '1.2.3' })
+  const secrets = createSecrets({ db, masterKey })
+  expect((await createAuth(db, secrets, Date.now, 'https://almirah.example.ts.net')).options.baseURL).toBe('https://almirah.example.ts.net')
+  expect((await createAuth(db, secrets)).options.baseURL).toBeUndefined()
 })
 
 test('a wrong setup password shows no QR code and no form (HH-2)', async () => {

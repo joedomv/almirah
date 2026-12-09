@@ -25,6 +25,8 @@ export interface AppOptions {
   secrets: Secrets
   /** The folder holding the web app's built files. Left out, only the API is served. */
   clientDir?: string
+  /** PUBLIC_URL from `.env`: the address Members reach the server on. Links and QR codes are built from it, else from each request (OPS-6). */
+  publicUrl?: string
   /** The setup password from `.env` (HH-2). Left out, the server makes one and logs it. */
   setupPassword?: string
   /** Where a generated setup password is printed, when `.env` sets none (HH-2). */
@@ -32,8 +34,9 @@ export interface AppOptions {
   now?: () => number
 }
 
-export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, setupPassword, log = console.log, now = Date.now }: AppOptions) {
-  const auth = await createAuth(db, secrets, now)
+export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now }: AppOptions) {
+  const publicUrl = given === undefined ? undefined : originOf(given)
+  const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   const core = createCore({ auth, visibility, now })
   core.declare(peopleTables)
@@ -50,13 +53,13 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
       }
     })
     .get('/api/version', (c) => c.json({ version }))
-    .route('/', await createSetup({ db, auth, secrets, setupPassword, log, now }))
+    .route('/', await createSetup({ db, auth, secrets, publicUrl, setupPassword, log, now }))
     .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
     .route('/api/me', meRoutes(core, auth))
-    .route('/', resetRoutes({ db, auth, now }))
+    .route('/', resetRoutes({ db, auth, publicUrl, now }))
     .route('/api/devices', devicesRoutes(db, auth))
     .route('/api/secrets', secretsRoutes(secrets, auth))
-    .route('/api/invites', invitesRoutes({ db, auth, now }))
+    .route('/api/invites', invitesRoutes({ db, auth, publicUrl, now }))
     .route('/api/people', peopleRoutes(core))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
@@ -67,6 +70,13 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     app.get('*', serveStatic({ root: clientDir, path: 'index.html' }))
   }
   return app
+}
+
+/** The origin of PUBLIC_URL. Anything but an http or https address stops the start. */
+function originOf(publicUrl: string): string {
+  const url = URL.parse(publicUrl)
+  if (url?.protocol !== 'https:' && url?.protocol !== 'http:') throw new Error(`PUBLIC_URL must be an http or https address, such as https://almirah.example.ts.net, not "${publicUrl}".`)
+  return url.origin
 }
 
 export type AppType = Awaited<ReturnType<typeof createApp>>

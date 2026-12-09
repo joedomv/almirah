@@ -131,3 +131,10 @@ test('an invite is refused, and nothing is saved, unless the server address is a
   }
   expect((await s.get('/api/invites')).invites).toEqual([])
 })
+
+test('with PUBLIC_URL set, an invite link is built from it, whatever address the inviting device sent (HH-14, OPS-6)', async () => {
+  const s = await startSignedIn(undefined, undefined, 'https://almirah.example.ts.net')
+  const res = await s.app.request('/api/invites', s.signedIn(json({ server: 'http://10.0.0.5:8080' })))
+  const { link }: { link: string } = await res.json()
+  expect(new URL(link).origin).toBe('https://almirah.example.ts.net')
+})

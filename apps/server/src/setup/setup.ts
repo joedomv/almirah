@@ -22,6 +22,8 @@ export interface SetupOptions {
   secrets: Secrets
   /** The setup password from `.env` (HH-2). Left out, the server makes a code and logs it. */
   setupPassword?: string
+  /** PUBLIC_URL's origin: the QR code carries it, since behind an HTTPS proxy the request itself may say http (OPS-6). */
+  publicUrl?: string
   log: (line: string) => void
   now: () => number
 }
@@ -30,7 +32,7 @@ export interface SetupOptions {
  * First run (ADR 0004): the server-rendered `/setup` page, open until the first Member exists.
  * The setup password unlocks a page with a QR code, which carries a pairing token that creates the Almirah once.
  */
-export async function createSetup({ db, auth, secrets, setupPassword, log, now }: SetupOptions) {
+export async function createSetup({ db, auth, secrets, setupPassword, publicUrl, log, now }: SetupOptions) {
   const memberExists = async () => (await db.selectFrom('member').select('id').limit(1).executeTakeFirst()) !== undefined
   const routes = new Hono()
   // HH-5: with a Member already there, /setup is a 404, answered here so the web app's catch-all never serves it.
@@ -73,7 +75,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, log, now }
     }
     failures.count = 0
     pairing = { token: randomBytes(16).toString('hex'), until: now() + PAIRING_MS }
-    const link = new URL('/setup', c.req.url)
+    const link = new URL('/setup', publicUrl ?? c.req.url)
     link.searchParams.set('token', pairing.token)
     link.searchParams.set('key', publicKey)
     const qr = await QRCode.toString(link.href, { type: 'svg', margin: 2 })

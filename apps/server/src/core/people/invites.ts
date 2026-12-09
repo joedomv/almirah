@@ -18,7 +18,8 @@ const hashOf = (token: string) => createHash('sha256').update(token).digest('hex
  * Invites (HH-14 to HH-16).
  * shortcut: every invite makes a Full Member; the role, Guardians and an invite bound to a Dependent arrive with #38.
  */
-export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () => number }) {
+/** `publicUrl`, when set, is where invite links point, whatever address the inviting device sent (OPS-6). */
+export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth; publicUrl?: string; now: () => number }) {
   const fullMember = requireFullMember(auth)
   const iso = () => new Date(now()).toISOString()
   const open = (token: unknown) =>
@@ -85,7 +86,7 @@ export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () =
           const token = randomBytes(16).toString('hex') // 128 bits
           const id = newId()
           const expiresAt = new Date(now() + LIFETIME_MS).toISOString()
-          const link = new URL('/invite', c.req.valid('json').server)
+          const link = new URL('/invite', publicUrl ?? c.req.valid('json').server)
           link.searchParams.set('token', token)
           link.searchParams.set('key', public_key)
           // Made before the invite is saved, so a failure here leaves no invite that was never handed over.

@@ -7,8 +7,10 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Empty when .env has none: the server then prints a setup code in its logs (HH-2).
+      # Empty when .env has none: the server then makes a setup password and prints it in its logs (HH-2).
       SETUP_PASSWORD: ${SETUP_PASSWORD:-}
+      # The address Members reach the Almirah on (OPS-6). Empty: taken from each request.
+      PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
       - ./data:/data
       # The master key, kept apart from the data (OPS-5).
