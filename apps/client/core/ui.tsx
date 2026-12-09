@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Platform, Pressable, Text, TextInput, View, type TextInputProps, type TextStyle } from 'react-native'
 
 // APP-23: text follows the reader's text size. iOS scales points by itself; the web needs rem.
@@ -46,6 +46,26 @@ export function Button({ label, onPress, disabled }: { label: string; onPress: (
       <Text style={[text, { fontWeight: 'bold' }]}>{label}</Text>
     </Pressable>
   )
+}
+
+/**
+ * A form's submit: `busy` while `work` runs, then `problem` holds what it resolved to (null when it worked).
+ * A request that throws, such as a lost connection, is said in words, and the form can be sent again.
+ */
+export function useSubmit() {
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const submit = async (work: () => Promise<string | null>) => {
+    setBusy(true)
+    try {
+      setProblem(await work())
+    } catch {
+      setProblem('The server could not be reached. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, problem, submit }
 }
 
 /** A problem, said in words and announced by screen readers: never colour alone (APP-23). */

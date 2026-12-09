@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Field, Problem, Screen } from '../ui'
+import { Button, Field, Problem, Screen, useSubmit } from '../ui'
 
 /** Null when it worked, or what went wrong, in words. */
 type Outcome = Promise<string | null>
@@ -17,16 +17,10 @@ export function SignIn({ onSignIn, onCode, onPasskey }: Props) {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [needsCode, setNeedsCode] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, problem, submit: doing } = useSubmit()
 
-  const doing = async (work: () => Outcome) => {
-    setBusy(true)
-    setProblem(await work())
-    setBusy(false)
-  }
   const submit = () =>
-    doing(async () => {
+    void doing(async () => {
       if (needsCode) return onCode(code.trim())
       const result = await onSignIn(email.trim(), password)
       if (result === null || typeof result === 'string') return result

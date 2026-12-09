@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Field, Problem, Screen } from '../ui'
+import { Button, Field, Problem, Screen, useSubmit } from '../ui'
 
 export interface SetupFields {
   almirahName: string
@@ -12,15 +12,9 @@ export interface SetupFields {
 /** First run inside the app, after scanning the setup QR code (HH-6). The web does this on the server's own /setup page. */
 export function Setup({ onSetUp }: { onSetUp: (fields: SetupFields) => Promise<string | null> }) {
   const [fields, setFields] = useState<SetupFields>({ almirahName: '', homeCurrency: 'INR', name: '', email: '', password: '' })
-  const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   const set = (key: keyof SetupFields) => (value: string) => setFields((f) => ({ ...f, [key]: value }))
 
-  const submit = async () => {
-    setBusy(true)
-    setProblem(await onSetUp(fields))
-    setBusy(false)
-  }
+  const { busy, problem, submit } = useSubmit()
 
   return (
     <Screen title="Set up Almirah">
@@ -30,7 +24,7 @@ export function Setup({ onSetUp }: { onSetUp: (fields: SetupFields) => Promise<s
       <Field label="Your email, to sign in with" value={fields.email} onChangeText={set('email')} autoCapitalize="none" autoComplete="username" keyboardType="email-address" />
       <Field label="Password, at least 12 characters" value={fields.password} onChangeText={set('password')} secureTextEntry autoComplete="new-password" />
       <Problem>{problem}</Problem>
-      <Button label={busy ? 'Creating…' : 'Create the Almirah'} onPress={submit} disabled={busy} />
+      <Button label={busy ? 'Creating…' : 'Create the Almirah'} onPress={() => void submit(() => onSetUp(fields))} disabled={busy} />
     </Screen>
   )
 }

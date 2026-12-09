@@ -104,8 +104,16 @@ export async function setUp(token: string, fields: SetupFields): Promise<string 
   })
   if (res.status === 404) return 'This Almirah is already set up. Sign in instead.'
   if (!res.ok) return ((await res.json()) as { error: string }).error
-  const signedIn = await signIn(fields.email, fields.password)
-  return typeof signedIn === 'string' ? signedIn : null
+  return signInAfterJoining(fields.email, fields.password)
+}
+
+/**
+ * Signs in a Member who was just created. Null whatever happens: the form that made them cannot be sent again,
+ * so when this fails the device goes on to the sign-in screen, where it can be tried again.
+ */
+async function signInAfterJoining(email: string, password: string): Promise<null> {
+  await signIn(email, password).catch(() => null)
+  return null
 }
 
 export async function serverVersion(): Promise<string> {
@@ -120,8 +128,7 @@ export const serverAddress = (): string => server || window.location.origin
 export async function acceptInvite(token: string, fields: InviteFields): Promise<string | null> {
   const res = await api().api.invites.accept.$post({ json: { token, ...fields } })
   if (!res.ok) return ((await res.json()) as { error: string }).error
-  const signedIn = await signIn(fields.email, fields.password)
-  return typeof signedIn === 'string' ? signedIn : null
+  return signInAfterJoining(fields.email, fields.password)
 }
 
 export { leaveInvite, openedInvite }

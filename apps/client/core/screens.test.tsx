@@ -115,3 +115,20 @@ test('scanning an invite QR code in the app hands over the server and the invite
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
   expect(onConnect).toHaveBeenCalledWith({ server: 'https://almirah.example.ts.net', inviteToken: '0123abcd' })
 })
+
+test('when the server cannot be reached, setup, joining and signing in say so and can be tried again (HH-6, HH-7, HH-15)', async () => {
+  const lost = () => vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+  const forms = [
+    { ui: <Setup onSetUp={lost()} />, button: 'Create the Almirah' },
+    { ui: <AcceptInvite onAccept={lost()} />, button: 'Join' },
+    { ui: <SignIn onSignIn={lost()} onCode={vi.fn()} />, button: 'Sign in', fill: ['Email', 'Password'] },
+  ]
+  for (const { ui, button, fill = [] } of forms) {
+    const { unmount } = render(ui)
+    for (const label of fill) type(label, 'made-up value')
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Not done: The server could not be reached. Try again.')
+    expect(screen.getByRole('button', { name: button }).getAttribute('aria-disabled')).not.toBe('true')
+    unmount()
+  }
+})
