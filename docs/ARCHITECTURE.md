@@ -154,7 +154,7 @@ The Ask module runs a tool-calling loop of at most five steps. The tools are coa
 - **Private is enforced by the app, not by encryption.** Whoever runs the server can read its data, and the app says so. [ADR 0004](adr/0004-sign-in-and-private-enforcement.md)
 - **Secrets are encrypted under a master key** kept in `keys/` on the host, apart from the data. Host disk encryption covers data at rest. [ADR 0007](adr/0007-secrets-and-encryption-at-rest.md)
 - **Backups are always encrypted** before they leave the server. [ADR 0001](adr/0001-single-container-typescript-sqlite.md)
-- **First run** is protected by a one-time token, a local-network check and a 30-minute window. [ADR 0004](adr/0004-sign-in-and-private-enforcement.md)
+- **First run** is protected by a setup password (set in `.env`, or printed in the logs), a single-use pairing token that lasts 5 minutes, and a 30-minute window. Nothing depends on where a request appears to come from. [ADR 0004](adr/0004-sign-in-and-private-enforcement.md)
 
 ## The client
 
