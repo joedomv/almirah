@@ -7,6 +7,7 @@ import { migrations as coreMigrations } from './migrations/index.ts'
 
 export interface Database {
   meta: { key: string; value: string }
+  secret: { owner: string; name: string; encrypted_value: Buffer }
 }
 
 export type Db = Kysely<Database>

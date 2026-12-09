@@ -1,0 +1,25 @@
+import { Hono } from 'hono'
+import { requireFullMember } from '../people/require-full-member.ts'
+import { ALMIRAH, type Secrets } from './secrets.ts'
+
+/** The secrets a Full Member types into Manage. Every other secret is written by server code only. */
+export const settableSecrets = ['anthropic-api-key', 'openai-api-key', 'tiingo-api-key']
+
+export function secretsRoutes(secrets: Secrets) {
+  return new Hono()
+    .use(requireFullMember)
+    // OPS-11: the names that are set, never a value.
+    .get('/', async (c) => c.json({ set: await secrets.names(ALMIRAH) }))
+    .put('/:name', async (c) => {
+      const name = c.req.param('name')
+      if (!settableSecrets.includes(name)) return c.json({ error: 'There is no secret with that name.' }, 404)
+      // A parse error would quote the body, so it is dropped unseen (OPS-12).
+      const body: unknown = await c.req.json().catch(() => undefined)
+      const value = (body as { value?: unknown } | undefined)?.value
+      if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
+        return c.json({ error: 'Send the secret as {"value": "…"}, up to 4096 characters.' }, 400)
+      }
+      await secrets.set(name, ALMIRAH, value)
+      return c.body(null, 204)
+    })
+}

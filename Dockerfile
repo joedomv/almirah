@@ -12,11 +12,11 @@ COPY . .
 RUN pnpm build
 
 FROM base
-ENV NODE_ENV=production DATA_DIR=/data CLIENT_DIR=/app/apps/client/dist PORT=8080
+ENV NODE_ENV=production DATA_DIR=/data KEYS_DIR=/keys CLIENT_DIR=/app/apps/client/dist PORT=8080
 RUN pnpm install --frozen-lockfile --prod --filter @almirah/server
 COPY apps/server apps/server
 COPY --from=build /app/apps/client/dist apps/client/dist
-VOLUME /data
+VOLUME /data /keys
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD node -e "fetch('http://localhost:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"

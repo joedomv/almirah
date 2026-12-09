@@ -98,6 +98,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | `GET /api/backups/targets`, `POST`, `DELETE /:id` | Backup targets |
 | `POST /api/backups/password` | Set the backup password, once |
 | `POST /api/backups/run` | Take a snapshot now |
+| `GET /api/secrets` | The names of the secrets that are set, never a value |
 | `PUT /api/secrets/:name` | Set a secret; nothing reads one back |
 
 Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-member`.

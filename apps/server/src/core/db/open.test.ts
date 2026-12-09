@@ -25,7 +25,7 @@ test('a pending migration runs on start, after a snapshot to pre-upgrade/ (OPS-2
   const dataDir = tempDir()
   await (await openDatabase({ dataDir, version: '1.0.0' })).destroy()
 
-  const db = await openDatabase({ dataDir, version: '1.1.0', migrations: { ...migrations, '0002_notes': addsNotes } })
+  const db = await openDatabase({ dataDir, version: '1.1.0', migrations: { ...migrations, '9999_notes': addsNotes } })
   await sql`insert into notes (body) values ('hello')`.execute(db)
   await db.destroy()
 
@@ -46,8 +46,8 @@ test('a failing migration stops the start and names the snapshot, which stays in
   const dataDir = tempDir()
   await (await openDatabase({ dataDir, version: '1.0.0' })).destroy()
 
-  const start = openDatabase({ dataDir, version: '1.1.0', migrations: { ...migrations, '0002_fails': fails } })
-  await expect(start).rejects.toThrow(/0002_fails.*made-up failure/)
+  const start = openDatabase({ dataDir, version: '1.1.0', migrations: { ...migrations, '9999_fails': fails } })
+  await expect(start).rejects.toThrow(/9999_fails.*made-up failure/)
 
   const [snapshot] = readdirSync(join(dataDir, 'pre-upgrade'))
   await expect(start).rejects.toThrow(join(dataDir, 'pre-upgrade', snapshot!))
@@ -55,11 +55,11 @@ test('a failing migration stops the start and names the snapshot, which stays in
 
 test('a database written by a newer version is refused and left untouched (OPS-29)', async () => {
   const dataDir = tempDir()
-  await (await openDatabase({ dataDir, version: '2.0.0', migrations: { ...migrations, '0002_notes': addsNotes } })).destroy()
+  await (await openDatabase({ dataDir, version: '2.0.0', migrations: { ...migrations, '9999_notes': addsNotes } })).destroy()
 
   await expect(openDatabase({ dataDir, version: '1.0.0' })).rejects.toThrow(/newer version/)
 
-  const db = await openDatabase({ dataDir, version: '2.0.0', migrations: { ...migrations, '0002_notes': addsNotes } })
+  const db = await openDatabase({ dataDir, version: '2.0.0', migrations: { ...migrations, '9999_notes': addsNotes } })
   expect(readdirSync(dataDir)).not.toContain('pre-upgrade')
   await db.destroy()
 })
