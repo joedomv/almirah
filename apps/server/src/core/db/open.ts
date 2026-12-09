@@ -9,7 +9,7 @@ export interface Database {
   meta: { key: string; value: string }
   almirah: { id: number; name: string; home_currency: string; public_key: string }
   person: { id: string; name: string; date_of_birth: string | null; relationship: string | null }
-  // The next three are better-auth's tables (ADR 0004), written here only by setup.
+  // The next four are better-auth's tables (ADR 0004), written here only by setup.
   member: {
     id: string
     name: string
@@ -21,7 +21,8 @@ export interface Database {
     personId: string
     role: 'full' | 'limited'
   }
-  session: { id: string; token: string; userId: string; expiresAt: string; createdAt: string; updatedAt: string }
+  session: { id: string; token: string; userId: string; userAgent?: string | null; expiresAt: string; createdAt: string; updatedAt: string }
+  verification: { id: string; identifier: string; value: string; expiresAt: string; createdAt: string; updatedAt: string }
   account: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
 }

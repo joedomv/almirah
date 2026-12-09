@@ -6,17 +6,19 @@ import { createApp } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 
-/** For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. */
+/** For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. `clock.now` is the server's time. */
 export async function startSignedIn() {
-  const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: '1.0.0' })
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
+  const db = await openDatabase({ dataDir, version: '1.0.0' })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
+  const clock = { now: Date.now() }
   let token = ''
-  const app = await createApp({ db, secrets, log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
+  const app = await createApp({ db, secrets, log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]), now: () => clock.now })
   const res = await app.request('/setup', {
     method: 'POST',
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),
   })
   const cookie = res.headers.get('set-cookie')!.split(';')[0]!
   const signedIn = (init: RequestInit = {}): RequestInit => ({ ...init, headers: { ...(init.headers as Record<string, string>), cookie } })
-  return { app, db, secrets, signedIn }
+  return { app, db, secrets, signedIn, dataDir, clock }
 }

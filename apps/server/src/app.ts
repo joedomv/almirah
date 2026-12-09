@@ -2,6 +2,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { sql } from 'kysely'
 import type { Db } from './core/db/open.ts'
+import { devicesRoutes } from './core/people/devices.ts'
 import { createAuth } from './core/people/auth.ts'
 import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
@@ -43,6 +44,7 @@ export async function createApp({ db, secrets, clientDir, log = console.log, now
       const { name, email, role } = session.user
       return c.json({ member: { name, email, role }, almirah: { name: almirah.name, homeCurrency: almirah.home_currency } }, 200)
     })
+    .route('/api/devices', devicesRoutes(db, auth))
     .route('/api/secrets', secretsRoutes(secrets, auth))
 
   if (clientDir) {
