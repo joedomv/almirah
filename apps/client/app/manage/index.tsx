@@ -18,6 +18,9 @@ export default function Manage() {
       <Link href="/manage/people" accessibilityLabel="People">
         <Body>People</Body>
       </Link>
+      <Link href="/manage/accounts" accessibilityLabel="Accounts">
+        <Body>Accounts</Body>
+      </Link>
       <Link href="/manage/devices" accessibilityLabel="Devices and sign-in">
         <Body>Devices and sign-in</Body>
       </Link>

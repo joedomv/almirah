@@ -32,7 +32,7 @@ export function useServer(link: ServerLink): void {
 }
 
 export interface Me {
-  member: { name: string; email: string; role: string; totp: boolean }
+  member: { name: string; email: string; role: string; personId: string; totp: boolean }
   almirah: { name: string; homeCurrency: string }
 }
 

@@ -57,3 +57,63 @@ export function Problem({ children }: { children: string | null }) {
     </Text>
   )
 }
+
+/** One choice out of a few. The chosen one is marked with a filled dot, never colour alone (APP-23). */
+export function Choice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void }) {
+  return (
+    <View role="radiogroup" aria-label={label} style={{ gap: 4 }}>
+      <Text style={text} aria-hidden>
+        {label}
+      </Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {options.map((option) => {
+          const chosen = option.value === value
+          return (
+            <Pressable
+              key={option.value}
+              role="radio"
+              aria-checked={chosen}
+              accessibilityLabel={option.label}
+              onPress={() => onChange(option.value)}
+              style={{ borderWidth: chosen ? 2 : 1, borderRadius: 6, padding: 8 }}
+            >
+              <Text style={[text, { fontWeight: chosen ? 'bold' : 'normal' }]}>
+                <Text aria-hidden>{chosen ? '◉ ' : '○ '}</Text>
+                {option.label}
+              </Text>
+            </Pressable>
+          )
+        })}
+      </View>
+    </View>
+  )
+}
+
+/** An on-or-off setting, shown as a ticked or empty box with its name (APP-23). */
+export function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <Pressable role="switch" aria-checked={value} accessibilityLabel={label} onPress={() => onChange(!value)} style={{ padding: 8 }}>
+      <Text style={text}>
+        <Text aria-hidden>{value ? '☑ ' : '☐ '}</Text>
+        {label}
+      </Text>
+    </Pressable>
+  )
+}
+
+/** HH-26: said wherever a Member marks something Private (APP-17). */
+export const PRIVATE_MEANS = "Private hides this from other Members in Almirah. It doesn't hide it from whoever runs the server."
+
+/** APP-16: the lock mark a Private record carries wherever it appears. */
+export function Lock() {
+  return (
+    <Text role="img" aria-label="Private" style={text}>
+      {'\u{1F512} '}
+    </Text>
+  )
+}
+
+/** APP-10: said beside a total or list that leaves out something this Viewer cannot see. */
+export function AsVisibleToYou({ when }: { when: boolean }) {
+  return when ? <Body>As visible to you</Body> : null
+}

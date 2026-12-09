@@ -9,39 +9,65 @@ import { accountKinds, type AccountKind, type FinanceTables } from './schema/tab
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
 
-/** Reads the fields of an Account a Member may set. `all` demands the ones a new Account must have. Returns what is wrong, as a string. */
-function accountFields(body: Record<string, unknown>, all: boolean) {
-  const row: Partial<Omit<FinanceTables['account'], 'id'>> = {}
-  const has = (key: string) => (all && ['name', 'kind', 'currency', 'ownerId'].includes(key)) || body?.[key] !== undefined
+/** What a Member sends to add an Account. Changing one takes any of these but the currency. */
+export interface AccountInput {
+  name: string
+  kind: AccountKind
+  institution?: string | null
+  currency: string
+  /** A Person's id, or null for the Almirah. */
+  ownerId: string | null
+  private?: boolean
+  inTotals?: boolean
+  /** The balance today, in whole minor units. */
+  balanceMinor?: number | null
+}
+
+/** Checks what was sent. `all` demands what a new Account must have. Returns what is wrong, as a string. */
+function checked<All extends boolean>(body: Record<string, unknown>, all: All): string | (All extends true ? AccountInput : Partial<Omit<AccountInput, 'currency' | 'balanceMinor'>>) {
+  const input: Partial<AccountInput> = {}
+  const has = (key: string) => (all && ['name', 'kind', 'ownerId'].includes(key)) || body?.[key] !== undefined
   if (has('name')) {
     if (typeof body.name !== 'string' || !body.name.trim()) return 'Give the Account a name.'
-    row.name = body.name.trim()
+    input.name = body.name.trim()
   }
   if (has('kind')) {
     if (!accountKinds.includes(body.kind as AccountKind)) return `The kind must be one of: ${accountKinds.join(', ')}.`
-    row.kind = body.kind as AccountKind
+    input.kind = body.kind as AccountKind
   }
   if (has('institution')) {
     if (body.institution !== null && typeof body.institution !== 'string') return 'The institution must be text.'
-    row.institution = body.institution?.trim() || null
-  }
-  // An Account keeps its one currency (TXN-1), so it is set only when the Account is added.
-  if (all) {
-    if (typeof body.currency !== 'string' || !/^[A-Z]{3}$/.test(body.currency)) return 'The currency must be an ISO code, such as INR.'
-    row.currency = body.currency
+    input.institution = body.institution?.trim() || null
   }
   if (has('ownerId')) {
     if (body.ownerId !== null && typeof body.ownerId !== 'string') return 'Set ownerId to a Person, or to null for the Almirah.'
-    row.owner_id = body.ownerId
+    input.ownerId = body.ownerId
   }
-  for (const [key, column] of [['private', 'private'], ['inTotals', 'in_totals']] as const) {
+  for (const key of ['private', 'inTotals'] as const) {
     if (!has(key)) continue
     if (typeof body[key] !== 'boolean') return `${key} must be true or false.`
-    row[column] = body[key] ? 1 : 0
+    input[key] = body[key]
   }
-  if (all) return { private: 0, in_totals: 1, institution: null, ...row }
-  return row
+  // An Account keeps its one currency (TXN-1), and its balance changes by a new Balance snapshot, so both are set only when it is added.
+  if (all) {
+    if (typeof body.currency !== 'string' || !/^[A-Z]{3}$/.test(body.currency)) return 'The currency must be an ISO code, such as INR.'
+    input.currency = body.currency
+    const balanceMinor = body.balanceMinor ?? null
+    if (balanceMinor !== null && !Number.isSafeInteger(balanceMinor)) return 'The balance must be whole minor units, such as paise.'
+    input.balanceMinor = balanceMinor as number | null
+  }
+  return input as never
 }
+
+/** The columns an input sets. */
+const columns = (input: Partial<AccountInput>) => ({
+  ...(input.name !== undefined && { name: input.name }),
+  ...(input.kind !== undefined && { kind: input.kind }),
+  ...(input.institution !== undefined && { institution: input.institution }),
+  ...(input.ownerId !== undefined && { owner_id: input.ownerId }),
+  ...(input.private !== undefined && { private: input.private ? 1 : 0 }),
+  ...(input.inTotals !== undefined && { in_totals: input.inTotals ? 1 : 0 }),
+})
 
 /** The Accounts the Viewer can see, each with its newest Balance snapshot. */
 async function accounts(scoped: Scoped<FinanceTables>) {
@@ -92,17 +118,15 @@ export function routes(core: Core) {
     .post(
       '/accounts',
       validator('json', (body: Record<string, unknown>, c) => {
-        const row = accountFields(body, true)
-        if (typeof row === 'string') return c.json({ error: row }, 400)
-        const balanceMinor = body.balanceMinor ?? null
-        if (balanceMinor !== null && !Number.isSafeInteger(balanceMinor)) return c.json({ error: 'The balance must be whole minor units, such as paise.' }, 400)
-        return { row: row as Omit<FinanceTables['account'], 'id'>, balanceMinor: balanceMinor as number | null }
+        const input = checked(body, true)
+        return typeof input === 'string' ? c.json({ error: input }, 400) : input
       }),
       async (c) => {
-        const { row, balanceMinor } = c.req.valid('json')
+        const input = c.req.valid('json')
+        const balanceMinor = input.balanceMinor ?? null
         const id = newId()
         const result = await written(async () => {
-          await c.var.scoped.insert('account', { id, ...row })
+          await c.var.scoped.insert('account', { id, institution: null, private: 0, in_totals: 1, currency: input.currency, ...columns(input), name: input.name, kind: input.kind, owner_id: input.ownerId })
           // shortcut: two writes, not one transaction: if the second fails the Account stays, with no balance yet, which is a state the app shows anyway.
           if (balanceMinor !== null) {
             const on_date = new Date(core.now()).toISOString().slice(0, 10)
@@ -115,11 +139,11 @@ export function routes(core: Core) {
     .patch(
       '/accounts/:id',
       validator('json', (body: Record<string, unknown>, c) => {
-        const row = accountFields(body, false)
-        return typeof row === 'string' ? c.json({ error: row }, 400) : { row }
+        const input = checked(body, false)
+        return typeof input === 'string' ? c.json({ error: input }, 400) : input
       }),
       async (c) => {
-        const result = await written(() => c.var.scoped.update('account', c.req.param('id'), c.req.valid('json').row))
+        const result = await written(() => c.var.scoped.update('account', c.req.param('id'), columns(c.req.valid('json'))))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
       },

@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { SessionProvider } from '../../core/shell/session'
+import { Accounts } from './Accounts'
+import { FinanceCard } from './FinanceCard'
+
+vi.mock('expo-router', () => ({
+  Link: ({ href, children, accessibilityLabel }: any) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
+const asha = { id: 'p1', name: 'Asha Example', email: 'asha@example.test', role: 'full' }
+const ravi = { id: 'p2', name: 'Ravi Example', email: 'ravi@example.test', role: 'full' }
+const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: 'p1', totp: false }, almirah: { name: 'The Example Family', homeCurrency: 'INR' } }
+const account = { id: 'a1', name: 'Made-up savings', kind: 'savings', institution: 'Example Bank', currency: 'INR', ownerId: null, private: false, inTotals: true, balanceMinor: 1_250_000, balanceOn: '2026-03-04' }
+
+/** A made-up server holding Accounts. It refuses a body that does not say it is JSON, as the real one does. */
+function server({ accounts = [] as (typeof account | object)[], asVisibleToYou = false, totals = [] as object[], refuse = '' } = {}) {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    const path = new URL(request.url).pathname
+    const body = request.method === 'GET' ? '' : await request.text()
+    calls.push(`${request.method} ${path}${body && ' ' + body}`)
+    if (request.method !== 'GET' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
+    if (request.method !== 'GET' && refuse) return Response.json({ error: refuse }, { status: 403 })
+    if (path === '/api/people') return Response.json({ people: [asha, ravi] })
+    if (path === '/api/finance/net-worth') return Response.json({ totals, asVisibleToYou })
+    if (request.method === 'POST') {
+      const sent = JSON.parse(body)
+      accounts = [...accounts, { ...account, ...sent, id: 'a9', balanceMinor: sent.balanceMinor ?? null }]
+      return Response.json({ id: 'a9' }, { status: 201 })
+    }
+    if (request.method === 'PATCH') {
+      accounts = accounts.map((a: any) => (path.endsWith(a.id) ? { ...a, ...JSON.parse(body) } : a))
+      return Response.json({ ok: true })
+    }
+    return Response.json({ accounts, asVisibleToYou })
+  })
+  return calls
+}
+const show = (ui: React.ReactElement) => render(<SessionProvider value={{ me, refresh: () => {} }}>{ui}</SessionProvider>)
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const rows = async () => within(await screen.findByRole('list', { name: 'Accounts' })).getAllByRole('listitem')
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('Accounts lists each Account with its kind, Owner and balance, and a lock on a Private one (APP-16)', async () => {
+  server({ accounts: [account, { ...account, id: 'a2', name: 'Made-up card', kind: 'credit_card', ownerId: 'p1', private: true, balanceMinor: null }] })
+  show(<Accounts />)
+  const [shared, mine] = await rows()
+  expect(shared!.textContent).toBe('Made-up savings. Savings or current, Example Bank. Owner: The Example Family. Balance INR 12,500.00')
+  expect(within(shared!).queryByRole('img', { name: 'Private' })).toBeNull()
+  expect(mine!.textContent).toContain('Made-up card. Credit card, Example Bank. Owner: Asha Example. No balance yet')
+  expect(within(mine!).getByRole('img', { name: 'Private' })).toBeTruthy()
+})
+
+test('a list that leaves out a hidden Account says "As visible to you", and one that does not stays quiet (APP-10)', async () => {
+  server({ accounts: [account], asVisibleToYou: true })
+  show(<Accounts />)
+  await rows()
+  expect(screen.getByText('As visible to you')).toBeTruthy()
+  cleanup()
+
+  server({ accounts: [account] })
+  show(<Accounts />)
+  await rows()
+  expect(screen.queryByText('As visible to you')).toBeNull()
+})
+
+test('a Member adds a Private Account of their own, with a kind and a balance (TXN-5)', async () => {
+  const calls = server()
+  show(<Accounts />)
+  expect(await screen.findByText('No Accounts yet.')).toBeTruthy()
+  type('Name', 'Made-up deposit')
+  fireEvent.click(screen.getByRole('radio', { name: 'Deposit (FD, RD)' }))
+  type('Institution', 'Example Bank')
+  fireEvent.click(await screen.findByRole('radio', { name: 'Asha Example' }))
+  type('Balance', '5,000.50')
+  fireEvent.click(screen.getByRole('switch', { name: 'Private' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add the Account' }))
+
+  const [added] = await rows()
+  expect(added!.textContent).toContain('Made-up deposit')
+  expect(calls).toContain(
+    `POST /api/finance/accounts ${JSON.stringify({ name: 'Made-up deposit', kind: 'deposit', institution: 'Example Bank', currency: 'INR', ownerId: 'p1', private: true, balanceMinor: 500_050 })}`,
+  )
+  // The form is ready for the next one.
+  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('')
+})
+
+test('all ten kinds of Account are offered (TXN-2)', async () => {
+  server()
+  show(<Accounts />)
+  const kinds = within(await screen.findByRole('radiogroup', { name: 'Kind' })).getAllByRole('radio')
+  expect(kinds.map((kind) => kind.getAttribute('aria-label'))).toEqual([
+    'Savings or current', 'Credit card', 'Deposit (FD, RD)', 'Loan', 'Overdraft loan', 'Wallet', 'Investment', 'Retirement (EPF, PPF, NPS)', 'Cash', 'Other asset',
+  ])
+  expect(kinds.filter((kind) => kind.getAttribute('aria-checked') === 'true')).toHaveLength(1)
+})
+
+test('the Private control says what Private means, and is offered only for the Member\'s own Account (APP-17, HH-22, HH-26)', async () => {
+  server()
+  show(<Accounts />)
+  // Owned by the Almirah to begin with: no Private control.
+  await screen.findByRole('radio', { name: 'Ravi Example' })
+  expect(screen.queryByRole('switch', { name: 'Private' })).toBeNull()
+  expect(screen.getByText('Only an Account you own can be Private.')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Asha Example' }))
+  expect(screen.getByRole('switch', { name: 'Private' }).getAttribute('aria-checked')).toBe('false')
+  expect(screen.getByText("Private hides this from other Members in Almirah. It doesn't hide it from whoever runs the server.")).toBeTruthy()
+
+  // Chosen, then handed to someone else: the choice does not travel with it.
+  fireEvent.click(screen.getByRole('switch', { name: 'Private' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Ravi Example' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Asha Example' }))
+  expect(screen.getByRole('switch', { name: 'Private' }).getAttribute('aria-checked')).toBe('false')
+})
+
+test('a Member makes their own Account Private, or stops, from the list', async () => {
+  const calls = server({ accounts: [{ ...account, ownerId: 'p1' }, { ...account, id: 'a2', name: 'Made-up joint' }] })
+  show(<Accounts />)
+  await rows()
+  // Not theirs to make Private.
+  expect(screen.queryByRole('button', { name: 'Make Made-up joint Private' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Make Made-up savings Private' }))
+  expect(await screen.findByRole('button', { name: 'Stop keeping Made-up savings Private' })).toBeTruthy()
+  expect(calls).toContain(`PATCH /api/finance/accounts/a1 ${JSON.stringify({ private: true })}`)
+  expect(within((await rows())[0]!).getByRole('img', { name: 'Private' })).toBeTruthy()
+})
+
+test('a name or a balance that will not do is said in words before anything is sent (APP-23)', async () => {
+  const calls = server()
+  show(<Accounts />)
+  await screen.findByText('No Accounts yet.')
+  fireEvent.click(screen.getByRole('button', { name: 'Add the Account' }))
+  expect(screen.getByRole('alert').textContent).toBe('Not done: Give the Account a name.')
+  type('Name', 'Made-up')
+  type('Balance', 'lots')
+  fireEvent.click(screen.getByRole('button', { name: 'Add the Account' }))
+  expect(screen.getByRole('alert').textContent).toBe('Not done: Write the balance as a number, such as 1250.50.')
+  expect(calls.filter((call) => call.startsWith('POST'))).toEqual([])
+})
+
+test('when the server refuses, the Member is told why in its words', async () => {
+  server({ refuse: 'A record owned by the Almirah cannot be Private.' })
+  show(<Accounts />)
+  await screen.findByText('No Accounts yet.')
+  type('Name', 'Made-up')
+  fireEvent.click(screen.getByRole('button', { name: 'Add the Account' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: A record owned by the Almirah cannot be Private.')
+})
+
+test('every control on the Accounts screen has a screen-reader label (APP-23)', async () => {
+  server({ accounts: [{ ...account, ownerId: 'p1', private: true }] })
+  const { container } = show(<Accounts />)
+  await rows()
+  fireEvent.click(screen.getByRole('radio', { name: 'Asha Example' }))
+  const controls = [...container.querySelectorAll('input, button, [role=button], [role=radio], [role=switch], [role=img]')]
+  expect(controls.length).toBeGreaterThan(15)
+  for (const control of controls) expect(control.getAttribute('aria-label'), control.outerHTML).toBeTruthy()
+  // Text follows the reader's text size: nothing is sized in pixels.
+  expect(container.innerHTML).not.toMatch(/font-size:\s*\d+px/)
+})
+
+test('the Finance card on Home shows net worth, one total for each currency (APP-9)', async () => {
+  server({ totals: [{ currency: 'INR', amountMinor: 6_300_000 }, { currency: 'USD', amountMinor: 50_000 }] })
+  show(<FinanceCard />)
+  const totals = within(await screen.findByRole('list', { name: 'Net worth' })).getAllByRole('listitem')
+  expect(totals.map((total) => total.textContent)).toEqual(['INR 63,000.00', 'USD 500.00'])
+  expect(screen.queryByText('As visible to you')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Accounts' }).getAttribute('href')).toBe('/manage/accounts')
+})
+
+test('a net worth that leaves out a hidden Account is labelled "As visible to you" (APP-10)', async () => {
+  server({ totals: [{ currency: 'INR', amountMinor: 100 }], asVisibleToYou: true })
+  show(<FinanceCard />)
+  expect(await screen.findByText('As visible to you')).toBeTruthy()
+})
+
+test('with no Account to count, the card says so', async () => {
+  server()
+  show(<FinanceCard />)
+  expect(await screen.findByText('No Accounts with a balance yet.')).toBeTruthy()
+})
