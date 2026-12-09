@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { html, raw } from 'hono/html'
 import QRCode from 'qrcode'
 import { newId } from '../core/db/id.ts'
+import { page } from '../core/page.ts'
 import type { Db } from '../core/db/open.ts'
 import { MIN_PASSWORD_LENGTH, type Auth } from '../core/people/auth.ts'
 import { ALMIRAH, type Secrets } from '../core/secrets/secrets.ts'
@@ -55,7 +56,7 @@ export async function createSetup({ db, auth, secrets, log, now }: SetupOptions)
   routes.use('/setup', async (c, next) => {
     if (await memberExists()) return c.notFound()
     if (now() - startedAt > WINDOW_MS) {
-      return c.html(page(html`<p role="alert">Setup has closed. Restart the server to open it again for 30 minutes.</p>`), 403)
+      return c.html(page('Set up Almirah', html`<p role="alert">Setup has closed. Restart the server to open it again for 30 minutes.</p>`), 403)
     }
     return next()
   })
@@ -69,14 +70,14 @@ export async function createSetup({ db, auth, secrets, log, now }: SetupOptions)
       link.searchParams.set('key', publicKey)
       const qr = await QRCode.toString(link.href, { type: 'svg', margin: 2 })
       return c.html(
-        page(html`
+        page('Set up Almirah', html`
           <p>Scan this with the Almirah app on your iPhone, or fill in the form below.</p>
           <a href="${link.href}" aria-label="Setup QR code. It opens this page with the setup code filled in.">${raw(qr)}</a>
           ${form({ token })}
         `),
       )
     }
-    return c.html(page(form({ token: c.req.query('token') })))
+    return c.html(page('Set up Almirah', form({ token: c.req.query('token') })))
   })
 
   routes.post('/setup', async (c) => {
@@ -84,7 +85,7 @@ export async function createSetup({ db, auth, secrets, log, now }: SetupOptions)
     const body = (await c.req.parseBody()) as Record<string, unknown>
     const text = (key: string) => (typeof body[key] === 'string' ? body[key].trim() : '')
     const fail = (status: 400 | 403 | 409, error: string) =>
-      json ? c.json({ error }, status) : c.html(page(form({ ...body, error })), status)
+      json ? c.json({ error }, status) : c.html(page('Set up Almirah', form({ ...body, error })), status)
 
     if (!tokenMatches(body.token)) return fail(403, 'That setup code is not right. Copy it from the server logs.')
     const [almirahName, name, email, homeCurrency] = [text('almirahName'), text('name'), text('email'), text('homeCurrency') || 'INR']
@@ -153,30 +154,4 @@ function form(v: Record<string, unknown>) {
       <button>Create the Almirah</button>
     </form>
   `
-}
-
-// Sizes are in rem, so the page follows the reader's text size (APP-23).
-function page(body: unknown) {
-  return html`<!doctype html>
-    <html lang="en">
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="referrer" content="no-referrer" />
-        <title>Set up Almirah</title>
-        <style>
-          body { font: 1rem/1.5 system-ui, sans-serif; max-width: 30rem; margin: 2rem auto; padding: 0 1rem; color-scheme: light dark; }
-          label { display: block; margin: 1rem 0; }
-          input { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; }
-          button { font: inherit; padding: 0.5rem 1rem; }
-          svg { display: block; max-width: 16rem; background: #fff; }
-        </style>
-      </head>
-      <body>
-        <main>
-          <h1>Set up Almirah</h1>
-          ${body}
-        </main>
-      </body>
-    </html>`
 }

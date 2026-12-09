@@ -16,6 +16,8 @@ ENV NODE_ENV=production DATA_DIR=/data KEYS_DIR=/keys CLIENT_DIR=/app/apps/clien
 RUN pnpm install --frozen-lockfile --prod --filter @almirah/server
 COPY apps/server apps/server
 COPY --from=build /app/apps/client/dist apps/client/dist
+# The operator's commands: `docker compose exec almirah almirah reset-password <email>` (HH-12).
+RUN printf '#!/bin/sh\nexec node /app/apps/server/src/cli.ts "$@"\n' > /usr/local/bin/almirah && chmod +x /usr/local/bin/almirah
 VOLUME /data /keys
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
