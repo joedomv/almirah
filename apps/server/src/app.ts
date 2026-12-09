@@ -35,6 +35,8 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   const core = createCore({ auth, visibility, now })
   core.declare(peopleTables)
+  // Read once at start, so the route below holds a string and not the database (HH-23).
+  const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', async (c) => {
@@ -45,10 +47,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
         return c.text('unavailable', 503)
       }
     })
-    .get('/api/version', async (c) => {
-      const row = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
-      return c.json({ version: row.value })
-    })
+    .get('/api/version', (c) => c.json({ version }))
     .route('/', await createSetup({ db, auth, secrets, log, now }))
     .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
     .route('/api/me', meRoutes(core, auth))

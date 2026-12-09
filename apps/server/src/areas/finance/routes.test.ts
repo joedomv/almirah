@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import { expect, test } from 'vitest'
 import { startSignedIn } from '../../test-support.ts'
 
@@ -162,4 +163,38 @@ test('Finance answers nobody who is not signed in', async () => {
   expect((await app.request('/api/finance/accounts')).status).toBe(401)
   expect((await app.request('/api/finance/net-worth')).status).toBe(401)
   expect((await app.request('/api/finance/accounts', send('POST', { ...savings, ownerId: null }))).status).toBe(401)
+})
+
+test.each(['null', '[]', '"made-up"', '5'])('a body of %s, which is JSON but no Account, is refused with a 400', async (body) => {
+  const { asha } = await start()
+  const raw = (method: string): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body })
+  const { body: added } = await asha.add({ ...savings, ownerId: null })
+  expect((await asha.call('/api/finance/accounts', raw('POST'))).status).toBe(400)
+  expect((await asha.call(`/api/finance/accounts/${added.id}`, raw('PATCH'))).status).toBe(400)
+})
+
+test('an Account and its first balance are saved together or not at all', async () => {
+  const { asha, db } = await start()
+  // A made-up fault in the second of the two writes.
+  await sql`create trigger made_up_fault before insert on balance_snapshot begin select raise(abort, 'made-up fault'); end`.execute(db)
+  expect((await asha.add({ ...savings, ownerId: null, balanceMinor: 1_00 })).status).toBe(500)
+  expect((await asha.call('/api/finance/accounts')).body.accounts).toEqual([])
+})
+
+test('a Member cannot take over another Member\'s Account, with or without making it Private (HH-22)', async () => {
+  const { asha, ravi } = await start()
+  const { body } = await asha.add({ ...savings, ownerId: asha.personId, balanceMinor: 9_00 })
+  const path = `/api/finance/accounts/${body.id}`
+  expect((await ravi.call(path, send('PATCH', { ownerId: ravi.personId, private: true }))).status).toBe(403)
+  expect((await ravi.call(path, send('PATCH', { ownerId: ravi.personId }))).status).toBe(403)
+  expect((await ravi.call(path, send('PATCH', { ownerId: null }))).status).toBe(403)
+  expect((await asha.call('/api/finance/accounts')).body.accounts[0]).toMatchObject({ ownerId: asha.personId, private: false })
+  // Its Owner can hand it over.
+  expect((await asha.call(path, send('PATCH', { ownerId: ravi.personId }))).status).toBe(200)
+})
+
+test('changing an Account to an Owner who is not a Person is refused as a mistake, not as a secret', async () => {
+  const { asha } = await start()
+  const { body } = await asha.add({ ...savings, ownerId: null })
+  expect((await asha.call(`/api/finance/accounts/${body.id}`, send('PATCH', { ownerId: 'nobody' }))).status).toBe(400)
 })

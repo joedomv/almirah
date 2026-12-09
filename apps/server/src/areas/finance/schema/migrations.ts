@@ -1,16 +1,17 @@
 import { sql, type Kysely } from 'kysely'
 import type { Migration } from 'kysely/migration'
-import { accountKinds } from './tables.ts'
 
 // Finance's migrations. They share one number sequence with the core's (`core/db/migrations/`), because they run in name order.
 const m0007: Migration = {
   // Accounts (TXN-1, TXN-2) and their Balance snapshots (TXN-23).
   up: async (db: Kysely<unknown>) => {
+    // The kinds as they were when this migration shipped (TXN-2). A new kind is a new migration, never an edit here.
+    const kinds = ['savings', 'credit_card', 'deposit', 'loan', 'overdraft_loan', 'wallet', 'investment', 'retirement', 'cash', 'other_asset']
     // `owner_id` null means the Almirah owns it, and such an Account is never Private (HH-22).
     await sql`create table account (
       id text not null primary key,
       name text not null,
-      kind text not null check (kind in (${sql.join(accountKinds.map((kind) => sql.lit(kind)))})),
+      kind text not null check (kind in (${sql.join(kinds.map((kind) => sql.lit(kind)))})),
       institution text,
       currency text not null,
       owner_id text references person (id),
