@@ -37,7 +37,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-29** A Full Member sees every record that is not Private, and can change what the Almirah shares: People, invites, roles, Tracked senders, Categories and Payees, backup targets, model settings and secrets held by the Almirah.
 - **HH-30** A Limited Member sees only the records they own. They can connect their own Gmail and INDmoney, confirm their own Accounts, set their own PDF passwords, act on their own Review items, manage their own devices, and use Ask over their own records. Every other change is refused.
 - **HH-31** A Full Member can raise a Limited Member to Full. A Full Member's role can be lowered only by that Member, and never when they are the last Full Member.
-- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request. An endpoint declares its role as the first check it runs: anyone, any signed-in Member, or a Full Member.
+- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request. An endpoint, or the route group it belongs to, declares its role as the first check it runs: anyone, any signed-in Member, or a Full Member. The web app's files are for anyone but never answer an `/api` path. Of the sign-in library's endpoints, only those the app uses are reachable, each declared as anyone or signed-in Member; the rest answer 404.
 - **HH-14** A Full Member creates an invite as a QR code and a link, choosing its role and, for a Limited Member, any Guardians. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
 - **HH-15** Accepting an invite creates a Person and a Member with their own password.
 - **HH-16** A Full Member can cancel an invite that has not been used.
@@ -61,8 +61,8 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 
 ### Leaving
 
-- **HH-27** A Member can deactivate their own login. Their sessions end, their password, passkeys and TOTP are removed, and nobody can make them a reset link. Their Person stays, so history still adds up. The last Full Member cannot leave.
-- **HH-28** On leaving, the Member's Private records are exported to them as one archive of JSON and Documents, then deleted. Records owned by the Almirah or shared stay.
+- **HH-27** A Member can deactivate their own login. Their sessions, password, passkeys, TOTP and any reset link for them end, and a Member who has left is never given a session. Their Person stays, so history still adds up. The last Full Member cannot leave, nor the only Guardian of a Dependent. Each record they own that others can see (a shared Account) stays, and they choose its new Owner as they leave: another Person, or the Almirah, which the app suggests. This hand-over is an exception to HH-23a: it is made even when the leaving Member will not see the record afterwards.
+- **HH-28** Leaving is two steps. First the Member saves their Private records as one archive of JSON and Documents, as often as they like; nothing changes and they stay signed in. Then they confirm, sending back the digest of the archive they saved. The server accepts it only if it is the digest of their Private records as they stand, and then, in one transaction, hands over their shared records, deletes the Private ones and ends their login (HH-27). Dismissing the iOS share sheet is not a save. Records owned by the Almirah stay.
 
 ## Data
 
@@ -90,7 +90,8 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `GET /api/people`, `POST /api/people`, `PATCH /api/people/:id` | Persons and Dependents |
 | `PUT /api/people/:id/guardians` | Set a Person's Guardians |
 | `PATCH /api/members/:id/role` | Raise a Limited Member, or lower your own role. `:id` is the Member's Person. |
-| `POST /api/members/me/leave` | Export Private records and deactivate. The answer is the archive. |
+| `GET /api/members/me/archive` | The leaving Member's Private records as an archive, its digest, their shared records, and who can own them next. Changes nothing. |
+| `POST /api/members/me/leave` | Leave: the archive's digest and a new Owner (a Person, or null for the Almirah) for each shared record. |
 
 ## Screens
 
