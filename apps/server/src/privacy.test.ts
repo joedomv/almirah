@@ -41,9 +41,13 @@ const exempt: Record<string, string> = {
 
 // For each route that changes something: a request that reaches its handler. A path parameter is filled with the id of
 // each of Asha's Private records in turn, unless `path` names something else. `ignore` lists answer fields that are random.
-const fixtures: Record<string, { path?: string; body: unknown; ignore?: string[] }> = {
+// `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
+// each table's open example record.
+type Here = { asha: Viewer; ids: Record<string, string> }
+const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[] }> = {
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
+  'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId] }), ignore: ['id'] },
   'POST /api/invites': { body: { server: 'https://almirah.example.test', role: 'full' }, ignore: ['link', 'qr'] },
   'POST /api/reset-links': { body: { email: 'asha@example.test' }, ignore: ['link'] },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
@@ -85,9 +89,10 @@ async function world(privateIds?: Record<string, string>) {
     }
     for (const table of Object.keys(ids)) await add(table)
   }
-  await seed(Object.fromEntries(Object.keys(declared).map((table) => [table, newId()])), false)
+  const ids = Object.fromEntries(Object.keys(declared).map((table) => [table, newId()]))
+  await seed(ids, false)
   if (privateIds) await seed(privateIds, true)
-  return { ...s, asRavi, declared, asha, ravi }
+  return { ...s, asRavi, declared, asha, ravi, here: { asha, ids } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -114,11 +119,11 @@ const requests = mounted
     const [method = '', path = ''] = route.split(' ')
     const fixture = fixtures[route]
     const paths = fixture?.path ? [fixture.path] : path.includes(':') ? Object.values(privateIds).map((id) => path.replace(/:\w+/g, id)) : [path]
-    return paths.map((sent) => ({ route, method, path: sent, fixture }))
+    return paths.map((sent) => ({ route, method, path: sent, shown: typeof sent === 'string' ? sent : path, fixture }))
   })
 // Reads, then everything that changes something, then the reads again, so a change that got through would show.
 const reads = requests.filter((request) => request.method === 'GET')
-const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.path}` })), ...requests.filter((r) => r.method !== 'GET').map((r) => ({ ...r, key: `${r.method} ${r.path}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.path} (again, after the changes)` }))]
+const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...requests.filter((r) => r.method !== 'GET').map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown} (again, after the changes)` }))]
 
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const TIME = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g
@@ -135,10 +140,11 @@ const comparable = (value: unknown, ignore: string[] = []): unknown =>
         ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'asVisibleToYou' && !ignore.includes(key)).map(([key, v]) => [key, comparable(v, ignore)]))
         : value
 
-async function answers(app: typeof without.app, as: (init?: RequestInit) => RequestInit) {
+async function answers({ app, here }: typeof without, as: (init?: RequestInit) => RequestInit) {
   const out: Record<string, { route: string; status: number; body: unknown; raw: string }> = {}
   for (const { key, route, method, path, fixture } of sequence) {
-    const res = await app.request(path, as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(fixture?.body ?? {}) }))
+    const sentBody = typeof fixture?.body === 'function' ? fixture.body(here) : fixture?.body
+    const res = await app.request(typeof path === 'string' ? path : path(here), as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sentBody ?? {}) }))
     const raw = await res.text()
     let body: unknown = raw
     try {
@@ -152,7 +158,7 @@ const rowsSeen = async (w: typeof without, viewer: Viewer) =>
   Object.fromEntries(await Promise.all(Object.keys(declared).map(async (table) => [table, await w.visibility.scoped<any>(viewer).selectFrom(table).selectAll().execute()])))
 
 const rows = { without: await rowsSeen(without, without.ravi), with: await rowsSeen(withPrivate, withPrivate.ravi), stranger: await rowsSeen(withPrivate, stranger) }
-const ravis = { without: await answers(without.app, without.asRavi), with: await answers(withPrivate.app, withPrivate.asRavi) }
+const ravis = { without: await answers(without, without.asRavi), with: await answers(withPrivate, withPrivate.asRavi) }
 // What Ravi counts in each table once his own changes are in.
 const counted = async (w: typeof without) =>
   Object.fromEntries(
@@ -165,7 +171,7 @@ const counted = async (w: typeof without) =>
   )
 const counts = { without: await counted(without), with: await counted(withPrivate) }
 // Asha goes last, on the server with her records: her answers show which requests reach their handlers.
-const ashas = await answers(withPrivate.app, withPrivate.signedIn)
+const ashas = await answers(withPrivate, withPrivate.signedIn)
 
 test('every table in the database is declared, or is left out on purpose with a reason (HH-24)', async () => {
   const { rows: tables } = await sql<{ name: string }>`select name from sqlite_master where type = 'table' and name not like 'sqlite_%'`.execute(withPrivate.db)

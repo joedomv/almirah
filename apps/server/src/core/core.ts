@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono'
+import type { Db } from './db/open.ts'
 import type { Auth } from './people/auth.ts'
-import { declaresRole } from './people/roles.ts'
+import { declaresRole, FULL_MEMBERS_ONLY } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
 import type { Declaration, Scoped, Viewer, Visibility } from './visibility/visibility.ts'
 
@@ -16,21 +17,25 @@ export interface SignedIn<DB> {
 export interface Core {
   /** Declares how the Area's tables are seen (HH-24). An undeclared table cannot be used at all. */
   declare(tables: Record<string, Declaration>): void
-  /** Middleware: 401 with no session; otherwise sets `c.var.viewer` and `c.var.scoped`. `DB` is the tables the routes use. */
-  signedIn<DB>(): MiddlewareHandler<SignedIn<DB>>
+  /**
+   * Middleware and a role declaration (HH-32): 401 with no session; otherwise sets `c.var.viewer` and `c.var.scoped`.
+   * `DB` is the tables the routes use. With `'full'`, a Limited Member gets 403: for routes that change what the Almirah shares (HH-29).
+   */
+  signedIn<DB>(needs?: 'member' | 'full'): MiddlewareHandler<SignedIn<DB>>
   now(): number
 }
 
-export function createCore({ auth, visibility, now }: { auth: Auth; visibility: Visibility; now: () => number }): Core {
+/** `db` only builds each request's Viewer (`viewerOf`): nothing handed out leads to it. */
+export function createCore({ db, auth, visibility, now }: { db: Db; auth: Auth; visibility: Visibility; now: () => number }): Core {
   return {
     declare: visibility.declare,
     now,
-    signedIn: <DB>(): MiddlewareHandler<SignedIn<DB>> =>
-      // A role declaration (HH-32): any signed-in Member. What each may see and change is then the visibility rule's.
+    signedIn: <DB>(needs: 'member' | 'full' = 'member'): MiddlewareHandler<SignedIn<DB>> =>
       declaresRole(async (c, next) => {
         const session = await auth.api.getSession({ headers: c.req.raw.headers })
         if (!session) return c.json({ error: 'Sign in first.' }, 401)
-        const viewer = await viewerOf(session.user)
+        if (needs === 'full' && session.user.role !== 'full') return c.json({ error: FULL_MEMBERS_ONLY }, 403)
+        const viewer = await viewerOf(db, session.user)
         c.set('viewer', viewer)
         c.set('scoped', visibility.scoped<DB>(viewer))
         await next()

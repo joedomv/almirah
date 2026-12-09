@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
+import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../core.ts'
+import { newId } from '../db/id.ts'
 import type { Database } from '../db/open.ts'
-import type { Declaration } from '../visibility/visibility.ts'
+import type { Declaration, Scoped } from '../visibility/visibility.ts'
 import type { Auth } from './auth.ts'
 
 type PeopleTables = Pick<Database, 'almirah' | 'person' | 'member' | 'guardian'>
@@ -38,15 +40,70 @@ export function meRoutes(core: Core, auth: Auth) {
   })
 }
 
-/** The People this Viewer can see. */
+/** The fields of a JSON object that was sent, or null when it is not one. */
+const fieldsOf = (body: unknown): Record<string, unknown> | null => (typeof body === 'object' && body !== null && !Array.isArray(body) ? { ...body } : null)
+
+/** What a Full Member sends to add a Dependent (HH-17, HH-18). */
+export interface DependentInput {
+  name: string
+  dateOfBirth: string | null
+  relationship: string | null
+  /** Persons who are Full Members. At least one. */
+  guardians: string[]
+}
+
+/** Checks a Person's details (HH-17). Returns what is wrong, as a string. */
+function checkedDependent(body: unknown): string | DependentInput {
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the Dependent as a JSON object.'
+  const name = typeof sent.name === 'string' ? sent.name.trim() : ''
+  if (!name) return 'Give the Dependent a name.'
+  const { dateOfBirth = null, relationship = null, guardians } = sent
+  if (dateOfBirth !== null && (typeof dateOfBirth !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(dateOfBirth))) return 'Give the date of birth as YYYY-MM-DD.'
+  if (relationship !== null && typeof relationship !== 'string') return 'The relationship must be text.'
+  if (!Array.isArray(guardians) || !guardians.every((id) => typeof id === 'string')) return 'Send the Guardians as a list of Persons.'
+  return { name, dateOfBirth, relationship: relationship?.trim() || null, guardians: [...new Set(guardians)] }
+}
+
+/** Null when every one of `guardians` is a Full Member this Viewer can see (HH-18), or what is wrong. */
+async function guardiansWrong(scoped: Scoped<PeopleTables>, guardians: readonly string[]): Promise<string | null> {
+  if (guardians.length === 0) return null
+  const full = await scoped.selectFrom('member').select('personId').where('personId', 'in', guardians).where('role', '=', 'full').where('left_at', 'is', null).execute()
+  return full.length === guardians.length ? null : 'Every Guardian must be a Full Member.'
+}
+
+/** The People this Viewer can see, and changes to them (HH-17 to HH-19). */
 export function peopleRoutes(core: Core) {
-  return new Hono<SignedIn<PeopleTables>>().get('/', core.signedIn<PeopleTables>(), async (c) => {
-    const people = await c.var.scoped
-      .selectFrom('person')
-      .leftJoin('member', 'member.personId', 'person.id')
-      .select(['person.id', 'person.name', 'member.email', 'member.role'])
-      .orderBy('person.id')
-      .execute()
-    return c.json({ people }, 200)
-  })
+  return new Hono<SignedIn<PeopleTables>>()
+    .get('/', core.signedIn<PeopleTables>(), async (c) => {
+      const people = await c.var.scoped
+        .selectFrom('person')
+        .leftJoin('member', 'member.personId', 'person.id')
+        .select(['person.id', 'person.name', 'person.date_of_birth as dateOfBirth', 'person.relationship', 'member.email', 'member.role'])
+        .orderBy('person.id')
+        .execute()
+      const guardians = await c.var.scoped.selectFrom('guardian').select(['person_id', 'guardian_id']).orderBy('guardian_id').execute()
+      const guardiansOf = (id: string) => guardians.filter((row) => row.person_id === id).map((row) => row.guardian_id)
+      return c.json({ people: people.map((person) => ({ ...person, guardians: guardiansOf(person.id) })) }, 200)
+    })
+    // HH-18: a Dependent, with at least one Guardian.
+    .post(
+      '/',
+      core.signedIn<PeopleTables>('full'),
+      validator('json', (body: unknown, c) => {
+        const dependent = checkedDependent(body)
+        return typeof dependent === 'string' ? c.json({ error: dependent }, 400) : dependent
+      }),
+      async (c) => {
+        const { name, dateOfBirth, relationship, guardians } = c.req.valid('json')
+        const wrong = guardians.length === 0 ? 'A Dependent needs at least one Guardian.' : await guardiansWrong(c.var.scoped, guardians)
+        if (wrong) return c.json({ error: wrong }, 400)
+        const id = newId()
+        await c.var.scoped.transaction(async (write) => {
+          await write.insert('person', { id, name, date_of_birth: dateOfBirth, relationship })
+          for (const guardian of guardians) await write.insert('guardian', { id: newId(), person_id: id, guardian_id: guardian })
+        })
+        return c.json({ id }, 201)
+      },
+    )
 }

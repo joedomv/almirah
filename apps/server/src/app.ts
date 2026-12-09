@@ -39,7 +39,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
-  const core = createCore({ auth, visibility, now })
+  const core = createCore({ db, auth, visibility, now })
   core.declare(peopleTables)
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()

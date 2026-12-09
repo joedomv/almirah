@@ -89,7 +89,7 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           link.searchParams.set('key', public_key)
           // Made before the invite is saved, so a failure here leaves no invite that was never handed over.
           const qr = await QRCode.toDataURL(link.href, { margin: 2 })
-          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt, role: c.req.valid('json').role, person_id: null, guardians: '[]' }).execute()
+          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt, role: c.req.valid('json').role === 'limited' ? 'limited' : 'full', person_id: null, guardians: '[]' }).execute()
           // The token leaves the server here and never again.
           return c.json({ id, link: link.href, qr, expiresAt }, 201)
         },
