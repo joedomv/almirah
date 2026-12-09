@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Almirah",
+    "slug": "almirah",
+    "version": "0.1.0",
+    "scheme": "almirah",
+    "platforms": ["ios", "web"],
+    "plugins": ["expo-router"],
+    "web": { "bundler": "metro", "output": "single" }
+  }
+}

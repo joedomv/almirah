@@ -1,0 +1,10 @@
+# Start with: docker compose up -d   then open http://localhost:8080
+services:
+  almirah:
+    image: ghcr.io/joedomv/almirah:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
