@@ -187,7 +187,7 @@ test('writes to an undeclared table are refused (HH-24)', async () => {
 
 test('the handle gives no way to the raw database (HH-23)', async () => {
   const { as } = await start()
-  expect(Object.keys(as(asha)).sort()).toEqual(['hidesAny', 'insert', 'selectFrom', 'transaction', 'update'])
+  expect(Object.keys(as(asha)).sort()).toEqual(['delete', 'hidesAny', 'insert', 'selectFrom', 'transaction', 'update'])
 })
 
 test('a plugin added to a scoped query cannot undo the scoping: it runs before, never after', async () => {
@@ -252,4 +252,15 @@ test('writes in one transaction happen together or not at all', async () => {
   ).toBe(true)
   expect(await notes(asha)).toContain('n-both')
   expect(await notes(ravi)).not.toContain('n-both')
+})
+
+test('a Viewer deletes only a record they can see; one they cannot see looks like it is not there', async () => {
+  const { as, notes } = await start()
+  expect(await as(ravi).delete('note_line', 'l1')).toBe(false)
+  expect(await as(asha).delete('note_line', 'l1')).toBe(true)
+  expect(await as(ravi).delete('note', 'n-asha-private')).toBe(false)
+  expect(await as(asha).delete('note', 'n-asha-private')).toBe(true)
+  expect(await notes(asha)).toEqual(['n-almirah', 'n-asha-open'])
+  // A record others still point at is refused, as any write that would break a reference is.
+  await expect(as(asha).delete('note', 'n-almirah')).rejects.toThrow(Refused)
 })

@@ -215,7 +215,7 @@ test('setup creates the Almirah and the first Member, and signs this device in (
 
   const me = await s.app.request('/api/me', { headers: { cookie: cookie.split(';')[0]! } })
   expect(await me.json()).toEqual({
-    member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: expect.any(String), totp: false },
+    member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: expect.any(String), totp: false, guardians: [] },
     almirah: { name: 'The Example Family', homeCurrency: 'INR' },
   })
 })

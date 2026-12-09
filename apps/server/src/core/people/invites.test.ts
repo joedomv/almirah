@@ -165,3 +165,35 @@ test('when the QR code cannot be made, even for a valid https address, no invite
   expect(res.status).toBe(500)
   expect((await s.get('/api/invites')).invites).toEqual([])
 })
+
+test('an invite for a Limited Member carries their Guardians, who must be Full Members (HH-14)', async () => {
+  const s = await start()
+  const asha = (await s.get('/api/me')).member.personId
+  expect((await s.app.request('/api/invites', s.signedIn(json({ server: 'https://almirah.example.ts.net', role: 'limited', guardians: ['made-up-person'] })))).status).toBe(400)
+  expect((await s.app.request('/api/invites', s.signedIn(json({ server: 'https://almirah.example.ts.net', role: 'full', guardians: [asha] })))).status).toBe(400)
+
+  await s.accept((await s.invite({ role: 'limited', guardians: [asha] })).token)
+  const ravi = (await s.get('/api/people')).people.find((p: any) => p.email === 'ravi@example.test')
+  expect(ravi).toMatchObject({ role: 'limited', guardians: [asha] })
+})
+
+test('an invite bound to a Dependent gives that Person a login, keeping their records and Guardians (HH-20)', async () => {
+  const s = await start()
+  const asha = (await s.get('/api/me')).member.personId
+  const mira: string = (await (await s.app.request('/api/people', s.signedIn(json({ name: 'Mira Example', guardians: [asha] })))).json()).id
+
+  await s.accept((await s.invite({ role: 'limited', personId: mira })).token, { ...ravi, name: 'Mira Example', email: 'mira@example.test' })
+  const people = (await s.get('/api/people')).people
+  expect(people).toHaveLength(2)
+  expect(people.find((p: any) => p.id === mira)).toMatchObject({ email: 'mira@example.test', role: 'limited', guardians: [asha] })
+  // Once she has a login, no second invite can be bound to her.
+  expect((await s.app.request('/api/invites', s.signedIn(json({ server: 'https://almirah.example.ts.net', role: 'limited', personId: mira })))).status).toBe(400)
+})
+
+test('a Dependent who joins as a Full Member has no Guardians from then on (HH-20)', async () => {
+  const s = await start()
+  const asha = (await s.get('/api/me')).member.personId
+  const mira: string = (await (await s.app.request('/api/people', s.signedIn(json({ name: 'Mira Example', guardians: [asha] })))).json()).id
+  await s.accept((await s.invite({ role: 'full', personId: mira })).token, { ...ravi, email: 'mira@example.test' })
+  expect((await s.get('/api/people')).people.find((p: any) => p.id === mira)).toMatchObject({ role: 'full', guardians: [] })
+})

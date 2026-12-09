@@ -15,10 +15,9 @@ const NOT_VALID = 'This invite is no longer valid. Ask for a new one.'
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex')
 
 /**
- * Invites (HH-14 to HH-16).
- * shortcut: every invite makes a Full Member; the role, Guardians and an invite bound to a Dependent arrive with #38.
+ * Invites (HH-14 to HH-16, HH-20). An invite chooses the role, and may be bound to a Dependent, who then keeps their
+ * Person. `publicUrl`, when set, is where invite links point, whatever address the inviting device sent (OPS-6).
  */
-/** `publicUrl`, when set, is where invite links point, whatever address the inviting device sent (OPS-6). */
 export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth; publicUrl?: string; now: () => number }) {
   const fullMember = requireFullMember(auth)
   const iso = () => new Date(now()).toISOString()
@@ -54,9 +53,15 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           try {
             const used = await db.transaction().execute(async (trx) => {
               // Marking it used and making the Member succeed or fail together, so an invite works once.
-              const invite = await trx.updateTable('invite').set({ used_at: iso() }).where('id', 'in', open(token)).returning(['role']).executeTakeFirst()
+              const invite = await trx.updateTable('invite').set({ used_at: iso() }).where('id', 'in', open(token)).returning(['role', 'person_id', 'guardians']).executeTakeFirst()
               if (!invite) return false
-              await (await prepareMember(auth, { ...member, at: iso(), role: invite.role }))(trx)
+              const personId = await (await prepareMember(auth, { ...member, at: iso(), role: invite.role, personId: invite.person_id }))(trx)
+              // Guardianship ends when a person becomes a Full Member (HH-20); a Limited Member gets the Guardians the invite names.
+              if (invite.role === 'full') await trx.deleteFrom('guardian').where('person_id', '=', personId).execute()
+              const listed: unknown = JSON.parse(invite.guardians)
+              for (const guardian of Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : []) {
+                await trx.insertInto('guardian').values({ id: newId(), person_id: personId, guardian_id: guardian }).onConflict((c) => c.doNothing()).execute()
+              }
               return true
             })
             if (!used) return c.json({ error: NOT_VALID }, 403)
@@ -70,15 +75,27 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
       .use(fullMember)
       .post(
         '/',
-        validator('json', (body: { server?: unknown; role?: unknown }, c) => {
+        validator('json', (body: { server?: unknown; role?: unknown; guardians?: unknown; personId?: unknown }, c) => {
           // The address the inviting device reaches the server on: behind a proxy the server cannot know it.
           const server = typeof body?.server === 'string' ? URL.parse(body.server) : null
           if (server?.protocol !== 'https:' && server?.protocol !== 'http:') return c.json({ error: 'Send {"server": "https://…"}.' }, 400)
           const role = body.role === 'full' || body.role === 'limited' ? body.role : null
           if (!role) return c.json({ error: 'Choose the role the person joins as: "full" or "limited".' }, 400)
-          return { server: server.origin, role }
+          const guardians = body.guardians ?? []
+          if (!Array.isArray(guardians) || !guardians.every((id) => typeof id === 'string')) return c.json({ error: 'Send the Guardians as a list of Persons.' }, 400)
+          if (role === 'full' && guardians.length) return c.json({ error: 'A Full Member has no Guardians.' }, 400)
+          const personId = body.personId ?? null
+          if (personId !== null && typeof personId !== 'string') return c.json({ error: 'Set personId to a Dependent, or leave it out.' }, 400)
+          return { server: server.origin, role, guardians: [...new Set(guardians)], personId }
         }),
         async (c) => {
+          const { guardians, personId } = c.req.valid('json')
+          const full = guardians.length ? await db.selectFrom('member').select('id').where('personId', 'in', guardians).where('role', '=', 'full').where('left_at', 'is', null).execute() : []
+          if (full.length !== guardians.length) return c.json({ error: 'Every Guardian must be a Full Member.' }, 400)
+          if (personId !== null) {
+            const dependent = await db.selectFrom('person').leftJoin('member', 'member.personId', 'person.id').select('member.id').where('person.id', '=', personId).executeTakeFirst()
+            if (!dependent || dependent.id !== null) return c.json({ error: 'An invite can be bound only to a Dependent, who has no login yet.' }, 400)
+          }
           const session = await auth.api.getSession({ headers: c.req.raw.headers })
           const { public_key } = await db.selectFrom('almirah').select('public_key').executeTakeFirstOrThrow()
           const token = randomBytes(16).toString('hex') // 128 bits
@@ -89,7 +106,7 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           link.searchParams.set('key', public_key)
           // Made before the invite is saved, so a failure here leaves no invite that was never handed over.
           const qr = await QRCode.toDataURL(link.href, { margin: 2 })
-          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt, role: c.req.valid('json').role === 'limited' ? 'limited' : 'full', person_id: null, guardians: '[]' }).execute()
+          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt, role: c.req.valid('json').role === 'limited' ? 'limited' : 'full', person_id: personId, guardians: JSON.stringify(guardians) }).execute()
           // The token leaves the server here and never again.
           return c.json({ id, link: link.href, qr, expiresAt }, 201)
         },

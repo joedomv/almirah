@@ -63,3 +63,43 @@ test("a Guardian sees their Dependent's Private record; a Member who is not a Gu
   expect(await f.accountNames(f.asAsha)).toEqual(['Made-up savings jar'])
   expect(await f.accountNames(f.asRavi)).toEqual([])
 })
+
+test('a Full Member changes a Dependent\'s Guardians, and the new Guardian is the one who sees their Private records (HH-19)', async () => {
+  const f = await family()
+  const mira = (await f.dependent()).body.id
+  await f.privateAccount(f.asAsha, mira)
+  const set = (guardians: string[], as: As = f.asAsha, id = mira) => f.call(as, `/api/people/${id}/guardians`, send('PUT', { guardians }))
+
+  expect((await set([f.ids.ravi])).status).toBe(200)
+  expect((await f.call(f.asAsha, '/api/people')).body.people.find((p: any) => p.id === mira).guardians).toEqual([f.ids.ravi])
+  expect(await f.accountNames(f.asRavi)).toEqual(['Made-up savings jar'])
+  expect(await f.accountNames(f.asAsha)).toEqual([])
+
+  // A Dependent always has one; a Guardian is a Full Member; only a Full Member changes them.
+  expect((await set([])).status).toBe(400)
+  expect((await set([f.ids.kavi])).status).toBe(400)
+  expect((await set([f.ids.asha], f.asKavi)).status).toBe(403)
+  // A Limited Member may have Guardians, or none; a Full Member has none.
+  expect((await set([f.ids.asha], f.asAsha, f.ids.kavi)).status).toBe(200)
+  expect((await set([], f.asAsha, f.ids.kavi)).status).toBe(200)
+  expect((await set([f.ids.asha], f.asAsha, f.ids.ravi)).status).toBe(400)
+  expect((await set([f.ids.asha], f.asAsha, 'made-up-person')).status).toBe(404)
+})
+
+test('a Full Member changes a Person\'s name, date of birth and relationship; a Limited Member cannot (HH-17, HH-30)', async () => {
+  const f = await family()
+  const mira = (await f.dependent()).body.id
+  const patch = (as: As, body: unknown) => f.call(as, `/api/people/${mira}`, send('PATCH', body))
+
+  expect((await patch(f.asAsha, { name: 'Mira R. Example', dateOfBirth: null, relationship: 'niece' })).status).toBe(200)
+  expect((await f.call(f.asAsha, '/api/people')).body.people.find((p: any) => p.id === mira)).toMatchObject({ name: 'Mira R. Example', dateOfBirth: null, relationship: 'niece' })
+  expect((await patch(f.asAsha, { dateOfBirth: 'soon' })).status).toBe(400)
+  expect((await patch(f.asKavi, { name: 'Made-up' })).status).toBe(403)
+})
+
+test('a Limited Member is shown who their Guardians are (HH-19)', async () => {
+  const f = await family()
+  await f.call(f.asAsha, `/api/people/${f.ids.kavi}/guardians`, send('PUT', { guardians: [f.ids.asha] }))
+  expect((await f.call(f.asKavi, '/api/me')).body.member.guardians).toEqual(['Asha Example'])
+  expect((await f.call(f.asRavi, '/api/me')).body.member.guardians).toEqual([])
+})

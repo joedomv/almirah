@@ -57,6 +57,8 @@ export interface Writer<DB> {
    * and when it changes the Owner or Private without the say of the Owner as it stands (HH-22).
    */
   update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
+  /** Deletes a record by id. False when the Viewer can see no such record. Throws `Refused` while another record refers to it. */
+  delete<T extends keyof DB & string>(table: T, id: string): Promise<boolean>
 }
 
 /** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
@@ -230,6 +232,12 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         await stillSeen(table, id, declaration)
         return true
       },
+      async delete(table: string, id: string) {
+        declarationOf(table)
+        if (!(await seen(table, id))) return false
+        await run(() => conn.deleteFrom(table).where('id', '=', id).execute())
+        return true
+      },
     }
   }
 
@@ -249,6 +257,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         },
         insert: (table: string, row: { id: string }) => transaction((write) => write.insert(table, row)),
         update: (table: string, id: string, patch: object) => transaction((write) => write.update(table, id, patch)),
+        delete: (table: string, id: string) => transaction((write) => write.delete(table, id)),
         transaction,
       }
     },

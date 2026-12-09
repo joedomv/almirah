@@ -50,7 +50,7 @@ export function People() {
 
   const invite = () =>
     change('The invite could not be made. Try again.', async () => {
-      const res = await api().api.invites.$post({ json: { server: serverAddress(), role: 'full' } })
+      const res = await api().api.invites.$post({ json: { server: serverAddress(), role: 'full', guardians: [], personId: null } })
       if (res.status !== 201) return false
       setMade(await res.json())
       return true
