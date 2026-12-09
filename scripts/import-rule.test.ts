@@ -24,6 +24,12 @@ test('the import rule fails when an Area imports another, even for a type (OPS-3
   expect(run.stdout).toContain('no-area-imports-another')
 })
 
+test('the import rule fails when an Area imports the database, even for a type (HH-23)', () => {
+  const run = check('area-reaches-database')
+  expect(run.status).not.toBe(0)
+  expect(run.stdout).toContain('area-never-reaches-the-database')
+})
+
 test('the import rule passes when an Area imports the core and itself', () => {
   expect(check('allowed').status).toBe(0)
 })
