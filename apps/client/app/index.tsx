@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'expo-router'
 import { Text, View } from 'react-native'
 import { api } from '../core/api'
 
@@ -19,6 +20,8 @@ export default function Home() {
         Almirah
       </Text>
       <Text>Server version {version}</Text>
+      {/* shortcut: a bare link until the app shell builds Manage (APP-15). */}
+      <Link href="/manage/ai-models">Manage: AI models</Link>
     </View>
   )
 }

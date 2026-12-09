@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { validator } from 'hono/validator'
 import { requireFullMember } from '../people/require-full-member.ts'
 import { ALMIRAH, type Secrets } from './secrets.ts'
 
@@ -10,16 +11,20 @@ export function secretsRoutes(secrets: Secrets) {
     .use(requireFullMember)
     // OPS-11: the names that are set, never a value.
     .get('/', async (c) => c.json({ set: await secrets.names(ALMIRAH) }))
-    .put('/:name', async (c) => {
-      const name = c.req.param('name')
-      if (!settableSecrets.includes(name)) return c.json({ error: 'There is no secret with that name.' }, 404)
-      // A parse error would quote the body, so it is dropped unseen (OPS-12).
-      const body: unknown = await c.req.json().catch(() => undefined)
-      const value = (body as { value?: unknown } | undefined)?.value
-      if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
-        return c.json({ error: 'Send the secret as {"value": "…"}, up to 4096 characters.' }, 400)
-      }
-      await secrets.set(name, ALMIRAH, value)
-      return c.body(null, 204)
-    })
+    .put(
+      '/:name',
+      validator('json', (body: { value?: unknown }, c) => {
+        const value = body?.value
+        if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
+          return c.json({ error: 'Send the secret as {"value": "…"}, up to 4096 characters.' }, 400)
+        }
+        return { value }
+      }),
+      async (c) => {
+        const name = c.req.param('name')
+        if (!settableSecrets.includes(name)) return c.json({ error: 'There is no secret with that name.' }, 404)
+        await secrets.set(name, ALMIRAH, c.req.valid('json').value)
+        return c.body(null, 204)
+      },
+    )
 }
