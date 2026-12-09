@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Linking, ScrollView, Text, View } from 'react-native'
 import type { Device, Safety } from '../api'
 import { Body, Button, Field, Problem, Screen, size } from '../ui'
@@ -51,8 +51,8 @@ const day = (iso: string) => new Date(iso).toLocaleDateString()
 function Devices({ safety }: { safety: Safety }) {
   const [devices, setDevices] = useState<Device[]>()
   const [problem, setProblem] = useState<string | null>(null)
-  const load = () => safety.devices().then(setDevices, () => setProblem('Your devices could not be loaded.'))
-  useEffect(() => void load(), [])
+  const load = useCallback(() => safety.devices().then(setDevices, () => setProblem('Your devices could not be loaded.')), [safety])
+  useEffect(() => void load(), [load])
 
   const revoke = async (id: string) => {
     const failed = await safety.revokeDevice(id)
@@ -81,8 +81,8 @@ function Passkeys({ passkeys }: { passkeys: Safety['passkeys'] }) {
   const [list, setList] = useState<{ id: string; name: string }[]>([])
   const [name, setName] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
-  const load = () => passkeys?.list().then(setList, () => setProblem('Your passkeys could not be loaded.'))
-  useEffect(() => void load(), [])
+  const load = useCallback(async () => passkeys?.list().then(setList, () => setProblem('Your passkeys could not be loaded.')), [passkeys])
+  useEffect(() => void load(), [load])
 
   if (!passkeys) {
     return (

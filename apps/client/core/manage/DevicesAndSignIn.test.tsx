@@ -148,3 +148,14 @@ test('signing in offers a passkey only where passkeys work (HH-8)', async () => 
   render(<SignIn onSignIn={vi.fn()} onCode={vi.fn()} />)
   expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).toBeNull()
 })
+
+test('given other server calls, the screen lists devices and passkeys from those (HH-8, HH-10)', async () => {
+  const passkeys = (name: string) => ({ list: vi.fn().mockResolvedValue([{ id: name, name }]), add: vi.fn(), remove: vi.fn() })
+  const { rerender } = render(<DevicesAndSignIn safety={safety({ passkeys: passkeys('Old key') })} totpOn={false} onSignedOut={vi.fn()} />)
+  await screen.findByRole('group', { name: 'Almirah app' })
+  await screen.findByText('Old key')
+
+  rerender(<DevicesAndSignIn safety={safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: passkeys('New key') })} totpOn={false} onSignedOut={vi.fn()} />)
+  await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull())
+  await screen.findByText('New key')
+})
