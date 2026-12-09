@@ -90,7 +90,7 @@ test('a Member adds a Private Account of their own, with a kind and a balance (T
   const [added] = await rows()
   expect(added!.textContent).toContain('Made-up deposit')
   expect(calls).toContain(
-    `POST /api/finance/accounts ${JSON.stringify({ name: 'Made-up deposit', kind: 'deposit', institution: 'Example Bank', currency: 'INR', ownerId: 'p1', private: true, balanceMinor: 500_050 })}`,
+    `POST /api/finance/accounts ${JSON.stringify({ name: 'Made-up deposit', kind: 'deposit', institution: 'Example Bank', currency: 'INR', ownerId: 'p1', private: true, inTotals: true, balanceMinor: 500_050 })}`,
   )
   // The form is ready for the next one.
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('')
@@ -135,6 +135,31 @@ test('a Member makes their own Account Private, or stops, from the list', async 
   expect(await screen.findByRole('button', { name: 'Stop keeping Made-up savings Private' })).toBeTruthy()
   expect(calls).toContain(`PATCH /api/finance/accounts/a1 ${JSON.stringify({ private: true })}`)
   expect(within((await rows())[0]!).getByRole('img', { name: 'Private' })).toBeTruthy()
+})
+
+test('the button that makes an existing Account Private says what Private means, right beside it (APP-17, HH-26)', async () => {
+  server({ accounts: [{ ...account, ownerId: 'p1' }, { ...account, id: 'a2', name: 'Made-up hidden', ownerId: 'p1', private: true }] })
+  show(<Accounts />)
+  await rows()
+  // The add form is set to the Almirah as Owner, so the sentence on the screen is the button's own, and there is one.
+  expect(screen.queryByRole('switch', { name: 'Private' })).toBeNull()
+  const said = screen.getAllByText("Private hides this from other Members in Almirah. It doesn't hide it from whoever runs the server.")
+  expect(said).toHaveLength(1)
+  const button = screen.getByRole('button', { name: 'Make Made-up savings Private' })
+  expect(button.parentElement!.contains(said[0]!)).toBe(true)
+})
+
+test('a Member can leave an Account out of household totals, and the list says so in words (TXN-1, APP-23)', async () => {
+  const calls = server({ accounts: [{ ...account, inTotals: false }] })
+  show(<Accounts />)
+  expect((await rows())[0]!.textContent).toContain('Balance INR 12,500.00. Not in household totals')
+  const include = screen.getByRole('switch', { name: 'Include in household totals' })
+  expect(include.getAttribute('aria-checked')).toBe('true')
+  type('Name', 'Made-up coin jar')
+  fireEvent.click(include)
+  fireEvent.click(screen.getByRole('button', { name: 'Add the Account' }))
+  await screen.findByText(/Made-up coin jar/)
+  expect(calls.find((call) => call.startsWith('POST'))).toContain('"inTotals":false')
 })
 
 test('a name or a balance that will not do is said in words before anything is sent (APP-23)', async () => {

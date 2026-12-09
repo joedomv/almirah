@@ -28,12 +28,13 @@ interface Account {
   currency: string
   ownerId: string | null
   private: boolean
+  inTotals: boolean
   balanceMinor: number | null
 }
 
 // The Almirah as an Owner, in the Owner choice.
 const ALMIRAH = ''
-const blank = { name: '', kind: 'savings' as Kind, institution: '', owner: ALMIRAH, balance: '', private: false }
+const blank = { name: '', kind: 'savings' as Kind, institution: '', owner: ALMIRAH, balance: '', private: false, inTotals: true }
 
 /** Manage → Accounts: the Accounts this Viewer can see, and adding one by hand (TXN-5). */
 export function Accounts() {
@@ -89,6 +90,7 @@ export function Accounts() {
             currency: form.currency.trim().toUpperCase(),
             ownerId: form.owner || null,
             private: form.private,
+            inTotals: form.inTotals,
             balanceMinor,
           },
         }),
@@ -111,6 +113,7 @@ export function Accounts() {
                 {account.name}. {kinds.find((kind) => kind.value === account.kind)?.label}
                 {account.institution ? `, ${account.institution}` : ''}. Owner: {ownerName(account.ownerId)}.{' '}
                 {account.balanceMinor === null ? 'No balance yet' : `Balance ${money(account.balanceMinor, account.currency)}`}
+                {account.inTotals ? '' : '. Not in household totals'}
               </Text>
             </View>
             {/* HH-22: only its Owner marks an Account Private. */}
@@ -121,6 +124,8 @@ export function Accounts() {
                 onPress={() => void change(() => api().api.finance.accounts[':id'].$patch({ param: { id: account.id }, json: { private: !account.private } }))}
               />
             )}
+            {/* APP-17: the control that sets Private says what Private means. */}
+            {account.ownerId === member.personId && !account.private && <Body>{PRIVATE_MEANS}</Body>}
           </View>
         ))}
       </View>
@@ -141,6 +146,7 @@ export function Accounts() {
         onChange={(owner) => set({ owner, private: false })}
       />
       <Field label="Balance" value={form.balance} onChangeText={(balance) => set({ balance })} inputMode="decimal" />
+      <Toggle label="Include in household totals" value={form.inTotals} onChange={(inTotals) => set({ inTotals })} />
       {mine ? (
         <View style={{ gap: 4 }}>
           <Toggle label="Private" value={form.private} onChange={(value) => set({ private: value })} />
