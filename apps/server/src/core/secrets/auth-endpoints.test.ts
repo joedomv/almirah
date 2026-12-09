@@ -115,10 +115,12 @@ test('no better-auth endpoint returns a secret, the TOTP secret included once it
     const text = await res.text()
     expect(res.status, `${path}: ${text.slice(0, 200)}`).toBe(send.status)
     if (!send.otherDevice) keep(res)
+    let checked = text
     if (path === '/two-factor/enable') {
-      const { totpURI }: { totpURI: string } = JSON.parse(text)
+      // The one answer that may show the TOTP secret, in its totpURI field and nowhere else (HH-8).
+      const { totpURI, ...rest }: { totpURI: string } = JSON.parse(text)
       known.totpSecret = new URL(totpURI).searchParams.get('secret')!
-      continue // the one answer that shows it (HH-8)
+      checked = JSON.stringify(rest)
     }
     if (path === '/two-factor/generate-backup-codes') {
       const { backupCodes }: { backupCodes: string[] } = JSON.parse(text)
@@ -127,7 +129,7 @@ test('no better-auth endpoint returns a secret, the TOTP secret included once it
     if (send.otherDevice) {
       known.sessionToken = (await s.db.selectFrom('session').select('token').orderBy('createdAt', 'desc').executeTakeFirstOrThrow()).token
     }
-    answers.push(text, JSON.stringify([...res.headers]))
+    answers.push(checked, JSON.stringify([...res.headers]))
   }
 
   expect(answers.length).toBeGreaterThan(40)
