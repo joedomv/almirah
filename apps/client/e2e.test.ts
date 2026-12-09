@@ -1,4 +1,4 @@
-import { startSignedIn } from '@almirah/server/test-support'
+import { createFakeGoogle, startSignedIn } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -14,19 +14,25 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 
 let origin = ''
 let close = () => {}
+// Google, as far as Gmail goes: the server reaches it, and the test plays the person on its consent screen.
+const google = createFakeGoogle()
+let server: Awaited<ReturnType<typeof startSignedIn>>
 
 beforeAll(async () => {
   const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
   const build = spawnSync('pnpm', ['exec', 'expo', 'export', '--platform', 'web', '--output-dir', clientDir], { cwd: import.meta.dirname, encoding: 'utf8' })
   if (build.status !== 0) throw new Error(`The web app did not build:\n${build.stdout}\n${build.stderr}`)
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
-  ;({ origin, close } = await (await startSignedIn(undefined, clientDir)).listen())
+  server = await startSignedIn(undefined, clientDir, undefined, google.fetch)
+  ;({ origin, close } = await server.listen())
 }, 300_000)
 afterAll(() => close())
 
 /** One person's browser: its own cookies, kept from page to page. */
 function browser() {
   const cookies = new Map<string, string>()
+  /** The addresses the app opened in another window, such as Google's consent screen. */
+  const opened: string[] = []
   /** Opens a page of the app and returns queries over it, as a screen-reader user would find things. */
   const open = async (path: string) => {
     const dom = await JSDOM.fromURL(origin + path, {
@@ -47,7 +53,7 @@ function browser() {
           }
           return res
         }
-        Object.assign(window, { fetch: viaNode, Request, Response, Headers })
+        Object.assign(window, { fetch: viaNode, Request, Response, Headers, open: (url: string) => void opened.push(url) })
       },
     })
     const page = within(dom.window.document.body)
@@ -63,7 +69,17 @@ function browser() {
       page,
     }
   }
-  return { open }
+  return { open, opened }
+}
+
+/** Signs a Member in on a page, and waits for Home. */
+async function signIn(as: ReturnType<typeof browser>, email: string, password: string) {
+  const page = await as.open('/')
+  await page.heading('Sign in to Almirah')
+  await page.type('Email', email)
+  await page.type('Password', password)
+  await page.press('button', 'Sign in')
+  await page.heading('The Example Family')
 }
 
 test('two Members: one adds a Private Account, and the other\'s Home total leaves it out and says "As visible to you"', async () => {
@@ -132,4 +148,38 @@ test('two Members: one adds a Private Account, and the other\'s Home total leave
   expect(await ravisAccounts.list('Accounts')).toHaveLength(1)
   expect(ravisAccounts.text()).not.toContain('rainy day')
   expect(ravisAccounts.page.queryByRole('img', { name: 'Private' })).toBeNull()
+}, 120_000)
+
+test('a Member follows the Google setup guide, tracks a built-in sender, connects Gmail, and its mail is fetched and labelled', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+
+  // The guide takes the Google client.
+  const sources = await asha.open('/manage/sources')
+  await sources.see('The Google client is not set up yet.')
+  expect((await sources.list('Google setup guide')).join(' ')).toContain(`${origin}/api/sources/gmail/callback`)
+  await sources.type('Client ID', google.clientId)
+  await sources.type('Client secret', google.clientSecret)
+  await sources.press('button', 'Save the Google client')
+  await sources.see('The Google client is set up.')
+
+  // She confirms a built-in sender.
+  await sources.press('button', 'Track HDFC Bank (hdfcbank.net)')
+  await sources.see('hdfcbank.net, finance, built in, added by Asha Example')
+
+  // She connects her Gmail: the app opens Google's consent screen, and Google sends her back.
+  const mail = google.deliver('asha@example.test', { from: 'alerts@hdfcbank.net', subject: 'Made-up alert', text: 'Rs 100.00 debited from a made-up account', date: Date.now() - 60_000 })
+  const other = google.deliver('asha@example.test', { from: 'friend@example.test', subject: 'Made-up dinner plans', text: 'Private words', date: Date.now() - 60_000 })
+  await sources.press('button', 'Connect my Gmail')
+  await expect.poll(() => asha.opened.length, { timeout: 20_000 }).toBe(1)
+  const consent = new URL(asha.opened[0]!)
+  expect(consent.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/gmail.modify')
+  const back = await asha.open(`/api/sources/gmail/callback?${new URLSearchParams({ state: consent.searchParams.get('state') ?? '', code: google.consent('asha@example.test') })}`)
+  await back.see('Gmail is connected. Mail from Tracked senders is being fetched.')
+  await back.see('Asha Example: connected as asha@example.test')
+
+  // The job runner fetches the Tracked sender's mail and labels it; nothing else is fetched.
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  expect(google.labelsOf('asha@example.test', mail)).toContain('Almirah/Processed')
+  expect(google.fetched()).not.toContain(other)
 }, 120_000)

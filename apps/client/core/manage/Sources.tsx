@@ -135,7 +135,7 @@ export function Sources({ personId, open = Linking.openURL, outcome }: { personI
           </View>
         ))}
       </View>
-      <Body>{gmail?.clientSet ? 'The Google client is set up.' : 'The Google client is not set up yet.'}</Body>
+      {gmail && <Body>{gmail.clientSet ? 'The Google client is set up.' : 'The Google client is not set up yet.'}</Body>}
       <Field label="Client ID" value={clientId} onChangeText={setClientId} autoCapitalize="none" autoCorrect={false} />
       <Field label="Client secret" value={clientSecret} onChangeText={setClientSecret} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" />
       <Button label="Save the Google client" onPress={saveClient} disabled={busy || !clientId.trim() || !clientSecret.trim()} />

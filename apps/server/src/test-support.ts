@@ -71,3 +71,6 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
     })
   return { ...fresh, signedIn, join: join_, listen }
 }
+
+/** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
+export { createFakeGoogle } from './core/sources/fake-google.ts'
