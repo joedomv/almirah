@@ -2,7 +2,7 @@ import { Slot } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { acceptInvite, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
+import { acceptInvite, changesServer, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
 import { Bar } from '../core/shell/Bar'
 import { SessionProvider } from '../core/shell/session'
 import { AcceptInvite } from '../core/sign-in/AcceptInvite'
@@ -50,11 +50,12 @@ export default function Root() {
           <Unreachable
             onRetry={() => void refresh()}
             onChangeServer={
-              leaveServer &&
-              (() => {
-                leaveServer()
-                setState({ at: 'connect' })
-              })
+              changesServer
+                ? () => {
+                    leaveServer()
+                    setState({ at: 'connect' })
+                  }
+                : undefined
             }
           />
         )}

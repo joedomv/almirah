@@ -31,12 +31,12 @@ export async function chooseServer(link: ServerLink): Promise<void> {
   await saveServer(link)
 }
 
-/** Forgets the server for this run, so the app asks for one again. Undefined on the web, which is served by its server. */
-export const leaveServer = changesServer
-  ? () => {
-      server = ''
-    }
-  : undefined
+/** Forgets the server for this run, so the app asks for one again. Only where `changesServer`: the web is served by its server. */
+export function leaveServer(): void {
+  server = ''
+}
+
+export { changesServer }
 
 export interface Me {
   member: { name: string; email: string; role: string; personId: string; totp: boolean }
