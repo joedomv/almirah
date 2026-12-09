@@ -1,0 +1,81 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import SQLite from 'better-sqlite3'
+import { Kysely, SqliteDialect } from 'kysely'
+import { Migrator, type Migration } from 'kysely/migration'
+import { migrations as coreMigrations } from './migrations/index.ts'
+
+export interface Database {
+  meta: { key: string; value: string }
+}
+
+export type Db = Kysely<Database>
+
+export interface OpenOptions {
+  /** The folder that holds `almirah.db` and `pre-upgrade/`. */
+  dataDir: string
+  /** The running server version, recorded in the database. */
+  version: string
+  migrations?: Record<string, Migration>
+}
+
+/**
+ * Opens the database ready for use: refuses one written by a newer version (OPS-29),
+ * snapshots it before running pending migrations (OPS-28), and records the version.
+ */
+export async function openDatabase(options: OpenOptions): Promise<Db> {
+  const { dataDir, version, migrations = coreMigrations } = options
+  mkdirSync(dataDir, { recursive: true })
+  const sqlite = new SQLite(join(dataDir, 'almirah.db'))
+  try {
+    sqlite.pragma('journal_mode = WAL')
+    sqlite.pragma('foreign_keys = ON')
+
+    const applied = appliedMigrations(sqlite)
+    const unknown = applied.filter((name) => !(name in migrations))
+    if (unknown.length > 0) {
+      throw new Error(
+        `This database was written by a newer version of Almirah (it has migration ${unknown[0]}, ` +
+          `which version ${version} does not know). Start the newer version instead.`,
+      )
+    }
+
+    const pending = Object.keys(migrations).filter((name) => !applied.includes(name))
+    let snapshot: string | undefined
+    // A database with no migrations applied is new and empty: nothing to snapshot.
+    if (pending.length > 0 && applied.length > 0) {
+      const dir = join(dataDir, 'pre-upgrade')
+      mkdirSync(dir, { recursive: true })
+      snapshot = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.db`)
+      sqlite.prepare('VACUUM INTO ?').run(snapshot)
+    }
+
+    const db = new Kysely<Database>({ dialect: new SqliteDialect({ database: sqlite }) })
+    const migrator = new Migrator({ db, provider: { getMigrations: async () => migrations } })
+    const { error, results } = await migrator.migrateToLatest()
+    if (error) {
+      const failed = results?.find((r) => r.status === 'Error')?.migrationName ?? 'a migration'
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `Migration ${failed} failed: ${detail}. ` +
+          (snapshot ? `To go back, restore the snapshot at ${snapshot}.` : 'The database was new, so there is no snapshot.'),
+      )
+    }
+
+    await db
+      .insertInto('meta')
+      .values({ key: 'server_version', value: version })
+      .onConflict((c) => c.column('key').doUpdateSet({ value: version }))
+      .execute()
+    return db
+  } catch (e) {
+    sqlite.close()
+    throw e
+  }
+}
+
+function appliedMigrations(sqlite: SQLite.Database): string[] {
+  const table = sqlite.prepare("select 1 from sqlite_master where type = 'table' and name = 'kysely_migration'").get()
+  if (!table) return []
+  return sqlite.prepare('select name from kysely_migration').all().map((row) => (row as { name: string }).name)
+}

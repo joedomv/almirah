@@ -1,0 +1,25 @@
+{
+  "name": "almirah",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@12.28.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "import-rule": "depcruise apps",
+    "secrets-scan": "node scripts/secrets-scan.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm import-rule && pnpm secrets-scan",
+    "build": "pnpm --filter @almirah/client build",
+    "start": "pnpm --filter @almirah/server start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "dependency-cruiser": "^18.9.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

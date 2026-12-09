@@ -1,0 +1,35 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import { createApp } from './app.ts'
+import { openDatabase } from './core/db/open.ts'
+
+const tempDir = () => mkdtempSync(join(tmpdir(), 'almirah-'))
+
+test('GET /healthz returns 200 when the database opens (OPS-34)', async () => {
+  const db = await openDatabase({ dataDir: tempDir(), version: '1.2.3' })
+  const res = await createApp({ db }).request('/healthz')
+  expect(res.status).toBe(200)
+})
+
+test('GET /healthz returns 503 when the database is closed (OPS-34)', async () => {
+  const db = await openDatabase({ dataDir: tempDir(), version: '1.2.3' })
+  await db.destroy()
+  const res = await createApp({ db }).request('/healthz')
+  expect(res.status).toBe(503)
+})
+
+test('GET /api/version returns the version stored in the database', async () => {
+  const db = await openDatabase({ dataDir: tempDir(), version: '1.2.3' })
+  const res = await createApp({ db }).request('/api/version')
+  expect(await res.json()).toEqual({ version: '1.2.3' })
+})
+
+test('the server serves the built web app', async () => {
+  const clientDir = tempDir()
+  writeFileSync(join(clientDir, 'index.html'), '<title>Almirah</title>')
+  const db = await openDatabase({ dataDir: tempDir(), version: '1.2.3' })
+  const res = await createApp({ db, clientDir }).request('/')
+  expect(await res.text()).toContain('Almirah')
+})
