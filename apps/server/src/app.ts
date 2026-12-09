@@ -4,9 +4,12 @@ import { sql } from 'kysely'
 import type { Db } from './core/db/open.ts'
 import { createAuth } from './core/people/auth.ts'
 import { createSetup } from './setup/setup.ts'
+import { secretsRoutes } from './core/secrets/routes.ts'
+import type { Secrets } from './core/secrets/secrets.ts'
 
 export interface AppOptions {
   db: Db
+  secrets: Secrets
   /** The folder holding the web app's built files. Left out, only the API is served. */
   clientDir?: string
   /** Where the setup code is printed (HH-2). */
@@ -14,7 +17,7 @@ export interface AppOptions {
   now?: () => number
 }
 
-export async function createApp({ db, clientDir, log = console.log, now = Date.now }: AppOptions) {
+export async function createApp({ db, secrets, clientDir, log = console.log, now = Date.now }: AppOptions) {
   const auth = await createAuth(db)
   const app = new Hono()
     // OPS-34: no sign-in, and the body reveals nothing.
@@ -40,6 +43,7 @@ export async function createApp({ db, clientDir, log = console.log, now = Date.n
       const { name, email, role } = session.user
       return c.json({ member: { name, email, role }, almirah: { name: almirah.name, homeCurrency: almirah.home_currency } }, 200)
     })
+    .route('/api/secrets', secretsRoutes(secrets, auth))
 
   if (clientDir) {
     app.use('*', serveStatic({ root: clientDir }))

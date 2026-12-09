@@ -20,7 +20,7 @@ export function Bar({ wide }: { wide: boolean }) {
       style={wide ? { width: 220, padding: 16, gap: 8, borderRightWidth: 1 } : { flexDirection: 'row', borderTopWidth: 1 }}
     >
       {items.map(({ href, label, icon }) => {
-        const selected = pathname === href
+        const selected = href === '/' ? pathname === '/' : pathname.startsWith(href)
         return (
           <Link key={href} href={href} accessibilityLabel={label} accessibilityState={{ selected }} aria-current={selected ? 'page' : undefined} style={{ flex: wide ? undefined : 1, padding: 10 }}>
             {/* The current section is bold and underlined, so colour is never its only sign (APP-23). */}

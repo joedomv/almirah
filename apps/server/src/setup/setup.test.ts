@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { createApp } from '../app.ts'
 import { openDatabase } from '../core/db/open.ts'
+import { createSecrets } from '../core/secrets/secrets.ts'
 
 const MINUTE = 60_000
 const password = 'made-up horse battery'
@@ -14,7 +16,7 @@ async function start(dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))) {
   const db = await openDatabase({ dataDir, version: '1.2.3' })
   const lines: string[] = []
   const clock = { now: Date.parse('2026-01-01T00:00:00Z') }
-  const app = await createApp({ db, log: (line) => lines.push(line), now: () => clock.now })
+  const app = await createApp({ db, secrets: createSecrets({ db, masterKey: randomBytes(32) }), log: (line) => lines.push(line), now: () => clock.now })
   const at = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } })
   const token = () => /\b[0-9a-f]{32}\b/.exec(lines.join('\n'))?.[0]
   const setUp = (fields: Record<string, string>, headers: Record<string, string> = {}) =>

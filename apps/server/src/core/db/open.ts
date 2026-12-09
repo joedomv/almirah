@@ -23,6 +23,7 @@ export interface Database {
   }
   session: { id: string; token: string; userId: string; expiresAt: string; createdAt: string; updatedAt: string }
   account: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
+  secret: { owner: string; name: string; encrypted_value: Buffer }
 }
 
 export type Db = Kysely<Database>

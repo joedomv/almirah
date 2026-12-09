@@ -1,7 +1,8 @@
+import { Link } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { serverVersion } from '../core/api'
-import { useMe } from '../core/shell/session'
-import { Body, Screen } from '../core/ui'
+import { serverVersion } from '../../core/api'
+import { useMe } from '../../core/shell/session'
+import { Body, Screen } from '../../core/ui'
 
 export default function Manage() {
   const { member } = useMe()
@@ -13,6 +14,10 @@ export default function Manage() {
   return (
     <Screen title="Manage">
       <Body>Signed in as {member.name}.</Body>
+      {/* shortcut: one bare link until Manage lists its sections (APP-15). */}
+      <Link href="/manage/ai-models" accessibilityLabel="AI models">
+        <Body>AI models</Body>
+      </Link>
       <Body>Server version {version}</Body>
     </Screen>
   )
