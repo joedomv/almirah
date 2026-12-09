@@ -124,9 +124,9 @@ export function Choice<T extends string>({ label, options, value, onChange }: { 
 }
 
 /** An on-or-off setting, shown as a ticked or empty box with its name (APP-23). */
-export function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }) {
+export function Toggle({ label, value, onChange, disabled }: { label: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   return (
-    <Pressable role="switch" aria-checked={value} accessibilityLabel={label} onPress={() => onChange(!value)} style={{ padding: 8 }}>
+    <Pressable role="switch" aria-checked={value} aria-disabled={disabled} disabled={disabled} accessibilityLabel={label} onPress={() => onChange(!value)} style={{ padding: 8 }}>
       <Text style={text}>
         <Text aria-hidden>{value ? '☑ ' : '☐ '}</Text>
         {label}

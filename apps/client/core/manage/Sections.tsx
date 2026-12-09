@@ -1,5 +1,7 @@
-import { Link } from 'expo-router'
+import { Link, Redirect } from 'expo-router'
+import type { ReactNode } from 'react'
 import type { Me } from '../api'
+import { useMe } from '../shell/session'
 import { Body } from '../ui'
 
 // APP-15. Sections not built yet (Sources, Documents, Categories, Areas, Backups, Status) join this list as they arrive.
@@ -25,4 +27,9 @@ export function Sections({ member }: { member: Me['member'] }) {
         ))}
     </>
   )
+}
+
+/** A screen only a Full Member can use (APP-15): opened by anyone else, by a link or after lowering their role, it goes back to Manage. */
+export function FullOnly({ children }: { children: ReactNode }) {
+  return useMe().member.role === 'full' ? <>{children}</> : <Redirect href="/manage" />
 }

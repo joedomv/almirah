@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { Sections } from './manage/Sections'
+import { FullOnly, Sections } from './manage/Sections'
+import { SessionProvider } from './shell/session'
 import { Bar } from './shell/Bar'
 import { AcceptInvite } from './sign-in/AcceptInvite'
 import { Connect } from './sign-in/Connect'
@@ -14,6 +15,7 @@ let pathname = '/'
 vi.mock('expo-router', () => ({
   usePathname: () => pathname,
   // Like the real Link on the web: an anchor that keeps the label and aria-* props.
+  Redirect: ({ href }: { href: string }) => <p>Redirected to {href}</p>,
   Link: ({ href, children, accessibilityLabel, 'aria-current': current }: any) => (
     <a href={href} aria-label={accessibilityLabel} aria-current={current}>
       {children}
@@ -179,4 +181,26 @@ test('Manage shows a Full Member every section (APP-15)', () => {
   render(<Sections member={{ ...member, role: 'full', guardians: [] }} />)
   expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['People', 'Accounts', 'Devices and sign-in', 'AI models'])
   expect(screen.queryByText(/Guardians/)).toBeNull()
+})
+
+test('a screen only a Full Member can use sends a Limited Member back to Manage (APP-15)', () => {
+  const as = (role: string) => ({ me: { member: { ...member, role, guardians: [] }, almirah: { name: '', homeCurrency: '' } }, refresh: () => {} })
+  render(
+    <SessionProvider value={as('limited')}>
+      <FullOnly>
+        <p>Made-up Full Member screen</p>
+      </FullOnly>
+    </SessionProvider>,
+  )
+  expect(screen.getByText('Redirected to /manage')).toBeTruthy()
+  expect(screen.queryByText('Made-up Full Member screen')).toBeNull()
+  cleanup()
+  render(
+    <SessionProvider value={as('full')}>
+      <FullOnly>
+        <p>Made-up Full Member screen</p>
+      </FullOnly>
+    </SessionProvider>,
+  )
+  expect(screen.getByText('Made-up Full Member screen')).toBeTruthy()
 })

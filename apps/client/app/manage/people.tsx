@@ -1,6 +1,17 @@
+import { router } from 'expo-router'
+import { FullOnly } from '../../core/manage/Sections'
 import { People } from '../../core/manage/People'
-import { useMe } from '../../core/shell/session'
+import { useMe, useRefresh } from '../../core/shell/session'
 
 export default function PeopleRoute() {
-  return <People me={useMe().member.personId} />
+  const refresh = useRefresh()
+  const lowered = () => {
+    refresh()
+    router.replace('/manage')
+  }
+  return (
+    <FullOnly>
+      <People me={useMe().member.personId} onLowered={lowered} />
+    </FullOnly>
+  )
 }

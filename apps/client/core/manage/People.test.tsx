@@ -148,3 +148,37 @@ test("a refused change says the server's reason in words (APP-23)", async () => 
   await press('Make me a Limited Member')
   expect((await screen.findByRole('alert')).textContent).toContain('you are the last one')
 })
+
+test('lowering your own role hands back to the app, which knows you are Limited now, instead of reloading what you can no longer see (HH-31, APP-15)', async () => {
+  const calls = server({ people: [asha, ravi] })
+  const onLowered = vi.fn()
+  render(<People me="p1" onLowered={onLowered} />)
+  await press('Make me a Limited Member')
+  await vi.waitFor(() => expect(onLowered).toHaveBeenCalled())
+  const after = calls.slice(calls.indexOf(`PATCH /api/members/p1/role ${JSON.stringify({ role: 'limited' })}`) + 1)
+  expect(after.filter((call) => call.startsWith('GET'))).toEqual([])
+})
+
+test('while a Guardian change is being saved, every Guardian switch is disabled, so two quick changes cannot undo each other', async () => {
+  let release = () => {}
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    if (method === 'GET') return Response.json(String(input).includes('people') ? { people: [asha, ravi, mira] } : { invites: [] })
+    await new Promise<void>((resolve) => (release = resolve))
+    return Response.json({ ok: true })
+  })
+  render(<People me="p1" />)
+  await flip('Ravi Example is a Guardian of Mira Example')
+  await vi.waitFor(() => expect(screen.getByRole('switch', { name: 'Asha Example is a Guardian of Mira Example' }).getAttribute('aria-disabled')).toBe('true'))
+  release()
+  await vi.waitFor(() => expect(screen.getByRole('switch', { name: 'Asha Example is a Guardian of Mira Example' }).getAttribute('aria-disabled')).not.toBe('true'))
+})
+
+test('the People screen scrolls, so nothing is out of reach with many People or large text (APP-23)', async () => {
+  server({ people: [asha] })
+  render(<People me="p1" />)
+  const heading = await screen.findByRole('heading', { name: 'People' })
+  let node: HTMLElement | null = heading
+  while (node && !['auto', 'scroll'].includes(getComputedStyle(node).overflowY)) node = node.parentElement
+  expect(node, 'a scrolling container around the screen').not.toBeNull()
+})
