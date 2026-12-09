@@ -18,7 +18,7 @@ export interface AppOptions {
 }
 
 export async function createApp({ db, secrets, clientDir, log = console.log, now = Date.now }: AppOptions) {
-  const auth = await createAuth(db)
+  const auth = await createAuth(db, secrets)
   const app = new Hono()
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', async (c) => {
@@ -33,7 +33,7 @@ export async function createApp({ db, secrets, clientDir, log = console.log, now
       const row = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
       return c.json({ version: row.value })
     })
-    .route('/', await createSetup({ db, auth, log, now }))
+    .route('/', await createSetup({ db, auth, secrets, log, now }))
     .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
     // Who is signed in on this device, and the Almirah they belong to.
     .get('/api/me', async (c) => {

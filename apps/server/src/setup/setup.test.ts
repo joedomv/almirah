@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { createApp } from '../app.ts'
 import { openDatabase } from '../core/db/open.ts'
-import { createSecrets } from '../core/secrets/secrets.ts'
+import { ALMIRAH, createSecrets } from '../core/secrets/secrets.ts'
 
 const MINUTE = 60_000
+// The master key lives outside the database, so a restart has the same one.
+const masterKey = randomBytes(32)
 const password = 'made-up horse battery'
 const firstMember = { almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password }
 
@@ -16,12 +18,13 @@ async function start(dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))) {
   const db = await openDatabase({ dataDir, version: '1.2.3' })
   const lines: string[] = []
   const clock = { now: Date.parse('2026-01-01T00:00:00Z') }
-  const app = await createApp({ db, secrets: createSecrets({ db, masterKey: randomBytes(32) }), log: (line) => lines.push(line), now: () => clock.now })
+  const secrets = createSecrets({ db, masterKey })
+  const app = await createApp({ db, secrets, log: (line) => lines.push(line), now: () => clock.now })
   const at = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } })
   const token = () => /\b[0-9a-f]{32}\b/.exec(lines.join('\n'))?.[0]
   const setUp = (fields: Record<string, string>, headers: Record<string, string> = {}) =>
     app.request('/setup', { method: 'POST', body: new URLSearchParams(fields), headers }, at('203.0.113.9'))
-  return { app, dataDir, clock, at, token, setUp }
+  return { app, db, secrets, dataDir, clock, at, token, setUp }
 }
 
 test('a fresh server logs a 128-bit setup token (HH-2)', async () => {
@@ -151,4 +154,32 @@ test('nobody can sign themselves up, and /api/me refuses a request with no sessi
   })
   expect(res.status).toBe(400)
   expect((await s.app.request('/api/me')).status).toBe(401)
+})
+
+test('the database file holds neither the cookie-signing secret nor the server private key in plain text (ADR 0007)', async () => {
+  const s = await start()
+  const res = await s.setUp({ ...firstMember, token: s.token()! })
+  const authSecret = (await s.secrets.get('auth-secret', ALMIRAH))!
+  const privateKey = (await s.secrets.get('server-private-key', ALMIRAH))!
+  expect(authSecret.length).toBeGreaterThanOrEqual(32)
+  expect(privateKey.length).toBeGreaterThanOrEqual(32)
+  // The public key stays readable: QR codes carry it.
+  const almirah = await s.db.selectFrom('almirah').selectAll().executeTakeFirstOrThrow()
+  expect(almirah.public_key).toMatch(/^[\w-]{40,}$/)
+  expect(Object.keys(almirah)).not.toContain('private_key')
+
+  await s.db.destroy()
+  // Every file SQLite wrote, including the write-ahead log.
+  const raw = Buffer.concat(readdirSync(s.dataDir).map((file) => readFileSync(join(s.dataDir, file)))).toString('latin1')
+  expect(raw).toContain('The Example Family') // the search does see plain text
+  expect(raw).not.toContain(authSecret)
+  expect(raw).not.toContain(privateKey)
+  // Not as raw bytes either.
+  expect(raw).not.toContain(Buffer.from(authSecret, 'hex').toString('latin1'))
+  expect(raw).not.toContain(Buffer.from(privateKey, 'base64url').toString('latin1'))
+
+  // The secret survives a restart, so the session made at setup still works.
+  const restarted = await start(s.dataDir)
+  const me = await restarted.app.request('/api/me', { headers: { cookie: res.headers.get('set-cookie')!.split(';')[0]! } })
+  expect(me.status).toBe(200)
 })

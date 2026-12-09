@@ -1,16 +1,23 @@
 import { expo } from '@better-auth/expo'
 import { betterAuth } from 'better-auth'
+import { randomBytes } from 'node:crypto'
 import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
+import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 
 export const MIN_PASSWORD_LENGTH = 12 // HH-7
 
 /** Sign-in and sessions, built on better-auth (ADR 0004). */
-export async function createAuth(db: Db) {
-  const secret = await db.selectFrom('meta').select('value').where('key', '=', 'auth_secret').executeTakeFirstOrThrow()
+export async function createAuth(db: Db, secrets: Secrets) {
+  // The key that signs session cookies. Kept encrypted, so a leaked database cannot forge a session (ADR 0007).
+  let secret = await secrets.get('auth-secret', ALMIRAH)
+  if (!secret) {
+    secret = randomBytes(32).toString('hex')
+    await secrets.set('auth-secret', ALMIRAH, secret)
+  }
   return betterAuth({
     database: { db, type: 'sqlite' },
-    secret: secret.value,
+    secret,
     user: {
       modelName: 'member',
       additionalFields: {

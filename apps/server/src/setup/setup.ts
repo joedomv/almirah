@@ -6,6 +6,7 @@ import QRCode from 'qrcode'
 import { newId } from '../core/db/id.ts'
 import type { Db } from '../core/db/open.ts'
 import { MIN_PASSWORD_LENGTH, type Auth } from '../core/people/auth.ts'
+import { ALMIRAH, type Secrets } from '../core/secrets/secrets.ts'
 
 const WINDOW_MS = 30 * 60_000 // HH-4
 
@@ -29,12 +30,13 @@ interface Env {
 export interface SetupOptions {
   db: Db
   auth: Auth
+  secrets: Secrets
   log: (line: string) => void
   now: () => number
 }
 
 /** First run (ADR 0004): the server-rendered `/setup` page, open until the first Member exists. */
-export async function createSetup({ db, auth, log, now }: SetupOptions) {
+export async function createSetup({ db, auth, secrets, log, now }: SetupOptions) {
   const memberExists = async () => (await db.selectFrom('member').select('id').limit(1).executeTakeFirst()) !== undefined
   const routes = new Hono<Env>()
   // HH-5: with a Member already there, nothing is registered and /setup is a 404.
@@ -102,6 +104,8 @@ export async function createSetup({ db, auth, log, now }: SetupOptions) {
       const personId = newId()
       const memberId = newId()
       const at = new Date(now()).toISOString()
+      // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
+      await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
       await db.transaction().execute(async (trx) => {
         await trx
           .insertInto('almirah')
@@ -110,7 +114,6 @@ export async function createSetup({ db, auth, log, now }: SetupOptions) {
             name: almirahName,
             home_currency: homeCurrency,
             public_key: publicKey,
-            private_key: keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'),
           })
           .execute()
         await trx.insertInto('person').values({ id: personId, name }).execute()

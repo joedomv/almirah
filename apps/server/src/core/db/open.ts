@@ -7,7 +7,7 @@ import { migrations as coreMigrations } from './migrations/index.ts'
 
 export interface Database {
   meta: { key: string; value: string }
-  almirah: { id: number; name: string; home_currency: string; public_key: string; private_key: string }
+  almirah: { id: number; name: string; home_currency: string; public_key: string }
   person: { id: string; name: string; date_of_birth: string | null; relationship: string | null }
   // The next three are better-auth's tables (ADR 0004), written here only by setup.
   member: {

@@ -14,6 +14,9 @@ async function start() {
 }
 const put = (body: string) => ({ method: 'PUT', headers: { 'content-type': 'application/json' }, body })
 
+// What a set-up server holds before anyone sets anything: its own two secrets.
+const serverOwn = ['auth-secret', 'server-private-key']
+
 afterEach(() => vi.restoreAllMocks())
 
 test('PUT /api/secrets/:name saves the secret for the server to use (OPS-10)', async () => {
@@ -40,7 +43,7 @@ test('a name Manage does not offer is refused', async () => {
   const res = await app.request('/api/secrets/web-push-private-key', put(JSON.stringify({ value })))
 
   expect(res.status).toBe(404)
-  expect(await secrets.names(ALMIRAH)).toEqual([])
+  expect(await secrets.names(ALMIRAH)).toEqual(serverOwn)
 })
 
 test.each([['an empty value', JSON.stringify({ value: '' })], ['no value', '{}'], ['a body that is not JSON', value]])(
@@ -51,7 +54,7 @@ test.each([['an empty value', JSON.stringify({ value: '' })], ['no value', '{}']
     const res = await app.request('/api/secrets/anthropic-api-key', put(body))
 
     expect(res.status).toBe(400)
-    expect(await secrets.names(ALMIRAH)).toEqual([])
+    expect(await secrets.names(ALMIRAH)).toEqual(serverOwn)
   },
 )
 
@@ -95,6 +98,18 @@ test('GET and PUT /api/secrets answer 401 with no session, and save nothing (HH-
 
   expect((await app.server.request('/api/secrets')).status).toBe(401)
   expect((await app.server.request('/api/secrets/anthropic-api-key', put(JSON.stringify({ value })))).status).toBe(401)
-  expect(await secrets.names(ALMIRAH)).toEqual([])
+  expect(await secrets.names(ALMIRAH)).toEqual(serverOwn)
 })
+test('the server\'s own secrets cannot be listed or set through /api/secrets (OPS-11)', async () => {
+  const { app, secrets } = await start()
+  const before = { auth: await secrets.get('auth-secret', ALMIRAH), key: await secrets.get('server-private-key', ALMIRAH) }
+  expect(before.auth && before.key).toBeTruthy()
+
+  expect(await (await app.request('/api/secrets')).json()).toEqual({ set: [] })
+  for (const name of ['auth-secret', 'server-private-key']) {
+    expect((await app.request(`/api/secrets/${name}`, put(JSON.stringify({ value })))).status).toBe(404)
+  }
+  expect({ auth: await secrets.get('auth-secret', ALMIRAH), key: await secrets.get('server-private-key', ALMIRAH) }).toEqual(before)
+})
+
 test.todo('PUT /api/secrets/:name answers 403 to a Limited Member (#38, HH-30)')

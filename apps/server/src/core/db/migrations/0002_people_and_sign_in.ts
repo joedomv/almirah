@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto'
 import { sql, type Kysely } from 'kysely'
 
 // The Almirah, its Persons, and the sign-in tables (HH-6, HH-7, HH-9).
+// The server's private key and the cookie-signing secret are not here: they are encrypted secrets (ADR 0007).
 // `member`, `session`, `account` and `verification` are better-auth's tables, so they keep its camelCase columns.
 export async function up(db: Kysely<unknown>): Promise<void> {
   // One server holds one Almirah: the check keeps it to a single row.
@@ -9,8 +9,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     id integer primary key check (id = 1),
     name text not null,
     home_currency text not null,
-    public_key text not null,
-    private_key text not null
+    public_key text not null
   )`.execute(db)
   await sql`create table person (
     id text not null primary key,
@@ -66,6 +65,4 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`create index "session_userId_idx" on session ("userId")`.execute(db)
   await sql`create index "account_userId_idx" on account ("userId")`.execute(db)
   await sql`create index verification_identifier_idx on verification (identifier)`.execute(db)
-  // The key that signs session cookies. It never leaves the database.
-  await sql`insert into meta (key, value) values ('auth_secret', ${randomBytes(32).toString('hex')})`.execute(db)
 }

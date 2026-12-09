@@ -11,7 +11,8 @@ export function secretsRoutes(secrets: Secrets, auth: Auth) {
   return new Hono()
     .use(requireFullMember(auth))
     // OPS-11: the names that are set, never a value.
-    .get('/', async (c) => c.json({ set: await secrets.names(ALMIRAH) }))
+    // Only the settable ones: the server's own secrets (its private key, the cookie-signing secret) are not Manage's business.
+    .get('/', async (c) => c.json({ set: (await secrets.names(ALMIRAH)).filter((name) => settableSecrets.includes(name)) }))
     .put(
       '/:name',
       validator('json', (body: { value?: unknown }, c) => {
