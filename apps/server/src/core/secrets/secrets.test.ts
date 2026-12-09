@@ -77,3 +77,15 @@ test('an encrypted value moved to another name does not decrypt', async () => {
 
   await expect(secrets.get('openai-api-key', ALMIRAH)).rejects.toThrow()
 })
+
+test('a deleted secret is gone, and only for its owner (CAP-3)', async () => {
+  const db = await openDatabase({ dataDir: tempDir(), version: '1.0.0' })
+  const secrets = createSecrets({ db, masterKey: randomBytes(32) })
+  await secrets.set('gmail-refresh-token', 'made-up-person-1', value)
+  await secrets.set('gmail-refresh-token', 'made-up-person-2', value)
+
+  await secrets.delete('gmail-refresh-token', 'made-up-person-1')
+
+  expect(await secrets.get('gmail-refresh-token', 'made-up-person-1')).toBeUndefined()
+  expect(await secrets.get('gmail-refresh-token', 'made-up-person-2')).toBe(value)
+})

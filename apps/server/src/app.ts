@@ -15,6 +15,7 @@ import { createVisibility, type Visibility } from './core/visibility/visibility.
 import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
+import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -35,14 +36,17 @@ export interface AppOptions {
   now?: () => number
   /** The job runner. Left out, the app makes one that is never started, so `/healthz` says unavailable. */
   jobs?: Jobs
+  /** How Google is reached (Gmail, OAuth). Tests pass a fake's. */
+  googleFetch?: typeof fetch
 }
 
-export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, jobs = createJobs({ db, now, log }) }: AppOptions) {
+export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, jobs = createJobs({ db, now, log }), googleFetch = fetch }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   const core = createCore({ auth, visibility, now })
   core.declare(peopleTables)
+  core.declare(sourcesTables)
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
@@ -65,6 +69,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/secrets', secretsRoutes(secrets, auth))
     .route('/api/invites', invitesRoutes({ db, auth, publicUrl, now }))
     .route('/api/people', peopleRoutes(core))
+    .route('/api/sources', await sourcesRoutes({ db, core, auth, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
 

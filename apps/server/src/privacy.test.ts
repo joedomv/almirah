@@ -26,6 +26,7 @@ const undeclaredOnPurpose: Record<string, string> = {
   invite: 'sign-in: invites, the People module only',
   job: 'the job runner\'s queue: job names, payloads and errors, never shown to a Member as records',
   job_schedule: 'the job runner\'s schedules',
+  message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
 }
 
 // Routes the suite does not send, each with the reason.
@@ -48,6 +49,9 @@ const fixtures: Record<string, { path?: string; body: unknown; ignore?: string[]
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   'POST /api/invites': { body: { server: 'https://almirah.example.test' }, ignore: ['link', 'qr'] },
   'POST /api/reset-links': { body: { email: 'asha@example.test' }, ignore: ['link'] },
+  'POST /api/sources/gmail/connect': { body: {}, ignore: ['url'] },
+  'DELETE /api/sources/gmail': { body: {} },
+  'POST /api/sources/senders': { body: { address: 'made-up-shop.example', area: 'finance' } },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
 }
 
@@ -61,6 +65,9 @@ async function world(privateIds?: Record<string, string>) {
   const asRavi = await s.join()
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
+  // A Google client, so connecting Gmail gets as far as Google's consent screen.
+  await s.secrets.set('google-client-id', 'almirah', 'made-up-client.example')
+  await s.secrets.set('google-client-secret', 'almirah', 'made-up-client-secret')
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
@@ -79,9 +86,9 @@ async function world(privateIds?: Record<string, string>) {
         await add(declaration.inherits)
         row[declaration.via] = ids[declaration.inherits]
       } else {
-        // A table whose records own themselves (a Person) keeps its id as its Owner.
-        if (declaration.owner !== 'id') row[declaration.owner] = asha.personId
-        if (declaration.private) row[declaration.private] = isPrivate ? 1 : 0
+        // A table whose records own themselves (a Person) keeps its id as its Owner; the Almirah's records have no Owner column.
+        if (declaration.owner !== 'id' && declaration.owner !== null) row[declaration.owner] = asha.personId
+        if ('private' in declaration && declaration.private) row[declaration.private] = isPrivate ? 1 : 0
       }
       await db.insertInto(table).values(row).execute()
     }

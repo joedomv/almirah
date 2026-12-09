@@ -8,8 +8,8 @@ const TRIES = 5
 const STUCK_AFTER = 10 * MINUTE
 
 export interface Jobs {
-  /** Names the code that runs a job. A job whose name has no handler waits until one is defined. */
-  define(name: string, handler: (payload: unknown) => Promise<void>): void
+  /** Names the code that runs a job. A job whose name has no handler waits until one is defined. `P` is what `enqueue` was given for it, as JSON. */
+  define<P = unknown>(name: string, handler: (payload: P) => Promise<void>): void
   enqueue(name: string, payload: unknown): Promise<void>
   /**
    * Runs the job `name` every `ms`, from a schedule kept in the database (OPS-33). Call it at every start:
@@ -33,7 +33,8 @@ export interface Jobs {
  * several Almirahs in one process, so this is the ADR's fallback.
  */
 export function createJobs({ db, now, log }: { db: Db; now: () => number; log: (line: string) => void }): Jobs {
-  const handlers = new Map<string, (payload: unknown) => Promise<void>>()
+  // A payload is what the job's own code enqueued, read back from JSON: its handler names its type.
+  const handlers = new Map<string, (payload: any) => Promise<void>>()
   let timer: ReturnType<typeof setInterval> | undefined
   // When the tick in progress started; undefined between ticks.
   let busySince: number | undefined

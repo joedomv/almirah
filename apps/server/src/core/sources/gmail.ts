@@ -1,0 +1,106 @@
+// The calls the Almirah makes to Google: OAuth 2.0 for a web server app, and the Gmail API (ADR 0005).
+// `fetch` is passed in, so tests use the fake in `fake-google.ts`.
+
+export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
+const AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth'
+const TOKEN = 'https://oauth2.googleapis.com/token'
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
+/** No call to Google may hold the job runner longer than this. */
+const TIMEOUT = 30_000
+
+/** Google refused the token: the Member must connect again (CAP-4). */
+export class Rejected extends Error {}
+
+export interface GoogleClient {
+  id: string
+  secret: string
+}
+
+/** The address of Google's consent screen: `gmail.modify` only (CAP-1), and offline, so a refresh token comes back. */
+export function consentUrl(client: GoogleClient, redirectUri: string, state: string): string {
+  const query = new URLSearchParams({ client_id: client.id, redirect_uri: redirectUri, response_type: 'code', scope: GMAIL_SCOPE, access_type: 'offline', prompt: 'consent', state })
+  return `${AUTHORIZE}?${query}`
+}
+
+interface Token {
+  access_token: string
+  expires_in: number
+  refresh_token?: string
+}
+
+async function token(fetch: typeof globalThis.fetch, client: GoogleClient, grant: Record<string, string>): Promise<Token> {
+  const res = await fetch(TOKEN, { method: 'POST', body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, ...grant }), signal: AbortSignal.timeout(TIMEOUT) })
+  const body: { error?: string } & Partial<Token> = await res.json().catch(() => ({}))
+  // invalid_grant: the refresh token was revoked, expired (7 days for a client in Testing), or replaced (OPS-37).
+  if (body.error === 'invalid_grant') throw new Rejected('Google no longer accepts this connection.')
+  if (!res.ok || typeof body.access_token !== 'string') throw new Error(`Google's token endpoint answered ${res.status} ${body.error ?? ''}`.trim())
+  return { access_token: body.access_token, expires_in: Number(body.expires_in ?? 0), refresh_token: body.refresh_token }
+}
+
+/** Trades the code from the consent screen for tokens. */
+export const exchangeCode = (fetch: typeof globalThis.fetch, client: GoogleClient, code: string, redirectUri: string) =>
+  token(fetch, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri })
+
+/** A fresh access token from the refresh token. Throws `Rejected` when Google refuses it. */
+export const refreshAccess = (fetch: typeof globalThis.fetch, client: GoogleClient, refreshToken: string) =>
+  token(fetch, client, { grant_type: 'refresh_token', refresh_token: refreshToken })
+
+export interface MessagePart {
+  mimeType?: string
+  headers?: { name: string; value: string }[]
+  body?: { data?: string }
+  parts?: MessagePart[]
+}
+
+/** One mailbox, through an access token. `fresh()` gives a new one; a 401 is tried once more with it. */
+export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promise<string>; fresh(): Promise<string> }) {
+  const call = async <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> => {
+    const send = async (accessToken: string) =>
+      fetch(`${GMAIL}/${path}`, {
+        method: init.method ?? 'GET',
+        headers: { authorization: `Bearer ${accessToken}`, ...(init.body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+        signal: AbortSignal.timeout(TIMEOUT),
+      })
+    let res = await send(await access.current())
+    if (res.status === 401) res = await send(await access.fresh())
+    if (res.status === 401) throw new Rejected('Gmail no longer accepts this connection.')
+    // The path is ours, the body Google's: only the status goes in the error, so no message text reaches a log.
+    if (!res.ok) throw new Error(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${path.split('?')[0]}`)
+    const body: T = await res.json()
+    return body
+  }
+
+  return {
+    profile: () => call<{ emailAddress: string }>('profile'),
+    labels: () => call<{ labels?: { id: string; name: string }[] }>('labels'),
+    createLabel: (name: string) => call<{ id: string; name: string }>('labels', { method: 'POST', body: { name, labelListVisibility: 'labelShow', messageListVisibility: 'show' } }),
+    /** The ids of every message the search finds, page after page. */
+    async search(q: string): Promise<string[]> {
+      const ids: string[] = []
+      let pageToken: string | undefined
+      do {
+        const page = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams({ q, maxResults: '100', ...(pageToken ? { pageToken } : {}) })}`)
+        ids.push(...(page.messages ?? []).map((m) => m.id))
+        pageToken = page.nextPageToken
+      } while (pageToken)
+      return ids
+    },
+    message: (id: string) => call<{ id: string; payload?: MessagePart }>(`messages/${encodeURIComponent(id)}?format=full`),
+    label: (id: string, labelId: string) => call<unknown>(`messages/${encodeURIComponent(id)}/modify`, { method: 'POST', body: { addLabelIds: [labelId] } }),
+  }
+}
+
+/** A header's value, by name in any case. */
+export const header = (part: MessagePart | undefined, name: string) => part?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value
+
+/** The first part of this MIME type, depth first, decoded. */
+export function textOf(part: MessagePart | undefined, mimeType: string): string | undefined {
+  if (!part) return undefined
+  if (part.mimeType === mimeType && part.body?.data !== undefined) return Buffer.from(part.body.data, 'base64url').toString('utf8')
+  for (const child of part.parts ?? []) {
+    const found = textOf(child, mimeType)
+    if (found !== undefined) return found
+  }
+  return undefined
+}

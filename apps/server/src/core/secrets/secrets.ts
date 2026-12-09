@@ -10,6 +10,7 @@ export interface Secrets {
   get(name: string, owner: string): Promise<string | undefined>
   /** The names of the secrets this owner has set, which is all the app may show (OPS-11). */
   names(owner: string): Promise<string[]>
+  delete(name: string, owner: string): Promise<void>
 }
 
 /** Secrets encrypted with AES-256-GCM under the master key (OPS-10, ADR 0007). */
@@ -44,6 +45,10 @@ export function createSecrets({ db, masterKey }: { db: Db; masterKey: Buffer }):
         .setAAD(bound(name, owner))
         .setAuthTag(stored.subarray(12, 28))
       return Buffer.concat([decipher.update(stored.subarray(28)), decipher.final()]).toString('utf8')
+    },
+
+    async delete(name, owner) {
+      await db.deleteFrom('secret').where('owner', '=', owner).where('name', '=', name).execute()
     },
 
     async names(owner) {

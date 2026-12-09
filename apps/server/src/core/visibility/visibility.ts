@@ -35,10 +35,11 @@ export interface Viewer {
  *   Leave `private` out for a table whose records are never Private. `owner: null` means the Almirah owns every record.
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
- * Only a table the Almirah owns outright has none: nothing in it is ever hidden from a Full Member, or shown to anyone else.
+ * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
+ * Give one anyway when the table starts empty, so the suite has a record to test with.
  */
 export type Declaration =
-  | { owner: null }
+  | { owner: null; example?: Record<string, unknown> }
   | { owner: string; private?: string; example: Record<string, unknown> }
   | { inherits: string; via: string; example: Record<string, unknown> }
 

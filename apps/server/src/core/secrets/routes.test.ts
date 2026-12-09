@@ -62,7 +62,8 @@ test('no endpoint returns a secret (OPS-11, acceptance 4)', async () => {
   const { app } = await start()
   const bodies: string[] = []
   for (const name of settableSecrets) {
-    const res = await app.request(`/api/secrets/${name}`, put(JSON.stringify({ value })))
+    // A Google client id is public by design: it is in every consent-screen address (CAP-1). Only its secret is secret.
+    const res = await app.request(`/api/secrets/${name}`, put(JSON.stringify({ value: name === 'google-client-id' ? 'made-up-client.example' : value })))
     bodies.push(await res.text())
   }
 

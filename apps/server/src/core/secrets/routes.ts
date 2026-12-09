@@ -5,7 +5,8 @@ import { requireFullMember } from '../people/require-full-member.ts'
 import { ALMIRAH, type Secrets } from './secrets.ts'
 
 /** The secrets a Full Member types into Manage. Every other secret is written by server code only. */
-export const settableSecrets = ['anthropic-api-key', 'openai-api-key', 'tiingo-api-key']
+// The Google client is entered by the Google setup guide in Manage → Sources (OPS-36).
+export const settableSecrets = ['anthropic-api-key', 'openai-api-key', 'tiingo-api-key', 'google-client-id', 'google-client-secret']
 
 export function secretsRoutes(secrets: Secrets, auth: Auth) {
   return new Hono()

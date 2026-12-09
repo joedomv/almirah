@@ -26,7 +26,7 @@ export const qrOf = (text: string): Promise<string> => QRCode.toString(text, { t
 export const SETUP_PASSWORD = 'made-up setup words'
 
 /** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL. */
-export async function startFresh({ now, clientDir, publicUrl }: { now?: () => number; clientDir?: string; publicUrl?: string } = {}) {
+export async function startFresh({ now, clientDir, publicUrl, googleFetch }: { now?: () => number; clientDir?: string; publicUrl?: string; googleFetch?: typeof fetch } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
@@ -35,16 +35,17 @@ export async function startFresh({ now, clientDir, publicUrl }: { now?: () => nu
   const time = now ?? (() => clock.now)
   // Never started: a test runs what is due with `jobs.tick()`.
   const jobs = createJobs({ db, now: time, log: () => {} })
-  const app = await createApp({ db, secrets, visibility, jobs, clientDir, publicUrl, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
+  const app = await createApp({ db, secrets, visibility, jobs, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
   return { app, db, secrets, visibility, jobs, dataDir, clock }
 }
 
 /**
  * For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given.
  * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test. `publicUrl` is PUBLIC_URL.
+ * `googleFetch` stands in for Google: pass a `createFakeGoogle()`'s `fetch`.
  */
-export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string) {
-  const fresh = await startFresh({ now, clientDir, publicUrl })
+export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch) {
+  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch })
   const { app } = fresh
   const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
   const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
