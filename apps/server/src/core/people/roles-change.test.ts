@@ -62,3 +62,49 @@ test('a Full Member who is the only Guardian of a Dependent cannot lower their o
   await f.call(f.asRavi, '/api/people', send('POST', { name: 'Mira Example', guardians: [f.ids.ravi] }))
   expect((await f.role(f.asRavi, f.ids.ravi, 'limited')).status).toBe(409)
 })
+
+/** What must hold whatever order changes land in (HH-13, HH-18 to HH-20). Read straight from the database. */
+async function invariantsHold(db: Awaited<ReturnType<typeof startSignedIn>>['db']) {
+  const members = await db.selectFrom('member').select(['personId', 'role', 'left_at']).execute()
+  const active = (id: string) => members.find((m) => m.personId === id && !m.left_at)
+  const guardians = await db.selectFrom('guardian').select(['person_id', 'guardian_id']).execute()
+  const people = await db.selectFrom('person').select('id').execute()
+  expect(members.filter((m) => m.role === 'full' && !m.left_at).length, 'at least one Full Member').toBeGreaterThan(0)
+  for (const row of guardians) expect(active(row.guardian_id)?.role, 'every Guardian is a Full Member').toBe('full')
+  for (const row of guardians) expect(active(row.person_id)?.role, 'no Full Member has a Guardian').not.toBe('full')
+  for (const { id } of people) {
+    if (!members.some((m) => m.personId === id)) expect(guardians.some((g) => g.person_id === id), 'every Dependent has a Guardian').toBe(true)
+  }
+}
+
+test('two Full Members lowering their own roles at once leave one Full Member (HH-13, HH-31)', async () => {
+  const f = await family()
+  const statuses = (await Promise.all([f.role(f.asAsha, f.ids.asha, 'limited'), f.role(f.asRavi, f.ids.ravi, 'limited')])).map((r) => r.status)
+  expect(statuses.sort()).toEqual([200, 409])
+  await invariantsHold(f.db)
+})
+
+test('two Guardians of one Dependent lowering their roles at once leave her a Guardian (HH-19)', async () => {
+  const f = await family()
+  await f.join('Meera Example', 'meera@example.test')
+  await f.call(f.asAsha, '/api/people', send('POST', { name: 'Mira Example', guardians: [f.ids.asha, f.ids.ravi] }))
+  const statuses = (await Promise.all([f.role(f.asAsha, f.ids.asha, 'limited'), f.role(f.asRavi, f.ids.ravi, 'limited')])).map((r) => r.status)
+  expect(statuses.sort()).toEqual([200, 409])
+  await invariantsHold(f.db)
+})
+
+test('naming Guardians for a Limited Member while she is raised to Full never leaves her with a Guardian (HH-20)', async () => {
+  const f = await family()
+  const asKavi = await f.join('Kavi Example', 'kavi@example.test', 'limited')
+  const kavi: string = (await f.call(asKavi, '/api/me')).body.member.personId
+  await Promise.all([f.call(f.asAsha, `/api/people/${kavi}/guardians`, send('PUT', { guardians: [f.ids.asha] })), f.role(f.asRavi, kavi, 'full')])
+  expect(await f.roleOf(kavi)).toBe('full')
+  await invariantsHold(f.db)
+})
+
+test('a Dependent added with a Guardian who is lowering their role at that moment never keeps a Guardian who is not Full (HH-18)', async () => {
+  const f = await family()
+  await f.join('Meera Example', 'meera@example.test')
+  await Promise.all([f.call(f.asAsha, '/api/people', send('POST', { name: 'Mira Example', guardians: [f.ids.ravi] })), f.role(f.asRavi, f.ids.ravi, 'limited')])
+  await invariantsHold(f.db)
+})

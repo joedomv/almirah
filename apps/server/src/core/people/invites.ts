@@ -8,6 +8,7 @@ import type { Db } from '../db/open.ts'
 import { MIN_PASSWORD_LENGTH, type Auth } from './auth.ts'
 import { prepareMember } from './create-member.ts'
 import { anyone, requireFullMember } from './roles.ts'
+import { Refusal } from './routes.ts'
 
 const LIFETIME_MS = 24 * 60 * 60_000 // HH-14
 const NOT_VALID = 'This invite is no longer valid. Ask for a new one.'
@@ -55,17 +56,26 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
               // Marking it used and making the Member succeed or fail together, so an invite works once.
               const invite = await trx.updateTable('invite').set({ used_at: iso() }).where('id', 'in', open(token)).returning(['role', 'person_id', 'guardians']).executeTakeFirst()
               if (!invite) return false
+              const listed: unknown = JSON.parse(invite.guardians)
+              const guardians = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : []
+              // Read here, with the write, so a change since the invite was made cannot slip in between (HH-18, HH-20).
+              if (invite.person_id) {
+                const bound = await trx.selectFrom('person').leftJoin('member', 'member.personId', 'person.id').select(['person.name', 'member.id']).where('person.id', '=', invite.person_id).executeTakeFirstOrThrow()
+                if (bound.id) throw new Refusal(409, `${bound.name} already has a login. Ask for a new invite if you need one.`)
+              }
+              const full = guardians.length ? await trx.selectFrom('member').select('id').where('personId', 'in', guardians).where('role', '=', 'full').where('left_at', 'is', null).execute() : []
+              if (full.length !== guardians.length) throw new Refusal(409, 'A Guardian this invite names is no longer a Full Member. Ask for a new invite.')
               const personId = await (await prepareMember(auth, { ...member, at: iso(), role: invite.role, personId: invite.person_id }))(trx)
               // Guardianship ends when a person becomes a Full Member (HH-20); a Limited Member gets the Guardians the invite names.
               if (invite.role === 'full') await trx.deleteFrom('guardian').where('person_id', '=', personId).execute()
-              const listed: unknown = JSON.parse(invite.guardians)
-              for (const guardian of Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : []) {
+              for (const guardian of guardians) {
                 await trx.insertInto('guardian').values({ id: newId(), person_id: personId, guardian_id: guardian }).onConflict((c) => c.doNothing()).execute()
               }
               return true
             })
             if (!used) return c.json({ error: NOT_VALID }, 403)
           } catch (e) {
+            if (e instanceof Refusal) return c.json({ error: e.message }, e.status)
             if (!(e instanceof SQLite.SqliteError && e.code === 'SQLITE_CONSTRAINT_UNIQUE')) throw e
             return c.json({ error: 'A Member already signs in with that email.' }, 409)
           }

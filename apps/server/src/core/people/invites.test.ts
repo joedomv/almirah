@@ -197,3 +197,29 @@ test('a Dependent who joins as a Full Member has no Guardians from then on (HH-2
   await s.accept((await s.invite({ role: 'full', personId: mira })).token, { ...ravi, email: 'mira@example.test' })
   expect((await s.get('/api/people')).people.find((p: any) => p.id === mira)).toMatchObject({ role: 'full', guardians: [] })
 })
+
+test('an invite whose Guardian is no longer a Full Member is refused when used, and asks for a new one (HH-18)', async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  const ravisPerson: string = (await (await s.app.request('/api/me', asRavi())).json()).member.personId
+  const { token } = await s.invite({ role: 'limited', guardians: [ravisPerson] })
+  await s.app.request(`/api/members/${ravisPerson}/role`, asRavi({ method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'limited' }) }))
+
+  const res = await s.accept(token, { ...ravi, name: 'Kavi Example', email: 'kavi@example.test' })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error).toMatch(/new invite/)
+  expect((await s.get('/api/people')).people.map((p: any) => p.email)).not.toContain('kavi@example.test')
+})
+
+test('a second invite bound to a Dependent who already joined says she has a login (HH-20)', async () => {
+  const s = await start()
+  const asha = (await s.get('/api/me')).member.personId
+  const mira: string = (await (await s.app.request('/api/people', s.signedIn(json({ name: 'Mira Example', guardians: [asha] })))).json()).id
+  const first = await s.invite({ role: 'limited', personId: mira })
+  const second = await s.invite({ role: 'limited', personId: mira })
+  expect((await s.accept(first.token, { ...ravi, name: 'Mira Example', email: 'mira@example.test' })).status).toBe(201)
+
+  const res = await s.accept(second.token, { ...ravi, name: 'Mira Example', email: 'mira.other@example.test' })
+  expect(res.status).toBe(409)
+  expect((await res.json()).error).toBe('Mira Example already has a login. Ask for a new invite if you need one.')
+})

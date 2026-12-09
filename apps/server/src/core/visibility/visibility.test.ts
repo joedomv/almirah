@@ -264,3 +264,12 @@ test('a Viewer deletes only a record they can see; one they cannot see looks lik
   // A record others still point at is refused, as any write that would break a reference is.
   await expect(as(asha).delete('note', 'n-almirah')).rejects.toThrow(Refused)
 })
+
+test('a transaction reads through the same scoping, and sees its own writes, so a check and the write it guards happen together', async () => {
+  const { as } = await start()
+  const seen = await as(ravi).transaction(async (write) => {
+    await write.insert('note', { id: 'n-ravi', owner_id: 'ravi', private: 1, body: 'made-up' })
+    return (await write.selectFrom('note').select('id').orderBy('id').execute()).map((row) => row.id)
+  })
+  expect(seen).toEqual(['n-almirah', 'n-asha-open', 'n-ravi'])
+})
