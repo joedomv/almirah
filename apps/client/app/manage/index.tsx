@@ -14,7 +14,10 @@ export default function Manage() {
   return (
     <Screen title="Manage">
       <Body>Signed in as {member.name}.</Body>
-      {/* shortcut: one bare link until Manage lists its sections (APP-15). */}
+      {/* shortcut: bare links until Manage lists its sections (APP-15). */}
+      <Link href="/manage/people" accessibilityLabel="People">
+        <Body>People</Body>
+      </Link>
       <Link href="/manage/ai-models" accessibilityLabel="AI models">
         <Body>AI models</Body>
       </Link>
