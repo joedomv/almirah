@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import pkg from '../package.json' with { type: 'json' }
 import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
+import { createJobs } from './core/jobs/jobs.ts'
 import { loadMasterKey } from './core/secrets/master-key.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 
@@ -14,8 +15,10 @@ try {
   const secrets = createSecrets({ db, masterKey })
   const port = Number(process.env.PORT ?? 8080)
   // An empty SETUP_PASSWORD, as compose passes when .env has none, means none (HH-2).
-  const app = await createApp({ db, secrets, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined })
+  const jobs = createJobs({ db, now: Date.now, log: console.log })
+  const app = await createApp({ db, secrets, jobs, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined })
   serve({ fetch: app.fetch, port })
+  jobs.start()
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)
 } catch (e) {
   console.error(e instanceof Error ? e.message : e)

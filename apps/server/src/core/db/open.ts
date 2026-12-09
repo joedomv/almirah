@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import SQLite from 'better-sqlite3'
-import { Kysely, SqliteDialect } from 'kysely'
+import { Kysely, SqliteDialect, type Generated } from 'kysely'
 import { Migrator, type Migration } from 'kysely/migration'
 import { migrations as coreMigrations } from './migrations/index.ts'
 
@@ -27,6 +27,8 @@ export interface Database {
   totp: { id: string; userId: string; secret: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
   invite: { id: string; token_hash: string; created_by: string; expires_at: string; used_at: string | null }
+  job: { id: string; name: string; payload: string; run_at: number; attempts: Generated<number>; status: Generated<'pending' | 'running' | 'failed'>; error: string | null }
+  job_schedule: { id: string; every_ms: number; next_run_at: number }
 }
 
 export type Db = Kysely<Database>

@@ -12,7 +12,7 @@ Almirah runs as a single Docker container on any Linux box (home server, mini PC
 - **Server:** Hono. Its RPC client gives the app end-to-end types with no codegen.
 - **Database:** one SQLite file. One server holds one Almirah, and a family's data is tiny.
 - **Data access:** Kysely, with hand-written migrations. Every query is built from one shared visibility filter (Private, Almirah-owned, Guardian).
-- **Background jobs:** `@boringnode/queue` on SQLite via Kysely. It gives backoff, schedules stored in the database, and dedup, with no Redis.
+- **Background jobs:** a small jobs table of our own in the same SQLite file (`core/jobs`), run inside the server process: retries with backoff, schedules stored in the database, no Redis. (Amended 2026-12-09, ticket #40: the plan was `@boringnode/queue` on SQLite via Kysely. Version 0.10 does support Kysely on SQLite, but its `QueueManager` and `Worker` are one per process, and this server builds each Almirah from `createApp({ db })`, several to a process in tests. So the fallback below was used.)
 - **Documents:** a folder on the mounted volume.
 - **Backups and redundancy:** rclone is bundled for off-server copies to any number of targets (Google Drive, B2, SFTP, USB disk…), always encrypted with rclone crypt.
   - **Documents:** files are immutable and stored by content hash. Each new document is copied to every target by a job within minutes. A missing or corrupt local file is fetched from a target and repaired, and a weekly scrub checks every hash against a target.
@@ -28,8 +28,8 @@ Almirah runs as a single Docker container on any Linux box (home server, mini PC
 - **Cloudflare Workers ($5/month):** rejected. Email Workers, D1 and Queues are Cloudflare-only, and a Worker can't reach a home Ollama.
 - **Go:** rejected. No comparable AI SDK, and no shared types with the app.
 - **Postgres:** rejected. A second container to run and upgrade, for no benefit at family scale.
-- **Drizzle:** rejected for Kysely. Drizzle changes fast, and @boringnode/queue needs Kysely or Knex, so Drizzle would mean two query layers. Raw SQL loses checked types and makes the shared visibility filter easy to forget.
-- **Hand-rolled jobs table plus croner:** kept as the fallback if `@boringnode/queue` (still 0.x) stalls.
+- **Drizzle:** rejected for Kysely. Drizzle changes fast, and @boringnode/queue needed Kysely or Knex, so Drizzle would have meant two query layers. Raw SQL loses checked types and makes the shared visibility filter easy to forget.
+- **Hand-rolled jobs table plus croner:** kept as the fallback if `@boringnode/queue` (still 0.x) stalls. Used from #40, without croner: every schedule so far is a fixed interval.
 - **Nightly-only backups:** rejected. They risk losing a day of data, and nothing can be viewed until a restore. Litestream only targets S3-style storage, so it runs alongside the snapshots rather than replacing them.
 - **Documents stored primarily in Google Drive or S3:** rejected. Every view would depend on a remote API and its rate limits, and encrypted files can't be browsed in Drive anyway.
 

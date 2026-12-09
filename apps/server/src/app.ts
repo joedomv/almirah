@@ -5,6 +5,7 @@ import * as finance from './areas/finance/register.ts'
 import { createCore } from './core/core.ts'
 import { migrations as coreMigrations } from './core/db/migrations/index.ts'
 import type { Db } from './core/db/open.ts'
+import { createJobs, type Jobs } from './core/jobs/jobs.ts'
 import { devicesRoutes } from './core/people/devices.ts'
 import { resetRoutes } from './core/people/reset-link.ts'
 import { createAuth } from './core/people/auth.ts'
@@ -32,9 +33,11 @@ export interface AppOptions {
   /** Where a generated setup password is printed, when `.env` sets none (HH-2). */
   log?: (line: string) => void
   now?: () => number
+  /** The job runner. Left out, the app makes one that is never started, so `/healthz` says unavailable. */
+  jobs?: Jobs
 }
 
-export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now }: AppOptions) {
+export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, jobs = createJobs({ db, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
@@ -45,6 +48,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
   const app = new Hono()
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', async (c) => {
+      if (!jobs.alive()) return c.text('unavailable', 503)
       try {
         await sql`select 1`.execute(db)
         return c.text('ok')

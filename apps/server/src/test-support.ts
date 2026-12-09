@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
 import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
+import { createJobs } from './core/jobs/jobs.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 import { createVisibility } from './core/visibility/visibility.ts'
 
@@ -31,8 +32,11 @@ export async function startFresh({ now, clientDir, publicUrl }: { now?: () => nu
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const visibility = createVisibility(db)
   const clock = { now: Date.now() }
-  const app = await createApp({ db, secrets, visibility, clientDir, publicUrl, setupPassword: SETUP_PASSWORD, now: now ?? (() => clock.now), log: () => {} })
-  return { app, db, secrets, visibility, dataDir, clock }
+  const time = now ?? (() => clock.now)
+  // Never started: a test runs what is due with `jobs.tick()`.
+  const jobs = createJobs({ db, now: time, log: () => {} })
+  const app = await createApp({ db, secrets, visibility, jobs, clientDir, publicUrl, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
+  return { app, db, secrets, visibility, jobs, dataDir, clock }
 }
 
 /**

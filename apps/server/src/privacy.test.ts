@@ -24,6 +24,8 @@ const undeclaredOnPurpose: Record<string, string> = {
   totp: 'sign-in: second factors, better-auth only',
   passkey: 'sign-in: second factors, better-auth only',
   invite: 'sign-in: invites, the People module only',
+  job: 'the job runner\'s queue: job names, payloads and errors, never shown to a Member as records',
+  job_schedule: 'the job runner\'s schedules',
 }
 
 // Routes the suite does not send, each with the reason.
@@ -57,6 +59,8 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 async function world(privateIds?: Record<string, string>) {
   const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
   const asRavi = await s.join()
+  // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
+  s.jobs.start(24 * 60 * 60_000)
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
