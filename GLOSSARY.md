@@ -32,6 +32,10 @@ _Avoid_: Child, guest, sub-profile
 A Full Member responsible for a Dependent or a Limited Member, who sees everything that person owns, Private records included.
 _Avoid_: Parent, caretaker, manager
 
+**Invite**:
+A QR code and link a Full Member makes so that one more person can become a Member. It works once and expires after 24 hours.
+_Avoid_: Invitation, join code, share link
+
 **Owner**:
 The single Person, or the Almirah itself, a record belongs to. Almirah-owned records (a joint account, a family insurance policy) are never Private.
 _Avoid_: Creator, author
