@@ -80,7 +80,7 @@ export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () =
         async (c) => {
           const session = await auth.api.getSession({ headers: c.req.raw.headers })
           const { public_key } = await db.selectFrom('almirah').select('public_key').executeTakeFirstOrThrow()
-          const token = randomBytes(16).toString('hex') // 128 bits, like the setup code
+          const token = randomBytes(16).toString('hex') // 128 bits
           const id = newId()
           const expiresAt = new Date(now() + LIFETIME_MS).toISOString()
           await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt }).execute()

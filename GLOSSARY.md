@@ -36,6 +36,14 @@ _Avoid_: Parent, caretaker, manager
 A QR code and link a Full Member makes so that one more person can become a Member. It works once and expires after 24 hours.
 _Avoid_: Invitation, join code, share link
 
+**Setup password**:
+What opens the `/setup` page on a fresh server: set by the operator in `.env`, or a code the server prints in its logs. It opens nothing once the first Member exists.
+_Avoid_: Setup token, setup code, admin password
+
+**Pairing token**:
+The single-use code in the first-run QR code, shown once the setup password is right. It creates the Almirah once and expires after 5 minutes.
+_Avoid_: Setup token, setup code
+
 **Owner**:
 The single Person, or the Almirah itself, a record belongs to. Almirah-owned records (a joint account, a family insurance policy) are never Private.
 _Avoid_: Creator, author

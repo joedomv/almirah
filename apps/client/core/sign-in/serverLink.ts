@@ -1,8 +1,8 @@
 export interface ServerLink {
   /** The server's origin, such as `https://almirah.example.ts.net`. */
   server: string
-  /** Present when the link came from a setup QR code (HH-3). */
-  setupToken?: string
+  /** Present when the link came from a setup QR code: its pairing token (HH-3). */
+  pairingToken?: string
   /** Present when the link came from an invite (HH-14). */
   inviteToken?: string
   publicKey?: string
@@ -25,7 +25,7 @@ export function parseServerLink(input: string): ServerLink | null {
   const token = url.searchParams.get('token') ?? undefined
   return {
     server: url.origin,
-    ...(url.pathname === '/invite' ? { inviteToken: token } : { setupToken: token }),
+    ...(url.pathname === '/invite' ? { inviteToken: token } : { pairingToken: token }),
     publicKey: url.searchParams.get('key') ?? undefined,
   }
 }

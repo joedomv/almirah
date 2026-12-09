@@ -55,7 +55,7 @@ export default function Root() {
           <Connect
             onConnect={(link) => {
               useServer(link)
-              if (link.setupToken) setState({ at: 'setup', token: link.setupToken })
+              if (link.pairingToken) setState({ at: 'setup', token: link.pairingToken })
               else if (link.inviteToken) setState({ at: 'invite', token: link.inviteToken })
               else void refresh()
             }}

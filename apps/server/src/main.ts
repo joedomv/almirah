@@ -13,7 +13,8 @@ try {
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey })
   const port = Number(process.env.PORT ?? 8080)
-  const app = await createApp({ db, secrets, clientDir: process.env.CLIENT_DIR })
+  // An empty SETUP_PASSWORD, as compose passes when .env has none, means none (HH-2).
+  const app = await createApp({ db, secrets, clientDir: process.env.CLIENT_DIR, setupPassword: process.env.SETUP_PASSWORD || undefined })
   serve({ fetch: app.fetch, port })
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)
 } catch (e) {

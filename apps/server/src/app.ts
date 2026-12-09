@@ -25,12 +25,14 @@ export interface AppOptions {
   secrets: Secrets
   /** The folder holding the web app's built files. Left out, only the API is served. */
   clientDir?: string
-  /** Where the setup code is printed (HH-2). */
+  /** The setup password from `.env` (HH-2). Left out, the server makes one and logs it. */
+  setupPassword?: string
+  /** Where the setup code is printed, when there is no setup password (HH-2). */
   log?: (line: string) => void
   now?: () => number
 }
 
-export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, log = console.log, now = Date.now }: AppOptions) {
+export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, setupPassword, log = console.log, now = Date.now }: AppOptions) {
   const auth = await createAuth(db, secrets, now)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   const core = createCore({ auth, visibility, now })
@@ -48,7 +50,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
       }
     })
     .get('/api/version', (c) => c.json({ version }))
-    .route('/', await createSetup({ db, auth, secrets, log, now }))
+    .route('/', await createSetup({ db, auth, secrets, setupPassword, log, now }))
     .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
     .route('/api/me', meRoutes(core, auth))
     .route('/', resetRoutes({ db, auth, now }))

@@ -1,6 +1,5 @@
 import { generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
-import { BlockList, isIPv6 } from 'node:net'
-import { Hono } from 'hono'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { html, raw } from 'hono/html'
 import QRCode from 'qrcode'
 import { page } from '../core/page.ts'
@@ -10,130 +9,146 @@ import { prepareMember } from '../core/people/create-member.ts'
 import { ALMIRAH, type Secrets } from '../core/secrets/secrets.ts'
 
 const WINDOW_MS = 30 * 60_000 // HH-4
+const PAIRING_MS = 5 * 60_000 // HH-3
+const LOCKOUT = { failures: 5, ms: 15 * 60_000 } // HH-2
+/** The example value in `.env.example`. Setup stays shut until the operator changes it. */
+const PLACEHOLDER = 'change-this-before-first-start'
 
-// HH-3: loopback, private and tailnet addresses.
-const local = new BlockList()
-local.addSubnet('127.0.0.0', 8)
-local.addSubnet('10.0.0.0', 8)
-local.addSubnet('172.16.0.0', 12)
-local.addSubnet('192.168.0.0', 16)
-local.addSubnet('100.64.0.0', 10)
-local.addAddress('::1', 'ipv6')
-local.addSubnet('fc00::', 7, 'ipv6')
-local.addSubnet('fe80::', 10, 'ipv6')
-
-const proxyHeader = /^(forwarded|x-forwarded-.*|x-real-ip|cf-connecting-ip|true-client-ip|via|tailscale-.*)$/i
-
-interface Env {
-  Bindings: { incoming?: { socket?: { remoteAddress?: string } } }
-}
+type Body = Record<string, unknown>
 
 export interface SetupOptions {
   db: Db
   auth: Auth
   secrets: Secrets
+  /** The setup password from `.env` (HH-2). Left out, the server makes a code and logs it. */
+  setupPassword?: string
   log: (line: string) => void
   now: () => number
 }
 
-/** First run (ADR 0004): the server-rendered `/setup` page, open until the first Member exists. */
-export async function createSetup({ db, auth, secrets, log, now }: SetupOptions) {
+/**
+ * First run (ADR 0004): the server-rendered `/setup` page, open until the first Member exists.
+ * The setup password unlocks a page with a QR code, which carries a pairing token that creates the Almirah once.
+ */
+export async function createSetup({ db, auth, secrets, setupPassword, log, now }: SetupOptions) {
   const memberExists = async () => (await db.selectFrom('member').select('id').limit(1).executeTakeFirst()) !== undefined
-  const routes = new Hono<Env>()
+  const routes = new Hono()
   // HH-5: with a Member already there, nothing is registered and /setup is a 404.
   if (await memberExists()) return routes
 
   const startedAt = now()
-  const token = randomBytes(16).toString('hex') // HH-2: 128 bits
   const keys = generateKeyPairSync('ed25519')
   const publicKey = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
-  log(`Setup code: ${token}  Open /setup within 30 minutes to create your Almirah.`)
+  const weak = setupPassword !== undefined && (setupPassword === PLACEHOLDER || setupPassword.length < MIN_PASSWORD_LENGTH)
+  const password = setupPassword ?? randomBytes(16).toString('hex') // HH-2: 128 bits
+  if (weak) log(`Setup is shut: SETUP_PASSWORD in .env is still the example or under ${MIN_PASSWORD_LENGTH} characters. Change it, then restart.`)
+  else if (setupPassword) log('Open /setup within 30 minutes and enter the setup password from .env.')
+  else log(`Setup password: ${password}  Open /setup within 30 minutes to create your Almirah.`)
 
-  const tokenMatches = (given: unknown) =>
-    typeof given === 'string' && given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token))
-  let creating = false
+  const matches = (given: unknown, secret: string) =>
+    typeof given === 'string' && given.length === secret.length && timingSafeEqual(Buffer.from(given), Buffer.from(secret))
+  // The one live pairing token. Showing a new QR code replaces it; starting to create the Almirah uses it up.
+  let pairing: { token: string; until: number } | null = null
+  const failures = { count: 0, lockedUntil: 0 }
 
-  routes.use('/setup', async (c, next) => {
+  const guard: MiddlewareHandler = async (c, next) => {
     if (await memberExists()) return c.notFound()
+    if (weak) return c.html(page('Set up Almirah', html`<p role="alert">Setup is shut until the setup password in .env is changed. See the server logs.</p>`), 503)
     if (now() - startedAt > WINDOW_MS) {
       return c.html(page('Set up Almirah', html`<p role="alert">Setup has closed. Restart the server to open it again for 30 minutes.</p>`), 403)
     }
     return next()
-  })
+  }
+  routes.use('/setup', guard)
 
-  routes.get('/setup', async (c) => {
-    const address = c.env?.incoming?.socket?.remoteAddress
-    const direct = ![...c.req.raw.headers.keys()].some((name) => proxyHeader.test(name))
-    if (direct && address && local.check(address, isIPv6(address) ? 'ipv6' : 'ipv4')) {
-      const link = new URL('/setup', c.req.url)
-      link.searchParams.set('token', token)
-      link.searchParams.set('key', publicKey)
-      const qr = await QRCode.toString(link.href, { type: 'svg', margin: 2 })
-      return c.html(
-        page('Set up Almirah', html`
-          <p>Scan this with the Almirah app on your iPhone, or fill in the form below.</p>
-          <a href="${link.href}" aria-label="Setup QR code. It opens this page with the setup code filled in.">${raw(qr)}</a>
-          ${form({ token })}
-        `),
-      )
+  routes.get('/setup', (c) => c.html(page('Set up Almirah', unlockForm())))
+
+  // Step one: the setup password shows the QR code and the form, with a new pairing token in both (HH-2, HH-3).
+  const unlock = async (c: Context, body: Body) => {
+    if (now() < failures.lockedUntil) return c.html(page('Set up Almirah', unlockForm('Too many wrong setup passwords. Try again in 15 minutes.')), 429)
+    if (!matches(body.setupPassword, password)) {
+      if (++failures.count >= LOCKOUT.failures) failures.lockedUntil = now() + LOCKOUT.ms
+      return c.html(page('Set up Almirah', unlockForm('That setup password is not right.')), 403)
     }
-    return c.html(page('Set up Almirah', form({ token: c.req.query('token') })))
-  })
+    failures.count = 0
+    pairing = { token: randomBytes(16).toString('hex'), until: now() + PAIRING_MS }
+    const link = new URL('/setup', c.req.url)
+    link.searchParams.set('token', pairing.token)
+    link.searchParams.set('key', publicKey)
+    const qr = await QRCode.toString(link.href, { type: 'svg', margin: 2 })
+    return c.html(
+      page('Set up Almirah', html`
+        <p>Scan this with the Almirah app on your iPhone within 5 minutes, or fill in the form below.</p>
+        <a href="${link.href}" aria-label="Setup QR code. It opens this page with the pairing code filled in.">${raw(qr)}</a>
+        ${form({ token: pairing.token })}
+      `),
+    )
+  }
 
-  routes.post('/setup', async (c) => {
+  // Step two: the pairing token creates the Almirah (HH-6).
+  const create = async (c: Context, body: Body) => {
     const json = c.req.header('accept')?.includes('application/json')
-    const body = (await c.req.parseBody()) as Record<string, unknown>
-    const text = (key: string) => (typeof body[key] === 'string' ? body[key].trim() : '')
-    const fail = (status: 400 | 403 | 409, error: string) =>
-      json ? c.json({ error }, status) : c.html(page('Set up Almirah', form({ ...body, error })), status)
+    const text = (key: string) => {
+      const value = body[key]
+      return typeof value === 'string' ? value.trim() : ''
+    }
+    const fail = (status: 400 | 403, error: string) =>
+      json ? c.json({ error }, status) : c.html(page('Set up Almirah', status === 403 ? unlockForm(error) : form({ ...body, error })), status)
 
-    if (!tokenMatches(body.token)) return fail(403, 'That setup code is not right. Copy it from the server logs.')
+    const paired = pairing !== null && now() < pairing.until && matches(body.token, pairing.token)
+    if (!paired) return fail(403, 'That pairing code is not right, or has expired. Enter the setup password again for a new one.')
     const [almirahName, name, email, homeCurrency] = [text('almirahName'), text('name'), text('email'), text('homeCurrency') || 'INR']
-    const password = typeof body.password === 'string' ? body.password : ''
+    const memberPassword = typeof body.password === 'string' ? body.password : ''
     if (!almirahName || !name) return fail(400, 'Give the Almirah a name, and give your own name.')
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) return fail(400, 'Enter an email address. You will sign in with it.')
     if (!/^[A-Z]{3}$/.test(homeCurrency)) return fail(400, 'The Home currency is a three-letter code, such as INR.')
-    if (password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
+    if (memberPassword.length < MIN_PASSWORD_LENGTH || memberPassword.length > 128) {
       return fail(400, `The password must be at least ${MIN_PASSWORD_LENGTH} characters.`)
     }
-    if (creating) return fail(409, 'Setup is already being completed.')
-    creating = true
-    try {
-      // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
-      const insertMember = await prepareMember(auth, { name, email, password, at: new Date(now()).toISOString() })
-      // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
-      await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
-      await db.transaction().execute(async (trx) => {
-        await trx
-          .insertInto('almirah')
-          .values({
-            id: 1,
-            name: almirahName,
-            home_currency: homeCurrency,
-            public_key: publicKey,
-          })
-          .execute()
-        await insertMember(trx)
-      })
-    } finally {
-      creating = false
-    }
+    pairing = null // It works once (HH-3).
+
+    // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
+    const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString() })
+    // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
+    await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
+    await db.transaction().execute(async (trx) => {
+      await trx.insertInto('almirah').values({ id: 1, name: almirahName, home_currency: homeCurrency, public_key: publicKey }).execute()
+      await insertMember(trx)
+    })
 
     // Sign this device in, so the browser lands on Home.
-    const signedIn = await auth.api.signInEmail({ body: { email, password }, headers: c.req.raw.headers, asResponse: true })
+    const signedIn = await auth.api.signInEmail({ body: { email, password: memberPassword }, headers: c.req.raw.headers, asResponse: true })
     for (const cookie of signedIn.headers.getSetCookie()) c.header('set-cookie', cookie, { append: true })
     return json ? c.json({ ok: true }, 201) : c.redirect('/', 303)
+  }
+
+  routes.post('/setup', async (c) => {
+    const body = await c.req.parseBody()
+    return 'setupPassword' in body ? unlock(c, body) : create(c, body)
   })
 
   return routes
 }
 
+function unlockForm(error?: string) {
+  return html`
+    ${error ? html`<p role="alert"><strong>Not done:</strong> ${error}</p>` : ''}
+    <form method="post" action="/setup">
+      <label>Setup password, from .env or the server logs <input name="setupPassword" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+      <button>Continue</button>
+    </form>
+  `
+}
+
 function form(v: Record<string, unknown>) {
-  const value = (key: string) => (typeof v[key] === 'string' ? v[key] : '')
+  const value = (key: string) => {
+    const field = v[key]
+    return typeof field === 'string' ? field : ''
+  }
   return html`
     ${v.error ? html`<p role="alert"><strong>Not done:</strong> ${value('error')}</p>` : ''}
     <form method="post" action="/setup">
-      <label>Setup code, from the server logs <input name="token" value="${value('token')}" required autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+      <input type="hidden" name="token" value="${value('token')}" />
       <label>Name of your Almirah <input name="almirahName" value="${value('almirahName')}" required /></label>
       <label>Home currency <input name="homeCurrency" value="${value('homeCurrency') || 'INR'}" required pattern="[A-Z]{3}" maxlength="3" /></label>
       <label>Your name <input name="name" value="${value('name')}" required autocomplete="name" /></label>

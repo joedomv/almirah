@@ -24,8 +24,10 @@ export async function startSignedIn(now?: () => number, clientDir?: string) {
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const visibility = createVisibility(db)
   const clock = { now: Date.now() }
-  let token = ''
-  const app = await createApp({ db, secrets, visibility, clientDir, now: now ?? (() => clock.now), log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
+  const setupPassword = 'made-up setup words'
+  const app = await createApp({ db, secrets, visibility, clientDir, setupPassword, now: now ?? (() => clock.now), log: () => {} })
+  const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword }) })).text()
+  const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
   const res = await app.request('/setup', {
     method: 'POST',
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),

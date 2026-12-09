@@ -20,7 +20,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-3** The Tailscale sidecar accepts a custom login server, so it works with Headscale.
 - **OPS-4** The image is built for `amd64` and `arm64` and published to GHCR on every release tag, tagged `latest`, `1.x` and `1.x.y`.
 - **OPS-5** The host holds `data/` (the database and Documents) and `keys/` (the master key), mounted separately. `keys/` is mounted read-only once the key exists.
-- **OPS-6** `.env` holds nothing secret: the hostname, the timezone, and switches for the optional services.
+- **OPS-6** `.env` holds the hostname, the timezone, switches for the optional services, and the setup password (HH-2). The setup password is its one secret, and it is good only until the first Member exists: after that it opens nothing, and the self-hoster may delete it.
 - **OPS-7** Without Tailscale, the Almirah serves HTTP on its internal port for a reverse proxy the self-hoster runs. It trusts proxy headers only when `TRUSTED_PROXY` is set.
 - **OPS-8** The documented minimum is 1 vCPU and 1 GB of memory.
 

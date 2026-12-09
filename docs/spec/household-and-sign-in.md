@@ -16,10 +16,10 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 ### First run
 
 - **HH-1** While no Member exists, the server serves a `/setup` page that it renders itself.
-- **HH-2** On start, the server generates a 128-bit setup token and prints it in its logs. Every setup action requires the token.
-- **HH-3** The page shows a QR code, carrying the server URL, the token and the server's public key, only to a request that comes directly from a loopback, private or tailnet address and carries no proxy header. Any other request sees a form asking for the code from the logs.
+- **HH-2** The page shows nothing but a field for the **setup password** until it is entered. The operator sets it as `SETUP_PASSWORD` in `.env`; if none is set, the server generates a 128-bit code on start and prints it in its logs instead. A set setup password is at least 12 characters and is never logged. While it is shorter, or still the example from `.env.example`, setup stays shut and the logs say why. After 5 wrong setup passwords, every attempt is refused for 15 minutes.
+- **HH-3** The right setup password shows a QR code, carrying the server URL, a **pairing token** and the server's public key, beside the setup form. The pairing token is required to create the Almirah. It works once, expires 5 minutes after it is shown, and showing a new one cancels the old. Nothing on the page depends on the address a request appears to come from.
 - **HH-4** Setup mode closes 30 minutes after the container starts. Restarting the container reopens it.
-- **HH-5** Once the first Member exists, `/setup` returns 404, permanently.
+- **HH-5** Once the first Member exists, `/setup` returns 404, permanently: after a restart too, and when the server also serves the web app.
 - **HH-6** Setup creates the Almirah (a name and a Home currency, INR by default) and the first Member (a name, an email and a password).
 
 ### Sign-in and devices
@@ -94,15 +94,15 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 
 ## Screens
 
-- **`/setup`:** the QR code, or the code form.
+- **`/setup`:** the setup password field; once it is right, the QR code and the setup form.
 - **Sign-in:** server address (or scan a QR code), email and password, then passkey or TOTP if set.
 - **Manage → People:** Members, Dependents and their Guardians, invites.
 - **Manage → Devices and sign-in:** devices, passkeys, TOTP, change password, leave.
 
 ## Acceptance
 
-1. A request to `/setup` carrying an `X-Forwarded-For` header never receives the QR code or the token.
-2. A setup action without the token fails. One made 31 minutes after start fails.
+1. A request to `/setup` without the setup password never receives the QR code or a pairing token, wherever it comes from.
+2. Creating the Almirah without a pairing token, or with a used or expired one, fails. One made 31 minutes after start fails.
 3. After the first Member exists, `/setup` returns 404, including after a restart.
 4. An invite works once. A second use fails, and so does a use after 24 hours.
 5. The privacy suite passes: for every declared table, endpoint and Ask tool, Member B never receives Member A's Private record, and B's totals exclude it.
