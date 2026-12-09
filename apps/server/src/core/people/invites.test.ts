@@ -138,3 +138,12 @@ test('with PUBLIC_URL set, an invite link is built from it, whatever address the
   const { link }: { link: string } = await res.json()
   expect(new URL(link).origin).toBe('https://almirah.example.ts.net')
 })
+
+test('when the QR code cannot be made, even for a valid https address, no invite is saved (HH-14)', async () => {
+  const s = await start()
+  // A valid origin, but too long for any QR code to hold.
+  const server = `https://${Array.from({ length: 300 }, () => 'made-up-part').join('.')}.example.test`
+  const res = await s.app.request('/api/invites', s.signedIn(json({ server })))
+  expect(res.status).toBe(500)
+  expect((await s.get('/api/invites')).invites).toEqual([])
+})
