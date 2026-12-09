@@ -154,8 +154,8 @@ export async function setUp(token: string, fields: SetupFields): Promise<string 
     headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ token, ...fields }).toString(),
   })
-  if (res.status === 404) return 'This Almirah is already set up. Sign in instead.'
-  if (!res.ok) return (await refusal(res)) ?? 'Setup failed. Try again.'
+  // 404: it is set up already, perhaps by this very form when its answer was lost. Either way, sign-in is next.
+  if (!res.ok && res.status !== 404) return (await refusal(res)) ?? 'Setup failed. Try again.'
   return signInAfterJoining(fields.email, fields.password)
 }
 
