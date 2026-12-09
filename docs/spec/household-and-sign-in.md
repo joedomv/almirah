@@ -37,7 +37,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-29** A Full Member sees every record that is not Private, and can change what the Almirah shares: People, invites, roles, Tracked senders, Categories and Payees, backup targets, model settings and secrets held by the Almirah.
 - **HH-30** A Limited Member sees only the records they own. They can connect their own Gmail and INDmoney, confirm their own Accounts, set their own PDF passwords, act on their own Review items, manage their own devices, and use Ask over their own records. Every other change is refused.
 - **HH-31** A Full Member can raise a Limited Member to Full. A Full Member's role can be lowered only by that Member, and never when they are the last Full Member.
-- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request.
+- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request. An endpoint declares its role as the first check it runs: anyone, any signed-in Member, or a Full Member.
 - **HH-14** A Full Member creates an invite as a QR code and a link, choosing its role and, for a Limited Member, any Guardians. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
 - **HH-15** Accepting an invite creates a Person and a Member with their own password.
 - **HH-16** A Full Member can cancel an invite that has not been used.
@@ -46,14 +46,14 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 
 - **HH-17** A Person has a name, a date of birth and a relationship within the family. Nothing else is held on the Person.
 - **HH-18** A Full Member can add a Dependent, and must name at least one Full Member as Guardian.
-- **HH-19** A Full Member can change Guardians. A Dependent always has at least one. A Limited Member can have Guardians, and the app shows them who their Guardians are.
+- **HH-19** A Full Member can change Guardians. A Dependent always has at least one. A Limited Member can have Guardians, and the app shows them who their Guardians are, by name: the one thing about another Person a Limited Member is told. A Full Member who is a Dependent's only Guardian cannot lower their role or leave until another Guardian is named.
 - **HH-20** A Dependent gets a login through an invite bound to that Person, as a Limited or a Full Member. They keep their records and ownership. Guardianship ends when a person becomes a Full Member, and from then on their former Guardians cannot see their Private records.
 
 ### Visibility
 
 - **HH-21** A Viewer can see a record when any of these holds: the Viewer is its Owner; the Viewer is a Guardian of its Owner; the Viewer is a Full Member and the record is not Private. A record owned by the Almirah is therefore seen by Full Members only.
 - **HH-22** Only a record's Owner, or a Guardian of its Owner, can mark it Private. A record owned by the Almirah cannot be Private. The same holds for changing who owns a record: only its Owner as it stands, or their Guardian, can hand it to someone else; any Full Member can take on a record the Almirah owns.
-- **HH-23** Every read goes through `scoped(viewer)`. Routes and Ask tools are never given the raw database. An Area is handed a core with no database in it, and an import rule stops it importing one. The exception is the core's sign-in code (setup, better-auth, devices, invites, reset links): it works on the sign-in tables, which have no declaration and so cannot be read through `scoped(viewer)` at all.
+- **HH-23** Every read goes through `scoped(viewer)`. Routes and Ask tools are never given the raw database. An Area is handed a core with no database in it, and an import rule stops it importing one. The exception is the core's sign-in code (setup, better-auth, devices, invites, reset links, and building the Viewer from the `guardian` table): it works on the sign-in tables, which have no declaration and so cannot be read through `scoped(viewer)` at all.
 - **HH-23a** Writes go through `scoped(viewer)` too. A Viewer can add or change only a record they can see, before and after the change. A change that points at a record the Viewer cannot see is refused exactly as if that record did not exist.
 - **HH-24** Every table declares either "has Owner and Private" or "inherits from" another table. A table with no declaration cannot be read through `scoped(viewer)`. A table with no Owner column is owned by the Almirah, and a Person's own record is owned by that Person. A declaration carries a made-up example record, which the privacy suite uses.
 - **HH-25** A privacy test suite runs against every declared table, every endpoint and every Ask tool. It fails if one Member can get another Member's Private record by any path, including totals, search and counts. It finds the tables and endpoints by itself, and fails on a table with neither a declaration nor a stated reason to have none, and on an endpoint it has no request for. It checks that every endpoint answers a Member the same whether or not another Member's Private records exist. The one thing an answer may say about hidden records is "As visible to you" (APP-10).
@@ -61,7 +61,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 
 ### Leaving
 
-- **HH-27** A Member can deactivate their own login. Their sessions end and their Person stays, so history still adds up.
+- **HH-27** A Member can deactivate their own login. Their sessions end, their password, passkeys and TOTP are removed, and nobody can make them a reset link. Their Person stays, so history still adds up. The last Full Member cannot leave.
 - **HH-28** On leaving, the Member's Private records are exported to them as one archive of JSON and Documents, then deleted. Records owned by the Almirah or shared stay.
 
 ## Data
@@ -86,11 +86,11 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `GET /api/devices`, `DELETE /api/devices/:id` | List and revoke devices |
 | `POST /api/reset-links` | Create a reset link for a Member, by email |
 | `GET /reset-password`, `POST /reset-password` | The page a reset link opens |
-| `GET /api/invites`, `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites: list the open ones, create, cancel, accept. Creating takes the address the inviting device reaches the server on, which the link then carries. |
+| `GET /api/invites`, `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites: list the open ones, create, cancel, accept. Creating takes the address the inviting device reaches the server on, which the link then carries, the role, any Guardians, and the Dependent it is bound to, if any. |
 | `GET /api/people`, `POST /api/people`, `PATCH /api/people/:id` | Persons and Dependents |
 | `PUT /api/people/:id/guardians` | Set a Person's Guardians |
-| `PATCH /api/members/:id/role` | Raise a Limited Member, or lower your own role |
-| `POST /api/members/me/leave` | Export Private records and deactivate |
+| `PATCH /api/members/:id/role` | Raise a Limited Member, or lower your own role. `:id` is the Member's Person. |
+| `POST /api/members/me/leave` | Export Private records and deactivate. The answer is the archive. |
 
 ## Screens
 
