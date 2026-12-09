@@ -167,7 +167,8 @@ export function peopleRoutes(core: Core) {
         .orderBy('person.id')
         .execute()
       const guardians = await c.var.scoped.selectFrom('guardian').select(['person_id', 'guardian_id']).orderBy('guardian_id').execute()
-      const guardiansOf = (id: string) => guardians.filter((row) => row.person_id === id).map((row) => row.guardian_id)
+      // A Limited Member is told their Guardians' names by /api/me, never the ids of Persons they cannot see (HH-19).
+      const guardiansOf = (id: string) => (c.var.viewer.role === 'full' ? guardians.filter((row) => row.person_id === id).map((row) => row.guardian_id) : [])
       return c.json({ people: people.map(({ left_at, ...person }) => ({ ...person, left: Boolean(left_at), guardians: guardiansOf(person.id) })) }, 200)
     })
     // HH-18: a Dependent, with at least one Guardian.

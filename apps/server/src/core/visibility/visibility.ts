@@ -65,7 +65,10 @@ export interface Writer<DB> {
 
 /** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
 export interface Scoped<DB> extends Writer<DB> {
-  /** True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10). */
+  /**
+   * True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10).
+   * Always true for a Limited Member, so it never says whether anyone else has a record.
+   */
   hidesAny(table: keyof DB & string): Promise<boolean>
   /** Several writes that happen together or not at all: if `run` throws, none of them is kept. */
   transaction<T>(run: (write: Writer<DB>) => Promise<T>): Promise<T>
@@ -262,6 +265,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {
+          // A Limited Member sees only their own, so the answer is always yes: asking would tell them whether others have records.
+          if (viewer.role === 'limited') return true
           const row = await db.selectFrom(table).select('id').where((eb) => eb.not(visible(viewer, table))).limit(1).executeTakeFirst()
           return row !== undefined
         },
