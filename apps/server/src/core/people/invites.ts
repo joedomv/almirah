@@ -74,8 +74,9 @@ export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () =
         '/',
         validator('json', (body: { server?: unknown }, c) => {
           // The address the inviting device reaches the server on: behind a proxy the server cannot know it.
-          if (typeof body?.server !== 'string' || !URL.canParse(body.server)) return c.json({ error: 'Send {"server": "https://…"}.' }, 400)
-          return { server: body.server }
+          const server = typeof body?.server === 'string' ? URL.parse(body.server) : null
+          if (server?.protocol !== 'https:' && server?.protocol !== 'http:') return c.json({ error: 'Send {"server": "https://…"}.' }, 400)
+          return { server: server.origin }
         }),
         async (c) => {
           const session = await auth.api.getSession({ headers: c.req.raw.headers })
@@ -83,12 +84,14 @@ export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () =
           const token = randomBytes(16).toString('hex') // 128 bits
           const id = newId()
           const expiresAt = new Date(now() + LIFETIME_MS).toISOString()
-          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt }).execute()
           const link = new URL('/invite', c.req.valid('json').server)
           link.searchParams.set('token', token)
           link.searchParams.set('key', public_key)
+          // Made before the invite is saved, so a failure here leaves no invite that was never handed over.
+          const qr = await QRCode.toDataURL(link.href, { margin: 2 })
+          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt }).execute()
           // The token leaves the server here and never again.
-          return c.json({ id, link: link.href, qr: await QRCode.toDataURL(link.href, { margin: 2 }), expiresAt }, 201)
+          return c.json({ id, link: link.href, qr, expiresAt }, 201)
         },
       )
       // The invites that can still be used.

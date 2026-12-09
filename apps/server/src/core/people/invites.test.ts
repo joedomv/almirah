@@ -122,3 +122,12 @@ test('the list of open invites never carries a token (HH-14)', async () => {
   expect(JSON.parse(text)).toEqual({ invites: [{ id, expiresAt }] })
   expect(text).not.toContain(token)
 })
+
+test('an invite is refused, and nothing is saved, unless the server address is an http or https origin (HH-14)', async () => {
+  const s = await start()
+  for (const server of ['mailto:asha@example.test', 'almirah:', 'data:text/plain,made-up', 'ftp://almirah.example.test', 'not an address']) {
+    const res = await s.app.request('/api/invites', s.signedIn(json({ server })))
+    expect(res.status, server).toBe(400)
+  }
+  expect((await s.get('/api/invites')).invites).toEqual([])
+})
