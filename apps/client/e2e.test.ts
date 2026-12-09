@@ -133,3 +133,56 @@ test('two Members: one adds a Private Account, and the other\'s Home total leave
   expect(ravisAccounts.text()).not.toContain('rainy day')
   expect(ravisAccounts.page.queryByRole('img', { name: 'Private' })).toBeNull()
 }, 120_000)
+
+test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {
+  const asha = browser()
+  const mira = browser()
+
+  const signIn = await asha.open('/')
+  await signIn.heading('Sign in to Almirah')
+  await signIn.type('Email', 'asha@example.test')
+  await signIn.type('Password', 'made-up horse battery')
+  await signIn.press('button', 'Sign in')
+  await signIn.heading('The Example Family')
+
+  // Asha adds her daughter Mira as a Dependent, with herself as Guardian, then invites her as a Limited Member.
+  const people = await asha.open('/manage/people')
+  await people.type("Dependent's name", 'Mira Example')
+  await people.type('Relationship, such as daughter', 'daughter')
+  await people.press('button', 'Add the Dependent')
+  await people.see('Mira Example, daughter. Guardians: Asha Example.')
+  await people.press('radio', 'Limited Member')
+  await people.press('radio', 'Mira Example, who keeps their records')
+  await people.press('button', 'Invite a Member')
+  const link = new URL(await people.labelled('Invite link'))
+
+  const joining = await mira.open(link.pathname + link.search)
+  await joining.heading('Join an Almirah')
+  await joining.type('Your name', 'Mira Example')
+  await joining.type('Your email, to sign in with', 'mira@example.test')
+  await joining.type('Password, at least 12 characters', 'made-up kite meadow')
+  await joining.press('button', 'Join')
+  // She is not given the Almirah's own record, so not its name either (acceptance 11).
+  await joining.heading('Almirah')
+
+  // Manage shows her only what she can use, and who her Guardian is (APP-15, HH-19).
+  const manage = await mira.open('/manage')
+  await manage.see('Your Guardians: Asha Example.')
+  expect(manage.page.getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['Accounts', 'Devices and sign-in']))
+  expect(manage.page.queryByRole('link', { name: 'People' })).toBeNull()
+
+  // She adds a Private Account of her own, and sees nothing she does not own.
+  const accounts = await mira.open('/manage/accounts')
+  await accounts.see('No Accounts yet.')
+  await accounts.type('Name', 'Made-up pocket money')
+  await accounts.type('Currency', 'INR')
+  await accounts.type('Balance', '500')
+  await accounts.press('switch', 'Private')
+  await accounts.press('button', 'Add the Account')
+  await accounts.see(/Made-up pocket money\./)
+  expect(await accounts.list('Accounts')).toHaveLength(1)
+
+  // Asha, her Guardian, sees it (acceptance 6).
+  const ashasAccounts = await asha.open('/manage/accounts')
+  await ashasAccounts.see(/Made-up pocket money\./)
+}, 120_000)
