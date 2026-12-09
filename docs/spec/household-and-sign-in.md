@@ -83,7 +83,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `GET /setup`, `POST /setup` | First run |
 | `/api/auth/*` | Sign-in, passkeys, TOTP, sessions (better-auth) |
 | `GET /api/devices`, `DELETE /api/devices/:id` | List and revoke devices |
-| `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites |
+| `GET /api/invites`, `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites: list the open ones, create, cancel, accept. Creating takes the address the inviting device reaches the server on, which the link then carries. |
 | `GET /api/people`, `POST /api/people`, `PATCH /api/people/:id` | Persons and Dependents |
 | `PUT /api/people/:id/guardians` | Set a Person's Guardians |
 | `PATCH /api/members/:id/role` | Raise a Limited Member, or lower your own role |
