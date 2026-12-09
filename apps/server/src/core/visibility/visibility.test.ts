@@ -118,6 +118,7 @@ test('raw SQL that could read a table is refused; harmless raw SQL is not', asyn
   await expect(b.selectFrom('note').select(sql<string>`(select body from diary)`.as('d')).execute()).rejects.toThrow(/raw SQL/)
   await expect(b.selectFrom(sql<{ id: string }>`note`.as('n')).selectAll().execute()).rejects.toThrow(/raw SQL/)
   await expect(b.selectFrom('note').innerJoin(sql<{ id: string }>`diary`.as('d'), 'd.id', 'note.id').selectAll().execute()).rejects.toThrow(/raw SQL/)
+  await expect(b.selectFrom('note').select(sql<number>`'d1' in diary`.as('d')).execute()).rejects.toThrow(/raw SQL/)
   expect(await b.selectFrom('note').select(sql<string>`upper(note.id)`.as('up')).orderBy('id', 'desc').execute()).toEqual([{ up: 'N-ASHA-OPEN' }, { up: 'N-ALMIRAH' }])
 })
 

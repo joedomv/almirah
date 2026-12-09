@@ -9,8 +9,9 @@ Finance ships first; Health and Homelab follow. With one Area there is nothing t
 ## Decision
 
 - **An Area is a folder** (`apps/server/src/areas/<name>`, `apps/client/areas/<name>`) with one `register(core)` function, compiled in. No runtime plugins and no third-party Areas in v1. Turning Areas on or off per Almirah comes after v1.
-- **Dependency rule:** the core never imports an Area, and Areas never import each other. Only the composition root (`main.ts`) lists the Areas. A dependency-cruiser rule enforces this in CI.
+- **Dependency rule:** the core never imports an Area, and Areas never import each other. Only the composition root lists the Areas: `main.ts`, and `app.ts` beside it, which mounts each Area's routes so their types reach the client (amended 2026-12-09). A dependency-cruiser rule enforces this in CI.
 - **The core's modules,** each with a small interface: People, Visibility, Sources and Captures (including discovery, Tracked senders and Review), Documents, Jobs, Ask, Secrets, DB.
+- **An Area is given no database** (added 2026-12-09). `register(core)` receives a way to declare tables and a middleware that puts `scoped(viewer)` on each request, and the same import rule stops an Area importing the database module. An Area's migrations live in its `schema/` folder and share one number sequence with the core's.
 - **Visibility by declaration.** An Area registering a table declares either "has Owner + Private" or "inherits from <table>". Undeclared tables can't be read through `scoped(viewer)`, and the core's privacy test suite runs against every declared table automatically.
 - **Captures route by kind.** Every Tracked sender and upload type belongs to an Area and carries a kind (`finance.alert.hdfc`, `finance.cas.cdsl`). The Area registers one handler per kind. Unknown kinds go to Review.
 - **The client side of an Area:** its screens, home-screen cards and Review item views. Navigation is built from the registered Areas.

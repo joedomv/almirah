@@ -112,9 +112,9 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       const join = super.transformJoin(node, queryId)
       return { ...join, table: this.#scope(join.table) }
     }
-    // Raw SQL is opaque to the rewrite, so anything in it that could name a table is refused.
+    // Raw SQL is opaque to the rewrite, so anything in it that could name a table is refused (SQLite also allows `x in tablename`).
     protected override transformRaw(node: RawNode, queryId?: Any): RawNode {
-      if (/\b(select|from|join|with|values|pragma)\b/i.test(node.sqlFragments.join(' '))) {
+      if (/\b(select|from|join|in|with|values|pragma)\b/i.test(node.sqlFragments.join(' '))) {
         throw new Error('scoped(viewer) refuses raw SQL that reads a table. Build that part with the query builder.')
       }
       return super.transformRaw(node, queryId)
