@@ -63,7 +63,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 - **HLD-25** A difference in units, or a difference in value above 1% or ₹500, whichever is larger, raises a Review item for that Member showing both figures.
 - **HLD-26** For EPF, NPS and PPF, INDmoney's value is stored as a Balance snapshot marked "from INDmoney". INDmoney never creates or changes a Transaction or a Holding.
 - **HLD-27** When INDmoney rejects the token, the Almirah stops checking for that Member and raises "Reconnect INDmoney".
-- **HLD-28** A holding is matched by ISIN where INDmoney gives one, otherwise by name. **(new: depends on open question 1)**
+- **HLD-28** INDmoney's holding codes are its own, not ISINs. A US stock is matched by its ticker. An Indian stock or a mutual fund is matched by name, after both names are normalised. A holding that matches nothing in the Almirah, or matches more than one, raises a Review item, and the Member's choice is remembered for that code. **(new)**
 
 ## Data (new)
 
@@ -114,8 +114,8 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 ## Open questions
 
-1. **Are INDmoney's holding codes ISINs?** The check on the owner's account will say. If not, HLD-28 matches by name.
-2. **INDmoney session length** is still being measured (wayfinder issue #21). It decides how often "Reconnect INDmoney" appears.
+1. **Matching INDmoney holdings.** A check on the owner's account on 2026-12-07 found that INDmoney's codes are not ISINs: mutual funds carry a numeric id, Indian stocks an INDmoney key, and US stocks a ticker. INDmoney's fund and stock detail tools may return an ISIN for a code, which would make HLD-28 exact. That has not been checked.
+2. **INDmoney session length.** A sign-in on the owner's account was still valid after 2.9 days of daily use, with no new OTP asked for. Where it ends has not been observed yet.
 3. **One sign-in for the family.** INDmoney's tools accept a `family_member` argument. Should one Member's connection also check another Member's holdings, when that Member has agreed inside INDmoney? Proposal: no in v1; each Member connects their own, so consent is given inside the Almirah.
 4. **Which encryption real CAS PDFs use** has not been checked on a real file.
 5. **US broker statement format** is unknown until the owner uploads one.
