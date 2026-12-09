@@ -19,7 +19,7 @@ export interface AppOptions {
 }
 
 export async function createApp({ db, secrets, clientDir, log = console.log, now = Date.now }: AppOptions) {
-  const auth = await createAuth(db, secrets)
+  const auth = await createAuth(db, secrets, now)
   const app = new Hono()
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', async (c) => {

@@ -1,21 +1,33 @@
 import { expo } from '@better-auth/expo'
+import { passkey } from '@better-auth/passkey'
 import { betterAuth } from 'better-auth'
+import { APIError, createAuthMiddleware } from 'better-auth/api'
+import { twoFactor } from 'better-auth/plugins'
 import { randomBytes } from 'node:crypto'
 import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 
 export const MIN_PASSWORD_LENGTH = 12 // HH-7
+const MAX_FAILED_SIGN_INS = 5 // HH-11
+const LOCKED_MS = 15 * 60_000
 
 /** Sign-in and sessions, built on better-auth (ADR 0004). */
-export async function createAuth(db: Db, secrets: Secrets) {
+export async function createAuth(db: Db, secrets: Secrets, now: () => number = Date.now) {
   // The key that signs session cookies. Kept encrypted, so a leaked database cannot forge a session (ADR 0007).
   let secret = await secrets.get('auth-secret', ALMIRAH)
   if (!secret) {
     secret = randomBytes(32).toString('hex')
     await secrets.set('auth-secret', ALMIRAH, secret)
   }
+
+  // HH-11: failed sign-ins in a row, by the email typed. Counting emails with no Member too keeps the refusal from saying who has an account.
+  // shortcut: kept in memory, so a restart forgets them and they are not shared between processes; move to a table if the server ever runs as more than one.
+  const failed = new Map<string, { count: number; last: number }>()
+  const typedEmail = (body: unknown) => String((body as { email?: unknown } | undefined)?.email ?? '').toLowerCase()
+
   return betterAuth({
+    appName: 'Almirah', // the name an authenticator app shows beside the code
     database: { db, type: 'sqlite' },
     secret,
     user: {
@@ -25,13 +37,43 @@ export async function createAuth(db: Db, secrets: Secrets) {
         role: { type: 'string', input: false },
       },
     },
-    // Members come from setup and invites only, so nobody can sign themselves up.
-    emailAndPassword: { enabled: true, minPasswordLength: MIN_PASSWORD_LENGTH, disableSignUp: true },
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+      // Members come from setup and invites only, so nobody can sign themselves up.
+      disableSignUp: true,
+      // HH-12: a reset is for a password that is lost, so every device signs in again, and the Member is not left locked out.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => void failed.delete(user.email.toLowerCase()),
+    },
     // HH-9: one long-lived session per device, renewed while the device keeps being used.
     session: { expiresIn: 365 * 24 * 60 * 60 },
     advanced: { database: { generateId: () => newId() } },
-    // The iOS app keeps its session in the Keychain and sends this origin.
-    plugins: [expo()],
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/sign-in/email') return
+        const entry = failed.get(typedEmail(ctx.body))
+        if (entry && entry.count >= MAX_FAILED_SIGN_INS && now() - entry.last < LOCKED_MS) {
+          throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many wrong passwords. Sign-in for this email is refused for 15 minutes.' })
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/sign-in/email') return
+        const email = typedEmail(ctx.body)
+        const returned = ctx.context.returned
+        if (!(returned instanceof APIError)) return void failed.delete(email)
+        if (returned.statusCode !== 401) return
+        for (const [key, entry] of failed) if (now() - entry.last >= LOCKED_MS) failed.delete(key)
+        failed.set(email, { count: (failed.get(email)?.count ?? 0) + 1, last: now() })
+      }),
+    },
+    plugins: [
+      // The iOS app keeps its session in the Keychain and sends the origin below.
+      expo(),
+      // HH-8. The password stays: TOTP is asked for after it, and a passkey is another way in beside it.
+      twoFactor({ twoFactorTable: 'totp' }),
+      passkey({ rpName: 'Almirah' }),
+    ],
     trustedOrigins: ['almirah://'],
   })
 }
