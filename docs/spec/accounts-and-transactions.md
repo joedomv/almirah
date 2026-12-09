@@ -1,6 +1,6 @@
 # Spec: Accounts and Transactions
 
-**Status:** draft, for review. Decisions come from [ADR 0003](../adr/0003-finance-data-model.md), [ADR 0012](../adr/0012-onboarding.md), [ADR 0013](../adr/0013-parsing-alert-emails.md) and [ADR 0014](../adr/0014-categorising-and-detecting-bills.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0003](../adr/0003-finance-data-model.md), [ADR 0012](../adr/0012-onboarding.md), [ADR 0013](../adr/0013-parsing-alert-emails.md) and [ADR 0014](../adr/0014-categorising-and-detecting-bills.md).
 
 ## Purpose
 
@@ -17,7 +17,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 - **TXN-1** An Account has a name, a kind, an institution, one currency, an Owner, a Private flag, an "include in household totals" flag, and identifiers.
 - **TXN-2** The kinds are: savings or current, credit card, deposit (FD, RD), loan, overdraft loan, wallet, investment, retirement (EPF, PPF, NPS), cash, other asset.
-- **TXN-3** An identifier is an account's last four digits, a card's last four digits, a UPI ID or a tag number. A card identifier can name the Person who holds that card. **(new: the holder)**
+- **TXN-3** An identifier is an account's last four digits, a card's last four digits, a UPI ID or a tag number. A card identifier can name the Person who holds that card.
 - **TXN-4** A loan Account can hold an interest rate, a tenure and an EMI amount. All three are optional.
 - **TXN-5** A Member can add an Account by hand, for anything that sends no email.
 - **TXN-39** An **other asset** Account holds something no Source or price feed covers, such as crypto, gold or property. A Member enters its value on a date, as a Balance snapshot, and adds a new value whenever they like. Each value holds until the next one. A value entered with a past date counts from that date (HLD-32).
@@ -29,8 +29,8 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 - **TXN-34** Money paid in or drawn out pairs with the other Account's Transaction as a Transfer (TXN-18). It is never spending, income or a permanent repayment.
 - **TXN-35** Each interest entry the lender charges is spending, under the built-in Category "Loan interest". It is the one kind of spending that happens inside a loan Account.
 - **TXN-36** Each statement states the principal outstanding, the surplus held in the account, and the net of the two. The Almirah keeps them with the statement's date: the principal outstanding is the limit, and the net is what is owed. A Member can also set them by hand.
-- **TXN-38** The statement also states the rate of interest, the interest for the month and the interest saved by the surplus. The rate is kept on the Account and feeds the interest Bill's estimate (CAT-29). The interest saved is shown on the Account. **(new)**
-- **TXN-37** An Overdraft loan that sends no alerts is updated from its monthly statement, and between statements its balance carries the statement's date. A Member can mark a Transaction in another Account as a Transfer to the loan ahead of the statement. The statement row then merges with it. **(new)**
+- **TXN-38** The statement also states the rate of interest, the interest for the month and the interest saved by the surplus. The rate is kept on the Account and feeds the interest Bill's estimate (CAT-29). The interest saved is shown on the Account.
+- **TXN-37** An Overdraft loan that sends no alerts is updated from its monthly statement, and between statements its balance carries the statement's date. A Member can mark a Transaction in another Account as a Transfer to the loan ahead of the statement. The statement row then merges with it.
 
 ### Proposed Accounts
 
@@ -41,17 +41,17 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 ### Merging Captures into Transactions
 
-- **TXN-10** A transaction Capture joins an existing Transaction when all of these hold: same Account; same amount; same direction; dates within three days; and matching references when both carry one. Otherwise it creates a new Transaction. **(new: same direction)**
+- **TXN-10** A transaction Capture joins an existing Transaction when all of these hold: same Account; same amount; same direction; dates within three days; and matching references when both carry one. Otherwise it creates a new Transaction.
 - **TXN-11** Merging applies to Captures from the same Source as well as different ones, so two emails about one payment make one Transaction.
 - **TXN-12** When more than one Transaction qualifies, the Capture goes to Review as a suspected duplicate.
 - **TXN-13** A Transaction made only from alerts is **provisional**. A statement row that merges into it makes it **confirmed**, and the statement's amount and date replace the alert's.
 - **TXN-14** Fields a Member has set (Payee, Category, Spender, notes, Transfer link) are never changed by a later Capture.
-- **TXN-15** Every Capture stays linked to its Transaction. A Member can undo a merge, which splits the chosen Capture into its own Transaction. **(new: the undo)**
+- **TXN-15** Every Capture stays linked to its Transaction. A Member can undo a merge, which splits the chosen Capture into its own Transaction.
 
 ### Transaction fields
 
 - **TXN-16** A Transaction has: Account, date, optional time, amount in minor units, currency, direction, Payee, Category, Spender, notes, status, and an optional original amount and currency.
-- **TXN-17** The Spender is the holder of the card identifier when one is named. Otherwise it is the Account's Owner when that is a Person, and otherwise the Member whose inbox the Capture came from. **(new: the order)**
+- **TXN-17** The Spender is the holder of the card identifier when one is named. Otherwise it is the Account's Owner when that is a Person, and otherwise the Member whose inbox the Capture came from.
 
 ### Transfers and refunds
 
@@ -64,12 +64,12 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 ### Balances
 
 - **TXN-23** A Balance snapshot comes from an alert that states a balance, from a statement's closing balance, or from a Member.
-- **TXN-24** When a new snapshot differs from the previous snapshot plus the Transactions between them, the Account is flagged "balance doesn't add up" in Notifications, with the gap. **(new)**
+- **TXN-24** When a new snapshot differs from the previous snapshot plus the Transactions between them, the Account is flagged "balance doesn't add up" in Notifications, with the gap.
 
 ### Statements
 
 - **TXN-25** A bank or card statement arrives as a Document, by email or upload. Each row becomes a Capture, and the closing balance becomes a Balance snapshot.
-- **TXN-26** Statement parsers are rules, one per bank and file format, each with a made-up fixture. No model reads statements in v1. A parser tells a withdrawal from a deposit by where the amount sits on the page, because the text alone does not say which column it was in. **(new)**
+- **TXN-26** Statement parsers are rules, one per bank and file format, each with a made-up fixture. No model reads statements in v1. A parser tells a withdrawal from a deposit by where the amount sits on the page, because the text alone does not say which column it was in.
 - **TXN-27** A statement no parser can read is kept as a Document and raises a Review item saying so.
 - **TXN-28** A statement row with no earlier alert creates a confirmed Transaction. This is how history from before the Almirah existed is loaded.
 
@@ -79,7 +79,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 - **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date.
 - **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender.
 
-## Data (new)
+## Data
 
 | Table | Holds | Visibility |
 |---|---|---|
@@ -91,7 +91,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | `transfer` | debit Transaction, credit Transaction, how it was linked | visible when both sides are |
 | `balance_snapshot` | Account, date, amount, where it came from | inherits from `account` |
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

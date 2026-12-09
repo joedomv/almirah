@@ -1,6 +1,6 @@
 # Spec: Household and sign-in
 
-**Status:** draft, for review. Decisions come from [ADR 0004](../adr/0004-sign-in-and-private-enforcement.md), [ADR 0008](../adr/0008-shared-core-ready-for-health.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0004](../adr/0004-sign-in-and-private-enforcement.md), [ADR 0008](../adr/0008-shared-core-ready-for-health.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
 
 ## Purpose
 
@@ -20,16 +20,16 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-3** The page shows a QR code, carrying the server URL, the token and the server's public key, only to a request that comes directly from a loopback, private or tailnet address and carries no proxy header. Any other request sees a form asking for the code from the logs.
 - **HH-4** Setup mode closes 30 minutes after the container starts. Restarting the container reopens it.
 - **HH-5** Once the first Member exists, `/setup` returns 404, permanently.
-- **HH-6** Setup creates the Almirah (a name and a Home currency, INR by default) and the first Member. **(new: the name and default)**
+- **HH-6** Setup creates the Almirah (a name and a Home currency, INR by default) and the first Member.
 
 ### Sign-in and devices
 
-- **HH-7** A Member signs in with a password of at least 12 characters. **(new: the length)**
+- **HH-7** A Member signs in with a password of at least 12 characters.
 - **HH-8** A Member can add a passkey and TOTP. The password always remains usable.
-- **HH-9** Each device gets its own long-lived session. The iOS app keeps it in the Keychain, and the web app in an HTTP-only cookie. **(new: the cookie)**
+- **HH-9** Each device gets its own long-lived session. The iOS app keeps it in the Keychain, and the web app in an HTTP-only cookie.
 - **HH-10** A Member can list their devices and revoke any one. A revoked device is signed out on its next request.
-- **HH-11** After 5 failed sign-ins for one account, further attempts are refused for 15 minutes. **(new)**
-- **HH-12** A Member who forgot their password is helped by another Member, who creates a single-use reset link, or by the server operator running `almirah reset-password`. **(new)**
+- **HH-11** After 5 failed sign-ins for one account, further attempts are refused for 15 minutes.
+- **HH-12** A Member who forgot their password is helped by another Member, who creates a single-use reset link, or by the server operator running `almirah reset-password`.
 
 ### Roles and invites
 
@@ -37,7 +37,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-29** A Full Member sees every record that is not Private, and can change what the Almirah shares: People, invites, roles, Tracked senders, Categories and Payees, backup targets, model settings and secrets held by the Almirah.
 - **HH-30** A Limited Member sees only the records they own. They can connect their own Gmail and INDmoney, confirm their own Accounts, set their own PDF passwords, act on their own Review items, manage their own devices, and use Ask over their own records. Every other change is refused.
 - **HH-31** A Full Member can raise a Limited Member to Full. A Full Member's role can be lowered only by that Member, and never when they are the last Full Member.
-- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request. **(new)**
+- **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request.
 - **HH-14** A Full Member creates an invite as a QR code and a link, choosing its role and, for a Limited Member, any Guardians. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
 - **HH-15** Accepting an invite creates a Person and a Member with their own password.
 - **HH-16** A Full Member can cancel an invite that has not been used.
@@ -47,7 +47,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-17** A Person has a name, a date of birth and a relationship within the family. Nothing else is held on the Person.
 - **HH-18** A Full Member can add a Dependent, and must name at least one Full Member as Guardian.
 - **HH-19** A Full Member can change Guardians. A Dependent always has at least one. A Limited Member can have Guardians, and the app shows them who their Guardians are.
-- **HH-20** A Dependent gets a login through an invite bound to that Person, as a Limited or a Full Member. They keep their records and ownership. Guardianship ends when a person becomes a Full Member, and from then on their former Guardians cannot see their Private records. **(new: the bound invite)**
+- **HH-20** A Dependent gets a login through an invite bound to that Person, as a Limited or a Full Member. They keep their records and ownership. Guardianship ends when a person becomes a Full Member, and from then on their former Guardians cannot see their Private records.
 
 ### Visibility
 
@@ -61,9 +61,9 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 ### Leaving
 
 - **HH-27** A Member can deactivate their own login. Their sessions end and their Person stays, so history still adds up.
-- **HH-28** On leaving, the Member's Private records are exported to them as one archive of JSON and Documents, then deleted. Records owned by the Almirah or shared stay. **(new: the archive format)**
+- **HH-28** On leaving, the Member's Private records are exported to them as one archive of JSON and Documents, then deleted. Records owned by the Almirah or shared stay.
 
-## Data (new)
+## Data
 
 | Table | Holds |
 |---|---|
@@ -75,7 +75,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `invite` | token hash, created by, bound Person if any, expiry, used at |
 | `guardian` | the Dependent or Limited Member, the Full Member who is their Guardian |
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

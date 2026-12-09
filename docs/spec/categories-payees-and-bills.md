@@ -1,6 +1,6 @@
 # Spec: Categories, Payees and Bills
 
-**Status:** draft, for review. Decisions come from [ADR 0014](../adr/0014-categorising-and-detecting-bills.md), [ADR 0003](../adr/0003-finance-data-model.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0014](../adr/0014-categorising-and-detecting-bills.md), [ADR 0003](../adr/0003-finance-data-model.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
 
 ## Purpose
 
@@ -17,7 +17,7 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 
 - **CAT-1** A Payee is the cleaned-up counterparty of a Transaction. The raw text is kept on the Capture.
 - **CAT-2** A raw name is resolved in this order: the alias table; code that strips noise (city codes, trailing digits, "PVT LTD", gateway prefixes); the hourly job's model, for a raw name seen for the first time. A model's answer is added to the alias table.
-- **CAT-3** A Payee is marked as a person or a business. A UPI payment to an individual's name is a person. **(new: how it is told)**
+- **CAT-3** A Payee is marked as a person or a business. A UPI payment to an individual's name is a person.
 - **CAT-4** A Full Member can rename a Payee, or merge two Payees into one. Their aliases and Transactions follow.
 
 ### Categories
@@ -28,7 +28,7 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 - **CAT-8** A model's Category is applied at once and marked "suggested".
 - **CAT-9** When a Member changes a Transaction's Category, the app offers "always for this Payee". Accepting sets the Payee's rule and applies it to that Payee's past Transactions whose Category a Member has not set.
 - **CAT-10** A Transaction above ₹10,000 with a suggested Category raises a Review item.
-- **CAT-11** Deleting a Category moves its Transactions to its parent, or to Uncategorised. **(new)**
+- **CAT-11** Deleting a Category moves its Transactions to its parent, or to Uncategorised.
 
 ### Payments to people
 
@@ -43,24 +43,24 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 - **CAT-17** A Bill is suggested from an email that states it: a standing instruction, an e-mandate, a NACH mandate or a biller's notice. The suggestion carries the Payee, amount, due date and instruction id.
 - **CAT-18** A Bill is also suggested when one Payee has been paid at least three times at a steady interval (monthly within four days) with amounts within 20% of each other.
 - **CAT-19** A suggestion becomes a Bill only when a Member confirms it. A dismissed suggestion is not made again for that Payee.
-- **CAT-20** A credit card Account has a Bill of its own. Each Cycle's amount is the total due on that statement. **(new: stated outright)**
+- **CAT-20** A credit card Account has a Bill of its own. Each Cycle's amount is the total due on that statement.
 - **CAT-21** A Member can add, edit, pause or delete a Bill by hand.
-- **CAT-29** A loan Account has a Bill of its own. For a plain loan it is the EMI, a fixed Bill paid by a Transfer into the loan. For an Overdraft loan it is the monthly interest: it is not fixed, any interest entry in that Account pays its Cycle, and its expected amount is what is owed times the yearly rate divided by twelve, or the last charge when no rate is known. The expected amount is worked out again whenever what is owed changes. **(new: the estimate)**
+- **CAT-29** A loan Account has a Bill of its own. For a plain loan it is the EMI, a fixed Bill paid by a Transfer into the loan. For an Overdraft loan it is the monthly interest: it is not fixed, any interest entry in that Account pays its Cycle, and its expected amount is what is owed times the yearly rate divided by twelve, or the last charge when no rate is known. The expected amount is worked out again whenever what is owed changes.
 
 ### Cycles
 
 - **CAT-22** A Bill has Cycles. A Cycle has a due date, an expected amount and a status: upcoming, due, paid, overdue or skipped.
 - **CAT-23** An "upcoming payment" Capture, or a biller's notice, sets the amount and due date of the matching Cycle.
 - **CAT-24** A Transaction pays a Cycle when it has the same Payee or instruction id, falls within five days of the due date, and is within 20% of the expected amount. A fixed Bill needs the exact amount.
-- **CAT-25** A Cycle becomes due three days before its due date, and overdue the day after it, unless paid. **(new: the three days)**
+- **CAT-25** A Cycle becomes due three days before its due date, and overdue the day after it, unless paid.
 - **CAT-26** A Member can mark a Cycle paid, link it to a Transaction, or skip it.
 
 ### Reminders
 
-- **CAT-27** The iOS app schedules a local notification for each Cycle the Viewer can see: when it becomes due, and when it becomes overdue. It reschedules them whenever it refreshes. **(new: the timing)**
+- **CAT-27** The iOS app schedules a local notification for each Cycle the Viewer can see: when it becomes due, and when it becomes overdue. It reschedules them whenever it refreshes.
 - **CAT-28** The web app shows the same items in Notifications, and sends Web Push where the browser allows it.
 
-## Data (new)
+## Data
 
 | Table | Holds | Visibility |
 |---|---|---|
@@ -74,7 +74,7 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 
 A Payee is shared, but a Viewer only ever sees Payees through Transactions and Bills they are allowed to see.
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

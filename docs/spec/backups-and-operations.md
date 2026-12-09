@@ -1,6 +1,6 @@
 # Spec: Backups and operations
 
-**Status:** draft, for review. Decisions come from [ADR 0001](../adr/0001-single-container-typescript-sqlite.md), [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0001](../adr/0001-single-container-typescript-sqlite.md), [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
 
 ## Purpose
 
@@ -19,9 +19,9 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-2** The compose file has three services: `almirah`; `litestream`, optional; `tailscale`, optional. With the Tailscale sidecar, the Almirah shares its network and publishes no port on the host.
 - **OPS-3** The Tailscale sidecar accepts a custom login server, so it works with Headscale.
 - **OPS-4** The image is built for `amd64` and `arm64` and published to GHCR on every release tag, tagged `latest`, `1.x` and `1.x.y`.
-- **OPS-5** The host holds `data/` (the database and Documents) and `keys/` (the master key), mounted separately. `keys/` is mounted read-only once the key exists. **(new: read-only after first run)**
+- **OPS-5** The host holds `data/` (the database and Documents) and `keys/` (the master key), mounted separately. `keys/` is mounted read-only once the key exists.
 - **OPS-6** `.env` holds nothing secret: the hostname, the timezone, and switches for the optional services.
-- **OPS-7** Without Tailscale, the Almirah serves HTTP on its internal port for a reverse proxy the self-hoster runs. It trusts proxy headers only when `TRUSTED_PROXY` is set. **(new: the setting's name)**
+- **OPS-7** Without Tailscale, the Almirah serves HTTP on its internal port for a reverse proxy the self-hoster runs. It trusts proxy headers only when `TRUSTED_PROXY` is set.
 - **OPS-8** The documented minimum is 1 vCPU and 1 GB of memory.
 
 ### Secrets
@@ -30,7 +30,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-10** Secrets are encrypted with AES-256-GCM under the master key: Gmail refresh tokens, INDmoney tokens, PDF passwords, provider and Tiingo keys, the backup password, Web Push private keys, passkey and TOTP secrets.
 - **OPS-11** A secret is write-only. No endpoint returns one, and the app shows only that it is set.
 - **OPS-12** No log line contains a secret, a token, an account number or a message body.
-- **OPS-13** If the server starts with a database but no master key, it refuses to start and says why. It never generates a new key over existing data. **(new)**
+- **OPS-13** If the server starts with a database but no master key, it refuses to start and says why. It never generates a new key over existing data.
 
 ### Backups
 
@@ -55,13 +55,13 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 
 - **OPS-27** An upgrade is `docker compose pull && docker compose up -d`.
 - **OPS-28** On start, if migrations are pending, the server snapshots the database to `data/pre-upgrade/` and then runs them. If a migration fails, the server stops and names the snapshot to restore.
-- **OPS-29** The server refuses to start on a database written by a newer version. **(new)**
+- **OPS-29** The server refuses to start on a database written by a newer version.
 - **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself.
 
 ### Jobs
 
 - **OPS-31** Background jobs run inside the server process, stored in SQLite. There is no separate worker and no Redis.
-- **OPS-32** A failed job is retried with exponential backoff, up to five times, then marked failed and listed in Status. **(new: five)**
+- **OPS-32** A failed job is retried with exponential backoff, up to five times, then marked failed and listed in Status.
 - **OPS-33** Scheduled jobs are stored in the database. A run missed while the server was down happens once when it comes back.
 
 ### Health
@@ -72,15 +72,15 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 ### Google setup
 
 - **OPS-36** Each self-hoster uses their own Google Cloud OAuth client. A guide inside Manage walks through creating it, step by step, then takes the client id and secret, which are stored as secrets.
-- **OPS-37** The guide tells the self-hoster to publish the consent screen as "In production", and checks for the sign of a testing-mode client: a refresh token that stops working after seven days. **(new: the check)**
+- **OPS-37** The guide tells the self-hoster to publish the consent screen as "In production", and checks for the sign of a testing-mode client: a refresh token that stops working after seven days.
 
 ### Building
 
 - **OPS-38** The repo is a pnpm workspace with `apps/server` and `apps/client`.
-- **OPS-39** CI runs on every pull request: type checks; tests, including every parser fixture and the privacy suite; the import rule (the core imports no Area, and no Area imports another); a scan that fails on anything resembling a real account number, PAN or token in the repo. **(new: the scan)**
+- **OPS-39** CI runs on every pull request: type checks; tests, including every parser fixture and the privacy suite; the import rule (the core imports no Area, and no Area imports another); a scan that fails on anything resembling a real account number, PAN or token in the repo.
 - **OPS-40** The repo carries the AGPL-3.0 licence.
 
-## Data (new)
+## Data
 
 | Table | Holds |
 |---|---|
@@ -89,7 +89,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | `job`, `schedule` | the queue and its schedules (managed by `@boringnode/queue`) |
 | `document_copy` | Document, target, copied at, verified at |
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

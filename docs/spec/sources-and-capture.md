@@ -1,6 +1,6 @@
 # Spec: Sources and capture
 
-**Status:** reviewed by the owner on 2026-12-07. Decisions come from [ADR 0005](../adr/0005-v1-capture-sources.md), [ADR 0013](../adr/0013-parsing-alert-emails.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0005](../adr/0005-v1-capture-sources.md), [ADR 0013](../adr/0013-parsing-alert-emails.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0007](../adr/0007-secrets-and-encryption-at-rest.md).
 
 ## Purpose
 
@@ -18,18 +18,18 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-1** A Member connects their own Gmail through Google's OAuth screen. The Almirah requests the `gmail.modify` scope only.
 - **CAP-2** The refresh token is stored as a secret (ADR 0007). The access token is kept in memory only.
 - **CAP-3** A Member can disconnect at any time. Disconnecting deletes the token, and keeps Captures already made.
-- **CAP-4** When Google rejects the token, the Almirah stops fetching for that Member and raises a "Reconnect Gmail" item in their Notifications. **(new)**
+- **CAP-4** When Google rejects the token, the Almirah stops fetching for that Member and raises a "Reconnect Gmail" item in their Notifications.
 
 ### Tracked senders
 
 - **CAP-5** The Almirah keeps one list of Tracked senders, shared by all Members. Each entry has an address or domain, the Area it belongs to, and who added it.
 - **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it during onboarding.
 - **CAP-7** Adding a Tracked sender starts a backfill of that sender's mail for every connected Member.
-- **CAP-8** Backfill reaches back 24 months by default. A Member can choose a different depth when they add the sender. **(new)**
+- **CAP-8** Backfill reaches back 24 months by default. A Member can choose a different depth when they add the sender.
 
 ### Fetching and labelling
 
-- **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen. **(new: the interval)**
+- **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen.
 - **CAP-10** The Almirah fetches only messages that match a Tracked sender, or carry the `Almirah/Include` label. It never fetches or stores any other message.
 - **CAP-11** A message with the `Almirah/Skip` label is never fetched.
 - **CAP-12** A message is processed once. Its Gmail Message-ID is recorded, and a second arrival of the same ID is dropped.
@@ -53,8 +53,8 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
   3. if it passes, ask the model for a verdict from From and Subject only, and store it;
   4. for a "read it" verdict, ask the model to extract the fields from the body.
 - **CAP-22** A model's extraction becomes a Capture only if all of these hold: the amount appears verbatim in the message; the account's last four digits appear verbatim and belong to a known Account; the date is within three days of the message's date. Otherwise it becomes a Review item.
-- **CAP-23** The subject is normalised before lookup: digits, dates and names are replaced with placeholders, so "Statement for November-2026" and "Statement for October-2026" share one verdict. **(new)**
-- **CAP-24** When the model has extracted the same sender and subject 5 times, the Almirah flags it "needs a rule" in Manage → Sources. **(new: the count)**
+- **CAP-23** The subject is normalised before lookup: digits, dates and names are replaced with placeholders, so "Statement for November-2026" and "Statement for October-2026" share one verdict.
+- **CAP-24** When the model has extracted the same sender and subject 5 times, the Almirah flags it "needs a rule" in Manage → Sources.
 - **CAP-25** If the model is unavailable, unmatched messages wait for the next run. Nothing is lost and nothing is guessed.
 
 ### Discovery
@@ -62,7 +62,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-26** Once a day, for each Member who has discovery turned on, the Almirah reads From and Subject, never the body, of new mail from senders that are neither Tracked nor dismissed.
 - **CAP-27** Likely senders become Review items for the Member whose inbox they came from, with three answers: Track, Ignore, Ask later.
 - **CAP-28** Each Member can turn discovery off. A Member's dismissed senders are their own.
-- **CAP-33** Only a Full Member changes the Tracked sender list. Discovery does not run for a Limited Member in v1: their inbox is searched for the shared Tracked senders only, so their subject lines are never shown to anyone else. **(new)**
+- **CAP-33** Only a Full Member changes the Tracked sender list. Discovery does not run for a Limited Member in v1: their inbox is searched for the shared Tracked senders only, so their subject lines are never shown to anyone else.
 
 ### Uploads and Documents
 
@@ -71,7 +71,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-31** When a PDF needs a password, the Almirah tries the passwords stored for that Person. If none works, it raises a Review item asking for one, and stores the answer as a secret.
 - **CAP-32** Uploading the same file twice creates one Document.
 
-## Data (new)
+## Data
 
 | Table | Holds |
 |---|---|
@@ -84,7 +84,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 | `document` | content hash, file type, Owner, Private, Source |
 | `pdf_password` | Person, encrypted password, hint |
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

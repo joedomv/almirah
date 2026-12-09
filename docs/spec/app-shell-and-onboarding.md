@@ -1,6 +1,6 @@
 # Spec: App shell and onboarding
 
-**Status:** draft, for review. Decisions come from [ADR 0011](../adr/0011-app-shell-and-navigation.md), [ADR 0012](../adr/0012-onboarding.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0011](../adr/0011-app-shell-and-navigation.md), [ADR 0012](../adr/0012-onboarding.md), [ADR 0009](../adr/0009-areas-and-the-shared-core.md) and [ADR 0010](../adr/0010-packaging-and-remote-access.md).
 
 ## Purpose
 
@@ -22,7 +22,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Navigation
 
-- **APP-5** The bottom bar has four fixed items: Home, Ask, Notifications, Manage. On a wide screen they form a sidebar. **(new: wide means 900 px or more)**
+- **APP-5** The bottom bar has four fixed items: Home, Ask, Notifications, Manage. On a wide screen they form a sidebar.
 - **APP-6** No Area adds an item to the bar. An Area is entered from its card on Home.
 - **APP-7** Inside an Area, a link leads back to Home.
 
@@ -56,17 +56,17 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 - **APP-19** The app keeps a read-only copy of what it last loaded, and shows it when the server cannot be reached, with a "last updated" time.
 - **APP-20** Offline, anything that changes data is disabled. Nothing is queued to send later.
-- **APP-21** A Member can pin a Document. Pinned Documents, and the 20 most recently opened, are kept on the device. **(new: the 20)**
+- **APP-21** A Member can pin a Document. Pinned Documents, and the 20 most recently opened, are kept on the device.
 - **APP-22** Signing out, or a revoked session, deletes the device's copy.
 
 ### Accessibility
 
-- **APP-23** Every control has a label for screen readers. Text follows the device's text size setting. Colour is never the only sign of a state: a status always has words or an icon too. **(new)**
+- **APP-23** Every control has a label for screen readers. Text follows the device's text size setting. Colour is never the only sign of a state: a status always has words or an icon too.
 
 ### Onboarding
 
 - **APP-24** After the first Member signs in, Home shows a "Get started" card with these steps: set up backups; invite the other Member; add Dependents and their Guardians; connect Gmail; confirm Tracked senders; confirm Accounts; PDF passwords; load history; connect INDmoney.
-- **APP-25** Steps can be done in any order or skipped, except backups. The card goes when every step is done or the Member dismisses it. It can be reopened from Manage. **(new: reopening)**
+- **APP-25** Steps can be done in any order or skipped, except backups. The card goes when every step is done or the Member dismisses it. It can be reopened from Manage.
 - **APP-26** Before any Source can be connected, a Full Member must choose a backup target and confirm they saved the backup password. Choosing "later" is allowed, and leaves a warning on Home until it is done.
 - **APP-27** An invited Member's card starts at "connect Gmail".
 - **APP-28** After Gmail connects, the Almirah lists the built-in senders it found mail from, with a count and the earliest date, for the Member to confirm.
@@ -75,7 +75,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 - **APP-31** Before any data exists, Home shows the "Get started" card and a Finance card that says "Connect Gmail to begin". No sample data is shown.
 - **APP-32** Each Account shows the date of its last alert email. An Account with statement rows but no alert for 30 days shows a warning that alerts may not be reaching this inbox.
 
-## Data (new)
+## Data
 
 | Table | Holds | Visibility |
 |---|---|---|
@@ -83,7 +83,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 | `notification_item` | Area, kind, the record it is about, for which Member, state | to its Member, and only if they can see the record |
 | `pinned_document` | Member, Document | visible to that Member |
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

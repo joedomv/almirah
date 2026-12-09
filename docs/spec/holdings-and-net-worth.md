@@ -1,6 +1,6 @@
 # Spec: Holdings and net worth
 
-**Status:** draft, for review. Decisions come from [ADR 0003](../adr/0003-finance-data-model.md) and [ADR 0005](../adr/0005-v1-capture-sources.md). Sources of data are in [`research/indian-investments.md`](../../research/indian-investments.md), [`research/us-stocks-fx.md`](../../research/us-stocks-fx.md), [`research/parsers.md`](../../research/parsers.md) and [`research/indmoney.md`](../../research/indmoney.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0003](../adr/0003-finance-data-model.md) and [ADR 0005](../adr/0005-v1-capture-sources.md). Sources of data are in [`research/indian-investments.md`](../../research/indian-investments.md), [`research/us-stocks-fx.md`](../../research/us-stocks-fx.md), [`research/parsers.md`](../../research/parsers.md) and [`research/indmoney.md`](../../research/indmoney.md).
 
 ## Purpose
 
@@ -17,7 +17,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 - **HLD-1** An Instrument is a stock, an ETF, a mutual fund scheme or a bond. It has an ISIN where one exists, otherwise a ticker and exchange, plus a name, an asset class and a currency.
 - **HLD-2** A Holding is a number of units of one Instrument in one investment Account on one date. A mutual fund Holding also carries its folio number.
-- **HLD-3** All of a Person's mutual funds sit in one investment Account. Their demat holdings sit in one Account per depository account. **(new: the demat rule)**
+- **HLD-3** All of a Person's mutual funds sit in one investment Account. Their demat holdings sit in one Account per depository account.
 - **HLD-4** Each statement adds a dated set of Holdings. Earlier sets are kept as history.
 
 ### Statements
@@ -32,7 +32,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 ### Prices and exchange rates
 
 - **HLD-11** Once a day the Almirah fetches: AMFI's NAV file; NSE and BSE daily price files; NPS Trust's NAV file; Tiingo end-of-day prices for the US tickers held; the RBI reference rate for USD/INR.
-- **HLD-12** Only prices for Instruments the Almirah holds are stored, with their date. **(new)**
+- **HLD-12** Only prices for Instruments the Almirah holds are stored, with their date.
 - **HLD-13** A Holding with no price for the most recent trading day is tagged "No current price". It shows its last known value and that value's date, marked as old. A price from the last trading day is current on a weekend or a market holiday.
 - **HLD-29** A tagged Holding's last known value stays in every total. A total that includes one says so: "includes 3 holdings without a current price". The `holdings` and `net_worth` tools carry the same note, and an answer repeats it.
 - **HLD-30** A Holding that no feed covers is valued from the value printed on its latest statement, and tagged "valued from statement". With no statement value either, it is tagged "not valued" and left out of totals.
@@ -51,7 +51,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 - **HLD-19** Net worth is the sum of the values of the Accounts the Viewer can see that are flagged "include in household totals", with loans and card balances negative. An Account owned by the Almirah counts once.
 - **HLD-20** A scope of Persons filters on Owner. Accounts owned by the Almirah appear only in the Almirah scope.
 - **HLD-21** When the Viewer's total leaves out an Account they cannot see, it is labelled "As visible to you". It never says what is hidden.
-- **HLD-22** The Almirah stores each Account's value once a day. A day's value is built from what was held on that day and that day's own prices and rates, so a later change in prices never alters it. **(new: stored per Account)**
+- **HLD-22** The Almirah stores each Account's value once a day. A day's value is built from what was held on that day and that day's own prices and rates, so a later change in prices never alters it.
 - **HLD-32** When anything dated in the past is added or corrected, the affected Account's stored values are worked out again from that date forward. This covers a Holding added with an earlier date, a statement that arrives late, a Transaction or Balance snapshot that is added, merged or corrected, and a price that arrives late (HLD-13).
 - **HLD-33** When an Instrument is first held, the Almirah fetches its price history back to the earliest date it was held. A past day with no price is tagged as in HLD-13.
 - **HLD-34** Net worth for a past date is always the sum of the stored Account values for that date, so a recalculation shows in the trend at once, for every Viewer who can see that Account.
@@ -63,9 +63,9 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 - **HLD-25** A difference in units, or a difference in value above 1% or ₹500, whichever is larger, raises a Review item for that Member showing both figures.
 - **HLD-26** For EPF, NPS and PPF, INDmoney's value is stored as a Balance snapshot marked "from INDmoney". INDmoney never creates or changes a Transaction or a Holding.
 - **HLD-27** When INDmoney rejects the token, the Almirah stops checking for that Member and raises "Reconnect INDmoney".
-- **HLD-28** INDmoney's holding codes are its own, not ISINs. A US stock is matched by its ticker. An Indian stock or a mutual fund is matched by name, after both names are normalised. A holding that matches nothing in the Almirah, or matches more than one, raises a Review item, and the Member's choice is remembered for that code. **(new)**
+- **HLD-28** INDmoney's holding codes are its own, not ISINs. A US stock is matched by its ticker. An Indian stock or a mutual fund is matched by name, after both names are normalised. A holding that matches nothing in the Almirah, or matches more than one, raises a Review item, and the Member's choice is remembered for that code.
 
-## Data (new)
+## Data
 
 | Table | Holds | Visibility |
 |---|---|---|
@@ -78,7 +78,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 | `indmoney_connection` | Member, encrypted tokens, status | visible to that Member |
 | `cross_check` | Member, date, Instrument or Account, both figures, status | visible to that Member |
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

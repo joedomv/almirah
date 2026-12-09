@@ -1,6 +1,6 @@
 # Spec: Ask
 
-**Status:** draft, for review. Decisions come from [ADR 0006](../adr/0006-asking-questions-with-ai.md) and [ADR 0004](../adr/0004-sign-in-and-private-enforcement.md).
+**Status:** approved by the owner on 2026-12-09. Decisions come from [ADR 0006](../adr/0006-asking-questions-with-ai.md) and [ADR 0004](../adr/0004-sign-in-and-private-enforcement.md).
 
 ## Purpose
 
@@ -43,7 +43,7 @@ Let a Member ask about the family's money in plain language and get an answer wh
 
 ### Numbers and citations
 
-- **ASK-11** Every calculation is done in a tool. The answer may contain only numbers that appear in a tool result. An answer with any other number is replaced by a message that the answer could not be verified. **(new: the check)**
+- **ASK-11** Every calculation is done in a tool. The answer may contain only numbers that appear in a tool result. An answer with any other number is replaced by a message that the answer could not be verified.
 - **ASK-12** An answer links to the Accounts, Transactions, Bills or Holdings it used.
 - **ASK-13** "How I got this" shows each tool call and its result.
 - **ASK-14** Asked for a recommendation, the model describes what the data shows and says it cannot recommend.
@@ -57,15 +57,15 @@ Let a Member ask about the family's money in plain language and get an answer wh
 ### Chat history
 
 - **ASK-18** A conversation is stored for its Member, Private to them. They can delete any conversation, or all of them.
-- **ASK-19** A stored conversation keeps the question, the answer and the links. It does not keep tool results. **(new)**
+- **ASK-19** A stored conversation keeps the question, the answer and the links. It does not keep tool results.
 
 ### Models
 
-- **ASK-20** Each job has its own model setting, written `provider:model`: Ask, Discovery, Parse fallback, and Categorise. A provider is Anthropic, OpenAI, Ollama, or any service that speaks the OpenAI API. **(new: Categorise as its own job)**
+- **ASK-20** Each job has its own model setting, written `provider:model`: Ask, Discovery, Parse fallback, and Categorise. A provider is Anthropic, OpenAI, Ollama, or any service that speaks the OpenAI API.
 - **ASK-21** A job can be marked local-only. A local-only job never calls a cloud provider. If its model is down, it waits.
 - **ASK-22** A job falls back from a local model to a cloud one only when that is switched on for the job.
 - **ASK-23** Only a Full Member changes a job's model. Changing it first runs that job's eval and shows the score. The Member then confirms or cancels.
-- **ASK-24** The Almirah has a monthly spend cap for cloud models, counted from each call's reported usage. At 80% all Full Members are told. At 100%, Ask is refused and the hourly job waits for the next month or a higher cap. **(new: the behaviour at 100%)**
+- **ASK-24** The Almirah has a monthly spend cap for cloud models, counted from each call's reported usage. At 80% all Full Members are told. At 100%, Ask is refused and the hourly job waits for the next month or a higher cap.
 - **ASK-25** The defaults are Sonnet 5.5 for Ask, and Haiku 5.5 for the other jobs.
 
 ### Eval
@@ -73,7 +73,7 @@ Let a Member ask about the family's money in plain language and get an answer wh
 - **ASK-26** The repo carries a synthetic Almirah and about 20 questions for Ask, each with the tool calls and the answer expected. The first two are "is there an anomaly in spend, and which category is driving it?" and "why is my credit card bill so high?".
 - **ASK-27** The eval also contains questions asked by a Viewer who must not see a Private Account. They pass only when the answer leaves it out.
 
-## Data (new)
+## Data
 
 | Table | Holds | Visibility |
 |---|---|---|
@@ -85,7 +85,7 @@ Let a Member ask about the family's money in plain language and get an answer wh
 
 Provider keys are secrets (see *Backups and operations*).
 
-## API (new)
+## API
 
 | Endpoint | Does |
 |---|---|

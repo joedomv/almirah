@@ -28,20 +28,20 @@ Every spec has the same parts, in the same order:
 - **Acceptance:** how we will check it works.
 - **Open questions:** what is still undecided.
 
-A line marked **(new)** is a detail first written in the spec, not in an earlier decision. It is a proposal until the owner has reviewed that spec.
+A line marked is a detail first written in the spec, not in an earlier decision. It is a proposal until the owner has reviewed that spec.
 
 ## For builders
 
 | Spec | Requirements | Status |
 |---|---|---|
-| Household and sign-in | HH-1 to HH-32 | draft, for review |
-| Sources and capture | CAP-1 to CAP-33 | reviewed 2026-12-07 |
-| Accounts and Transactions | TXN-1 to TXN-39 | draft, for review |
-| Categories, Payees and Bills | CAT-1 to CAT-29 | draft, for review |
-| Holdings and net worth | HLD-1 to HLD-34 | draft, for review |
-| Ask | ASK-1 to ASK-27 | draft, for review |
-| App shell and onboarding | APP-1 to APP-32 | draft, for review |
-| Backups and operations | OPS-1 to OPS-40 | draft, for review |
+| Household and sign-in | HH-1 to HH-32 | approved 2026-12-09 |
+| Sources and capture | CAP-1 to CAP-33 | approved 2026-12-09 |
+| Accounts and Transactions | TXN-1 to TXN-39 | approved 2026-12-09 |
+| Categories, Payees and Bills | CAT-1 to CAT-29 | approved 2026-12-09 |
+| Holdings and net worth | HLD-1 to HLD-34 | approved 2026-12-09 |
+| Ask | ASK-1 to ASK-27 | approved 2026-12-09 |
+| App shell and onboarding | APP-1 to APP-32 | approved 2026-12-09 |
+| Backups and operations | OPS-1 to OPS-40 | approved 2026-12-09 |
 
 A spec decides nothing that an ADR already decided: it links to the ADR and adds the detail needed to build. The reasons behind each decision are in [`docs/adr/`](../adr/), and the way the parts fit together is in [`ARCHITECTURE.md`](../ARCHITECTURE.md).
 
