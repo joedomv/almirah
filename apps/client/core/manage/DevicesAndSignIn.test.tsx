@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { SignIn } from '../sign-in/SignIn'
+import { DevicesAndSignIn, type Safety } from './DevicesAndSignIn'
+
+afterEach(cleanup)
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+
+const phone = { id: 'd1', name: 'Almirah app', signedInAt: '2026-01-02T00:00:00.000Z', lastSeenAt: '2026-01-05T00:00:00.000Z', current: false }
+const laptop = { id: 'd2', name: 'Firefox on Mac', signedInAt: '2026-01-01T00:00:00.000Z', lastSeenAt: '2026-01-06T00:00:00.000Z', current: true }
+
+/** Stand-ins for the server calls. Each test overrides what it cares about. */
+const safety = (over: Partial<Safety> = {}): Safety => ({
+  devices: vi.fn().mockResolvedValue([laptop, phone]),
+  revokeDevice: vi.fn().mockResolvedValue(null),
+  passkeys: null,
+  startTotp: vi.fn().mockResolvedValue({ key: 'MADEUPKEY234', uri: 'otpauth://totp/Almirah:asha@example.test?secret=MADEUPKEY234', backupCodes: ['aaaa-bbbb', 'cccc-dddd'] }),
+  confirmTotp: vi.fn().mockResolvedValue(null),
+  stopTotp: vi.fn().mockResolvedValue(null),
+  resetLink: vi.fn().mockResolvedValue({ link: 'https://almirah.example.test/reset-password?token=made-up' }),
+  signOut: vi.fn().mockResolvedValue(undefined),
+  ...over,
+})
+
+test('a Member sees their devices, with this one said in words, and signs another one out (HH-10, APP-23)', async () => {
+  const calls = safety()
+  render(<DevicesAndSignIn safety={calls} totpOn={false} onSignedOut={vi.fn()} />)
+  const mine = await screen.findByRole('group', { name: 'Firefox on Mac' })
+  expect(mine.textContent).toContain('This device')
+  expect(within(mine).queryByRole('button')).toBeNull()
+
+  vi.mocked(calls.devices).mockResolvedValue([laptop])
+  fireEvent.click(within(screen.getByRole('group', { name: 'Almirah app' })).getByRole('button', { name: 'Sign out Almirah app' }))
+  expect(calls.revokeDevice).toHaveBeenCalledWith('d1')
+  await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull())
+})
+
+test('a device that could not be signed out is said in words (APP-23)', async () => {
+  render(<DevicesAndSignIn safety={safety({ revokeDevice: vi.fn().mockResolvedValue('That device could not be signed out.') })} totpOn={false} onSignedOut={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out Almirah app' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: That device could not be signed out.')
+})
+
+test('a Member signs out of this device', async () => {
+  const calls = safety()
+  const onSignedOut = vi.fn()
+  render(<DevicesAndSignIn safety={calls} totpOn={false} onSignedOut={onSignedOut} />)
+  press('Sign out')
+  await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalled())
+  expect(calls.signOut).toHaveBeenCalled()
+})
+
+test('a Member turns on authenticator codes: password, then the key and backup codes, then a code from the app (HH-8)', async () => {
+  const calls = safety()
+  render(<DevicesAndSignIn safety={calls} totpOn={false} onSignedOut={vi.fn()} />)
+  const section = screen.getByRole('group', { name: 'Authenticator codes' })
+  expect(section.textContent).toContain('Status: Off')
+
+  type('Your password, to turn authenticator codes on', 'made-up horse battery')
+  press('Turn on authenticator codes')
+  expect(calls.startTotp).toHaveBeenCalledWith('made-up horse battery')
+  expect((await screen.findByLabelText('Setup key')).textContent).toBe('MADEUPKEY234')
+  expect(section.textContent).toContain('aaaa-bbbb')
+  expect(section.textContent).toContain('cccc-dddd')
+
+  type('Six-digit code from the app', '123456')
+  press('Confirm the code')
+  expect(calls.confirmTotp).toHaveBeenCalledWith('123456')
+  await vi.waitFor(() => expect(section.textContent).toContain('Status: On'))
+  expect(screen.queryByLabelText('Setup key')).toBeNull()
+})
+
+test('a Member with authenticator codes on can turn them off with their password (HH-8)', async () => {
+  const calls = safety()
+  render(<DevicesAndSignIn safety={calls} totpOn onSignedOut={vi.fn()} />)
+  type('Your password, to turn authenticator codes off', 'made-up horse battery')
+  press('Turn off authenticator codes')
+  expect(calls.stopTotp).toHaveBeenCalledWith('made-up horse battery')
+  await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Authenticator codes' }).textContent).toContain('Status: Off'))
+})
+
+test('where passkeys work, a Member adds one and removes one (HH-8)', async () => {
+  const passkeys = {
+    list: vi.fn().mockResolvedValue([{ id: 'k1', name: 'Laptop fingerprint' }]),
+    add: vi.fn().mockResolvedValue(null),
+    remove: vi.fn().mockResolvedValue(null),
+  }
+  render(<DevicesAndSignIn safety={safety({ passkeys })} totpOn={false} onSignedOut={vi.fn()} />)
+  await screen.findByText('Laptop fingerprint')
+  type('Name for the new passkey', 'Phone')
+  press('Add a passkey')
+  expect(passkeys.add).toHaveBeenCalledWith('Phone')
+  press('Remove the passkey Laptop fingerprint')
+  expect(passkeys.remove).toHaveBeenCalledWith('k1')
+})
+
+test('where passkeys do not work, the screen says so instead of offering them (HH-8)', async () => {
+  render(<DevicesAndSignIn safety={safety()} totpOn={false} onSignedOut={vi.fn()} />)
+  expect(screen.getByRole('group', { name: 'Passkeys' }).textContent).toContain('web app')
+  expect(screen.queryByRole('button', { name: 'Add a passkey' })).toBeNull()
+})
+
+test('a Member creates a reset link for one who forgot their password (HH-12)', async () => {
+  const calls = safety()
+  render(<DevicesAndSignIn safety={calls} totpOn={false} onSignedOut={vi.fn()} />)
+  type('Email of the Member who forgot their password', 'ravi@example.test')
+  press('Create a reset link')
+  expect(calls.resetLink).toHaveBeenCalledWith('ravi@example.test')
+  expect((await screen.findByLabelText('Reset link')).textContent).toBe('https://almirah.example.test/reset-password?token=made-up')
+})
+
+test('every text box and button has a screen-reader label, and text sizes follow the reader (APP-23)', async () => {
+  const passkeys = { list: vi.fn().mockResolvedValue([{ id: 'k1', name: 'Laptop fingerprint' }]), add: vi.fn(), remove: vi.fn() }
+  const { container } = render(<DevicesAndSignIn safety={safety({ passkeys })} totpOn={false} onSignedOut={vi.fn()} />)
+  await screen.findByText('Laptop fingerprint')
+  await screen.findByRole('group', { name: 'Almirah app' })
+  const controls = [...container.querySelectorAll('input, [role="button"], button')]
+  expect(controls.length).toBeGreaterThan(6)
+  for (const control of controls) expect(control.getAttribute('aria-label')).toBeTruthy()
+  // No fixed pixel text: sizes are in rem.
+  const sized = [...container.querySelectorAll<HTMLElement>('[style*="font-size"]')]
+  expect(sized.length).toBeGreaterThan(6)
+  for (const el of sized) expect(el.style.fontSize).toMatch(/rem$/)
+})
+
+test('signing in asks for a code when the Member has authenticator codes on (HH-8)', async () => {
+  const onSignIn = vi.fn().mockResolvedValue({ needsCode: true })
+  const onCode = vi.fn().mockResolvedValue('That code is not right.')
+  render(<SignIn onSignIn={onSignIn} onCode={onCode} />)
+  type('Email', 'asha@example.test')
+  type('Password', 'made-up horse battery')
+  press('Sign in')
+  fireEvent.change(await screen.findByLabelText('Code from your authenticator app, or a backup code'), { target: { value: '123456' } })
+  press('Sign in')
+  expect(onCode).toHaveBeenCalledWith('123456')
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: That code is not right.')
+})
+
+test('signing in offers a passkey only where passkeys work (HH-8)', async () => {
+  const onPasskey = vi.fn().mockResolvedValue(null)
+  const { unmount } = render(<SignIn onSignIn={vi.fn()} onCode={vi.fn()} onPasskey={onPasskey} />)
+  press('Sign in with a passkey')
+  expect(onPasskey).toHaveBeenCalled()
+  unmount()
+  render(<SignIn onSignIn={vi.fn()} onCode={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).toBeNull()
+})

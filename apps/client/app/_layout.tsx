@@ -2,7 +2,7 @@ import { Slot } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { loadServer, me, setUp, signIn, useServer, type Me } from '../core/api'
+import { loadServer, me, setUp, signIn, signInWithCode, signInWithPasskey, useServer, type Me } from '../core/api'
 import { Bar } from '../core/shell/Bar'
 import { SessionProvider } from '../core/shell/session'
 import { Connect } from '../core/sign-in/Connect'
@@ -31,7 +31,8 @@ export default function Root() {
   }
   useEffect(() => void refresh(), [])
 
-  const then = async (problem: string | null) => {
+  const passkey = signInWithPasskey
+  const then = async <T,>(problem: T) => {
     if (!problem) await refresh()
     return problem
   }
@@ -56,9 +57,15 @@ export default function Root() {
           />
         )}
         {state.at === 'setup' && <Setup onSetUp={async (fields) => then(await setUp(state.token, fields))} />}
-        {state.at === 'signIn' && <SignIn onSignIn={async (email, password) => then(await signIn(email, password))} />}
+        {state.at === 'signIn' && (
+          <SignIn
+            onSignIn={async (email, password) => then(await signIn(email, password))}
+            onCode={async (code) => then(await signInWithCode(code))}
+            onPasskey={passkey && (async () => then(await passkey()))}
+          />
+        )}
         {state.at === 'home' && (
-          <SessionProvider value={state.me}>
+          <SessionProvider value={{ me: state.me, refresh: () => void refresh() }}>
             <Bar wide={wide} />
             <View style={{ flex: 1 }}>
               <Slot />

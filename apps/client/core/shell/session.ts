@@ -1,12 +1,17 @@
 import { createContext, useContext } from 'react'
 import type { Me } from '../api'
 
-const Session = createContext<Me | null>(null)
+const Session = createContext<{ me: Me; refresh: () => void } | null>(null)
 export const SessionProvider = Session.Provider
 
-/** The signed-in Member and their Almirah. Only screens behind sign-in may call it. */
-export function useMe(): Me {
-  const me = useContext(Session)
-  if (!me) throw new Error('useMe was called outside a signed-in screen')
-  return me
+function useSession() {
+  const session = useContext(Session)
+  if (!session) throw new Error('The session was read outside a signed-in screen')
+  return session
 }
+
+/** The signed-in Member and their Almirah. Only screens behind sign-in may call it. */
+export const useMe = (): Me => useSession().me
+
+/** Asks the server again who is signed in on this device: call it after signing out. */
+export const useRefresh = (): (() => void) => useSession().refresh

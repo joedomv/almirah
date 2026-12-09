@@ -1,6 +1,7 @@
 import type { AppType } from '@almirah/server'
 import { hc } from 'hono/client'
-import { savedServer, saveServer, session, signIn as deviceSignIn } from './device'
+import { auth, passkeysWork, savedServer, saveServer, session } from './device'
+import type { Safety } from './manage/DevicesAndSignIn'
 import type { ServerLink } from './sign-in/serverLink'
 import type { SetupFields } from './sign-in/Setup'
 
@@ -27,7 +28,7 @@ export function useServer(link: ServerLink): void {
 }
 
 export interface Me {
-  member: { name: string; email: string; role: string }
+  member: { name: string; email: string; role: string; totp: boolean }
   almirah: { name: string; homeCurrency: string }
 }
 
@@ -37,11 +38,56 @@ export async function me(): Promise<Me | null> {
   return res.ok ? await res.json() : null
 }
 
-/** Null when it worked, or what went wrong. */
-export async function signIn(email: string, password: string): Promise<string | null> {
-  const { error } = await deviceSignIn(server).email({ email, password })
-  if (!error) return null
-  return error.status === 401 ? 'The email or password is not right.' : (error.message ?? 'The server could not be reached.')
+const said = (error: { message?: string } | null): string | null => (error ? error.message || 'The server could not be reached.' : null)
+
+/** Null when it worked, what went wrong, or `needsCode` when the Member has authenticator codes on (HH-8). */
+export async function signIn(email: string, password: string): Promise<string | null | { needsCode: true }> {
+  const { data, error } = await auth(server).signIn.email({ email, password })
+  if (error) return error.status === 401 ? 'The email or password is not right.' : said(error)
+  return data && 'twoFactorRedirect' in data && data.twoFactorRedirect ? { needsCode: true } : null
+}
+
+/** The second step of sign-in: six digits are a code from the app, anything else a backup code. */
+export async function signInWithCode(code: string): Promise<string | null> {
+  const twoFactor = auth(server).twoFactor
+  const { error } = /^\d{6}$/.test(code) ? await twoFactor.verifyTotp({ code }) : await twoFactor.verifyBackupCode({ code })
+  return error?.status === 401 ? 'That code is not right.' : said(error)
+}
+
+/** Undefined where passkeys cannot work (ADR 0004). */
+export const signInWithPasskey = passkeysWork ? async () => said((await auth(server).signIn.passkey()).error) : undefined
+
+/** What Manage → Devices and sign-in asks the server (HH-8, HH-10, HH-12). */
+export const safety: Safety = {
+  devices: async () => {
+    const res = await api().api.devices.$get()
+    if (!res.ok) throw new Error()
+    return (await res.json()).devices
+  },
+  revokeDevice: async (id) => ((await api().api.devices[':id'].$delete({ param: { id } })).ok ? null : 'That device could not be signed out.'),
+  passkeys: passkeysWork
+    ? {
+        list: async () => ((await auth(server).passkey.listUserPasskeys()).data ?? []).map(({ id, name }) => ({ id, name: name || 'Passkey' })),
+        add: async (name) => said((await auth(server).passkey.addPasskey({ name: name || undefined })).error),
+        remove: async (id) => said((await auth(server).passkey.deletePasskey({ id })).error),
+      }
+    : null,
+  startTotp: async (password) => {
+    const { data, error } = await auth(server).twoFactor.enable({ password })
+    if (error || data?.method !== 'totp') return { problem: said(error) ?? 'Authenticator codes could not be turned on.' }
+    return { key: new URL(data.totpURI).searchParams.get('secret') ?? '', uri: data.totpURI, backupCodes: data.backupCodes }
+  },
+  confirmTotp: async (code) => {
+    const { error } = await auth(server).twoFactor.verifyTotp({ code })
+    return error?.status === 401 ? 'That code is not right.' : said(error)
+  },
+  stopTotp: async (password) => said((await auth(server).twoFactor.disable({ password })).error),
+  resetLink: async (email) => {
+    const res = await api().api['reset-links'].$post({ json: { email } })
+    const body = await res.json()
+    return 'link' in body ? { link: body.link } : { problem: body.error }
+  },
+  signOut: async () => void (await auth(server).signOut()),
 }
 
 /** First run from the app (HH-6): creates the Almirah and the first Member, then signs in. */
@@ -54,7 +100,8 @@ export async function setUp(token: string, fields: SetupFields): Promise<string 
   })
   if (res.status === 404) return 'This Almirah is already set up. Sign in instead.'
   if (!res.ok) return ((await res.json()) as { error: string }).error
-  return signIn(fields.email, fields.password)
+  const signedIn = await signIn(fields.email, fields.password)
+  return typeof signedIn === 'string' ? signedIn : null
 }
 
 export async function serverVersion(): Promise<string> {

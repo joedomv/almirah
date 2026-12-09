@@ -38,7 +38,7 @@ test('the bar shows Home, Ask, Notifications and Manage, and marks the current o
 
 test('a Member signs in with their email and password, and is told in words when it fails (HH-7, APP-23)', async () => {
   const onSignIn = vi.fn().mockResolvedValue('The email or password is not right.')
-  render(<SignIn onSignIn={onSignIn} />)
+  render(<SignIn onSignIn={onSignIn} onCode={vi.fn()} />)
   type('Email', 'asha@example.test')
   type('Password', 'made-up horse battery')
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
@@ -87,7 +87,7 @@ test('first run in the app sends the Almirah and first Member, with INR as the H
 })
 
 test('every text box and button on the sign-in screens has a screen-reader label (APP-23)', () => {
-  for (const ui of [<SignIn onSignIn={vi.fn()} />, <Connect onConnect={vi.fn()} />, <Setup onSetUp={vi.fn()} />]) {
+  for (const ui of [<SignIn onSignIn={vi.fn()} onCode={vi.fn()} />, <Connect onConnect={vi.fn()} />, <Setup onSetUp={vi.fn()} />]) {
     const { container, unmount } = render(ui)
     const controls = [...container.querySelectorAll('input, [role="button"], button')]
     expect(controls.length).toBeGreaterThan(1)
