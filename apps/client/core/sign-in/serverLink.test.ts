@@ -21,3 +21,11 @@ test('plain HTTP is refused, apart from localhost (APP-4)', () => {
   expect(parseServerLink('not an address')).toBeNull()
   expect(parseServerLink('almirah://setup')).toBeNull()
 })
+
+test('a scanned invite QR code gives the server, the invite token and the public key, and no setup code (APP-2, HH-14)', () => {
+  expect(parseServerLink('https://almirah.example.ts.net/invite?token=0123abcd&key=TWFkZS11cA')).toEqual({
+    server: 'https://almirah.example.ts.net',
+    inviteToken: '0123abcd',
+    publicKey: 'TWFkZS11cA',
+  })
+})

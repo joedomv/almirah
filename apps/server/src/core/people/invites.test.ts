@@ -1,0 +1,124 @@
+import { expect, test } from 'vitest'
+import { startSignedIn } from '../../test-support.ts'
+
+const HOUR = 60 * 60_000
+const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const ravi = { name: 'Ravi Example', email: 'ravi@example.test', password: 'made-up correct staple' }
+
+/** A set-up server with a clock, and helpers that speak to the invite endpoints as the first Member or as a stranger. */
+async function start() {
+  const clock = { now: Date.parse('2026-01-01T00:00:00Z') }
+  const s = await startSignedIn(() => clock.now)
+  const invite = async () => {
+    const res = await s.app.request('/api/invites', s.signedIn(json({ server: 'https://almirah.example.ts.net' })))
+    const body = (await res.json()) as { id: string; link: string; qr: string; expiresAt: string }
+    return { ...body, token: new URL(body.link).searchParams.get('token')! }
+  }
+  const accept = (token: string, fields = ravi) => s.app.request('/api/invites/accept', json({ token, ...fields }))
+  const get = async (path: string) => (await s.app.request(path, s.signedIn())).json() as Promise<any>
+  return { ...s, clock, invite, accept, get }
+}
+
+test('a Member creates an invite as a QR code and a link carrying the server URL, a token and the public key (HH-14)', async () => {
+  const s = await start()
+  const invite = await s.invite()
+  const link = new URL(invite.link)
+  expect(link.origin + link.pathname).toBe('https://almirah.example.ts.net/invite')
+  expect(invite.token).toMatch(/^[0-9a-f]{32}$/)
+  expect(link.searchParams.get('key')).toMatch(/^[\w-]{40,}$/)
+  expect(invite.qr).toMatch(/^data:image\/png;base64,/)
+  expect(invite.expiresAt).toBe('2026-01-02T00:00:00.000Z')
+  expect((await s.invite()).token).not.toBe(invite.token)
+})
+
+test('nobody creates, lists or cancels an invite without signing in (HH-29)', async () => {
+  const s = await start()
+  const { id } = await s.invite()
+  expect((await s.app.request('/api/invites', json({}))).status).toBe(401)
+  expect((await s.app.request('/api/invites')).status).toBe(401)
+  expect((await s.app.request(`/api/invites/${id}`, { method: 'DELETE' })).status).toBe(401)
+  expect((await s.app.request('/api/people')).status).toBe(401)
+})
+
+test('accepting an invite creates a Person and a Member who signs in with their own password (HH-15)', async () => {
+  const s = await start()
+  const { token } = await s.invite()
+  expect((await s.accept(token)).status).toBe(201)
+
+  const signIn = await s.app.request('http://almirah.example.test/api/auth/sign-in/email', {
+    ...json({ email: ravi.email, password: ravi.password }),
+    headers: { 'content-type': 'application/json', origin: 'http://almirah.example.test' },
+  })
+  expect(signIn.status).toBe(200)
+  const { people } = await s.get('/api/people')
+  expect(people.map((p: any) => [p.name, p.email, p.role])).toEqual([
+    ['Asha Example', 'asha@example.test', 'full'],
+    ['Ravi Example', 'ravi@example.test', 'full'],
+  ])
+  // Once used, it is no longer an open invite.
+  expect((await s.get('/api/invites')).invites).toEqual([])
+})
+
+test('an invite works once: a second use fails (HH-14, acceptance 4)', async () => {
+  const s = await start()
+  const { token } = await s.invite()
+  expect((await s.accept(token)).status).toBe(201)
+  const again = await s.accept(token, { name: 'Meera Example', email: 'meera@example.test', password: ravi.password })
+  expect(again.status).toBe(403)
+  expect((await s.get('/api/people')).people).toHaveLength(2)
+})
+
+test('an invite cannot be used after 24 hours (HH-14, acceptance 4)', async () => {
+  const s = await start()
+  const late = await s.invite()
+  const inTime = await s.invite()
+  expect((await s.get('/api/invites')).invites).toHaveLength(2)
+  s.clock.now += 24 * HOUR - 1000
+  expect((await s.accept(inTime.token)).status).toBe(201)
+  s.clock.now += 1000
+  expect((await s.accept(late.token, { ...ravi, email: 'meera@example.test' })).status).toBe(403)
+  expect((await s.get('/api/invites')).invites).toEqual([])
+  expect((await s.get('/api/people')).people).toHaveLength(2)
+})
+
+test('a token that was never issued is refused', async () => {
+  const s = await start()
+  await s.invite()
+  expect((await s.accept('0'.repeat(32))).status).toBe(403)
+  expect((await s.accept(undefined as never)).status).toBe(403)
+})
+
+test('a Member cancels an unused invite, and it then stops working (HH-16)', async () => {
+  const s = await start()
+  const invite = await s.invite()
+  const cancel = () => s.app.request(`/api/invites/${invite.id}`, s.signedIn({ method: 'DELETE' }))
+  expect((await cancel()).status).toBe(204)
+  expect((await s.get('/api/invites')).invites).toEqual([])
+  expect((await s.accept(invite.token)).status).toBe(403)
+  expect((await cancel()).status).toBe(404)
+})
+
+test('a used invite cannot be cancelled (HH-16)', async () => {
+  const s = await start()
+  const invite = await s.invite()
+  await s.accept(invite.token)
+  expect((await s.app.request(`/api/invites/${invite.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
+})
+
+test('a refused accept leaves the invite usable: short password, bad email, or an email already taken (HH-7, HH-15)', async () => {
+  const s = await start()
+  const { token } = await s.invite()
+  expect((await s.accept(token, { ...ravi, password: 'too short' })).status).toBe(400)
+  expect((await s.accept(token, { ...ravi, email: 'not an email' })).status).toBe(400)
+  expect((await s.accept(token, { ...ravi, email: 'Asha@example.test' })).status).toBe(409)
+  expect((await s.accept(token)).status).toBe(201)
+})
+
+test('the list of open invites never carries a token (HH-14)', async () => {
+  const s = await start()
+  const { token, id, expiresAt } = await s.invite()
+  const res = await s.app.request('/api/invites', s.signedIn())
+  const text = await res.text()
+  expect(JSON.parse(text)).toEqual({ invites: [{ id, expiresAt }] })
+  expect(text).not.toContain(token)
+})

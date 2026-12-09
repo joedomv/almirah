@@ -5,6 +5,7 @@ import type { Db } from './core/db/open.ts'
 import { devicesRoutes } from './core/people/devices.ts'
 import { resetRoutes } from './core/people/reset-link.ts'
 import { createAuth } from './core/people/auth.ts'
+import { invitesRoutes, peopleRoutes } from './core/people/invites.ts'
 import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
@@ -48,6 +49,8 @@ export async function createApp({ db, secrets, clientDir, log = console.log, now
     .route('/', resetRoutes({ db, auth, now }))
     .route('/api/devices', devicesRoutes(db, auth))
     .route('/api/secrets', secretsRoutes(secrets, auth))
+    .route('/api/invites', invitesRoutes({ db, auth, now }))
+    .route('/api/people', peopleRoutes({ db, auth }))
 
   if (clientDir) {
     app.use('*', serveStatic({ root: clientDir }))

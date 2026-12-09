@@ -26,6 +26,7 @@ export interface Database {
   account: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
   totp: { id: string; userId: string; secret: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
+  invite: { id: string; token_hash: string; created_by: string; expires_at: string; used_at: string | null }
 }
 
 export type Db = Kysely<Database>

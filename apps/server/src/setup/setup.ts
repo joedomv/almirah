@@ -3,10 +3,10 @@ import { BlockList, isIPv6 } from 'node:net'
 import { Hono } from 'hono'
 import { html, raw } from 'hono/html'
 import QRCode from 'qrcode'
-import { newId } from '../core/db/id.ts'
 import { page } from '../core/page.ts'
 import type { Db } from '../core/db/open.ts'
 import { MIN_PASSWORD_LENGTH, type Auth } from '../core/people/auth.ts'
+import { prepareMember } from '../core/people/create-member.ts'
 import { ALMIRAH, type Secrets } from '../core/secrets/secrets.ts'
 
 const WINDOW_MS = 30 * 60_000 // HH-4
@@ -100,11 +100,7 @@ export async function createSetup({ db, auth, secrets, log, now }: SetupOptions)
     creating = true
     try {
       // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
-      const ctx = await auth.$context
-      const hash = await ctx.password.hash(password)
-      const personId = newId()
-      const memberId = newId()
-      const at = new Date(now()).toISOString()
+      const insertMember = await prepareMember(auth, { name, email, password, at: new Date(now()).toISOString() })
       // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
       await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
       await db.transaction().execute(async (trx) => {
@@ -117,15 +113,7 @@ export async function createSetup({ db, auth, secrets, log, now }: SetupOptions)
             public_key: publicKey,
           })
           .execute()
-        await trx.insertInto('person').values({ id: personId, name }).execute()
-        await trx
-          .insertInto('member')
-          .values({ id: memberId, name, email: email.toLowerCase(), emailVerified: 1, createdAt: at, updatedAt: at, personId, role: 'full' })
-          .execute()
-        await trx
-          .insertInto('account')
-          .values({ id: newId(), accountId: memberId, providerId: 'credential', userId: memberId, password: hash, createdAt: at, updatedAt: at })
-          .execute()
+        await insertMember(trx)
       })
     } finally {
       creating = false

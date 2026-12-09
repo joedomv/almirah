@@ -1,7 +1,8 @@
 import type { AppType } from '@almirah/server'
 import { hc } from 'hono/client'
-import { auth, passkeysWork, savedServer, saveServer, session } from './device'
+import { auth, leaveInvite, openedInvite, passkeysWork, savedServer, saveServer, session } from './device'
 import type { Safety } from './manage/DevicesAndSignIn'
+import type { InviteFields } from './sign-in/AcceptInvite'
 import type { ServerLink } from './sign-in/serverLink'
 import type { SetupFields } from './sign-in/Setup'
 
@@ -12,7 +13,10 @@ export const api = () =>
   hc<AppType>(server || '/', {
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const { headers, credentials } = await session(server)
-      return fetch(input, { ...init, credentials, headers: { ...(init?.headers as Record<string, string>), ...headers } })
+      // Hono hands over a Headers object, which a spread would empty: the content type would be lost.
+      const merged = new Headers(init?.headers)
+      for (const [name, value] of Object.entries(headers)) merged.set(name, value)
+      return fetch(input, { ...init, credentials, headers: merged })
     },
   })
 
@@ -108,3 +112,16 @@ export async function serverVersion(): Promise<string> {
   const res = await api().api.version.$get()
   return (await res.json()).version
 }
+
+/** The address this device reaches its server on, which an invite carries to the next device (HH-14). */
+export const serverAddress = (): string => server || window.location.origin
+
+/** Accepts an invite (HH-15): makes this person a Member, then signs in. */
+export async function acceptInvite(token: string, fields: InviteFields): Promise<string | null> {
+  const res = await api().api.invites.accept.$post({ json: { token, ...fields } })
+  if (!res.ok) return ((await res.json()) as { error: string }).error
+  const signedIn = await signIn(fields.email, fields.password)
+  return typeof signedIn === 'string' ? signedIn : null
+}
+
+export { leaveInvite, openedInvite }

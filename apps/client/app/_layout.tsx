@@ -2,9 +2,10 @@ import { Slot } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { loadServer, me, setUp, signIn, signInWithCode, signInWithPasskey, useServer, type Me } from '../core/api'
+import { acceptInvite, leaveInvite, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, useServer, type Me } from '../core/api'
 import { Bar } from '../core/shell/Bar'
 import { SessionProvider } from '../core/shell/session'
+import { AcceptInvite } from '../core/sign-in/AcceptInvite'
 import { Connect } from '../core/sign-in/Connect'
 import { Setup } from '../core/sign-in/Setup'
 import { SignIn } from '../core/sign-in/SignIn'
@@ -12,7 +13,7 @@ import { Body, Button, Screen } from '../core/ui'
 
 type State =
   | { at: 'loading' | 'connect' | 'signIn' | 'unreachable' }
-  | { at: 'setup'; token: string }
+  | { at: 'setup' | 'invite'; token: string }
   | { at: 'home'; me: Me }
 
 export default function Root() {
@@ -23,6 +24,9 @@ export default function Root() {
   const refresh = async (): Promise<void> => {
     try {
       if (!(await loadServer())) return setState({ at: 'connect' })
+      // An invite link opened in the browser goes to the join screen, until it has been used here (HH-15).
+      const invite = openedInvite()
+      if (invite) return setState({ at: 'invite', token: invite })
       const signedIn = await me()
       setState(signedIn ? { at: 'home', me: signedIn } : { at: 'signIn' })
     } catch {
@@ -52,11 +56,22 @@ export default function Root() {
             onConnect={(link) => {
               useServer(link)
               if (link.setupToken) setState({ at: 'setup', token: link.setupToken })
+              else if (link.inviteToken) setState({ at: 'invite', token: link.inviteToken })
               else void refresh()
             }}
           />
         )}
         {state.at === 'setup' && <Setup onSetUp={async (fields) => then(await setUp(state.token, fields))} />}
+        {state.at === 'invite' && (
+          <AcceptInvite
+            onAccept={async (fields) => {
+              const problem = await acceptInvite(state.token, fields)
+              if (problem) return problem
+              leaveInvite()
+              return then(null)
+            }}
+          />
+        )}
         {state.at === 'signIn' && (
           <SignIn
             onSignIn={async (email, password) => then(await signIn(email, password))}
