@@ -54,3 +54,16 @@ test('wrong passwords sent all at once get no more than five tries (HH-11)', asy
   expect(answers.filter((res) => res.status === 429)).toHaveLength(7)
   expect((await signIn(s.app, password)).status).toBe(429)
 })
+
+test('a right password among wrong ones sent at once forgives only what came before it (HH-11)', async () => {
+  const s = await startSignedIn()
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  // Started in this order, a tick apart, and all running at once: the right one first, then six wrong ones.
+  const sent: Promise<Response>[] = []
+  for (const given of [password, ...Array.from({ length: 6 }, () => 'not the password')]) {
+    sent.push(Promise.resolve(signIn(s.app, given, given === password ? 'asha@example.test' : 'Asha@Example.test')))
+    await tick()
+  }
+  expect((await Promise.all(sent)).map((res) => res.status)).toEqual([200, 401, 401, 401, 401, 401, 429])
+  expect((await signIn(s.app, password)).status).toBe(429)
+})

@@ -29,9 +29,12 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
   // HH-11: failed sign-ins in a row, by the email typed. Counting emails with no Member too keeps the refusal from saying who has an account.
   // shortcut: kept in memory, so a restart forgets them and they are not shared between processes; move to a table if the server ever runs as more than one.
   const failed = new Map<string, { count: number; last: number }>()
-  const typedEmail = (body: unknown) => (typeof body === 'object' && body !== null && 'email' in body ? String(body.email) : '').toLowerCase()
+  const typedEmail = (body: unknown) => (typeof body === 'object' && body !== null && 'email' in body ? String(body.email) : '').trim().toLowerCase()
+  // One sign-in at a time for each email typed (see `handler` below), so a check and the count it leads to are never
+  // interleaved with another attempt's, whatever order the answers would otherwise come back in.
+  const queues = new Map<string, Promise<unknown>>()
 
-  return betterAuth({
+  const instance = betterAuth({
     baseURL,
     appName: 'Almirah', // the name an authenticator app shows beside the code
     database: { db, type: 'sqlite' },
@@ -59,26 +62,19 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     advanced: { database: { generateId: () => newId() } },
     verification: { storeIdentifier: { default: 'plain', overrides: { [RESET]: { hash: async (id) => storedResetIdentifier(id) } } } },
     hooks: {
-      // Each attempt counts as a failure before the password is checked, with no await between the check and the count,
-      // so attempts sent all at once cannot all slip in under the limit. The answer then forgives it, or not.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return
-        const email = typedEmail(ctx.body)
         for (const [key, entry] of failed) if (now() - entry.last >= LOCKED_MS) failed.delete(key)
-        const count = failed.get(email)?.count ?? 0
-        if (count >= MAX_FAILED_SIGN_INS) {
+        if ((failed.get(typedEmail(ctx.body))?.count ?? 0) >= MAX_FAILED_SIGN_INS) {
           throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many wrong passwords. Sign-in for this email is refused for 15 minutes.' })
         }
-        failed.set(email, { count: count + 1, last: now() })
       }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return
         const email = typedEmail(ctx.body)
         const returned = ctx.context.returned
         if (!(returned instanceof APIError)) return void failed.delete(email)
-        const entry = failed.get(email)
-        // Refused for another reason (a malformed request, or the lockout itself): not a wrong password.
-        if (entry && returned.statusCode !== 401 && returned.statusCode !== 429) entry.count--
+        if (returned.statusCode === 401) failed.set(email, { count: (failed.get(email)?.count ?? 0) + 1, last: now() })
       }),
     },
     plugins: [
@@ -92,6 +88,20 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     // HH-8: a TOTP secret is shown once, when it is turned on. Reading it back would let anyone with the password copy the authenticator.
     disabledPaths: ['/two-factor/get-totp-uri'],
   })
+
+  const ownHandler = instance.handler
+  /** better-auth's handler, with password sign-ins for the same email run one after another (HH-11). Mount this one. */
+  const handler = async (request: Request): Promise<Response> => {
+    if (request.method !== 'POST' || !new URL(request.url).pathname.endsWith('/sign-in/email')) return ownHandler(request)
+    const email = typedEmail(await request.clone().json().catch(() => null))
+    const turn = (queues.get(email) ?? Promise.resolve()).then(() => ownHandler(request))
+    const done: Promise<unknown> = turn.catch(() => undefined).finally(() => {
+      if (queues.get(email) === done) queues.delete(email)
+    })
+    queues.set(email, done)
+    return turn
+  }
+  return Object.assign(instance, { handler })
 }
 
 export type Auth = Awaited<ReturnType<typeof createAuth>>
