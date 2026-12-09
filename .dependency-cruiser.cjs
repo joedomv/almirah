@@ -23,6 +23,24 @@ module.exports = {
       from: { path: '^apps/server/src/areas/', pathNot: '\\.test\\.ts$' },
       to: { path: '^apps/server/src/core/db/(open|migrations)|better-sqlite3|^node:sqlite|^sqlite' },
     },
+    {
+      // The whole of the core an Area may import. None of these three gives out a database handle; a test in
+      // `core/core.test.ts` checks what they hand over. Adding a module here is a decision about privacy: review it as one.
+      name: 'area-imports-only-what-the-core-gives',
+      severity: 'error',
+      from: { path: '^apps/server/src/areas/', pathNot: '\\.test\\.ts$' },
+      to: {
+        path: '^apps/server/src/',
+        pathNot: ['^apps/server/src/areas/', '^apps/server/src/core/(core|db/id|visibility/visibility)\\.ts$'],
+      },
+    },
+    {
+      // Test support hands out the raw database, so nothing that ships may import it.
+      name: 'test-support-stays-in-tests',
+      severity: 'error',
+      from: { pathNot: '\\.test\\.tsx?$|(^|/)test-support\\.ts$' },
+      to: { path: '(^|/)test-support\\.ts$' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },

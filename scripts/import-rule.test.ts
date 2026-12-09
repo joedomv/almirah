@@ -30,6 +30,19 @@ test('the import rule fails when an Area imports the database, even for a type (
   expect(run.stdout).toContain('area-never-reaches-the-database')
 })
 
+test('the import rule fails when an Area imports test support, which hands out the database (HH-23)', () => {
+  const run = check('area-imports-test-support')
+  expect(run.status).not.toBe(0)
+  expect(run.stdout).toContain('test-support-stays-in-tests')
+  expect(run.stdout).toContain('area-imports-only-what-the-core-gives')
+})
+
+test('the import rule fails when an Area imports a core module it was not given, such as one that holds the database (HH-23)', () => {
+  const run = check('area-imports-other-core')
+  expect(run.status).not.toBe(0)
+  expect(run.stdout).toContain('area-imports-only-what-the-core-gives')
+})
+
 test('the import rule passes when an Area imports the core and itself', () => {
   expect(check('allowed').status).toBe(0)
 })

@@ -1,3 +1,3 @@
-import { person } from '../../core/people.ts'
+import { person } from '../../core/core.ts'
 import { bill } from './bills.ts'
 export const x = [person, bill]
