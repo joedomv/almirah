@@ -1,14 +1,22 @@
 # Almirah in plain words
 
-This page explains what Almirah is and how it will work for a family, with no technical background needed. It describes the first version, which has been designed and not yet built.
+This page explains what Almirah is and how it will work for a family, with no technical background needed. Almirah is planned in parts, and this page describes the first one, money. It has been designed and not yet built.
 
 ## What it is
 
-Almirah is a private app for a family's money. It keeps track of what the family spends, what bills are due, and what the family owns and owes, and it fills itself in from the emails banks already send. Later versions will do the same for health records.
+Almirah is a private app where a family keeps the important parts of its life in one place, and can ask questions about them. An almirah is the cupboard where a household keeps what matters, and the app is meant to be that.
+
+It is built one part at a time. Each part is called an **Area**:
+
+- **Money** comes first. It keeps track of what the family spends, what bills are due, and what the family owns and owes, and it fills itself in from the emails banks already send. The rest of this page is about this Area.
+- **Health** comes next: lab reports, medical history, medicines, and how results change over time, for each person in the family.
+- **Home** may follow: sensors and devices around the house.
+
+Every Area uses the same people, the same privacy rules and the same app, so adding one does not change how the others work.
 
 It runs on a small computer at home, not on a company's servers. The family owns the data.
 
-## What the first version does
+## What the first version does: money
 
 - **Spending.** Every card swipe, UPI payment and bank transfer shows up without anyone typing it in, sorted into categories such as groceries, fuel and eating out.
 - **Bills.** Rent, electricity, insurance, loan payments and subscriptions are listed with their due dates. You get a reminder when one is due or late.
@@ -29,8 +37,8 @@ When Almirah isn't sure about something, it doesn't guess. It asks.
 
 The app works on the iPhone and in a web browser. It has four sections:
 
-- **Home:** the family's net worth, spending this month and bills due. You can switch between the whole household and one person.
-- **Ask:** type a question about the family's money.
+- **Home:** one card for each Area. In the first version that is the money card: the family's net worth, spending this month and bills due. A health card will sit beside it later. You can switch between the whole household and one person.
+- **Ask:** type a question. In the first version it answers about money, and later about health too.
 - **Notifications:** things that need you, such as a bill that is overdue, or a question like "you paid someone ₹420, what was it for?"
 - **Manage:** people, accounts, connections and settings.
 
@@ -72,7 +80,7 @@ After that, now and then:
 
 ## What the first version does not do
 
-- Health records. They come next.
+- Health. It is the next Area, and it will get its own design.
 - Planning: retirement goals, "can we afford this?", comparing funds.
 - Tax reports.
 - Reading SMS messages.

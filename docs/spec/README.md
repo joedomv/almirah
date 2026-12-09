@@ -1,6 +1,6 @@
 # The v1 specs
 
-These documents say exactly what the first version of Almirah does. New to Almirah? Read [Almirah in plain words](../OVERVIEW.md) first: it explains the whole thing in a few minutes, with no technical background needed.
+These documents say exactly what the first version of Almirah does. That version is the money Area. Health and the other Areas will get their own specs. New to Almirah? Read [Almirah in plain words](../OVERVIEW.md) first: it explains the whole thing in a few minutes, with no technical background needed.
 
 ## What each spec covers
 

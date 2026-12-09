@@ -1,8 +1,10 @@
 # Almirah
 
-A private, self-hosted app a family uses to keep track of its money together: spending, bills, and what it owns and owes, filled in from the emails banks already send. Health records come later.
+A private, self-hosted app where a family keeps the important parts of its life in one place, and can ask questions about them.
 
-The first version is designed and not yet built.
+It is built one Area at a time. **Money** is first: spending, bills, and what the family owns and owes, filled in from the emails banks already send. **Health** is next: reports, medical history, medicines and trends. A **Home** Area may follow.
+
+The first version, the money Area, is designed and not yet built.
 
 - **New here?** Read [Almirah in plain words](docs/OVERVIEW.md).
 - **What it does, in detail:** the [specs](docs/spec/README.md).
