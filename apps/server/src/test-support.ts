@@ -2,23 +2,40 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createApp } from './app.ts'
+import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
+import { createVisibility } from './core/visibility/visibility.ts'
+
+type As = (init?: RequestInit) => RequestInit
+const withCookie =
+  (cookie: string): As =>
+  (init = {}) => ({ ...init, headers: { ...(init.headers as Record<string, string>), cookie } })
+const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
 /** For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given. */
 export async function startSignedIn(now?: () => number) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
-  const db = await openDatabase({ dataDir, version: '1.0.0' })
+  const db = await openDatabase({ dataDir, version: '1.0.0', migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
+  const visibility = createVisibility(db)
   const clock = { now: Date.now() }
   let token = ''
-  const app = await createApp({ db, secrets, now: now ?? (() => clock.now), log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
+  const app = await createApp({ db, secrets, visibility, now: now ?? (() => clock.now), log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
   const res = await app.request('/setup', {
     method: 'POST',
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),
   })
-  const cookie = res.headers.get('set-cookie')!.split(';')[0]!
-  const signedIn = (init: RequestInit = {}): RequestInit => ({ ...init, headers: { ...(init.headers as Record<string, string>), cookie } })
-  return { app, db, secrets, signedIn, dataDir, clock }
+  const signedIn = withCookie(res.headers.get('set-cookie')!.split(';')[0]!)
+
+  /** Another Member joins by invite and signs in: returns what `signedIn` is for the first Member. */
+  const join_ = async (name = 'Ravi Example', email = 'ravi@example.test'): Promise<As> => {
+    const password = 'made-up correct staple'
+    const invite = (await (await app.request('/api/invites', signedIn(json({ server: 'https://almirah.example.test' })))).json()) as { link: string }
+    await app.request('/api/invites/accept', json({ token: new URL(invite.link).searchParams.get('token'), name, email, password }))
+    const origin = 'http://almirah.example.test'
+    const session = await app.request(`${origin}/api/auth/sign-in/email`, { ...json({ email, password }), headers: { 'content-type': 'application/json', origin } })
+    return withCookie(session.headers.get('set-cookie')!.split(';')[0]!)
+  }
+  return { app, db, secrets, visibility, signedIn, join: join_, dataDir, clock }
 }

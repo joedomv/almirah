@@ -142,12 +142,15 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         if (seen) return
         if (!('inherits' in declaration) && declaration.private) {
           const row = await trx.selectFrom(table).selectAll().where('id', '=', id).executeTakeFirstOrThrow()
-          if (row[declaration.private]) {
-            if (!declaration.owner || row[declaration.owner] === null) throw new Refused('A record owned by the Almirah cannot be Private.')
-            throw new Refused('Only its Owner, or a Guardian of its Owner, can mark a record Private.')
-          }
+          if (row[declaration.private]) throw new Refused('Only its Owner, or a Guardian of its Owner, can mark a record Private.')
         }
         throw new Refused('You can only add or change records you can see.')
+      }
+      // Said before the write, so a table's own check constraint never has to say it less clearly.
+      const notAlmirahPrivate = (table: string, row: Record<string, unknown>) => {
+        const declaration = declarationOf(table)
+        if ('inherits' in declaration || !declaration.private || !row[declaration.private]) return
+        if (!declaration.owner || (row[declaration.owner] ?? null) === null) throw new Refused('A record owned by the Almirah cannot be Private.')
       }
 
       return {
@@ -157,7 +160,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
           return row !== undefined
         },
         async insert(table: string, row: { id: string }) {
-          declarationOf(table)
+          notAlmirahPrivate(table, row)
           await db.transaction().execute(async (trx) => {
             await trx.insertInto(table).values(row).execute()
             await check(trx, table, row.id)
@@ -166,9 +169,10 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         async update(table: string, id: string, patch: object) {
           declarationOf(table)
           return db.transaction().execute(async (trx) => {
-            const before = await trx.selectFrom(table).select(`${table}.id`).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
+            const before = await trx.selectFrom(table).selectAll(table).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
             if (!before) return false
             const { id: _never, ...rest } = patch as Record<string, unknown>
+            notAlmirahPrivate(table, { ...before, ...rest })
             if (Object.keys(rest).length) await trx.updateTable(table).set(rest).where('id', '=', id).execute()
             await check(trx, table, id)
             return true

@@ -1,6 +1,6 @@
 import { serve } from '@hono/node-server'
 import pkg from '../package.json' with { type: 'json' }
-import { createApp } from './app.ts'
+import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
 import { loadMasterKey } from './core/secrets/master-key.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
@@ -10,7 +10,7 @@ try {
   const dataDir = process.env.DATA_DIR ?? 'data'
   // Before the database opens: only then does a missing database still mean a first start (OPS-13).
   const masterKey = loadMasterKey({ keysDir: process.env.KEYS_DIR ?? 'keys', dataDir })
-  const db = await openDatabase({ dataDir, version: pkg.version })
+  const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey })
   const port = Number(process.env.PORT ?? 8080)
   const app = await createApp({ db, secrets, clientDir: process.env.CLIENT_DIR })

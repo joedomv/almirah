@@ -28,7 +28,7 @@ export async function prepareMember(auth: Auth, { name, email, password, at }: N
       .values({ id: memberId, name, email: email.toLowerCase(), emailVerified: 1, createdAt: at, updatedAt: at, personId, role: 'full' })
       .execute()
     await trx
-      .insertInto('account')
+      .insertInto('credential')
       .values({ id: newId(), accountId: memberId, providerId: 'credential', userId: memberId, password: hash, createdAt: at, updatedAt: at })
       .execute()
   }

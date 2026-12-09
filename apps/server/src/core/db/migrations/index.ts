@@ -4,6 +4,7 @@ import * as m0002 from './0002_secret.ts'
 import * as m0003 from './0003_people_and_sign_in.ts'
 import * as m0004 from './0004_invite.ts'
 import * as m0005 from './0005_passkey_and_totp.ts'
+import * as m0006 from './0006_credential.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -12,4 +13,5 @@ export const migrations: Record<string, Migration> = {
   '0003_people_and_sign_in': m0003,
   '0004_invite': m0004,
   '0005_passkey_and_totp': m0005,
+  '0006_credential': m0006,
 }

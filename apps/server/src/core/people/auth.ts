@@ -37,6 +37,8 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
         role: { type: 'string', input: false },
       },
     },
+    // Renamed: in Almirah an Account is something with a balance.
+    account: { modelName: 'credential' },
     emailAndPassword: {
       enabled: true,
       minPasswordLength: MIN_PASSWORD_LENGTH,

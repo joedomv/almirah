@@ -109,17 +109,3 @@ export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () =
       })
   )
 }
-
-/** The People of the Almirah. shortcut: read straight from the database; #37 moves it behind `scoped(viewer)`. */
-export function peopleRoutes({ db, auth }: { db: Db; auth: Auth }) {
-  return new Hono().get('/', async (c) => {
-    if (!(await auth.api.getSession({ headers: c.req.raw.headers }))) return c.json({ error: 'Sign in first.' }, 401)
-    const people = await db
-      .selectFrom('person')
-      .leftJoin('member', 'member.personId', 'person.id')
-      .select(['person.id', 'person.name', 'member.email', 'member.role'])
-      .orderBy('person.id')
-      .execute()
-    return c.json({ people }, 200)
-  })
-}
