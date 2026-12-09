@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Linking, ScrollView, Text, View } from 'react-native'
-import type { Device, Safety } from '../api'
-import { Body, Button, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
+import type { Device, Safety, Saved } from '../api'
+import { Body, Button, Choice, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
 
 interface Props {
   safety: Safety
@@ -239,24 +239,49 @@ function ChangePassword({ safety }: { safety: Safety }) {
   )
 }
 
-/** HH-27, HH-28: asked twice, because it cannot be undone. */
+const ALMIRAH = 'the Almirah'
+
+/**
+ * HH-27, HH-28: leaving is two steps. First the Member saves their Private records, as often as they like; nothing
+ * changes. Then they choose who owns each record others can see, and leave: only the archive they saved is deleted.
+ */
 function Leave({ safety, onLeft }: { safety: Safety; onLeft: () => void }) {
-  const [asked, setAsked] = useState(false)
+  const [saved, setSaved] = useState<Saved>()
+  const [owners, setOwners] = useState<Record<string, string>>({})
   const { busy, problem, submit } = useSubmit()
 
-  const leave = () =>
+  const save = () =>
     submit(async () => {
-      const failed = await safety.leave()
+      const done = await safety.saveArchive()
+      if ('problem' in done) return done.problem
+      setSaved(done)
+      return null
+    })
+  const leave = (digest: string) =>
+    submit(async () => {
+      const chosen = Object.fromEntries(saved!.shared.map((record) => [record.id, owners[record.id] && owners[record.id] !== ALMIRAH ? owners[record.id]! : null]))
+      const failed = await safety.leave(digest, chosen)
       if (!failed) onLeft()
       return failed
     })
   return (
     <Section title="Leave this Almirah">
-      <Body>Your login ends on every device. Your Private records are saved to this device as one file, then deleted from the Almirah. Everything else stays.</Body>
-      {asked ? (
-        <Button label={busy ? 'Leaving…' : 'Yes, leave and save my Private records'} onPress={leave} disabled={busy} />
-      ) : (
-        <Button label="Leave this Almirah" onPress={() => setAsked(true)} />
+      <Body>Your login ends on every device. Your Private records are deleted from the Almirah, so save them to this device first. Everything else stays.</Body>
+      <Button label={saved ? 'Save my Private records again' : 'Save my Private records'} onPress={save} disabled={busy} />
+      {saved && (
+        <>
+          <Body>Saved. Records others can see stay in the Almirah: choose who owns each from now on.</Body>
+          {saved.shared.map((record) => (
+            <Choice
+              key={record.id}
+              label={`New Owner of ${record.name}`}
+              options={[{ value: ALMIRAH, label: 'The Almirah' }, ...saved.newOwners.map((person) => ({ value: person.id, label: person.name }))]}
+              value={owners[record.id] ?? ALMIRAH}
+              onChange={(owner) => setOwners((o) => ({ ...o, [record.id]: owner }))}
+            />
+          ))}
+          <Button label={busy ? 'Leaving…' : 'Leave this Almirah now'} onPress={() => leave(saved.digest)} disabled={busy} />
+        </>
       )}
       <Problem>{problem}</Problem>
     </Section>

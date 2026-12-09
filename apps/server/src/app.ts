@@ -10,6 +10,7 @@ import { resetRoutes } from './core/people/reset-link.ts'
 import { createAuth } from './core/people/auth.ts'
 import { anyone, rolesDeclared } from './core/people/roles.ts'
 import { invitesRoutes } from './core/people/invites.ts'
+import { leaveRoutes } from './core/people/leave.ts'
 import { meRoutes, membersRoutes, peopleRoutes, peopleTables } from './core/people/routes.ts'
 import { createVisibility, type Visibility } from './core/visibility/visibility.ts'
 import { createSetup } from './setup/setup.ts'
@@ -64,7 +65,8 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/secrets', secretsRoutes(secrets, auth))
     .route('/api/invites', invitesRoutes({ db, auth, publicUrl, now }))
     .route('/api/people', peopleRoutes(core))
-    .route('/api/members', membersRoutes(core, auth))
+    .route('/api/members', membersRoutes(core))
+    .route('/api/members', leaveRoutes({ core, db, visibility }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
 

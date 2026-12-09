@@ -57,8 +57,17 @@ export interface Safety {
   resetLink(email: string): Promise<{ link: string } | { problem: string }>
   signOut(): Promise<void>
   changePassword(current: string, next: string): Outcome
-  /** Leaves the Almirah (HH-27), saving the archive of Private records on this device first (HH-28). */
-  leave(): Outcome
+  /** Saves the Member's Private records on this device (HH-28). Changes nothing on the server. */
+  saveArchive(): Promise<Saved | { problem: string }>
+  /** Leaves the Almirah (HH-27): `digest` is the saved archive's; `owners` gives each shared record its new Owner, null for the Almirah. */
+  leave(digest: string, owners: Record<string, string | null>): Outcome
+}
+
+/** A saved archive (HH-28): its digest, and the records others can see, which need a new Owner, and who can own them. */
+export interface Saved {
+  digest: string
+  shared: { id: string; name: string }[]
+  newOwners: { id: string; name: string }[]
 }
 
 /** What the server said when it refused a request: the `error` of its JSON answer, if it sent one. */
@@ -151,11 +160,17 @@ export const safety: Safety = {
     const { error } = await auth(server).changePassword({ currentPassword: current, newPassword: next })
     return error?.status === 400 && /password/i.test(error.message ?? '') ? 'That is not your current password, or the new one is too short.' : said(error)
   },
-  leave: async () => {
-    const res = await api().api.members.me.leave.$post()
-    if (!res.ok) return (await refusal(res)) ?? 'Leaving failed. Try again.'
-    await saveFile(/filename="(.+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'almirah-private-records.json', await res.text())
-    return null
+  saveArchive: async () => {
+    const res = await api().api.members.me.archive.$get()
+    if (!res.ok) return { problem: (await refusal(res)) ?? 'Your Private records could not be fetched. Try again.' }
+    const { archive, digest, shared, newOwners } = await res.json()
+    const name = `almirah-private-records-${new Date().toISOString().slice(0, 10)}.json`
+    if (!(await saveFile(name, JSON.stringify(archive, null, 2)))) return { problem: 'Your Private records were not saved. Save them before you leave.' }
+    return { digest, shared, newOwners }
+  },
+  leave: async (digest, owners) => {
+    const res = await api().api.members.me.leave.$post({ json: { digest, owners } })
+    return res.ok ? null : ((await refusal(res)) ?? 'Leaving failed. Try again.')
   },
 }
 

@@ -26,6 +26,7 @@ export interface Database {
   verification: { id: string; identifier: string; value: string; expiresAt: string; createdAt: string; updatedAt: string }
   credential: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
   totp: { id: string; userId: string; secret: string }
+  passkey: { id: string; userId: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
   invite: {
     id: string

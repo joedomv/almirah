@@ -47,7 +47,15 @@ const exempt: Record<string, string> = {
 type Here = { asha: Viewer; meera: string; ids: Record<string, string> }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
-  'POST /api/members/me/leave': { body: {}, ignore: ['leftAt'], last: true },
+  // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
+  'POST /api/members/me/leave': {
+    body: async (_here: Here, get: (path: string) => Promise<any>) => {
+      const { digest, shared } = await get('/api/members/me/archive')
+      return { digest, owners: Object.fromEntries(shared.map((record: { id: string }) => [record.id, null])) }
+    },
+    ignore: ['leftAt'],
+    last: true,
+  },
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
@@ -155,7 +163,8 @@ const comparable = (value: unknown, ignore: string[] = []): unknown =>
 async function answers({ app, here }: typeof without, as: (init?: RequestInit) => RequestInit, requests = sequence) {
   const out: Record<string, { route: string; status: number; body: unknown; raw: string }> = {}
   for (const { key, route, method, path, fixture } of requests) {
-    const sentBody = typeof fixture?.body === 'function' ? fixture.body(here) : fixture?.body
+    const get = async (p: string) => (await app.request(p, as())).json()
+    const sentBody = typeof fixture?.body === 'function' ? await fixture.body(here, get) : fixture?.body
     const res = await app.request(typeof path === 'string' ? path : path(here), as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sentBody ?? {}) }))
     const raw = await res.text()
     let body: unknown = raw

@@ -23,6 +23,7 @@ const safety = (over: Partial<Safety> = {}): Safety => ({
   resetLink: vi.fn().mockResolvedValue({ link: 'https://almirah.example.test/reset-password?token=made-up' }),
   signOut: vi.fn().mockResolvedValue(undefined),
   changePassword: vi.fn().mockResolvedValue(null),
+  saveArchive: vi.fn().mockResolvedValue({ digest: 'made-up-digest', shared: [{ id: 'a1', name: 'Made-up joint savings' }], newOwners: [{ id: 'p2', name: 'Ravi Example' }] }),
   leave: vi.fn().mockResolvedValue(null),
   ...over,
 })
@@ -198,28 +199,40 @@ test('a Member changes their own password while signed in', async () => {
   expect(calls.changePassword).toHaveBeenCalledWith('made-up horse battery', 'made-up staple lantern')
 })
 
-test('a Member leaves only after saying yes, and is then signed out (HH-27, HH-28)', async () => {
+test('a Limited Member is not offered reset links, which only a Full Member makes (HH-12, HH-30)', async () => {
+  render(<DevicesAndSignIn safety={safety()} totpOn={false} full={false} onSignedOut={vi.fn()} />)
+  await screen.findByRole('group', { name: 'Devices' })
+  expect(screen.queryByRole('group', { name: 'A Member forgot their password' })).toBeNull()
+})
+
+test('a Member saves their Private records first, chooses who owns what others see, then leaves and is signed out (HH-27, HH-28)', async () => {
   const calls = safety()
   const onSignedOut = vi.fn()
   render(<DevicesAndSignIn safety={calls} totpOn={false} full onSignedOut={onSignedOut} />)
-  press('Leave this Almirah')
+  expect(screen.queryByRole('button', { name: 'Leave this Almirah now' })).toBeNull()
+  press('Save my Private records')
+  // The Almirah is the new Owner unless the Member chooses someone else.
+  const owner = await screen.findByRole('radiogroup', { name: 'New Owner of Made-up joint savings' })
+  expect(within(owner).getByRole('radio', { name: 'The Almirah' }).getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(within(owner).getByRole('radio', { name: 'Ravi Example' }))
   expect(calls.leave).not.toHaveBeenCalled()
-  press('Yes, leave and save my Private records')
+  press('Leave this Almirah now')
   await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalled())
-  expect(calls.leave).toHaveBeenCalled()
+  expect(calls.leave).toHaveBeenCalledWith('made-up-digest', { a1: 'p2' })
+})
+
+test('when the Private records are not saved, leaving is not offered, and the Member is told in words (HH-28, APP-23)', async () => {
+  render(<DevicesAndSignIn safety={safety({ saveArchive: vi.fn().mockResolvedValue({ problem: 'Your Private records were not saved. Save them before you leave.' }) })} totpOn={false} full onSignedOut={vi.fn()} />)
+  press('Save my Private records')
+  expect((await screen.findByRole('alert')).textContent).toContain('were not saved')
+  expect(screen.queryByRole('button', { name: 'Leave this Almirah now' })).toBeNull()
 })
 
 test('a refused leave is said in words, and the Member stays signed in (APP-23)', async () => {
   const onSignedOut = vi.fn()
   render(<DevicesAndSignIn safety={safety({ leave: vi.fn().mockResolvedValue('There must always be a Full Member, and you are the last one.') })} totpOn={false} full onSignedOut={onSignedOut} />)
-  press('Leave this Almirah')
-  press('Yes, leave and save my Private records')
+  press('Save my Private records')
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave this Almirah now' }))
   expect((await screen.findByRole('alert')).textContent).toContain('you are the last one')
   expect(onSignedOut).not.toHaveBeenCalled()
-})
-
-test('a Limited Member is not offered reset links, which only a Full Member makes (HH-12, HH-30)', async () => {
-  render(<DevicesAndSignIn safety={safety()} totpOn={false} full={false} onSignedOut={vi.fn()} />)
-  await screen.findByRole('group', { name: 'Devices' })
-  expect(screen.queryByRole('group', { name: 'A Member forgot their password' })).toBeNull()
 })
