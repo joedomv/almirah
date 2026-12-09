@@ -87,6 +87,8 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
       passkey({ rpName: 'Almirah' }),
     ],
     trustedOrigins: ['almirah://'],
+    // HH-8: a TOTP secret is shown once, when it is turned on. Reading it back would let anyone with the password copy the authenticator.
+    disabledPaths: ['/two-factor/get-totp-uri'],
   })
 }
 

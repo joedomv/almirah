@@ -61,3 +61,20 @@ test('a Member can start adding a passkey for the address they reached the serve
   const signIn = await s.app.request('/api/auth/sign-in/email', { method: 'POST', headers: json, body: JSON.stringify({ email: 'asha@example.test', password }) })
   expect(signIn.status).toBe(200)
 })
+
+test('once TOTP is set up, its secret cannot be read back, even with the password (HH-8)', async () => {
+  const s = await startSignedIn()
+  let cookie = (s.signedIn().headers as Record<string, string>).cookie!
+  const post = async (path: string, body: unknown) => {
+    const res = await s.app.request(`/api/auth${path}`, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify(body) })
+    cookie = cookies(res) || cookie // turning TOTP on renews the session
+    return res
+  }
+  const { totpURI } = (await (await post('/two-factor/enable', { password })).json()) as { totpURI: string }
+  expect((await post('/two-factor/verify-totp', { code: totpCode(totpURI) })).status).toBe(200)
+  expect((await s.app.request('/api/me', { headers: { cookie } })).status).toBe(200)
+
+  const readBack = await post('/two-factor/get-totp-uri', { password })
+  expect(readBack.status).toBe(404)
+  expect(await readBack.text()).not.toContain(new URL(totpURI).searchParams.get('secret')!)
+})
