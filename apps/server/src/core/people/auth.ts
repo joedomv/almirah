@@ -3,7 +3,7 @@ import { passkey } from '@better-auth/passkey'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { twoFactor } from 'better-auth/plugins'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
@@ -11,6 +11,10 @@ import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 export const MIN_PASSWORD_LENGTH = 12 // HH-7
 const MAX_FAILED_SIGN_INS = 5 // HH-11
 const LOCKED_MS = 15 * 60_000
+const RESET = 'reset-password:'
+
+/** How a reset link is stored: a digest, so a leaked database holds no working link. The prefix stays, so a Member's old links can be found. */
+export const storedResetIdentifier = (identifier: string) => RESET + createHash('sha256').update(identifier).digest('base64url')
 
 /** Sign-in and sessions, built on better-auth (ADR 0004). */
 export async function createAuth(db: Db, secrets: Secrets, now: () => number = Date.now) {
@@ -51,6 +55,7 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     // HH-9: one long-lived session per device, renewed while the device keeps being used.
     session: { expiresIn: 365 * 24 * 60 * 60 },
     advanced: { database: { generateId: () => newId() } },
+    verification: { storeIdentifier: { default: 'plain', overrides: { [RESET]: { hash: async (id) => storedResetIdentifier(id) } } } },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return

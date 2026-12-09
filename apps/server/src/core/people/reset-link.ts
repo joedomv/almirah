@@ -5,7 +5,7 @@ import { validator } from 'hono/validator'
 import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
 import { page } from '../page.ts'
-import { MIN_PASSWORD_LENGTH, type Auth } from './auth.ts'
+import { MIN_PASSWORD_LENGTH, storedResetIdentifier, type Auth } from './auth.ts'
 import { requireFullMember } from './require-full-member.ts'
 
 const RESET_LINK_MS = 60 * 60_000
@@ -24,7 +24,7 @@ export async function createResetLink(db: Db, email: string, now: () => number =
     await trx.deleteFrom('verification').where('identifier', 'like', 'reset-password:%').where('value', '=', member.id).execute()
     await trx
       .insertInto('verification')
-      .values({ id: newId(), identifier: `reset-password:${token}`, value: member.id, expiresAt: new Date(now() + RESET_LINK_MS).toISOString(), createdAt: at, updatedAt: at })
+      .values({ id: newId(), identifier: storedResetIdentifier(`reset-password:${token}`), value: member.id, expiresAt: new Date(now() + RESET_LINK_MS).toISOString(), createdAt: at, updatedAt: at })
       .execute()
   })
   return `/reset-password?token=${token}`

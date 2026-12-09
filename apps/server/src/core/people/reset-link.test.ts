@@ -108,3 +108,11 @@ test('the operator runs `almirah reset-password` and gets a link that works (HH-
   expect(() => run('reset-password', 'nobody@example.test')).toThrow(/No Member signs in with nobody@example\.test/)
   expect(() => run('nonsense')).toThrow(/almirah reset-password <email>/)
 })
+
+test('the database holds only a digest of a reset link, never the link itself (HH-12, ADR 0007)', async () => {
+  const s = await startSignedIn()
+  const token = new URL(await linkFor(s)).searchParams.get('token')!
+  const rows = await s.db.selectFrom('verification').selectAll().execute()
+  expect(rows.length).toBeGreaterThan(0)
+  expect(JSON.stringify(rows)).not.toContain(token)
+})
