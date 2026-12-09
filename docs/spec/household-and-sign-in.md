@@ -25,11 +25,11 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 ### Sign-in and devices
 
 - **HH-7** A Member signs in with their email and a password of at least 12 characters. The email only names the login: the Almirah never sends mail to it.
-- **HH-8** A Member can add a passkey and TOTP. The password always remains usable.
+- **HH-8** A Member can add a passkey and TOTP. The password always remains usable. With TOTP on, sign-in asks for the password and then a code; turning it on gives backup codes, each good once in place of a code. A passkey is added and used in the web app only: the iOS app says so instead of offering one (ADR 0004).
 - **HH-9** Each device gets its own long-lived session. The iOS app keeps it in the Keychain, and the web app in an HTTP-only cookie.
 - **HH-10** A Member can list their devices and revoke any one. A revoked device is signed out on its next request.
-- **HH-11** After 5 failed sign-ins for one account, further attempts are refused for 15 minutes.
-- **HH-12** A Member who forgot their password is helped by another Member, who creates a single-use reset link, or by the server operator running `almirah reset-password`.
+- **HH-11** After 5 failed sign-ins for one account, further attempts are refused for 15 minutes. Failures are counted by the email typed, whether or not a Member has it, so the refusal does not reveal who has an account. A password reset ends the refusal.
+- **HH-12** A Member who forgot their password is helped by another Member, who creates a single-use reset link, or by the server operator running `almirah reset-password <email>`, which prints one. A link lasts one hour, and making a new one cancels the old. Using it signs that Member out of every device. Creating a link changes what the Almirah shares (HH-29), so a Limited Member cannot.
 
 ### Roles and invites
 
@@ -83,6 +83,8 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 | `GET /setup`, `POST /setup` | First run |
 | `/api/auth/*` | Sign-in, passkeys, TOTP, sessions (better-auth) |
 | `GET /api/devices`, `DELETE /api/devices/:id` | List and revoke devices |
+| `POST /api/reset-links` | Create a reset link for a Member, by email |
+| `GET /reset-password`, `POST /reset-password` | The page a reset link opens |
 | `POST /api/invites`, `DELETE /api/invites/:id`, `POST /api/invites/accept` | Invites |
 | `GET /api/people`, `POST /api/people`, `PATCH /api/people/:id` | Persons and Dependents |
 | `PUT /api/people/:id/guardians` | Set a Person's Guardians |
@@ -117,4 +119,4 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 
 1. **Removing another Member.** HH-27 covers leaving by choice. Proposal: a Full Member can deactivate a Limited Member; a Full Member is deactivated only by themselves, or by the server operator with `almirah deactivate-member`.
 3. **A Limited Member's spending on a Full Member's card** belongs to an Account they do not own, so they cannot see it. Is that right for an add-on card given to a teenager?
-2. **Native passkeys** don't work on a tailnet-only `ts.net` address (ADR 0004). Should the iOS app hide the passkey option there, or offer it and explain?
+2. **Native passkeys** don't work on a tailnet-only `ts.net` address (ADR 0004). For now the iOS app never offers a passkey and explains (HH-8). Should it offer one when the server has a public domain?
