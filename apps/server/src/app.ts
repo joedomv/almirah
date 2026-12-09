@@ -64,7 +64,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/secrets', secretsRoutes(secrets, auth))
     .route('/api/invites', invitesRoutes({ db, auth, publicUrl, now }))
     .route('/api/people', peopleRoutes(core))
-    .route('/api/members', membersRoutes(core))
+    .route('/api/members', membersRoutes(core, auth))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
 

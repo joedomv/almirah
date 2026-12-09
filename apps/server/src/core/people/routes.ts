@@ -5,6 +5,7 @@ import { newId } from '../db/id.ts'
 import type { Database } from '../db/open.ts'
 import type { Declaration, Scoped, Writer } from '../visibility/visibility.ts'
 import type { Auth } from './auth.ts'
+import { deleteRecords, privateRecordsOf } from './leave.ts'
 
 type PeopleTables = Pick<Database, 'almirah' | 'person' | 'member' | 'guardian'>
 
@@ -120,12 +121,12 @@ export function peopleRoutes(core: Core) {
       const people = await c.var.scoped
         .selectFrom('person')
         .leftJoin('member', 'member.personId', 'person.id')
-        .select(['person.id', 'person.name', 'person.date_of_birth as dateOfBirth', 'person.relationship', 'member.email', 'member.role'])
+        .select(['person.id', 'person.name', 'person.date_of_birth as dateOfBirth', 'person.relationship', 'member.email', 'member.role', 'member.left_at'])
         .orderBy('person.id')
         .execute()
       const guardians = await c.var.scoped.selectFrom('guardian').select(['person_id', 'guardian_id']).orderBy('guardian_id').execute()
       const guardiansOf = (id: string) => guardians.filter((row) => row.person_id === id).map((row) => row.guardian_id)
-      return c.json({ people: people.map((person) => ({ ...person, guardians: guardiansOf(person.id) })) }, 200)
+      return c.json({ people: people.map(({ left_at, ...person }) => ({ ...person, left: Boolean(left_at), guardians: guardiansOf(person.id) })) }, 200)
     })
     // HH-18: a Dependent, with at least one Guardian.
     .post(
@@ -189,8 +190,30 @@ export function peopleRoutes(core: Core) {
 }
 
 /** A Member's role (HH-31), and leaving (HH-27, HH-28). `:id` is the Member's Person. */
-export function membersRoutes(core: Core) {
-  return new Hono<SignedIn<PeopleTables>>().patch(
+export function membersRoutes(core: Core, auth: Auth) {
+  return new Hono<SignedIn<PeopleTables>>()
+    .post('/me/leave', core.signedIn<PeopleTables>(), async (c) => {
+      const { scoped, viewer } = c.var
+      if (viewer.role === 'full') {
+        const refusal = await lastOne(scoped, viewer.personId)
+        if (refusal) return c.json({ error: refusal }, 409)
+      }
+      const records = await privateRecordsOf(core.declared(), scoped, viewer.personId)
+      const wards = await scoped.selectFrom('guardian').select('id').where('guardian_id', '=', viewer.personId).execute()
+      const { memberId } = (await personOf(scoped, viewer.personId))!
+      const leftAt = new Date(core.now()).toISOString()
+      await scoped.transaction(async (write) => {
+        await deleteRecords(write, records)
+        for (const row of wards) await write.delete('guardian', row.id)
+        await write.update('member', memberId!, { left_at: leftAt })
+      })
+      // HH-27: every session ends, and no password, passkey or authenticator is left to sign in with.
+      const { adapter } = await auth.$context
+      for (const model of ['session', 'account', 'passkey', 'twoFactor']) await adapter.deleteMany({ model, where: [{ field: 'userId', value: memberId! }] })
+      // shortcut: the archive is JSON only; Documents join it when they exist (#47).
+      return c.json({ leftAt, records }, 200, { 'content-disposition': `attachment; filename="almirah-private-records-${leftAt.slice(0, 10)}.json"` })
+    })
+    .patch(
     '/:id/role',
     core.signedIn<PeopleTables>('full'),
     validator('json', (body: unknown, c) => {

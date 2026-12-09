@@ -41,13 +41,17 @@ const exempt: Record<string, string> = {
 
 // For each route that changes something: a request that reaches its handler. A path parameter is filled with the id of
 // each of Asha's Private records in turn, unless `path` names something else. `ignore` lists answer fields that are random.
+// `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; ids: Record<string, string> }
-const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[] }> = {
+type Here = { asha: Viewer; meera: string; ids: Record<string, string> }
+const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
+  // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
+  'POST /api/members/me/leave': { body: {}, ignore: ['leftAt'], last: true },
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
-  'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId] }), ignore: ['id'] },
+  // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
+  'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
   'PATCH /api/people/:id': { path: (here: Here) => `/api/people/${here.ids.person}`, body: { relationship: 'made-up cousin' } },
   'PUT /api/people/:id/guardians': { path: (here: Here) => `/api/people/${here.ids.person}/guardians`, body: (here: Here) => ({ guardians: [here.asha.personId] }) },
   'PATCH /api/members/:id/role': { path: (here: Here) => `/api/members/${here.asha.personId}/role`, body: { role: 'full' } },
@@ -64,6 +68,7 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 async function world(privateIds?: Record<string, string>) {
   const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
   const asRavi = await s.join()
+  await s.join('Meera Example', 'meera@example.test')
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
@@ -95,7 +100,7 @@ async function world(privateIds?: Record<string, string>) {
   const ids = Object.fromEntries(Object.keys(declared).map((table) => [table, newId()]))
   await seed(ids, false)
   if (privateIds) await seed(privateIds, true)
-  return { ...s, asRavi, declared, asha, ravi, here: { asha, ids } }
+  return { ...s, asRavi, declared, asha, ravi, here: { asha, meera: await personOf('meera@example.test'), ids } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -126,7 +131,7 @@ const requests = mounted
   })
 // Reads, then everything that changes something, then the reads again, so a change that got through would show.
 const reads = requests.filter((request) => request.method === 'GET')
-const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...requests.filter((r) => r.method !== 'GET').map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown} (again, after the changes)` }))]
+const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...requests.filter((r) => r.method !== 'GET' && !r.fixture?.last).map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown} (again, after the changes)` })), ...requests.filter((r) => r.fixture?.last).map((r) => ({ ...r, key: `${r.method} ${r.shown}` }))]
 
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const TIME = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g
@@ -174,6 +179,15 @@ const counted = async (w: typeof without) =>
   )
 const counts = { without: await counted(without), with: await counted(withPrivate) }
 // Asha goes last, on the server with her records: her answers show which requests reach their handlers.
+// Read before Asha's own requests, the last of which is her leaving, which deletes her Private records (HH-28).
+const before = Object.fromEntries(
+  await Promise.all(
+    privateTables.map(async (table) => {
+      const ashaHas = await withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom(table).select('id').where('id', '=', privateIds[table]!).execute()
+      return [table, { ashaHas: ashaHas.length, hiddenFromRavi: await withPrivate.visibility.scoped<any>(withPrivate.ravi).hidesAny(table) }]
+    }),
+  ),
+)
 const ashas = await answers(withPrivate, withPrivate.signedIn)
 
 test('every table in the database is declared, or is left out on purpose with a reason (HH-24)', async () => {
@@ -210,7 +224,7 @@ test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any 
   const id = privateIds[table]!
   const forRavi = withPrivate.visibility.scoped<any>(withPrivate.ravi)
   // Asha has it, so the record is really there to be hidden.
-  expect(await withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom(table).select('id').where('id', '=', id).execute()).toHaveLength(1)
+  expect(before[table]!.ashaHas).toBe(1)
   // Ravi's whole view of the table is what it is on the server where the record does not exist: rows, and so counts and totals.
   expect(comparable(rows.with[table])).toEqual(comparable(rows.without[table]))
   expect(await forRavi.selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
@@ -222,7 +236,7 @@ test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any 
   }
   // He cannot change it, and is only told that something is hidden.
   expect(await forRavi.update(table, id, {})).toBe(false)
-  expect(await forRavi.hidesAny(table)).toBe(true)
+  expect(before[table]!.hiddenFromRavi).toBe(true)
 })
 
 test.each(sequence.map((request) => request.key))("%s answers Ravi the same whether or not Asha's Private records exist (HH-25, acceptance 5)", (key) => {

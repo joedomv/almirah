@@ -38,6 +38,7 @@ test('a Full Member adds a Dependent, with a name, a date of birth, a relationsh
     relationship: 'daughter',
     email: null,
     role: null,
+    left: false,
     guardians: [f.ids.asha],
   })
 })

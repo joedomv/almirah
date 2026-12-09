@@ -17,6 +17,8 @@ export interface SignedIn<DB> {
 export interface Core {
   /** Declares how the Area's tables are seen (HH-24). An undeclared table cannot be used at all. */
   declare(tables: Record<string, Declaration>): void
+  /** Every declaration so far, for code that walks every table, such as leaving (HH-28). */
+  declared(): Readonly<Record<string, Declaration>>
   /**
    * Middleware and a role declaration (HH-32): 401 with no session; otherwise sets `c.var.viewer` and `c.var.scoped`.
    * `DB` is the tables the routes use. With `'full'`, a Limited Member gets 403: for routes that change what the Almirah shares (HH-29).
@@ -29,6 +31,7 @@ export interface Core {
 export function createCore({ db, auth, visibility, now }: { db: Db; auth: Auth; visibility: Visibility; now: () => number }): Core {
   return {
     declare: visibility.declare,
+    declared: visibility.declared,
     now,
     signedIn: <DB>(needs: 'member' | 'full' = 'member'): MiddlewareHandler<SignedIn<DB>> =>
       declaresRole(async (c, next) => {
