@@ -123,6 +123,14 @@ test('after five wrong setup passwords, even the right one is refused for 15 min
   expect((await s.unlock(setupPassword)).status).toBe(200)
 })
 
+test('once a setup lockout ends, it takes five more wrong passwords to lock it again (HH-2)', async () => {
+  const s = await start()
+  for (let i = 0; i < 5; i++) await s.unlock('not the setup password')
+  s.clock.now += 16 * MINUTE
+  for (let i = 0; i < 4; i++) expect((await s.unlock('not the setup password')).status).toBe(403)
+  expect((await s.unlock(setupPassword)).status).toBe(200)
+})
+
 test('setup stays shut while the setup password is the .env.example placeholder or under 12 characters (HH-2, OPS-6)', async () => {
   for (const weak of [placeholder, 'elevenchars']) {
     const s = await start({ setupPassword: weak })

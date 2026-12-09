@@ -72,7 +72,10 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
   const unlock = async (c: Context, body: Body) => {
     if (now() < failures.lockedUntil) return c.html(page('Set up Almirah', unlockForm('Too many wrong setup passwords. Try again in 15 minutes.')), 429)
     if (!matches(body.setupPassword, password)) {
-      if (++failures.count >= LOCKOUT.failures) failures.lockedUntil = now() + LOCKOUT.ms
+      if (++failures.count >= LOCKOUT.failures) {
+        failures.lockedUntil = now() + LOCKOUT.ms
+        failures.count = 0 // a lockout that has ended starts the count again
+      }
       return c.html(page('Set up Almirah', unlockForm('That setup password is not right.')), 403)
     }
     failures.count = 0
