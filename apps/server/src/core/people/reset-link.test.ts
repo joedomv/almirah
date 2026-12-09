@@ -1,6 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
+import { migrations } from '../../app.ts'
 import { startSignedIn } from '../../test-support.ts'
+import { openDatabase } from '../db/open.ts'
+import { storedResetIdentifier } from './auth.ts'
 
 const password = 'made-up horse battery'
 const newPassword = 'made-up staple correct'
@@ -123,4 +129,22 @@ test('with PUBLIC_URL set, a reset link is built from it, not from the address t
   const res = await s.app.request('http://10.0.0.5:8080/api/reset-links', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'asha@example.test' }) }))
   const { link }: { link: string } = await res.json()
   expect(new URL(link).origin).toBe('https://almirah.example.ts.net')
+})
+
+test('upgrading deletes a reset link stored in the old, plain form, and keeps one stored as a digest (HH-12, ADR 0007)', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
+  const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < '0008'))
+  const at = '2026-01-01T00:00:00.000Z'
+  const row = (id: string, identifier: string) => ({ id, identifier, value: 'made-up-member', expiresAt: '2099-01-01T00:00:00.000Z', createdAt: at, updatedAt: at })
+  const old = await openDatabase({ dataDir, version: '0.0.1', migrations: before })
+  await old.insertInto('verification').values([
+    row('made-up-plain', 'reset-password:' + 'madeUpPlainToken'.repeat(2)),
+    row('made-up-digest', storedResetIdentifier('reset-password:' + 'madeUpNewerToken'.repeat(2))),
+    row('made-up-other', 'made-up-other-verification'),
+  ]).execute()
+  await old.destroy()
+
+  const upgraded = await openDatabase({ dataDir, version: '0.0.2', migrations })
+  expect((await upgraded.selectFrom('verification').select('id').orderBy('id').execute()).map((r) => r.id)).toEqual(['made-up-digest', 'made-up-other'])
+  await upgraded.destroy()
 })
