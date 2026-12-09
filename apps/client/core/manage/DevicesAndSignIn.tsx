@@ -1,34 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Linking, ScrollView, Text, View } from 'react-native'
+import type { Device, Safety } from '../api'
 import { Body, Button, Field, Problem, Screen, size } from '../ui'
-
-export interface Device {
-  id: string
-  name: string
-  signedInAt: string
-  lastSeenAt: string
-  current: boolean
-}
-
-/** Null when it worked, or what went wrong, in words. */
-type Outcome = Promise<string | null>
-
-/** The server calls this screen makes. `core/api.ts` has the real ones. */
-export interface Safety {
-  devices(): Promise<Device[]>
-  revokeDevice(id: string): Outcome
-  /** Null where passkeys cannot work: the iOS app, and a web page not served over HTTPS (ADR 0004). */
-  passkeys: null | {
-    list(): Promise<{ id: string; name: string }[]>
-    add(name: string): Outcome
-    remove(id: string): Outcome
-  }
-  startTotp(password: string): Promise<{ key: string; uri: string; backupCodes: string[] } | { problem: string }>
-  confirmTotp(code: string): Outcome
-  stopTotp(password: string): Outcome
-  resetLink(email: string): Promise<{ link: string } | { problem: string }>
-  signOut(): Promise<void>
-}
 
 interface Props {
   safety: Safety

@@ -1,11 +1,6 @@
 import { useState } from 'react'
+import type { InviteFields } from '../api'
 import { Body, Button, Field, Problem, Screen, useSubmit } from '../ui'
-
-export interface InviteFields {
-  name: string
-  email: string
-  password: string
-}
 
 /** Joining an Almirah from an invite (HH-15). `onAccept` resolves to null when it worked, or to what went wrong. */
 export function AcceptInvite({ onAccept }: { onAccept: (fields: InviteFields) => Promise<string | null> }) {

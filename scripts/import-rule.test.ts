@@ -46,3 +46,9 @@ test('the import rule fails when an Area imports a core module it was not given,
 test('the import rule passes when an Area imports the core and itself', () => {
   expect(check('allowed').status).toBe(0)
 })
+
+test('the import rule fails when the API layer imports a screen, even for a type', () => {
+  const run = check('api-imports-screen')
+  expect(run.status).not.toBe(0)
+  expect(run.stdout).toContain('api-imports-no-screen')
+})

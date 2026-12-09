@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { SignIn } from '../sign-in/SignIn'
-import { DevicesAndSignIn, type Safety } from './DevicesAndSignIn'
+import type { Safety } from '../api'
+import { DevicesAndSignIn } from './DevicesAndSignIn'
 
 afterEach(cleanup)
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })

@@ -1,13 +1,6 @@
 import { useState } from 'react'
+import type { SetupFields } from '../api'
 import { Button, Field, Problem, Screen, useSubmit } from '../ui'
-
-export interface SetupFields {
-  almirahName: string
-  homeCurrency: string
-  name: string
-  email: string
-  password: string
-}
 
 /** First run inside the app, after scanning the setup QR code (HH-6). The web does this on the server's own /setup page. */
 export function Setup({ onSetUp }: { onSetUp: (fields: SetupFields) => Promise<string | null> }) {

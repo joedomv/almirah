@@ -1,10 +1,7 @@
 import type { AppType } from '@almirah/server'
-import { hc } from 'hono/client'
+import { hc, type InferResponseType } from 'hono/client'
 import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveServer, session } from './device'
-import type { Safety } from './manage/DevicesAndSignIn'
-import type { InviteFields } from './sign-in/AcceptInvite'
 import type { ServerLink } from './sign-in/serverLink'
-import type { SetupFields } from './sign-in/Setup'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
 let server = ''
@@ -19,6 +16,47 @@ export const api = () =>
       return fetch(input, { ...init, credentials, headers: merged })
     },
   })
+
+// The shapes the screens send and get. They live here, with the calls: a screen depends on the API, never the reverse.
+
+/** One signed-in device, as `GET /api/devices` lists it (HH-10). */
+export type Device = InferResponseType<ReturnType<typeof api>['api']['devices']['$get'], 200>['devices'][number]
+
+/** What the first-run form sends (HH-6). */
+export interface SetupFields {
+  almirahName: string
+  homeCurrency: string
+  name: string
+  email: string
+  password: string
+}
+
+/** What joining from an invite sends (HH-15). */
+export interface InviteFields {
+  name: string
+  email: string
+  password: string
+}
+
+/** Null when it worked, or what went wrong, in words. */
+type Outcome = Promise<string | null>
+
+/** The server calls Manage → Devices and sign-in makes. `safety` below is the real one; its test passes stand-ins. */
+export interface Safety {
+  devices(): Promise<Device[]>
+  revokeDevice(id: string): Outcome
+  /** Null where passkeys cannot work: the iOS app, and a web page not served over HTTPS (ADR 0004). */
+  passkeys: null | {
+    list(): Promise<{ id: string; name: string }[]>
+    add(name: string): Outcome
+    remove(id: string): Outcome
+  }
+  startTotp(password: string): Promise<{ key: string; uri: string; backupCodes: string[] } | { problem: string }>
+  confirmTotp(code: string): Outcome
+  stopTotp(password: string): Outcome
+  resetLink(email: string): Promise<{ link: string } | { problem: string }>
+  signOut(): Promise<void>
+}
 
 /** True when the app knows its server. */
 export async function loadServer(): Promise<boolean> {

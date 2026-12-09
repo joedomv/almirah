@@ -41,6 +41,13 @@ module.exports = {
       from: { pathNot: '\\.test\\.tsx?$|(^|/)test-support\\.ts$' },
       to: { path: '(^|/)test-support\\.ts$' },
     },
+    {
+      // The client's API layer owns its request and answer shapes; screens use them, never the other way round.
+      name: 'api-imports-no-screen',
+      severity: 'error',
+      from: { path: '^apps/client/core/api\\.ts$' },
+      to: { path: '\\.tsx$' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
