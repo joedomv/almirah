@@ -63,3 +63,15 @@ test('a database written by a newer version is refused and left untouched (OPS-2
   expect(readdirSync(dataDir)).not.toContain('pre-upgrade')
   await db.destroy()
 })
+
+test('a database last opened by a newer version is refused, even with the same migrations, and keeps its version (OPS-29)', async () => {
+  const dataDir = tempDir()
+  await (await openDatabase({ dataDir, version: '1.10.0' })).destroy()
+
+  await expect(openDatabase({ dataDir, version: '1.9.4' })).rejects.toThrow(/newer version/)
+
+  const db = await openDatabase({ dataDir, version: '1.10.0' })
+  expect((await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()).value).toBe('1.10.0')
+  await db.destroy()
+  await (await openDatabase({ dataDir, version: '1.10.1' })).destroy() // a newer one is fine
+})

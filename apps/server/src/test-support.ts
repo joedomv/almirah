@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import pkg from '../package.json' with { type: 'json' }
 import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
@@ -20,7 +21,7 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'cont
  */
 export async function startSignedIn(now?: () => number, clientDir?: string) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
-  const db = await openDatabase({ dataDir, version: '1.0.0', migrations })
+  const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const visibility = createVisibility(db)
   const clock = { now: Date.now() }
