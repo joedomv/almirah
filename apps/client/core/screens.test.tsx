@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Bar } from './shell/Bar'
 import { AcceptInvite } from './sign-in/AcceptInvite'
@@ -19,12 +19,20 @@ vi.mock('expo-router', () => ({
     </a>
   ),
 }))
+// The camera: `allowed` is the Member's answer to the permission prompt, and `scan` shows it a QR code.
+const camera = vi.hoisted(() => ({ allowed: false, scan: (_data: string) => {} }))
 vi.mock('expo-camera', () => ({
-  useCameraPermissions: () => [null, async () => ({ granted: false })],
-  CameraView: () => null,
+  useCameraPermissions: () => [null, async () => ({ granted: camera.allowed })],
+  CameraView: ({ onBarcodeScanned, accessibilityLabel }: { onBarcodeScanned: (scanned: { data: string }) => void; accessibilityLabel: string }) => {
+    camera.scan = (data) => onBarcodeScanned({ data })
+    return <div aria-label={accessibilityLabel} />
+  },
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  camera.allowed = false
+})
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 test('the bar shows Home, Ask, Notifications and Manage, and marks the current one for screen readers (APP-5, APP-23)', () => {
@@ -109,12 +117,14 @@ test('a person accepting an invite gives their name, email and own password, and
   expect((await screen.findByRole('alert')).textContent).toBe('Not done: This invite is no longer valid. Ask for a new one.')
 })
 
-test('scanning an invite QR code in the app hands over the server and the invite token (APP-2, HH-14)', () => {
+test('scanning an invite QR code in the app hands over the server, the invite token and the public key (APP-2, HH-14)', async () => {
+  camera.allowed = true
   const onConnect = vi.fn()
   render(<Connect onConnect={onConnect} />)
-  type("Or type your server's address", 'https://almirah.example.ts.net/invite?token=0123abcd')
-  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-  expect(onConnect).toHaveBeenCalledWith({ server: 'https://almirah.example.ts.net', inviteToken: '0123abcd' })
+  fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' }))
+  await screen.findByLabelText('Camera, looking for a QR code')
+  act(() => camera.scan('https://almirah.example.ts.net/invite?token=0123abcd&key=made-up-key'))
+  expect(onConnect).toHaveBeenCalledWith({ server: 'https://almirah.example.ts.net', inviteToken: '0123abcd', publicKey: 'made-up-key' })
 })
 
 test('when the server cannot be reached, setup, joining and signing in say so and can be tried again (HH-6, HH-7, HH-15)', async () => {
