@@ -3,6 +3,8 @@ export interface ServerLink {
   server: string
   /** Present when the link came from a setup QR code (HH-3). */
   setupToken?: string
+  /** Present when the link came from an invite (HH-14). */
+  inviteToken?: string
   publicKey?: string
 }
 
@@ -20,9 +22,10 @@ export function parseServerLink(input: string): ServerLink | null {
   }
   const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalhost)) return null
+  const token = url.searchParams.get('token') ?? undefined
   return {
     server: url.origin,
-    setupToken: url.searchParams.get('token') ?? undefined,
+    ...(url.pathname === '/invite' ? { inviteToken: token } : { setupToken: token }),
     publicKey: url.searchParams.get('key') ?? undefined,
   }
 }

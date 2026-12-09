@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Bar } from './shell/Bar'
+import { AcceptInvite } from './sign-in/AcceptInvite'
 import { Connect } from './sign-in/Connect'
 import { Setup } from './sign-in/Setup'
 import { SignIn } from './sign-in/SignIn'
@@ -87,11 +88,30 @@ test('first run in the app sends the Almirah and first Member, with INR as the H
 })
 
 test('every text box and button on the sign-in screens has a screen-reader label (APP-23)', () => {
-  for (const ui of [<SignIn onSignIn={vi.fn()} />, <Connect onConnect={vi.fn()} />, <Setup onSetUp={vi.fn()} />]) {
+  for (const ui of [<AcceptInvite onAccept={vi.fn()} />, <SignIn onSignIn={vi.fn()} />, <Connect onConnect={vi.fn()} />, <Setup onSetUp={vi.fn()} />]) {
     const { container, unmount } = render(ui)
     const controls = [...container.querySelectorAll('input, [role="button"], button')]
     expect(controls.length).toBeGreaterThan(1)
     for (const control of controls) expect(control.getAttribute('aria-label')).toBeTruthy()
     unmount()
   }
+})
+
+test('a person accepting an invite gives their name, email and own password, and is told in words when it fails (HH-15, APP-23)', async () => {
+  const onAccept = vi.fn().mockResolvedValue('This invite is no longer valid. Ask for a new one.')
+  render(<AcceptInvite onAccept={onAccept} />)
+  type('Your name', 'Ravi Example')
+  type('Your email, to sign in with', 'ravi@example.test')
+  type('Password, at least 12 characters', 'made-up correct staple')
+  fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+  expect(onAccept).toHaveBeenCalledWith({ name: 'Ravi Example', email: 'ravi@example.test', password: 'made-up correct staple' })
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: This invite is no longer valid. Ask for a new one.')
+})
+
+test('scanning an invite QR code in the app hands over the server and the invite token (APP-2, HH-14)', () => {
+  const onConnect = vi.fn()
+  render(<Connect onConnect={onConnect} />)
+  type("Or type your server's address", 'https://almirah.example.ts.net/invite?token=0123abcd')
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  expect(onConnect).toHaveBeenCalledWith({ server: 'https://almirah.example.ts.net', inviteToken: '0123abcd' })
 })

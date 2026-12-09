@@ -25,3 +25,9 @@ export const session = async (server: string): Promise<{ headers: Record<string,
   headers: { cookie: await client(server).getCookie() },
   credentials: 'omit',
 })
+
+// shortcut: the iOS app takes an invite by scanning its QR code in the app; opening the link from outside
+// lands in Safari and the web app. Universal links would bring it here instead.
+export const openedInvite = (): string | null => null
+
+export const leaveInvite = (): void => {}
