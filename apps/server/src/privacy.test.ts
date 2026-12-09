@@ -4,112 +4,206 @@ import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
 import { startSignedIn } from './test-support.ts'
 
-// The privacy suite (HH-25, acceptance 5). It finds every declared table and every endpoint by itself:
-// a table or route added later is covered with no new test. A new table only has to carry an `example` in its declaration.
+// The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
+// one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
+//   - a new table needs a visibility declaration with an `example`, or a line in `undeclaredOnPurpose` below;
+//   - a new route that is not a plain GET needs a line in `fixtures` (a request that reaches its handler) or in `exempt`.
 //
-// The story: Asha owns one Private record in every table that can hold one. Ravi, another Full Member, must get
-// exactly what he got before those records existed, from the data layer and from every endpoint.
+// The story: two servers, the same in every way but one. On the second, Asha owns a Private record in every table that
+// can hold one. Ravi, another Full Member, sends both servers the same requests and must get the same answers.
 
-const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
-const asRavi = await s.join()
-const declared = s.visibility.declared()
-const db = s.db as any
+// Tables nothing may read through `scoped(viewer)`, each with the reason it has no declaration.
+const undeclaredOnPurpose: Record<string, string> = {
+  kysely_migration: 'the migration tool\'s own',
+  kysely_migration_lock: 'the migration tool\'s own',
+  meta: 'the server version, read once at start',
+  secret: 'encrypted secrets, reached only through the Secrets module (ADR 0007)',
+  session: 'sign-in: better-auth and Devices, each Member their own',
+  credential: 'sign-in: password hashes, better-auth only',
+  verification: 'sign-in: reset links, better-auth only',
+  totp: 'sign-in: second factors, better-auth only',
+  passkey: 'sign-in: second factors, better-auth only',
+  invite: 'sign-in: invites, the People module only',
+}
 
-const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
-const asha: Viewer = { personId: await personOf('asha@example.test'), role: 'full', guardianOf: [] }
-const ravi: Viewer = { personId: await personOf('ravi@example.test'), role: 'full', guardianOf: [] }
+// Routes the suite does not send, each with the reason.
+const exempt: Record<string, string> = {
+  'GET /setup': 'closed for good once the first Member exists (HH-5)',
+  'POST /setup': 'closed for good once the first Member exists (HH-5)',
+  'ALL /setup': 'closed for good once the first Member exists (HH-5)',
+  'GET /api/auth/*': "better-auth's own endpoints, over the sign-in tables, which have no declaration",
+  'POST /api/auth/*': "better-auth's own endpoints, over the sign-in tables, which have no declaration",
+  'POST /api/invites/accept': 'answers a person with no session, from the invite table alone',
+  'DELETE /api/invites/:id': 'acts on the invite table alone, which has no declaration',
+  'DELETE /api/devices/:id': "acts on the Member's own sessions alone",
+  'POST /reset-password': 'answers a person with no session, from a reset link alone',
+}
+
+// For each route that changes something: a request that reaches its handler. A path parameter is filled with the id of
+// each of Asha's Private records in turn, unless `path` names something else. `ignore` lists answer fields that are random.
+const fixtures: Record<string, { path?: string; body: unknown; ignore?: string[] }> = {
+  'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
+  'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
+  'POST /api/invites': { body: { server: 'https://almirah.example.test' }, ignore: ['link', 'qr'] },
+  'POST /api/reset-links': { body: { email: 'asha@example.test' }, ignore: ['link'] },
+  'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
+}
+
+type Row = Record<string, unknown>
+type Owned = Extract<Declaration, { owner: unknown }>
+const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardianOf: [] }
+
+/** One server, set up with Asha and Ravi and a public example record in every table that has one. */
+async function world(privateIds?: Record<string, string>) {
+  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
+  const asRavi = await s.join()
+  const db = s.db as any
+  const declared = s.visibility.declared()
+  const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
+  const asha: Viewer = { personId: await personOf('asha@example.test'), role: 'full', guardianOf: [] }
+  const ravi: Viewer = { personId: await personOf('ravi@example.test'), role: 'full', guardianOf: [] }
+
+  /** Adds Asha's example record to every table, parents first. `ids` gives each table's record its id. */
+  const seed = async (ids: Record<string, string>, isPrivate: boolean) => {
+    const done = new Set<string>()
+    const add = async (table: string) => {
+      const declaration = declared[table]!
+      if (done.has(table) || !(table in ids) || !('example' in declaration)) return
+      done.add(table)
+      const row: Row = { ...declaration.example, id: ids[table] }
+      if ('inherits' in declaration) {
+        await add(declaration.inherits)
+        row[declaration.via] = ids[declaration.inherits]
+      } else {
+        // A table whose records own themselves (a Person) keeps its id as its Owner.
+        if (declaration.owner !== 'id') row[declaration.owner] = asha.personId
+        if (declaration.private) row[declaration.private] = isPrivate ? 1 : 0
+      }
+      await db.insertInto(table).values(row).execute()
+    }
+    for (const table of Object.keys(ids)) await add(table)
+  }
+  await seed(Object.fromEntries(Object.keys(declared).map((table) => [table, newId()])), false)
+  if (privateIds) await seed(privateIds, true)
+  return { ...s, asRavi, declared, asha, ravi }
+}
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
-const rootOf = (table: string): Extract<Declaration, { owner: unknown }> => {
+const rootOf = (declared: Readonly<Record<string, Declaration>>, table: string): Owned => {
   const declaration = declared[table]!
-  return 'inherits' in declaration ? rootOf(declaration.inherits) : declaration
+  return 'inherits' in declaration ? rootOf(declared, declaration.inherits) : declaration
 }
+
+const without = await world()
+const declared = without.declared
 // The tables a Private record can live in: those whose root has an Owner and a Private column.
-const privateTables = Object.keys(declared).filter((table) => rootOf(table).owner && rootOf(table).private)
-// Decided up front, so requests made before the records exist can already ask for them by id.
-const ids = Object.fromEntries(privateTables.map((table) => [table, newId()]))
+const privateTables = Object.keys(declared).filter((table) => {
+  const root = rootOf(declared, table)
+  return 'private' in root && root.private !== undefined
+})
+const privateIds = Object.fromEntries(privateTables.map((table) => [table, newId()]))
+const withPrivate = await world(privateIds)
 
-/** Asha's Private record in `table`, as a row to insert. */
-function privateRow(table: string): Record<string, unknown> {
-  const declaration = declared[table]!
-  if (!declaration.example) throw new Error(`Give table "${table}" an \`example\` in its visibility declaration, so the privacy suite can test it.`)
-  if ('inherits' in declaration) return { ...declaration.example, id: ids[table], [declaration.via]: ids[declaration.inherits] }
-  return { ...declaration.example, id: ids[table], [declaration.owner!]: asha.personId, [declaration.private!]: 1 }
-}
-async function addAshasPrivateRecords() {
-  const done = new Set<string>()
-  const add = async (table: string) => {
-    if (done.has(table)) return
-    done.add(table)
-    const declaration = declared[table]!
-    if ('inherits' in declaration) await add(declaration.inherits)
-    await db.insertInto(table).values(privateRow(table)).execute()
-  }
-  for (const table of privateTables) await add(table)
-}
+// Every method on every path the app has mounted. Middleware (`.use`) shows up as ALL on a path ending in `*`.
+const mounted = [...new Set(withPrivate.app.routes.filter((route) => !(route.method === 'ALL' && route.path.endsWith('*'))).map((route) => `${route.method} ${route.path}`))]
+const requests = mounted
+  .filter((route) => !(route in exempt))
+  .flatMap((route) => {
+    const [method, path] = route.split(' ') as [string, string]
+    const fixture = fixtures[route]
+    const paths = fixture?.path ? [fixture.path] : path.includes(':') ? Object.values(privateIds).map((id) => path.replace(/:\w+/g, id)) : [path]
+    return paths.map((sent) => ({ route, method, path: sent, fixture }))
+  })
+// Reads, then everything that changes something, then the reads again, so a change that got through would show.
+const reads = requests.filter((request) => request.method === 'GET')
+const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.path}` })), ...requests.filter((r) => r.method !== 'GET').map((r) => ({ ...r, key: `${r.method} ${r.path}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.path} (again, after the changes)` }))]
 
-// Every endpoint the app has. A path parameter is filled with each Private record's id in turn.
-// Requests that change things are sent only at a record's id, with an empty body: they must find nothing there.
-const requests = [...new Set(
-  s.app.routes.flatMap((route) => {
-    const method = route.method === 'ALL' ? 'GET' : route.method
-    const path = route.path.replace('*', '')
-    if (!path.includes(':')) return method === 'GET' ? [`GET ${path}`] : []
-    return Object.values(ids).map((id) => `${method} ${path.replace(/:\w+/g, id)}`)
-  }),
-)]
+const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+const TIME = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g
+/**
+ * What two answers are compared on. Ids and times of day differ between two servers, so they are evened out.
+ * "As visible to you" is the one thing an answer may say about hidden records (APP-10, HLD-21), so it is left out.
+ */
+const comparable = (value: unknown, ignore: string[] = []): unknown =>
+  typeof value === 'string'
+    ? value.replace(ID, '<id>').replace(TIME, '<time>')
+    : Array.isArray(value)
+      ? value.map((item) => comparable(item, ignore))
+      : value && typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'asVisibleToYou' && !ignore.includes(key)).map(([key, v]) => [key, comparable(v, ignore)]))
+        : value
 
-/** "As visible to you" is the one thing a response may say about hidden records (APP-10, HLD-21), so it is left out of the comparison. */
-const withoutTheLabel = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(withoutTheLabel)
-    : value && typeof value === 'object'
-      ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'asVisibleToYou').map(([key, v]) => [key, withoutTheLabel(v)]))
-      : value
-
-async function answers(as: (init?: RequestInit) => RequestInit) {
-  const out: Record<string, { status: number; body: unknown; raw: string }> = {}
-  for (const request of requests) {
-    const [method, path] = request.split(' ') as [string, string]
-    const res = await s.app.request(path, as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: '{}' }))
+async function answers(app: typeof without.app, as: (init?: RequestInit) => RequestInit) {
+  const out: Record<string, { route: string; status: number; body: unknown; raw: string }> = {}
+  for (const { key, route, method, path, fixture } of sequence) {
+    const res = await app.request(path, as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(fixture?.body ?? {}) }))
     const raw = await res.text()
     let body: unknown = raw
     try {
-      body = withoutTheLabel(JSON.parse(raw))
+      body = JSON.parse(raw)
     } catch {}
-    out[request] = { status: res.status, body, raw }
+    out[key] = { route, status: res.status, body: comparable(body, fixture?.ignore), raw }
   }
   return out
 }
-const rowsSeen = async (viewer: Viewer) =>
-  Object.fromEntries(await Promise.all(Object.keys(declared).map(async (table) => [table, await s.visibility.scoped<any>(viewer).selectFrom(table).selectAll().execute()])))
+const rowsSeen = async (w: typeof without, viewer: Viewer) =>
+  Object.fromEntries(await Promise.all(Object.keys(declared).map(async (table) => [table, await w.visibility.scoped<any>(viewer).selectFrom(table).selectAll().execute()])))
 
-// Before, then after.
-const before = { rows: await rowsSeen(ravi), answers: await answers(asRavi), ashas: await answers(s.signedIn) }
-await addAshasPrivateRecords()
-const after = { rows: await rowsSeen(ravi), answers: await answers(asRavi), ashas: await answers(s.signedIn) }
+const rows = { without: await rowsSeen(without, without.ravi), with: await rowsSeen(withPrivate, withPrivate.ravi), stranger: await rowsSeen(withPrivate, stranger) }
+const ravis = { without: await answers(without.app, without.asRavi), with: await answers(withPrivate.app, withPrivate.asRavi) }
+// What Ravi counts in each table once his own changes are in.
+const counted = async (w: typeof without) =>
+  Object.fromEntries(
+    await Promise.all(
+      privateTables.map(async (table) => {
+        const row: any = await w.visibility.scoped<any>(w.ravi).selectFrom(table).select((eb: any) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()
+        return [table, row.n as number]
+      }),
+    ),
+  )
+const counts = { without: await counted(without), with: await counted(withPrivate) }
+// Asha goes last, on the server with her records: her answers show which requests reach their handlers.
+const ashas = await answers(withPrivate.app, withPrivate.signedIn)
 
-test('the suite found the tables and endpoints it is meant to guard', () => {
-  expect(privateTables).toEqual(expect.arrayContaining(['account', 'balance_snapshot']))
-  expect(requests).toEqual(expect.arrayContaining(['GET /api/people', 'GET /api/finance/accounts', 'GET /api/finance/net-worth', `PATCH /api/finance/accounts/${ids.account}`]))
-  // Ravi is signed in, so the comparison below is not between two refusals.
-  expect(after.answers['GET /api/me']!.status).toBe(200)
+test('every table in the database is declared, or is left out on purpose with a reason (HH-24)', async () => {
+  const { rows: tables } = await sql<{ name: string }>`select name from sqlite_master where type = 'table' and name not like 'sqlite_%'`.execute(withPrivate.db)
+  // A table added by a migration fails here until it has a declaration, or a line in `undeclaredOnPurpose`.
+  expect(tables.map((table) => table.name).sort()).toEqual([...Object.keys(declared), ...Object.keys(undeclaredOnPurpose)].sort())
+  for (const table of Object.keys(undeclaredOnPurpose)) {
+    await expect(withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom(table).selectAll().execute(), table).rejects.toThrow(/no visibility declaration/)
+  }
 })
 
-test.each(Object.keys(declared))('declared table %s can be read through scoped(viewer), so its declaration names real columns', async (table) => {
-  expect(Array.isArray(after.rows[table])).toBe(true)
+test('every mounted method is sent by this suite, or is left out on purpose with a reason (HH-25)', () => {
+  // A route added later fails here until it is a plain GET, has a fixture, or has a line in `exempt`.
+  const untested = mounted.filter((route) => !route.startsWith('GET ') && !(route in fixtures) && !(route in exempt))
+  expect(untested, 'give each of these a request in `fixtures`, or a reason in `exempt`').toEqual([])
+  // And the two lists name only routes that exist.
+  expect([...Object.keys(fixtures), ...Object.keys(exempt)].filter((route) => !mounted.includes(route))).toEqual([])
+  expect(Object.keys(fixtures).filter((route) => route.startsWith('ALL ')), 'name the methods a handler answers, so each can be tested').toEqual([])
+})
+
+test.each([...new Set(requests.map((request) => request.route))])('%s: the request this suite sends reaches the handler', (route) => {
+  // Sent by Asha, who may do all of it: at least once it must be answered with something other than a refusal.
+  const statuses = Object.values(ashas).filter((answer) => answer.route === route).map((answer) => answer.status)
+  expect(statuses.some((status) => status < 400), `Asha got ${statuses.join(', ')}: fix the fixture for this route, or exempt it with a reason`).toBe(true)
+})
+
+test.each(Object.keys(declared))('declared table %s: a Limited Member who owns nothing in it sees nothing in it (HH-21)', (table) => {
+  expect(rows.stranger[table]).toEqual([])
+  // The table is not empty, so that is the rule at work.
+  expect(rows.with[table].length).toBeGreaterThan(0)
 })
 
 test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any query (HH-25)", async (table) => {
-  const id = ids[table]!
-  const forRavi = s.visibility.scoped<any>(ravi)
+  const id = privateIds[table]!
+  const forRavi = withPrivate.visibility.scoped<any>(withPrivate.ravi)
   // Asha has it, so the record is really there to be hidden.
-  expect(await s.visibility.scoped<any>(asha).selectFrom(table).select('id').where('id', '=', id).execute()).toHaveLength(1)
-  // Ravi's whole view of the table is what it was before the record existed: rows, and so counts and totals.
-  expect(after.rows[table]).toEqual(before.rows[table])
+  expect(await withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom(table).select('id').where('id', '=', id).execute()).toHaveLength(1)
+  // Ravi's whole view of the table is what it is on the server where the record does not exist: rows, and so counts and totals.
+  expect(comparable(rows.with[table])).toEqual(comparable(rows.without[table]))
   expect(await forRavi.selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
-  const counted: any = await forRavi.selectFrom(table).select((eb: any) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()
-  expect(counted.n).toBe(before.rows[table].length)
+  expect(counts.with[table]).toBe(counts.without[table])
   // Joined from any other declared table, it is still not there.
   for (const other of Object.keys(declared)) {
     const joined = await forRavi.selectFrom(`${other} as o`).innerJoin(`${table} as t`, (join: any) => join.onTrue()).select('t.id').where('t.id', '=', id).execute()
@@ -120,28 +214,20 @@ test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any 
   expect(await forRavi.hidesAny(table)).toBe(true)
 })
 
-test('a table with no declaration cannot be read through scoped(viewer): every such table in the database is refused (HH-24)', async () => {
-  const { rows } = await sql<{ name: string }>`select name from sqlite_master where type = 'table'`.execute(s.db)
-  const undeclared = rows.map((row) => row.name).filter((name) => !(name in declared))
-  expect(undeclared).toEqual(expect.arrayContaining(['secret', 'session', 'credential']))
-  for (const table of undeclared) {
-    await expect(s.visibility.scoped<any>(asha).selectFrom(table).selectAll().execute(), table).rejects.toThrow(/no visibility declaration/)
-  }
-})
-
-test.each(requests)("%s answers Ravi the same whether or not Asha's Private records exist (HH-25, acceptance 5)", (request) => {
-  const { raw, ...answer } = after.answers[request]!
-  const { raw: _raw, ...was } = before.answers[request]!
+test.each(sequence.map((request) => request.key))("%s answers Ravi the same whether or not Asha's Private records exist (HH-25, acceptance 5)", (key) => {
+  const { raw, ...answer } = ravis.with[key]!
+  const { raw: _raw, ...was } = ravis.without[key]!
   expect(answer).toEqual(was)
-  for (const [table, id] of Object.entries(ids)) expect(raw, `the id of Asha's Private ${table}`).not.toContain(id)
+  for (const [table, id] of Object.entries(privateIds)) expect(raw, `the id of Asha's Private ${table}`).not.toContain(id)
 })
 
-test("the records are real: Asha's own answers and totals changed when they were added", () => {
-  const list = after.ashas['GET /api/finance/accounts']!
-  expect(list.raw).toContain(ids.account)
-  expect(before.ashas['GET /api/finance/accounts']!.raw).not.toContain(ids.account)
-  expect(after.ashas['GET /api/finance/net-worth']!.body).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 }] })
-  // And Ravi's total is as it was, labelled.
-  expect(after.answers['GET /api/finance/net-worth']!.body).toEqual({ totals: [] })
-  expect(JSON.parse(after.answers['GET /api/finance/net-worth']!.raw).asVisibleToYou).toBe(true)
+test("the records are real: Asha's own answers and totals hold them, and Ravi's total is labelled", () => {
+  expect(privateTables).toEqual(expect.arrayContaining(['account', 'balance_snapshot']))
+  expect(ashas['GET /api/finance/accounts']!.raw).toContain(privateIds.account)
+  // The example balance is 9,876.54: Asha has it twice (one open, one Private) beside the 1.00 Ravi added; Ravi has it once.
+  const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
+  const last = 'GET /api/finance/net-worth (again, after the changes)'
+  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: false })
+  expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
+  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: false })
 })
