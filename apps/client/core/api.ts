@@ -1,6 +1,6 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveServer, session } from './device'
+import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveFile, saveServer, session } from './device'
 import type { ServerLink } from './sign-in/serverLink'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
@@ -56,6 +56,9 @@ export interface Safety {
   stopTotp(password: string): Outcome
   resetLink(email: string): Promise<{ link: string } | { problem: string }>
   signOut(): Promise<void>
+  changePassword(current: string, next: string): Outcome
+  /** Leaves the Almirah (HH-27), saving the archive of Private records on this device first (HH-28). */
+  leave(): Outcome
 }
 
 /** What the server said when it refused a request: the `error` of its JSON answer, if it sent one. */
@@ -144,6 +147,16 @@ export const safety: Safety = {
     return 'link' in body ? { link: body.link } : { problem: body.error }
   },
   signOut: async () => void (await auth(server).signOut()),
+  changePassword: async (current, next) => {
+    const { error } = await auth(server).changePassword({ currentPassword: current, newPassword: next })
+    return error?.status === 400 && /password/i.test(error.message ?? '') ? 'That is not your current password, or the new one is too short.' : said(error)
+  },
+  leave: async () => {
+    const res = await api().api.members.me.leave.$post()
+    if (!res.ok) return (await refusal(res)) ?? 'Leaving failed. Try again.'
+    await saveFile(/filename="(.+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'almirah-private-records.json', await res.text())
+    return null
+  },
 }
 
 /** First run from the app (HH-6): creates the Almirah and the first Member, then signs in. */

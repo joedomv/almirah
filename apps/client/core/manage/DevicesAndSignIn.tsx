@@ -7,20 +7,24 @@ interface Props {
   safety: Safety
   /** Whether the Member has authenticator codes (TOTP) on. */
   totpOn: boolean
+  /** Whether the Member is a Full Member, who alone makes reset links (HH-12). */
+  full: boolean
   /** Called when this device no longer has a session. */
   onSignedOut: () => void
 }
 
-/** Manage → Devices and sign-in (HH-8, HH-10, HH-12). */
-export function DevicesAndSignIn({ safety, totpOn, onSignedOut }: Props) {
+/** Manage → Devices and sign-in (HH-8, HH-10, HH-12, HH-27). */
+export function DevicesAndSignIn({ safety, totpOn, full, onSignedOut }: Props) {
   return (
     <ScrollView>
       <Screen title="Devices and sign-in">
         <Devices safety={safety} />
         <Passkeys passkeys={safety.passkeys} />
         <Totp safety={safety} startsOn={totpOn} />
-        <ResetLink safety={safety} />
+        <ChangePassword safety={safety} />
+        {full && <ResetLink safety={safety} />}
         <Button label="Sign out" onPress={() => void safety.signOut().then(onSignedOut, onSignedOut)} />
+        <Leave safety={safety} onLeft={onSignedOut} />
       </Screen>
     </ScrollView>
   )
@@ -204,6 +208,55 @@ function ResetLink({ safety }: { safety: Safety }) {
           <Copyable label="Reset link">{link}</Copyable>
           <Body>It works once, for one hour.</Body>
         </>
+      )}
+      <Problem>{problem}</Problem>
+    </Section>
+  )
+}
+
+function ChangePassword({ safety }: { safety: Safety }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [done, setDone] = useState(false)
+  const { problem, submit } = useSubmit()
+
+  const change = () =>
+    submit(async () => {
+      const failed = await safety.changePassword(current, next)
+      setDone(!failed)
+      if (!failed) setCurrent('')
+      if (!failed) setNext('')
+      return failed
+    })
+  return (
+    <Section title="Password">
+      <Field label="Your current password" value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" />
+      <Field label="New password, at least 12 characters" value={next} onChangeText={setNext} secureTextEntry autoComplete="new-password" />
+      <Button label="Change password" onPress={change} disabled={!current || !next} />
+      {done && <Body>Your password is changed.</Body>}
+      <Problem>{problem}</Problem>
+    </Section>
+  )
+}
+
+/** HH-27, HH-28: asked twice, because it cannot be undone. */
+function Leave({ safety, onLeft }: { safety: Safety; onLeft: () => void }) {
+  const [asked, setAsked] = useState(false)
+  const { busy, problem, submit } = useSubmit()
+
+  const leave = () =>
+    submit(async () => {
+      const failed = await safety.leave()
+      if (!failed) onLeft()
+      return failed
+    })
+  return (
+    <Section title="Leave this Almirah">
+      <Body>Your login ends on every device. Your Private records are saved to this device as one file, then deleted from the Almirah. Everything else stays.</Body>
+      {asked ? (
+        <Button label={busy ? 'Leaving…' : 'Yes, leave and save my Private records'} onPress={leave} disabled={busy} />
+      ) : (
+        <Button label="Leave this Almirah" onPress={() => setAsked(true)} />
       )}
       <Problem>{problem}</Problem>
     </Section>

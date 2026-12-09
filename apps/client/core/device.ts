@@ -27,3 +27,12 @@ export const openedInvite = (): string | null =>
 
 /** After joining: drops the invite from the address bar, so the app opens at Home and a reload does not offer it again. */
 export const leaveInvite = (): void => window.history.replaceState(null, '', '/')
+
+/** Saves a file the Member keeps, such as the archive of their Private records (HH-28): a download. */
+export const saveFile = async (name: string, text: string): Promise<void> => {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(link.href)
+}

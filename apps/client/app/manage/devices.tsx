@@ -3,5 +3,6 @@ import { DevicesAndSignIn } from '../../core/manage/DevicesAndSignIn'
 import { useMe, useRefresh } from '../../core/shell/session'
 
 export default function Devices() {
-  return <DevicesAndSignIn safety={safety} totpOn={useMe().member.totp} onSignedOut={useRefresh()} />
+  const { member } = useMe()
+  return <DevicesAndSignIn safety={safety} totpOn={member.totp} full={member.role === 'full'} onSignedOut={useRefresh()} />
 }
