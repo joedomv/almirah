@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Db } from '../db/open.ts'
 import type { Auth } from './auth.ts'
+import { requireMember } from './roles.ts'
 
 /** A name a Member can recognise their device by, read from what the device said it was. */
 export function deviceName(userAgent: string | null | undefined): string {
@@ -16,6 +17,7 @@ export function deviceName(userAgent: string | null | undefined): string {
 /** HH-10: a Member's devices are their sessions. Revoking one deletes it, so its next request has no session. */
 export function devicesRoutes(db: Db, auth: Auth) {
   return new Hono()
+    .use(requireMember(auth))
     .get('/', async (c) => {
       const signedIn = await auth.api.getSession({ headers: c.req.raw.headers })
       if (!signedIn) return c.json({ error: 'Sign in first.' }, 401)

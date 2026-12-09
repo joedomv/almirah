@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from 'hono'
 import type { Auth } from './people/auth.ts'
+import { declaresRole } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
 import type { Declaration, Scoped, Viewer, Visibility } from './visibility/visibility.ts'
 
@@ -24,15 +25,15 @@ export function createCore({ auth, visibility, now }: { auth: Auth; visibility: 
   return {
     declare: visibility.declare,
     now,
-    signedIn:
-      <DB>(): MiddlewareHandler<SignedIn<DB>> =>
-      async (c, next) => {
+    signedIn: <DB>(): MiddlewareHandler<SignedIn<DB>> =>
+      // A role declaration (HH-32): any signed-in Member. What each may see and change is then the visibility rule's.
+      declaresRole(async (c, next) => {
         const session = await auth.api.getSession({ headers: c.req.raw.headers })
         if (!session) return c.json({ error: 'Sign in first.' }, 401)
         const viewer = await viewerOf(session.user)
         c.set('viewer', viewer)
         c.set('scoped', visibility.scoped<DB>(viewer))
         await next()
-      },
+      }),
   }
 }

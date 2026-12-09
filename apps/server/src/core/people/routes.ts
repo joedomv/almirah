@@ -4,7 +4,7 @@ import type { Database } from '../db/open.ts'
 import type { Declaration } from '../visibility/visibility.ts'
 import type { Auth } from './auth.ts'
 
-type PeopleTables = Pick<Database, 'almirah' | 'person' | 'member'>
+type PeopleTables = Pick<Database, 'almirah' | 'person' | 'member' | 'guardian'>
 
 /**
  * How the core's own records are seen (HH-24). A Person's record belongs to that Person and is never Private.
@@ -19,6 +19,9 @@ export const peopleTables: Record<string, Declaration> = {
     via: 'personId',
     example: { name: 'Made-up Person', email: 'made-up@example.test', emailVerified: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', role: 'full' },
   },
+  // Seen with the Person who has the Guardian, so a Limited Member sees who their own Guardians are (HH-19).
+  // The privacy suite fills `guardian_id` with a Full Member's Person.
+  guardian: { inherits: 'person', via: 'person_id', example: {} },
 }
 
 /** Who is signed in on this device, and the Almirah they belong to. */

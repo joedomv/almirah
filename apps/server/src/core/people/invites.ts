@@ -7,7 +7,7 @@ import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
 import { MIN_PASSWORD_LENGTH, type Auth } from './auth.ts'
 import { prepareMember } from './create-member.ts'
-import { requireFullMember } from './require-full-member.ts'
+import { anyone, requireFullMember } from './roles.ts'
 
 const LIFETIME_MS = 24 * 60 * 60_000 // HH-14
 const NOT_VALID = 'This invite is no longer valid. Ask for a new one.'
@@ -35,6 +35,7 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
       // HH-15: the one invite route with no session, because the person accepting has no login yet.
       .post(
         '/accept',
+        anyone,
         validator('json', (body: Record<string, unknown>, c) => {
           const name = typeof body?.name === 'string' ? body.name.trim() : ''
           const email = typeof body?.email === 'string' ? body.email.trim() : ''

@@ -6,7 +6,7 @@ import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
 import { page } from '../page.ts'
 import { MIN_PASSWORD_LENGTH, storedResetIdentifier, type Auth } from './auth.ts'
-import { requireFullMember } from './require-full-member.ts'
+import { anyone, requireFullMember } from './roles.ts'
 
 const RESET_LINK_MS = 60 * 60_000
 
@@ -49,8 +49,8 @@ export function resetRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth; 
         },
       )
       // The page the link opens. Server-rendered, like /setup: the Member using it is signed in nowhere.
-      .get('/reset-password', (c) => c.html(page('Choose a new password', form(c.req.query('token') ?? ''))))
-      .post('/reset-password', async (c) => {
+      .get('/reset-password', anyone, (c) => c.html(page('Choose a new password', form(c.req.query('token') ?? ''))))
+      .post('/reset-password', anyone, async (c) => {
         const body = await c.req.parseBody()
         const token = typeof body.token === 'string' ? body.token : ''
         const password = typeof body.password === 'string' ? body.password : ''

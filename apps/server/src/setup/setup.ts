@@ -1,3 +1,4 @@
+import { anyone } from '../core/people/roles.ts'
 import { createHash, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { html, raw } from 'hono/html'
@@ -36,7 +37,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
   const memberExists = async () => (await db.selectFrom('member').select('id').limit(1).executeTakeFirst()) !== undefined
   const routes = new Hono()
   // HH-5: with a Member already there, /setup is a 404, answered here so the web app's catch-all never serves it.
-  if (await memberExists()) return routes.all('/setup', (c) => c.notFound())
+  if (await memberExists()) return routes.all('/setup', anyone, (c) => c.notFound())
 
   const startedAt = now()
   const keys = generateKeyPairSync('ed25519')
@@ -68,7 +69,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
     }
     return next()
   }
-  routes.use('/setup', guard)
+  routes.use('/setup', anyone, guard)
 
   routes.get('/setup', (c) => c.html(page('Set up Almirah', unlockForm())))
 

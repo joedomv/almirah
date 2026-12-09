@@ -79,6 +79,8 @@ async function world(privateIds?: Record<string, string>) {
         if (declaration.owner !== 'id') row[declaration.owner] = asha.personId
         if (declaration.private) row[declaration.private] = isPrivate ? 1 : 0
       }
+      // A Guardian must be a Person that exists.
+      if (table === 'guardian') row.guardian_id = asha.personId
       await db.insertInto(table).values(row).execute()
     }
     for (const table of Object.keys(ids)) await add(table)
