@@ -50,17 +50,12 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           const { token, ...member } = c.req.valid('json')
           // Checked before the slow password hash, so a wrong token costs the server nothing.
           if (!(await open(token).executeTakeFirst())) return c.json({ error: NOT_VALID }, 403)
-          const insertMember = await prepareMember(auth, { ...member, at: iso() })
           try {
             const used = await db.transaction().execute(async (trx) => {
               // Marking it used and making the Member succeed or fail together, so an invite works once.
-              const { numUpdatedRows } = await trx
-                .updateTable('invite')
-                .set({ used_at: iso() })
-                .where('id', 'in', open(token))
-                .executeTakeFirst()
-              if (numUpdatedRows === 0n) return false
-              await insertMember(trx)
+              const invite = await trx.updateTable('invite').set({ used_at: iso() }).where('id', 'in', open(token)).returning(['role']).executeTakeFirst()
+              if (!invite) return false
+              await (await prepareMember(auth, { ...member, at: iso(), role: invite.role }))(trx)
               return true
             })
             if (!used) return c.json({ error: NOT_VALID }, 403)
@@ -74,11 +69,13 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
       .use(fullMember)
       .post(
         '/',
-        validator('json', (body: { server?: unknown }, c) => {
+        validator('json', (body: { server?: unknown; role?: unknown }, c) => {
           // The address the inviting device reaches the server on: behind a proxy the server cannot know it.
           const server = typeof body?.server === 'string' ? URL.parse(body.server) : null
           if (server?.protocol !== 'https:' && server?.protocol !== 'http:') return c.json({ error: 'Send {"server": "https://…"}.' }, 400)
-          return { server: server.origin }
+          const role = body.role === 'full' || body.role === 'limited' ? body.role : null
+          if (!role) return c.json({ error: 'Choose the role the person joins as: "full" or "limited".' }, 400)
+          return { server: server.origin, role }
         }),
         async (c) => {
           const session = await auth.api.getSession({ headers: c.req.raw.headers })
@@ -91,7 +88,7 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           link.searchParams.set('key', public_key)
           // Made before the invite is saved, so a failure here leaves no invite that was never handed over.
           const qr = await QRCode.toDataURL(link.href, { margin: 2 })
-          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt }).execute()
+          await db.insertInto('invite').values({ id, token_hash: hashOf(token), created_by: session!.user.id, expires_at: expiresAt, role: c.req.valid('json').role, person_id: null, guardians: '[]' }).execute()
           // The token leaves the server here and never again.
           return c.json({ id, link: link.href, qr, expiresAt }, 201)
         },

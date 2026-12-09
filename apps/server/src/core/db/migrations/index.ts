@@ -6,6 +6,7 @@ import * as m0004 from './0004_invite.ts'
 import * as m0005 from './0005_passkey_and_totp.ts'
 import * as m0006 from './0006_credential.ts'
 import * as m0008 from './0008_reset_links_as_digests.ts'
+import * as m0009 from './0009_roles_and_guardians.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -17,4 +18,5 @@ export const migrations: Record<string, Migration> = {
   '0006_credential': m0006,
   // 0007 is Finance's (areas/finance/schema/migrations.ts): one number sequence for both.
   '0008_reset_links_as_digests': m0008,
+  '0009_roles_and_guardians': m0009,
 }

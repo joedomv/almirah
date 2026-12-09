@@ -122,7 +122,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
     creating = true
     try {
       // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
-      const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString() })
+      const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString(), role: 'full' })
       // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
       await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
       await db.transaction().execute(async (trx) => {

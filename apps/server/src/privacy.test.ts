@@ -44,7 +44,7 @@ const exempt: Record<string, string> = {
 const fixtures: Record<string, { path?: string; body: unknown; ignore?: string[] }> = {
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
-  'POST /api/invites': { body: { server: 'https://almirah.example.test' }, ignore: ['link', 'qr'] },
+  'POST /api/invites': { body: { server: 'https://almirah.example.test', role: 'full' }, ignore: ['link', 'qr'] },
   'POST /api/reset-links': { body: { email: 'asha@example.test' }, ignore: ['link'] },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
 }

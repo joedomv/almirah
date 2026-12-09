@@ -50,10 +50,10 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
   })
   const signedIn = withCookie(res.headers.get('set-cookie')!.split(';')[0]!)
 
-  /** Another Member joins by invite and signs in: returns what `signedIn` is for the first Member. */
-  const join_ = async (name = 'Ravi Example', email = 'ravi@example.test'): Promise<As> => {
+  /** Another Member joins by invite, as a Full Member unless `role` says otherwise, and signs in: returns what `signedIn` is for the first Member. */
+  const join_ = async (name = 'Ravi Example', email = 'ravi@example.test', role: 'full' | 'limited' = 'full'): Promise<As> => {
     const password = 'made-up correct staple'
-    const invite: { link: string } = await (await app.request('/api/invites', signedIn(json({ server: 'https://almirah.example.test' })))).json()
+    const invite: { link: string } = await (await app.request('/api/invites', signedIn(json({ server: 'https://almirah.example.test', role })))).json()
     await app.request('/api/invites/accept', json({ token: new URL(invite.link).searchParams.get('token'), name, email, password }))
     const origin = 'http://almirah.example.test'
     const session = await app.request(`${origin}/api/auth/sign-in/email`, { ...json({ email, password }), headers: { 'content-type': 'application/json', origin } })

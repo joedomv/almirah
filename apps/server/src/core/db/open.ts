@@ -20,13 +20,25 @@ export interface Database {
     updatedAt: string
     personId: string
     role: 'full' | 'limited'
+    left_at?: string | null
   }
   session: { id: string; token: string; userId: string; userAgent?: string | null; expiresAt: string; createdAt: string; updatedAt: string }
   verification: { id: string; identifier: string; value: string; expiresAt: string; createdAt: string; updatedAt: string }
   credential: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
   totp: { id: string; userId: string; secret: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
-  invite: { id: string; token_hash: string; created_by: string; expires_at: string; used_at: string | null }
+  invite: {
+    id: string
+    token_hash: string
+    created_by: string
+    expires_at: string
+    used_at: string | null
+    role: 'full' | 'limited'
+    person_id: string | null
+    // A JSON list of Persons.
+    guardians: string
+  }
+  guardian: { id: string; person_id: string; guardian_id: string }
 }
 
 export type Db = Kysely<Database>
