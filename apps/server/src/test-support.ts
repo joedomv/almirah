@@ -1,3 +1,4 @@
+import { serve } from '@hono/node-server'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,15 +14,18 @@ const withCookie =
   (init = {}) => ({ ...init, headers: { ...(init.headers as Record<string, string>), cookie } })
 const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
-/** For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given. */
-export async function startSignedIn(now?: () => number) {
+/**
+ * For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given.
+ * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test.
+ */
+export async function startSignedIn(now?: () => number, clientDir?: string) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: '1.0.0', migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const visibility = createVisibility(db)
   const clock = { now: Date.now() }
   let token = ''
-  const app = await createApp({ db, secrets, visibility, now: now ?? (() => clock.now), log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
+  const app = await createApp({ db, secrets, visibility, clientDir, now: now ?? (() => clock.now), log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
   const res = await app.request('/setup', {
     method: 'POST',
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),
@@ -37,5 +41,10 @@ export async function startSignedIn(now?: () => number) {
     const session = await app.request(`${origin}/api/auth/sign-in/email`, { ...json({ email, password }), headers: { 'content-type': 'application/json', origin } })
     return withCookie(session.headers.get('set-cookie')!.split(';')[0]!)
   }
-  return { app, db, secrets, visibility, signedIn, join: join_, dataDir, clock }
+  /** Serves the app on a free port of this machine. Call `close()` when done. */
+  const listen = () =>
+    new Promise<{ origin: string; close: () => void }>((resolve) => {
+      const server = serve({ fetch: app.fetch, port: 0 }, ({ port }) => resolve({ origin: `http://localhost:${port}`, close: () => void server.close() }))
+    })
+  return { app, db, secrets, visibility, signedIn, join: join_, listen, dataDir, clock }
 }

@@ -1,0 +1,135 @@
+import { startSignedIn } from '@almirah/server/test-support'
+import { fireEvent, within } from '@testing-library/react'
+// @ts-expect-error jsdom ships no types, and this file uses three of its options
+import { JSDOM } from 'jsdom'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+
+// The end-to-end test: the web app as it is built and shipped, driven in jsdom against a real server on a throwaway database.
+// It catches what screen tests with a made-up server cannot, such as a request the real server would refuse.
+// Extend it with each ticket's main path. It builds the web app first, so it is the slow test of the suite.
+
+let origin = ''
+let close = () => {}
+
+beforeAll(async () => {
+  const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
+  const build = spawnSync('pnpm', ['exec', 'expo', 'export', '--platform', 'web', '--output-dir', clientDir], { cwd: import.meta.dirname, encoding: 'utf8' })
+  if (build.status !== 0) throw new Error(`The web app did not build:\n${build.stdout}\n${build.stderr}`)
+  // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
+  ;({ origin, close } = await (await startSignedIn(undefined, clientDir)).listen())
+}, 300_000)
+afterAll(() => close())
+
+/** One person's browser: its own cookies, kept from page to page. */
+function browser() {
+  const cookies = new Map<string, string>()
+  /** Opens a page of the app and returns queries over it, as a screen-reader user would find things. */
+  const open = async (path: string) => {
+    const dom = await JSDOM.fromURL(origin + path, {
+      runScripts: 'dangerously',
+      resources: 'usable',
+      pretendToBeVisual: true,
+      beforeParse(window: Window) {
+        // jsdom has no fetch: the page uses Node's, with this browser's cookies and the Origin header a browser would send.
+        const viaNode = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+          const { signal: _jsdomSignal, ...rest } = init
+          const headers = new Headers(rest.headers)
+          if (cookies.size) headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
+          headers.set('origin', origin)
+          const res = await fetch(new URL(String(input), window.location.href), { ...rest, headers })
+          for (const cookie of res.headers.getSetCookie()) {
+            const pair = cookie.split(';')[0]!
+            cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1))
+          }
+          return res
+        }
+        Object.assign(window, { fetch: viaNode, Request, Response, Headers })
+      },
+    })
+    const page = within(dom.window.document.body)
+    const find = { timeout: 20_000 }
+    return {
+      text: () => dom.window.document.body.textContent ?? '',
+      heading: (name: string) => page.findByRole('heading', { name }, find),
+      see: (text: string | RegExp) => page.findByText(text, {}, find),
+      list: async (name: string) => within(await page.findByRole('list', { name }, find)).queryAllByRole('listitem').map((item) => item.textContent),
+      type: async (label: string, value: string) => fireEvent.change(await page.findByLabelText(label, {}, find), { target: { value } }),
+      press: async (role: string, name: string) => fireEvent.click(await page.findByRole(role, { name }, find)),
+      labelled: async (label: string) => (await page.findByLabelText(label, {}, find)).textContent ?? '',
+      page,
+    }
+  }
+  return { open }
+}
+
+test('two Members: one adds a Private Account, and the other\'s Home total leaves it out and says "As visible to you"', async () => {
+  const asha = browser()
+  const ravi = browser()
+
+  // Asha signs in on the web app.
+  const signIn = await asha.open('/')
+  await signIn.heading('Sign in to Almirah')
+  await signIn.type('Email', 'asha@example.test')
+  await signIn.type('Password', 'made-up horse battery')
+  await signIn.press('button', 'Sign in')
+  await signIn.heading('The Example Family')
+
+  // She invites Ravi, who joins from the link in his own browser.
+  const people = await asha.open('/manage/people')
+  await people.press('button', 'Invite a Member')
+  const link = new URL(await people.labelled('Invite link'))
+  const joining = await ravi.open(link.pathname + link.search)
+  await joining.heading('Join an Almirah')
+  await joining.type('Your name', 'Ravi Example')
+  await joining.type('Your email, to sign in with', 'ravi@example.test')
+  await joining.type('Password, at least 12 characters', 'made-up correct staple')
+  await joining.press('button', 'Join')
+  await joining.heading('The Example Family')
+
+  // Asha adds an Account the family shares, and one of her own that she marks Private.
+  const accounts = await asha.open('/manage/accounts')
+  await accounts.see('No Accounts yet.')
+  await accounts.type('Name', 'Made-up joint savings')
+  await accounts.type('Balance', '1,000')
+  await accounts.press('button', 'Add the Account')
+  await accounts.see(/Made-up joint savings\./)
+
+  await accounts.type('Name', 'Made-up rainy day deposit')
+  await accounts.press('radio', 'Deposit (FD, RD)')
+  await accounts.press('radio', 'Asha Example')
+  await accounts.type('Balance', '5,000')
+  await accounts.press('switch', 'Private')
+  await accounts.see("Private hides this from other Members in Almirah. It doesn't hide it from whoever runs the server.")
+  await accounts.press('button', 'Add the Account')
+  await accounts.see(/Made-up rainy day deposit\./)
+  expect(await accounts.list('Accounts')).toEqual([
+    'Made-up joint savings. Savings or current. Owner: The Example Family. Balance INR 1,000.00',
+    expect.stringMatching(/Made-up rainy day deposit\. Deposit \(FD, RD\)\. Owner: Asha Example\. Balance INR 5,000\.00$/),
+  ])
+  // The Private one carries the lock mark (APP-16).
+  expect(accounts.page.getAllByRole('img', { name: 'Private' })).toHaveLength(1)
+  expect(accounts.text()).not.toContain('As visible to you')
+
+  // Asha's Home counts both, and says nothing is left out.
+  const ashasHome = await asha.open('/')
+  await ashasHome.see('INR 6,000.00')
+  expect(ashasHome.text()).not.toContain('As visible to you')
+
+  // Ravi's Home counts only what he can see, and says so (APP-10).
+  const ravisHome = await ravi.open('/')
+  await ravisHome.see('INR 1,000.00')
+  await ravisHome.see('As visible to you')
+  expect(ravisHome.text()).not.toContain('6,000')
+
+  // And the Private Account is nowhere in his list.
+  const ravisAccounts = await ravi.open('/manage/accounts')
+  await ravisAccounts.see(/Made-up joint savings\./)
+  await ravisAccounts.see('As visible to you')
+  expect(await ravisAccounts.list('Accounts')).toHaveLength(1)
+  expect(ravisAccounts.text()).not.toContain('rainy day')
+  expect(ravisAccounts.page.queryByRole('img', { name: 'Private' })).toBeNull()
+}, 120_000)
