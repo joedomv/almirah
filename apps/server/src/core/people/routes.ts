@@ -13,8 +13,12 @@ type PeopleTables = Pick<Database, 'almirah' | 'person' | 'member'>
  */
 export const peopleTables: Record<string, Declaration> = {
   almirah: { owner: null },
-  person: { owner: 'id' },
-  member: { inherits: 'person', via: 'personId' },
+  person: { owner: 'id', example: { name: 'Made-up Person' } },
+  member: {
+    inherits: 'person',
+    via: 'personId',
+    example: { name: 'Made-up Person', email: 'made-up@example.test', emailVerified: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', role: 'full' },
+  },
 }
 
 /** Who is signed in on this device, and the Almirah they belong to. */

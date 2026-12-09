@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sql, type Kysely } from 'kysely'
+import { expressionBuilder, sql, type Kysely, type KyselyPlugin } from 'kysely'
 import { expect, test } from 'vitest'
 import { migrations } from '../db/migrations/index.ts'
 import { openDatabase } from '../db/open.ts'
@@ -45,8 +45,8 @@ async function start() {
   })
   const visibility = createVisibility(db)
   visibility.declare({
-    note: { owner: 'owner_id', private: 'private' },
-    note_line: { inherits: 'note', via: 'note_id' },
+    note: { owner: 'owner_id', private: 'private', example: { body: 'made-up' } },
+    note_line: { inherits: 'note', via: 'note_id', example: { text: 'made-up' } },
     shared_thing: { owner: null },
   })
   const as = (viewer: Viewer) => visibility.scoped<Tables>(viewer)
@@ -186,5 +186,69 @@ test('writes to an undeclared table are refused (HH-24)', async () => {
 
 test('the handle gives no way to the raw database (HH-23)', async () => {
   const { as } = await start()
-  expect(Object.keys(as(asha)).sort()).toEqual(['hidesAny', 'insert', 'selectFrom', 'update'])
+  expect(Object.keys(as(asha)).sort()).toEqual(['hidesAny', 'insert', 'selectFrom', 'transaction', 'update'])
+})
+
+test('a plugin added to a scoped query cannot undo the scoping: it runs before, never after', async () => {
+  const { as } = await start()
+  // A plugin that swaps the whole query for one over the bare table, as careless or hostile code in an Area might.
+  const bare = (table: string): KyselyPlugin => ({
+    transformQuery: () => expressionBuilder<any, any>().selectFrom(table).selectAll().toOperationNode(),
+    transformResult: async ({ result }) => result,
+  })
+  const rows = await as(ravi).selectFrom('note').selectAll().withPlugin(bare('note')).execute()
+  expect(rows.map((row) => row.id).sort()).toEqual(['n-almirah', 'n-asha-open'])
+  await expect(as(ravi).selectFrom('note').selectAll().withPlugin(bare('diary')).execute()).rejects.toThrow(/no visibility declaration/)
+})
+
+test('a change to who owns a record, or to whether it is Private, needs the say of its Owner as it stands (HH-22)', async () => {
+  const { as, notes } = await start()
+  // Ravi cannot take Asha's shared note and hide it in one step, nor take it at all.
+  await expect(as(ravi).update('note', 'n-asha-open', { owner_id: 'ravi', private: 1 })).rejects.toThrow(/Only its Owner, or a Guardian of its Owner/)
+  await expect(as(ravi).update('note', 'n-asha-open', { owner_id: 'ravi' })).rejects.toThrow(Refused)
+  await expect(as(ravi).update('note', 'n-asha-open', { owner_id: null })).rejects.toThrow(Refused)
+  expect(await notes(asha)).toContain('n-asha-open')
+  // He may still change what is neither.
+  expect(await as(ravi).update('note', 'n-asha-open', { body: 'made-up edit', owner_id: 'asha', private: 0 })).toBe(true)
+  // What the Almirah owns, any Full Member may take on; and an Owner may hand their own record over.
+  expect(await as(ravi).update('note', 'n-almirah', { owner_id: 'ravi' })).toBe(true)
+  expect(await as(asha).update('note', 'n-asha-open', { owner_id: 'ravi' })).toBe(true)
+  // A Guardian speaks for their ward.
+  expect(await as({ ...ravi, guardianOf: ['kiran'] }).update('note', 'n-kiran-private', { private: 0 })).toBe(true)
+})
+
+test('a parent the Viewer cannot see is refused exactly as a parent that does not exist', async () => {
+  const { as } = await start()
+  const refusal = async (write: Promise<unknown>) => {
+    const error = await write.then(() => null, (e) => e)
+    expect(error).toBeInstanceOf(Refused)
+    return (error as Error).message
+  }
+  const hidden = await refusal(as(ravi).insert('note_line', { id: 'l7', note_id: 'n-asha-private', text: 'made-up' }))
+  const missing = await refusal(as(ravi).insert('note_line', { id: 'l8', note_id: 'no-such-note', text: 'made-up' }))
+  expect(hidden).toBe(missing)
+  const movedToHidden = await refusal(as(ravi).update('note_line', 'l2', { note_id: 'n-asha-private' }))
+  const movedToMissing = await refusal(as(ravi).update('note_line', 'l2', { note_id: 'no-such-note' }))
+  expect(movedToHidden).toBe(missing)
+  expect(movedToMissing).toBe(missing)
+})
+
+test('writes in one transaction happen together or not at all', async () => {
+  const { as, notes } = await start()
+  const both = as(asha).transaction(async (write) => {
+    await write.insert('note', { id: 'n-both', owner_id: 'asha', private: 0, body: 'made-up' })
+    await write.insert('note_line', { id: 'l-both', note_id: 'no-such-note', text: 'made-up' })
+  })
+  await expect(both).rejects.toThrow(Refused)
+  expect(await notes(asha)).not.toContain('n-both')
+
+  expect(
+    await as(asha).transaction(async (write) => {
+      await write.insert('note', { id: 'n-both', owner_id: 'asha', private: 1, body: 'made-up' })
+      await write.insert('note_line', { id: 'l-both', note_id: 'n-both', text: 'made-up' })
+      return write.update('note', 'n-both', { body: 'made-up edit' })
+    }),
+  ).toBe(true)
+  expect(await notes(asha)).toContain('n-both')
+  expect(await notes(ravi)).not.toContain('n-both')
 })

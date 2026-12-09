@@ -10,9 +10,9 @@ import {
   type Insertable,
   type JoinNode,
   type Kysely,
-  type KyselyPlugin,
   type OperationNode,
-  type QueryCreator,
+  QueryCreator,
+  type QueryExecutor,
   type RawNode,
   type SqlBool,
   type Updateable,
@@ -34,22 +34,38 @@ export interface Viewer {
  *   Leave `private` out for a table whose records are never Private. `owner: null` means the Almirah owns every record.
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
+ * Only a table the Almirah owns outright has none: nothing in it is ever hidden from a Full Member, or shown to anyone else.
  */
-export type Declaration = ({ owner: string | null; private?: string } | { inherits: string; via: string }) & { example?: Record<string, unknown> }
+export type Declaration =
+  | { owner: null }
+  | { owner: string; private?: string; example: Record<string, unknown> }
+  | { inherits: string; via: string; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
 
+/** Adding and changing records as one Viewer. */
+export interface Writer<DB> {
+  /**
+   * Adds a record. Throws `Refused` unless the Viewer can see the result, and may mark it Private only as HH-22 allows.
+   * A reference to a record that is hidden or missing is refused the same way.
+   */
+  insert<T extends keyof DB & string>(table: T, row: Insertable<DB[T]> & { id: string }): Promise<void>
+  /**
+   * Changes a record by id. False when the Viewer can see no such record. Throws `Refused` as `insert` does,
+   * and when it changes the Owner or Private without the say of the Owner as it stands (HH-22).
+   */
+  update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
+}
+
 /** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
-export interface Scoped<DB> {
+export interface Scoped<DB> extends Writer<DB> {
   /** A Kysely query that sees only the Viewer's records, in every join and subquery. An undeclared table throws. */
   selectFrom: QueryCreator<DB>['selectFrom']
   /** True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10). */
   hidesAny(table: keyof DB & string): Promise<boolean>
-  /** Adds a record the Viewer will be able to see, and may mark Private only as HH-22 allows. Throws `Refused` otherwise. */
-  insert<T extends keyof DB & string>(table: T, row: Insertable<DB[T]> & { id: string }): Promise<void>
-  /** Changes a record by id. False when the Viewer can see no such record. Throws `Refused` as `insert` does. */
-  update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
+  /** Several writes that happen together or not at all: if `run` throws, none of them is kept. */
+  transaction<T>(run: (write: Writer<DB>) => Promise<T>): Promise<T>
 }
 
 export interface Visibility {
@@ -82,7 +98,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     // The Viewer is its Owner, or a Guardian of its Owner.
     if (declaration.owner) any.push(eb(eb.ref(`${table}.${declaration.owner}`), 'in', [viewer.personId, ...viewer.guardianOf]))
     // The Viewer is a Full Member and the record is not Private.
-    if (viewer.role === 'full') any.push(declaration.private ? eb(eb.ref(`${table}.${declaration.private}`), '=', 0) : eb.lit(true))
+    if (viewer.role === 'full') any.push('private' in declaration && declaration.private ? eb(eb.ref(`${table}.${declaration.private}`), '=', 0) : eb.lit(true))
     return any.length ? eb.or(any) : eb.lit(false)
   }
 
@@ -121,63 +137,116 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     }
   }
 
+  /**
+   * Runs queries for one Viewer. Scoping happens here, when the query is compiled, so it is the last thing done to it:
+   * whatever plugin a caller adds to a query runs before, and what it produces is scoped like anything else.
+   * Only what this executor compiled is ever run.
+   */
+  const scopedExecutor = (inner: QueryExecutor, scoper: Scoper): QueryExecutor => {
+    const compiled = new WeakSet<object>()
+    const wrap = (next: QueryExecutor) => scopedExecutor(next, scoper)
+    const mine = <Q extends object>(query: Q): Q => {
+      if (!compiled.has(query)) throw new Error('scoped(viewer) runs only the queries it compiled itself.')
+      return query
+    }
+    return {
+      get adapter() {
+        return inner.adapter
+      },
+      get plugins() {
+        return inner.plugins
+      },
+      transformQuery: (node, queryId) => inner.transformQuery(node, queryId),
+      compileQuery: (node, queryId) => {
+        if (!SelectQueryNode.is(node)) throw new Error('scoped(viewer) only runs select queries.')
+        const query = inner.compileQuery(scoper.transformNode(node, queryId), queryId)
+        compiled.add(query)
+        return query as never
+      },
+      executeQuery: (query, options) => inner.executeQuery(mine(query), options),
+      stream: (query, chunkSize, options) => inner.stream(mine(query), chunkSize, options),
+      provideConnection: (consumer, options) => inner.provideConnection(consumer, options),
+      withConnectionProvider: (provider) => wrap(inner.withConnectionProvider(provider)),
+      withPlugin: (plugin) => wrap(inner.withPlugin(plugin)),
+      withPlugins: (plugins) => wrap(inner.withPlugins(plugins)),
+      withPluginAtFront: (plugin) => wrap(inner.withPluginAtFront(plugin)),
+      withoutPlugins: () => wrap(inner.withoutPlugins()),
+    }
+  }
+
+  const SAME_AS_MISSING = 'You can only add or change records you can see.'
+
+  /** The writes of one Viewer over one connection: the database, or a transaction already open. */
+  const writer = (viewer: Viewer, conn: Kysely<Any>): Writer<Any> => {
+    const seen = (table: string, id: unknown) =>
+      conn.selectFrom(table).selectAll(table).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
+    // HH-22: who may decide a record's Owner and whether it is Private: that Owner or their Guardian; for the Almirah's records, any Full Member.
+    const speaksFor = (owner: unknown) => (owner === null ? viewer.role === 'full' : owner === viewer.personId || viewer.guardianOf.includes(owner as string))
+    const ownerRule = 'Only its Owner, or a Guardian of its Owner, can mark a record Private or change who owns it.'
+    // Said before the write, so a table's own check constraint never has to say it less clearly.
+    const notAlmirahPrivate = (declaration: Declaration, row: Record<string, unknown>) => {
+      if (!('private' in declaration) || !declaration.private || !row[declaration.private]) return
+      if ((row[declaration.owner] ?? null) === null) throw new Refused('A record owned by the Almirah cannot be Private.')
+    }
+    // After a write: the record must be one the Viewer can see.
+    const stillSeen = async (table: string, id: string, declaration: Declaration) => {
+      if (await seen(table, id)) return
+      if ('private' in declaration && declaration.private) {
+        const row = await conn.selectFrom(table).selectAll().where('id', '=', id).executeTakeFirst()
+        if (row?.[declaration.private]) throw new Refused(ownerRule)
+      }
+      throw new Refused(SAME_AS_MISSING)
+    }
+    // A reference to a record that is not there fails the same way as one to a record the Viewer cannot see,
+    // so a refusal never tells the two apart.
+    const run = async (write: () => Promise<unknown>) => {
+      try {
+        await write()
+      } catch (e) {
+        if ((e as { code?: string }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY') throw new Refused(SAME_AS_MISSING)
+        throw e
+      }
+    }
+    return {
+      async insert(table: string, row: { id: string }) {
+        const declaration = declarationOf(table)
+        notAlmirahPrivate(declaration, row)
+        await run(() => conn.insertInto(table).values(row).execute())
+        await stillSeen(table, row.id, declaration)
+      },
+      async update(table: string, id: string, patch: object) {
+        const declaration = declarationOf(table)
+        const before = await seen(table, id)
+        if (!before) return false
+        const { id: _never, ...rest } = patch as Record<string, unknown>
+        if ('owner' in declaration && declaration.owner) {
+          const decides = [declaration.owner, ...('private' in declaration && declaration.private ? [declaration.private] : [])]
+          if (decides.some((column) => column in rest && rest[column] !== before[column]) && !speaksFor(before[declaration.owner])) throw new Refused(ownerRule)
+        }
+        notAlmirahPrivate(declaration, { ...before, ...rest })
+        if (Object.keys(rest).length) await run(() => conn.updateTable(table).set(rest).where('id', '=', id).execute())
+        await stillSeen(table, id, declaration)
+        return true
+      },
+    }
+  }
+
   return {
     declare: (tables) => void Object.assign(declarations, tables),
     declared: () => declarations,
     scoped<DB>(viewer: Viewer): Scoped<DB> {
-      const scoper = new Scoper(viewer)
-      const plugin: KyselyPlugin = {
-        transformQuery: ({ node }) => {
-          if (!SelectQueryNode.is(node)) throw new Error('scoped(viewer) only runs select queries.')
-          return scoper.transformNode(node)
-        },
-        transformResult: async ({ result }) => result,
-      }
-      const reader = db.withPlugin(plugin)
-
-      // After a write: the record must be one the Viewer can see, and Private only as HH-22 allows.
-      const check = async (trx: Kysely<Any>, table: string, id: string) => {
-        const declaration = declarationOf(table)
-        const seen = await trx.selectFrom(table).select(`${table}.id`).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
-        if (seen) return
-        if (!('inherits' in declaration) && declaration.private) {
-          const row = await trx.selectFrom(table).selectAll().where('id', '=', id).executeTakeFirstOrThrow()
-          if (row[declaration.private]) throw new Refused('Only its Owner, or a Guardian of its Owner, can mark a record Private.')
-        }
-        throw new Refused('You can only add or change records you can see.')
-      }
-      // Said before the write, so a table's own check constraint never has to say it less clearly.
-      const notAlmirahPrivate = (table: string, row: Record<string, unknown>) => {
-        const declaration = declarationOf(table)
-        if ('inherits' in declaration || !declaration.private || !row[declaration.private]) return
-        if (!declaration.owner || (row[declaration.owner] ?? null) === null) throw new Refused('A record owned by the Almirah cannot be Private.')
-      }
-
+      const reader = new QueryCreator<Any>({ executor: scopedExecutor(db.getExecutor(), new Scoper(viewer)) })
+      // Every write is a transaction, so a refusal after the write leaves nothing behind.
+      const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(writer(viewer, trx)))
       return {
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {
           const row = await db.selectFrom(table).select('id').where((eb) => eb.not(visible(viewer, table))).limit(1).executeTakeFirst()
           return row !== undefined
         },
-        async insert(table: string, row: { id: string }) {
-          notAlmirahPrivate(table, row)
-          await db.transaction().execute(async (trx) => {
-            await trx.insertInto(table).values(row).execute()
-            await check(trx, table, row.id)
-          })
-        },
-        async update(table: string, id: string, patch: object) {
-          declarationOf(table)
-          return db.transaction().execute(async (trx) => {
-            const before = await trx.selectFrom(table).selectAll(table).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
-            if (!before) return false
-            const { id: _never, ...rest } = patch as Record<string, unknown>
-            notAlmirahPrivate(table, { ...before, ...rest })
-            if (Object.keys(rest).length) await trx.updateTable(table).set(rest).where('id', '=', id).execute()
-            await check(trx, table, id)
-            return true
-          })
-        },
+        insert: (table: string, row: { id: string }) => transaction((write) => write.insert(table, row)),
+        update: (table: string, id: string, patch: object) => transaction((write) => write.update(table, id, patch)),
+        transaction,
       }
     },
   }
