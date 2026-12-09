@@ -52,6 +52,10 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
   const matches = (given: unknown, secret: string) => typeof given === 'string' && timingSafeEqual(digest(given), digest(secret))
   // The one live pairing token. Showing a new QR code replaces it; starting to create the Almirah uses it up.
   let pairing: { token: string; until: number } | null = null
+  // True from the moment a pairing token is used until the Almirah exists or creating it failed. No new pairing token
+  // is given meanwhile, and only one is ever live, so there is one attempt at a time.
+  let creating = false
+  const BUSY = 'The Almirah is being created right now. Wait a moment, then reload this page.'
   const failures = { count: 0, lockedUntil: 0 }
 
   const guard: MiddlewareHandler = async (c, next) => {
@@ -70,6 +74,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
 
   // Step one: the setup password shows the QR code and the form, with a new pairing token in both (HH-2, HH-3).
   const unlock = async (c: Context, body: Body) => {
+    if (creating) return c.html(page('Set up Almirah', html`<p role="alert">${BUSY}</p>`), 409)
     if (now() < failures.lockedUntil) return c.html(page('Set up Almirah', unlockForm('Too many wrong setup passwords. Try again in 15 minutes.')), 429)
     if (!matches(body.setupPassword, password)) {
       if (++failures.count >= LOCKOUT.failures) {
@@ -101,7 +106,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
       return typeof value === 'string' ? value.trim() : ''
     }
     const fail = (status: 400 | 403, error: string) =>
-      json ? c.json({ error }, status) : c.html(page('Set up Almirah', status === 403 ? unlockForm(error) : form({ ...body, error })), status)
+      json ? c.json({ error }, status) : c.html(page('Set up Almirah', status === 400 ? form({ ...body, error }) : unlockForm(error)), status)
 
     const paired = pairing !== null && now() < pairing.until && matches(body.token, pairing.token)
     if (!paired) return fail(403, 'That pairing code is not right, or has expired. Enter the setup password again for a new one.')
@@ -114,15 +119,19 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
       return fail(400, `The password must be at least ${MIN_PASSWORD_LENGTH} characters.`)
     }
     pairing = null // It works once (HH-3).
-
-    // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
-    const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString() })
-    // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
-    await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
-    await db.transaction().execute(async (trx) => {
-      await trx.insertInto('almirah').values({ id: 1, name: almirahName, home_currency: homeCurrency, public_key: publicKey }).execute()
-      await insertMember(trx)
-    })
+    creating = true
+    try {
+      // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
+      const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString() })
+      // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
+      await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
+      await db.transaction().execute(async (trx) => {
+        await trx.insertInto('almirah').values({ id: 1, name: almirahName, home_currency: homeCurrency, public_key: publicKey }).execute()
+        await insertMember(trx)
+      })
+    } finally {
+      creating = false
+    }
 
     // Sign this device in, so the browser lands on Home.
     const signedIn = await auth.api.signInEmail({ body: { email, password: memberPassword }, headers: c.req.raw.headers, asResponse: true })

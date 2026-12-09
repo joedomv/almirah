@@ -168,6 +168,30 @@ test('a pairing token works once: a second use, or a token shown before the late
   expect([first.status, second.status].sort()).toEqual([303, 403])
 })
 
+test('while the Almirah is being created, another unlock or creation is refused (HH-3, HH-6)', async () => {
+  const s = await start()
+  const creating = s.setUp({ ...firstMember, token: await s.pair() })
+  await new Promise((resolve) => setTimeout(resolve, 0)) // it is past its checks, hashing the password
+  const second = await s.unlock(setupPassword)
+  expect(second.status).toBe(409)
+  expect(await second.text()).not.toContain('name="token"')
+  expect((await creating).status).toBe(303)
+})
+
+test('a second pairing token, issued before the first was used, cannot start a second creation (HH-3, HH-6)', async () => {
+  const s = await start()
+  const first = await s.pair()
+  const creating = s.setUp({ ...firstMember, token: first })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  // Another operator unlocks too, then tries to create with what they were given.
+  const page = await (await s.unlock(setupPassword)).text()
+  const other = /name="token" value="([0-9a-f]{32})"/.exec(page)?.[1] ?? 'f'.repeat(32)
+  const racing = await s.setUp({ ...firstMember, email: 'ravi@example.test', token: other })
+  expect([403, 404, 409]).toContain(racing.status)
+  expect((await creating).status).toBe(303)
+  expect(await s.db.selectFrom('member').select('email').execute()).toEqual([{ email: 'asha@example.test' }])
+})
+
 test('setup 31 minutes after start fails, and a restart reopens it (HH-4, acceptance 2)', async () => {
   const s = await start()
   const token = await s.pair()
