@@ -24,6 +24,7 @@ export interface Database {
   session: { id: string; token: string; userId: string; userAgent?: string | null; expiresAt: string; createdAt: string; updatedAt: string }
   verification: { id: string; identifier: string; value: string; expiresAt: string; createdAt: string; updatedAt: string }
   account: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
+  totp: { id: string; userId: string; secret: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
 }
 

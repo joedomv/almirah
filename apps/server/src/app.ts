@@ -41,8 +41,8 @@ export async function createApp({ db, secrets, clientDir, log = console.log, now
       const session = await auth.api.getSession({ headers: c.req.raw.headers })
       if (!session) return c.json({ error: 'Sign in first.' }, 401)
       const almirah = await db.selectFrom('almirah').select(['name', 'home_currency']).executeTakeFirstOrThrow()
-      const { name, email, role } = session.user
-      return c.json({ member: { name, email, role }, almirah: { name: almirah.name, homeCurrency: almirah.home_currency } }, 200)
+      const { name, email, role, twoFactorEnabled } = session.user
+      return c.json({ member: { name, email, role, totp: twoFactorEnabled === true }, almirah: { name: almirah.name, homeCurrency: almirah.home_currency } }, 200)
     })
     .route('/api/devices', devicesRoutes(db, auth))
     .route('/api/secrets', secretsRoutes(secrets, auth))
