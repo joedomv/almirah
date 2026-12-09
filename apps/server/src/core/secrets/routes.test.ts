@@ -68,6 +68,7 @@ test('no endpoint returns a secret (OPS-11, acceptance 4)', async () => {
 
   // Every route the app has, so an endpoint added later is scanned too.
   for (const route of app.routes) {
+    if (route.path === '/api/auth/*') continue // each of better-auth's endpoints gets a real request in auth-endpoints.test.ts
     const path = route.path.replace(/:\w+/g, settableSecrets[0]!).replace('*', '')
     const method = route.method === 'ALL' ? 'GET' : route.method
     const res = await app.request(path, method === 'GET' ? {} : { ...put(JSON.stringify({ value })), method })
