@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Platform, Pressable, Text, TextInput, View, type TextInputProps, type TextStyle } from 'react-native'
 
 // APP-23: text follows the reader's text size. iOS scales points by itself; the web needs rem.
@@ -67,6 +67,21 @@ export function useSubmit() {
     }
   }
   return { busy, problem, submit }
+}
+
+/**
+ * For a screen that loads more than once: `newest(answer, keep, fail)` passes on an answer only if no later load has
+ * started since, so a slow, older answer that finishes last never replaces a newer one.
+ */
+export function useNewest() {
+  const latest = useRef(0)
+  return useCallback(<T,>(answer: Promise<T>, keep: (value: T) => void, fail: () => void): Promise<void> => {
+    const mine = ++latest.current
+    return answer.then(
+      (value) => void (mine === latest.current && keep(value)),
+      () => void (mine === latest.current && fail()),
+    )
+  }, [])
 }
 
 /** A problem, said in words and announced by screen readers: never colour alone (APP-23). */

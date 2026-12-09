@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { SignIn } from '../sign-in/SignIn'
-import type { Safety } from '../api'
+import type { Device, Safety } from '../api'
 import { DevicesAndSignIn } from './DevicesAndSignIn'
 
 afterEach(cleanup)
@@ -158,4 +158,24 @@ test('given other server calls, the screen lists devices and passkeys from those
   rerender(<DevicesAndSignIn safety={safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: passkeys('New key') })} totpOn={false} onSignedOut={vi.fn()} />)
   await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull())
   await screen.findByText('New key')
+})
+
+test('an answer from server calls the screen no longer uses is ignored, even when it comes last (HH-8, HH-10)', async () => {
+  let answerOld = (_: Device[]) => {}
+  let answerOldKeys = (_: { id: string; name: string }[]) => {}
+  const old = safety({
+    devices: () => new Promise((resolve) => (answerOld = resolve)),
+    passkeys: { list: () => new Promise((resolve) => (answerOldKeys = resolve)), add: vi.fn(), remove: vi.fn() },
+  })
+  const { rerender } = render(<DevicesAndSignIn safety={old} totpOn={false} onSignedOut={vi.fn()} />)
+  const current = safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: { list: vi.fn().mockResolvedValue([{ id: 'k2', name: 'New key' }]), add: vi.fn(), remove: vi.fn() } })
+  rerender(<DevicesAndSignIn safety={current} totpOn={false} onSignedOut={vi.fn()} />)
+  await screen.findByText('New key')
+  await screen.findByRole('group', { name: 'Firefox on Mac' })
+
+  answerOld([laptop, phone])
+  answerOldKeys([{ id: 'k1', name: 'Old key' }])
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
+  expect(screen.queryByText('Old key')).toBeNull()
 })
