@@ -179,7 +179,9 @@ export const serverAddress = (): string => server || window.location.origin
 /** Accepts an invite (HH-15): makes this person a Member, then signs in. */
 export async function acceptInvite(token: string, fields: InviteFields): Promise<string | null> {
   const res = await api().api.invites.accept.$post({ json: { token, ...fields } })
-  if (!res.ok) return ((await res.json()) as { error: string }).error
+  // 403: the invite is used, perhaps by this very form when its answer was lost. If these details sign in, it was.
+  if (res.status === 403 && (await signIn(fields.email, fields.password).catch(() => 'not signed in')) === null) return null
+  if (!res.ok) return (await refusal(res)) ?? 'Joining failed. Try again.'
   return signInAfterJoining(fields.email, fields.password)
 }
 

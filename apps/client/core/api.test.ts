@@ -38,3 +38,30 @@ test('when the answer to creating the Almirah is lost and the retry finds it set
   await expect(setUp('0123abcd', fields)).rejects.toThrow()
   expect(await setUp('0123abcd', fields)).toBeNull()
 })
+
+// The server made the Member, the answer was lost, and the retry finds the invite used.
+function joinedThenLost(signIn: number) {
+  let accepts = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input)
+    if (url.endsWith('/api/invites/accept')) {
+      if (accepts++ === 0) throw new TypeError('Failed to fetch')
+      return Response.json({ error: 'This invite is no longer valid. Ask for a new one.' }, { status: 403 })
+    }
+    if (url.endsWith('/sign-in/email')) return Response.json(signIn === 200 ? { token: 'made-up', user: {} } : { message: 'Invalid email or password' }, { status: signIn })
+    throw new TypeError('Failed to fetch')
+  })
+}
+const ravi = { name: 'Ravi Example', email: 'ravi@example.test', password: 'made-up correct staple' }
+
+test('when the answer to joining is lost and the retry finds the invite used, the details that joined sign in (HH-15)', async () => {
+  joinedThenLost(200)
+  await expect(acceptInvite('0123abcd', ravi)).rejects.toThrow()
+  expect(await acceptInvite('0123abcd', ravi)).toBeNull()
+})
+
+test('a used invite whose details do not sign in is still refused in words (HH-14)', async () => {
+  joinedThenLost(401)
+  await expect(acceptInvite('0123abcd', ravi)).rejects.toThrow()
+  expect(await acceptInvite('0123abcd', ravi)).toBe('This invite is no longer valid. Ask for a new one.')
+})
