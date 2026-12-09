@@ -1,0 +1,180 @@
+import {
+  AliasNode,
+  expressionBuilder,
+  FromNode,
+  IdentifierNode,
+  OperationNodeTransformer,
+  SelectQueryNode,
+  TableNode,
+  type Expression,
+  type Insertable,
+  type JoinNode,
+  type Kysely,
+  type KyselyPlugin,
+  type OperationNode,
+  type QueryCreator,
+  type RawNode,
+  type SqlBool,
+  type Updateable,
+} from 'kysely'
+
+/**
+ * Who is asking (GLOSSARY: Viewer). `guardianOf` holds the Persons this Viewer is a Guardian of.
+ * Build one with `viewerOf` in `core/people/viewer.ts`, never by hand outside tests.
+ */
+export interface Viewer {
+  personId: string
+  role: 'full' | 'limited'
+  guardianOf: readonly string[]
+}
+
+/**
+ * How a table's records are seen (HH-24). Every record has a text `id` column.
+ * - `{ owner, private }`: the columns holding the Owner (a Person's id, or null for the Almirah) and the Private flag (0 or 1).
+ *   Leave `private` out for a table whose records are never Private. `owner: null` means the Almirah owns every record.
+ * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
+ * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
+ */
+export type Declaration = ({ owner: string | null; private?: string } | { inherits: string; via: string }) & { example?: Record<string, unknown> }
+
+/** A write that the visibility rules do not allow. The message can be shown to the Member. */
+export class Refused extends Error {}
+
+/** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
+export interface Scoped<DB> {
+  /** A Kysely query that sees only the Viewer's records, in every join and subquery. An undeclared table throws. */
+  selectFrom: QueryCreator<DB>['selectFrom']
+  /** True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10). */
+  hidesAny(table: keyof DB & string): Promise<boolean>
+  /** Adds a record the Viewer will be able to see, and may mark Private only as HH-22 allows. Throws `Refused` otherwise. */
+  insert<T extends keyof DB & string>(table: T, row: Insertable<DB[T]> & { id: string }): Promise<void>
+  /** Changes a record by id. False when the Viewer can see no such record. Throws `Refused` as `insert` does. */
+  update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
+}
+
+export interface Visibility {
+  declare(tables: Record<string, Declaration>): void
+  /** Every declaration so far: the privacy suite walks it. */
+  declared(): Readonly<Record<string, Declaration>>
+  scoped<DB>(viewer: Viewer): Scoped<DB>
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any
+
+export function createVisibility(db: Kysely<Any>): Visibility {
+  const declarations: Record<string, Declaration> = {}
+  const declarationOf = (table: string): Declaration => {
+    const declaration = declarations[table]
+    if (!declaration) throw new Error(`Table "${table}" has no visibility declaration, so it cannot be used through scoped(viewer) (HH-24).`)
+    return declaration
+  }
+
+  /** The one visibility rule (HH-21), as SQL over `table`'s own columns. */
+  const visible = (viewer: Viewer, table: string): Expression<SqlBool> => {
+    const eb = expressionBuilder<Any, Any>()
+    const declaration = declarationOf(table)
+    if ('inherits' in declaration) {
+      const parent = declaration.inherits
+      return eb(eb.ref(`${table}.${declaration.via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(visible(viewer, parent)))
+    }
+    const any: Expression<SqlBool>[] = []
+    // The Viewer is its Owner, or a Guardian of its Owner.
+    if (declaration.owner) any.push(eb(eb.ref(`${table}.${declaration.owner}`), 'in', [viewer.personId, ...viewer.guardianOf]))
+    // The Viewer is a Full Member and the record is not Private.
+    if (viewer.role === 'full') any.push(declaration.private ? eb(eb.ref(`${table}.${declaration.private}`), '=', 0) : eb.lit(true))
+    return any.length ? eb.or(any) : eb.lit(false)
+  }
+
+  /** Rewrites every table a query reads into "the rows of that table this Viewer may see". */
+  class Scoper extends OperationNodeTransformer {
+    readonly #viewer: Viewer
+    constructor(viewer: Viewer) {
+      super()
+      this.#viewer = viewer
+    }
+    #scope = (node: OperationNode): OperationNode => {
+      const table = TableNode.is(node) ? node : AliasNode.is(node) && TableNode.is(node.node) ? node.node : undefined
+      if (!table) {
+        // A subquery was rewritten on the way down. Anything else, raw SQL above all, could name a table unseen.
+        if (AliasNode.is(node) && SelectQueryNode.is(node.node)) return node
+        throw new Error('scoped(viewer) reads only tables and subqueries, never raw SQL.')
+      }
+      const name = table.table.identifier.name
+      const rows = expressionBuilder<Any, Any>().selectFrom(name).selectAll().where(visible(this.#viewer, name)).toOperationNode()
+      return AliasNode.create(rows, AliasNode.is(node) ? node.alias : IdentifierNode.create(name))
+    }
+    // Children first: the rows we put in must not be rewritten again.
+    protected override transformFrom(node: FromNode, queryId?: Any): FromNode {
+      return FromNode.create(super.transformFrom(node, queryId).froms.map(this.#scope))
+    }
+    protected override transformJoin(node: JoinNode, queryId?: Any): JoinNode {
+      const join = super.transformJoin(node, queryId)
+      return { ...join, table: this.#scope(join.table) }
+    }
+    // Raw SQL is opaque to the rewrite, so anything in it that could name a table is refused.
+    protected override transformRaw(node: RawNode, queryId?: Any): RawNode {
+      if (/\b(select|from|join|with|values|pragma)\b/i.test(node.sqlFragments.join(' '))) {
+        throw new Error('scoped(viewer) refuses raw SQL that reads a table. Build that part with the query builder.')
+      }
+      return super.transformRaw(node, queryId)
+    }
+  }
+
+  return {
+    declare: (tables) => void Object.assign(declarations, tables),
+    declared: () => declarations,
+    scoped<DB>(viewer: Viewer): Scoped<DB> {
+      const scoper = new Scoper(viewer)
+      const plugin: KyselyPlugin = {
+        transformQuery: ({ node }) => {
+          if (!SelectQueryNode.is(node)) throw new Error('scoped(viewer) only runs select queries.')
+          return scoper.transformNode(node)
+        },
+        transformResult: async ({ result }) => result,
+      }
+      const reader = db.withPlugin(plugin)
+
+      // After a write: the record must be one the Viewer can see, and Private only as HH-22 allows.
+      const check = async (trx: Kysely<Any>, table: string, id: string) => {
+        const declaration = declarationOf(table)
+        const seen = await trx.selectFrom(table).select(`${table}.id`).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
+        if (seen) return
+        if (!('inherits' in declaration) && declaration.private) {
+          const row = await trx.selectFrom(table).selectAll().where('id', '=', id).executeTakeFirstOrThrow()
+          if (row[declaration.private]) {
+            if (!declaration.owner || row[declaration.owner] === null) throw new Refused('A record owned by the Almirah cannot be Private.')
+            throw new Refused('Only its Owner, or a Guardian of its Owner, can mark a record Private.')
+          }
+        }
+        throw new Refused('You can only add or change records you can see.')
+      }
+
+      return {
+        selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
+        async hidesAny(table: string) {
+          const row = await db.selectFrom(table).select('id').where((eb) => eb.not(visible(viewer, table))).limit(1).executeTakeFirst()
+          return row !== undefined
+        },
+        async insert(table: string, row: { id: string }) {
+          declarationOf(table)
+          await db.transaction().execute(async (trx) => {
+            await trx.insertInto(table).values(row).execute()
+            await check(trx, table, row.id)
+          })
+        },
+        async update(table: string, id: string, patch: object) {
+          declarationOf(table)
+          return db.transaction().execute(async (trx) => {
+            const before = await trx.selectFrom(table).select(`${table}.id`).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
+            if (!before) return false
+            const { id: _never, ...rest } = patch as Record<string, unknown>
+            if (Object.keys(rest).length) await trx.updateTable(table).set(rest).where('id', '=', id).execute()
+            await check(trx, table, id)
+            return true
+          })
+        },
+      }
+    },
+  }
+}
