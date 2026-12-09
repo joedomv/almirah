@@ -61,7 +61,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 ### Jobs
 
 - **OPS-31** Background jobs run inside the server process, stored in SQLite. There is no separate worker and no Redis.
-- **OPS-32** A failed job is retried with exponential backoff, up to five times, then marked failed and listed in Status.
+- **OPS-32** A failed job is retried with exponential backoff (waits of 1, 2, 4 and 8 minutes), five tries in all, then marked failed and listed in Status.
 - **OPS-33** Scheduled jobs are stored in the database. A run missed while the server was down happens once when it comes back.
 
 ### Health
@@ -128,6 +128,6 @@ Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-membe
 
 1. **rclone and Google Drive.** Drive's rate limits, and whether rclone needs its own Google client id, have not been checked.
 2. **Litestream's supported targets and Backblaze's prices** are from memory and need checking.
-3. **The Google OAuth client type** (web application or desktop) is to be settled when building OPS-36.
+3. ~~**The Google OAuth client type**~~ Settled in #40: a "Web application" client whose redirect URI is `<PUBLIC_URL>/api/sources/gmail/callback`. Google takes only an https redirect, or localhost, so connecting Gmail needs `PUBLIC_URL` set to an https address (ADR 0010). Not yet checked against a real Google account: whether a private name such as a `.ts.net` address is accepted.
 4. **The minimum hardware** in OPS-8 is an estimate. Nothing has been measured.
 5. **TPM sealing of the master key** is described in the docs as an option. Its exact steps are unverified.

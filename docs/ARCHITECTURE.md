@@ -41,7 +41,7 @@ flowchart LR
 |---|---|---|
 | Server | TypeScript on Node 24, Hono | [0001](adr/0001-single-container-typescript-sqlite.md) |
 | Database | SQLite, accessed through Kysely, hand-written migrations | [0001](adr/0001-single-container-typescript-sqlite.md) |
-| Background jobs | `@boringnode/queue` on SQLite | [0001](adr/0001-single-container-typescript-sqlite.md) |
+| Background jobs | A jobs table of our own in SQLite (`core/jobs`) | [0001](adr/0001-single-container-typescript-sqlite.md) |
 | Client | Expo (React Native + web), typed through Hono's RPC client | [0009](adr/0009-areas-and-the-shared-core.md) |
 | Sign-in | better-auth: password, optional passkey and TOTP | [0004](adr/0004-sign-in-and-private-enforcement.md) |
 | AI | Vercel AI SDK, a model per job, cloud or local | [0006](adr/0006-asking-questions-with-ai.md) |

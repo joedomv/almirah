@@ -23,7 +23,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 ### Tracked senders
 
 - **CAP-5** The Almirah keeps one list of Tracked senders, shared by all Members. Each entry has an address or domain, the Area it belongs to, and who added it.
-- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it during onboarding.
+- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it, during onboarding or in Manage → Sources. (The list is one domain per sender, in `core/sources/sources.ts`; the domains are from public knowledge and not yet checked against real alerts.)
 - **CAP-7** Adding a Tracked sender starts a backfill of that sender's mail for every connected Member.
 - **CAP-8** Backfill reaches back 24 months by default. A Member can choose a different depth when they add the sender.
 
@@ -32,8 +32,8 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen.
 - **CAP-10** The Almirah fetches only messages that match a Tracked sender, or carry the `Almirah/Include` label. It never fetches or stores any other message.
 - **CAP-11** A message with the `Almirah/Skip` label is never fetched.
-- **CAP-12** A message is processed once. Its Gmail Message-ID is recorded, and a second arrival of the same ID is dropped.
-- **CAP-13** After handling a message, the Almirah labels it `Almirah/Processed`, or `Almirah/Failed` when no Capture could be made.
+- **CAP-12** A message is processed once. Its Message-ID header is recorded for the inbox's Person, and a second arrival of the same ID is dropped (and labelled again, so it is not asked for again).
+- **CAP-13** After handling a message, the Almirah labels it `Almirah/Processed`, or `Almirah/Failed` when no Capture could be made (today: the message has no text or HTML body). A message no rule matches is still a Capture, of kind `unmatched`, which the hourly job (CAP-21) takes up. The Almirah creates its four labels in each connected Gmail.
 - **CAP-14** The Person a message belongs to is the Member whose inbox it came from.
 
 ### From message to Capture
@@ -75,12 +75,12 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 | Table | Holds |
 |---|---|
-| `gmail_connection` | Member, Google account address, encrypted refresh token, last history position, status |
+| `gmail_connection` | Person, Google account address, status (connected, rejected, disconnected), when connected and when rejected, when last fetched. The refresh token is a secret (`gmail-refresh-token`, owned by the Person), never a column |
 | `tracked_sender` | address or domain, Area, added by, built-in or not |
 | `dismissed_sender` | Member, address |
 | `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model |
-| `message_seen` | Member, Gmail Message-ID, outcome |
-| `capture` | kind, Person, Source, raw text, extracted fields, produced by, status (new, merged, review, ignored), Document if any |
+| `message_seen` | Person, Message-ID header, outcome (processed, failed) |
+| `capture` | kind, Person, Private (on until something routes it), Source, raw text (From, To, Subject and Date lines, then the body), extracted fields, produced by, status (new, merged, review, ignored), Document if any |
 | `document` | content hash, file type, Owner, Private, Source |
 | `pdf_password` | Person, encrypted password, hint |
 
@@ -88,10 +88,12 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 | Endpoint | Does |
 |---|---|
-| `POST /api/sources/gmail/connect` | Starts the OAuth flow for the signed-in Member |
+| `GET /api/sources/gmail` | Each Member's connection and its state, whether the Google client is set up, and the redirect URI for the guide |
+| `POST /api/sources/gmail/connect` | Starts the OAuth flow for the signed-in Member: answers the consent-screen address (409 until the Google client is set up) |
+| `GET /api/sources/gmail/callback` | Google's redirect. Needs no session: a one-use `state`, ten minutes long, says who is connecting. Redirects to Manage → Sources with `?gmail=connected` or `?gmail=failed` |
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
 | `GET /api/sources/senders` | Lists Tracked senders with their subjects and verdicts |
-| `POST /api/sources/senders` | Tracks a sender, with a backfill depth |
+| `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
 | `PATCH /api/sources/verdicts/:id` | A Member overrides a verdict |
 | `POST /api/documents` | Uploads a file |
 | `GET /api/review?area=…` | Lists Review items visible to the Viewer |
@@ -99,7 +101,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 ## Screens
 
 - **Manage → Sources:** Gmail connection status per Member; Tracked senders, each listing its subjects as "parsed by rule", "read by AI" or "ignored"; the "needs a rule" flag; a discovery switch.
-- **Notifications:** Review items raised here: a new sender, a PDF that needs a password, an extraction that failed its checks, "Reconnect Gmail".
+- **Notifications:** Review items raised here: a new sender, a PDF that needs a password, an extraction that failed its checks, "Reconnect Gmail". (Until Review exists, "Reconnect Gmail" is shown from the connection's state, not stored as an item.)
 - **Upload:** from Manage → Documents.
 
 ## Acceptance
@@ -118,6 +120,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 ## Open questions
 
 1. **Backfill depth (CAP-8):** is 24 months the right default?
-2. **Fetch interval (CAP-9):** is 5 minutes right, or should Gmail push notifications replace polling later?
+2. **Fetch interval (CAP-9):** is 5 minutes right, or should Gmail push notifications replace polling later? Each regular fetch searches from a day before the last one; handled mail is left out by its label.
 3. **Kotak:** the owner's inbox had no Kotak transaction alerts, so its rules can only be written once alerts arrive.
 4. **Statements and CAS PDFs:** their parsing is not specified here. It needs its own spec, or a section in *Accounts and Transactions* and *Holdings and net worth*.
+5. **Gmail search syntax:** the label form `label:almirah-skip` for `Almirah/Skip`, and `from:` matching a whole domain, are how Gmail's web search behaves; Google's API pages do not state either. Check both with a real account.

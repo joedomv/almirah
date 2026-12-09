@@ -134,6 +134,10 @@ _Avoid_: Integration, connector, feed, provider
 An email sender whose messages the Almirah reads, on one list shared by all Members.
 _Avoid_: Filter, whitelist, known sender
 
+**Google client**:
+The OAuth client a self-hoster makes once in their own Google Cloud project, so the Almirah can read Gmail. Its id and secret are stored as secrets.
+_Avoid_: Google app, API key, credentials
+
 **Cross-check**:
 A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records.
 _Avoid_: Sync, reconciliation, validation
