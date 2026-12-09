@@ -1,0 +1,28 @@
+import { Link } from 'expo-router'
+import type { Me } from '../api'
+import { Body } from '../ui'
+
+// APP-15. Sections not built yet (Sources, Documents, Categories, Areas, Backups, Status) join this list as they arrive.
+const sections = [
+  { href: '/manage/people', label: 'People', limited: false },
+  { href: '/manage/accounts', label: 'Accounts', limited: true },
+  { href: '/manage/devices', label: 'Devices and sign-in', limited: true },
+  { href: '/manage/ai-models', label: 'AI models', limited: false },
+] as const
+
+/** Manage's list of sections: a Limited Member sees only those they can use (APP-15), and who their Guardians are (HH-19). */
+export function Sections({ member }: { member: Me['member'] }) {
+  const full = member.role === 'full'
+  return (
+    <>
+      {!full && <Body>{member.guardians.length ? `Your Guardians: ${member.guardians.join(', ')}.` : 'You have no Guardians.'}</Body>}
+      {sections
+        .filter((section) => full || section.limited)
+        .map((section) => (
+          <Link key={section.href} href={section.href} accessibilityLabel={section.label}>
+            <Body>{section.label}</Body>
+          </Link>
+        ))}
+    </>
+  )
+}

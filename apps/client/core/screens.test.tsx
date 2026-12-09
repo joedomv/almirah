@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { Sections } from './manage/Sections'
 import { Bar } from './shell/Bar'
 import { AcceptInvite } from './sign-in/AcceptInvite'
 import { Connect } from './sign-in/Connect'
@@ -164,4 +165,18 @@ test('when this device cannot save the address, Connect says so in words (APP-2)
   type("Or type your server's address", 'almirah.example.ts.net')
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
   expect((await screen.findByRole('alert')).textContent).toBe('Not done: This device could not save the address. Try again.')
+})
+
+const member = { name: 'Kavi Example', email: 'kavi@example.test', personId: 'p3', totp: false }
+
+test('Manage shows a Limited Member only the sections they can use, and who their Guardians are (APP-15, HH-19)', () => {
+  render(<Sections member={{ ...member, role: 'limited', guardians: ['Asha Example'] }} />)
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Accounts', 'Devices and sign-in'])
+  expect(screen.getByText('Your Guardians: Asha Example.')).toBeTruthy()
+})
+
+test('Manage shows a Full Member every section (APP-15)', () => {
+  render(<Sections member={{ ...member, role: 'full', guardians: [] }} />)
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['People', 'Accounts', 'Devices and sign-in', 'AI models'])
+  expect(screen.queryByText(/Guardians/)).toBeNull()
 })

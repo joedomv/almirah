@@ -42,7 +42,7 @@ export function Accounts() {
   const [accounts, setAccounts] = useState<Account[]>()
   const [asVisibleToYou, setAsVisibleToYou] = useState(false)
   const [people, setPeople] = useState<{ id: string; name: string }[]>([])
-  const [form, setForm] = useState({ ...blank, currency: almirah.homeCurrency })
+  const [form, setForm] = useState({ ...blank, currency: almirah.homeCurrency, owner: member.role === 'full' ? ALMIRAH : member.personId })
   const { busy, problem, setProblem, submit } = useSubmit()
   const set = (change: Partial<typeof form>) => setForm((was) => ({ ...was, ...change }))
 
@@ -86,7 +86,7 @@ export function Accounts() {
             balanceMinor,
           },
         }),
-      () => setForm({ ...blank, currency: almirah.homeCurrency }),
+      () => setForm({ ...blank, currency: almirah.homeCurrency, owner: member.role === 'full' ? ALMIRAH : member.personId }),
     )
   }
 
@@ -132,7 +132,8 @@ export function Accounts() {
       <Field label="Currency" value={form.currency} onChangeText={(currency) => set({ currency })} autoCapitalize="characters" maxLength={3} />
       <Choice
         label="Owner"
-        options={[{ value: ALMIRAH, label: almirah.name }, ...people.map((person) => ({ value: person.id, label: person.name }))]}
+        // Only a Full Member can own a record for the Almirah (HH-21, HH-30).
+        options={[...(member.role === 'full' ? [{ value: ALMIRAH, label: almirah.name }] : []), ...people.map((person) => ({ value: person.id, label: person.name }))]}
         value={form.owner}
         // Private is the Owner's choice alone, so it does not follow the Account to another Owner.
         onChange={(owner) => set({ owner, private: false })}

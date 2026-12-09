@@ -87,7 +87,7 @@ export function leaveServer(): void {
 export { changesServer }
 
 export interface Me {
-  member: { name: string; email: string; role: string; personId: string; totp: boolean }
+  member: { name: string; email: string; role: string; personId: string; totp: boolean; /** Names of this Member's Guardians (HH-19). */ guardians: string[] }
   almirah: { name: string; homeCurrency: string }
 }
 
