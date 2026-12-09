@@ -57,21 +57,26 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     advanced: { database: { generateId: () => newId() } },
     verification: { storeIdentifier: { default: 'plain', overrides: { [RESET]: { hash: async (id) => storedResetIdentifier(id) } } } },
     hooks: {
+      // Each attempt counts as a failure before the password is checked, with no await between the check and the count,
+      // so attempts sent all at once cannot all slip in under the limit. The answer then forgives it, or not.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return
-        const entry = failed.get(typedEmail(ctx.body))
-        if (entry && entry.count >= MAX_FAILED_SIGN_INS && now() - entry.last < LOCKED_MS) {
+        const email = typedEmail(ctx.body)
+        for (const [key, entry] of failed) if (now() - entry.last >= LOCKED_MS) failed.delete(key)
+        const count = failed.get(email)?.count ?? 0
+        if (count >= MAX_FAILED_SIGN_INS) {
           throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many wrong passwords. Sign-in for this email is refused for 15 minutes.' })
         }
+        failed.set(email, { count: count + 1, last: now() })
       }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return
         const email = typedEmail(ctx.body)
         const returned = ctx.context.returned
         if (!(returned instanceof APIError)) return void failed.delete(email)
-        if (returned.statusCode !== 401) return
-        for (const [key, entry] of failed) if (now() - entry.last >= LOCKED_MS) failed.delete(key)
-        failed.set(email, { count: (failed.get(email)?.count ?? 0) + 1, last: now() })
+        const entry = failed.get(email)
+        // Refused for another reason (a malformed request, or the lockout itself): not a wrong password.
+        if (entry && returned.statusCode !== 401 && returned.statusCode !== 429) entry.count--
       }),
     },
     plugins: [

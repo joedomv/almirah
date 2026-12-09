@@ -46,3 +46,11 @@ test('an email with no Member is refused the same way, so the refusal does not s
   // One account's failures do not lock another.
   expect((await signIn(s.app, password)).status).toBe(200)
 })
+
+test('wrong passwords sent all at once get no more than five tries (HH-11)', async () => {
+  const s = await startSignedIn()
+  const answers = await Promise.all(Array.from({ length: 12 }, () => signIn(s.app, 'not the password')))
+  expect(answers.filter((res) => res.status === 401)).toHaveLength(5)
+  expect(answers.filter((res) => res.status === 429)).toHaveLength(7)
+  expect((await signIn(s.app, password)).status).toBe(429)
+})
