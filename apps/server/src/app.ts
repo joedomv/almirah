@@ -8,7 +8,7 @@ import type { Db } from './core/db/open.ts'
 import { devicesRoutes } from './core/people/devices.ts'
 import { resetRoutes } from './core/people/reset-link.ts'
 import { createAuth } from './core/people/auth.ts'
-import { anyone, rolesDeclared } from './core/people/roles.ts'
+import { anyone, rolesDeclared, signInGate, webApp } from './core/people/roles.ts'
 import { invitesRoutes } from './core/people/invites.ts'
 import { leaveRoutes } from './core/people/leave.ts'
 import { meRoutes, membersRoutes, peopleRoutes, peopleTables } from './core/people/routes.ts'
@@ -58,7 +58,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     })
     .get('/api/version', anyone, (c) => c.json({ version }))
     .route('/', await createSetup({ db, auth, secrets, publicUrl, setupPassword, log, now }))
-    .on(['GET', 'POST'], '/api/auth/*', anyone, (c) => auth.handler(c.req.raw))
+    .on(['GET', 'POST'], '/api/auth/*', signInGate(auth), (c) => auth.handler(c.req.raw))
     .route('/api/me', meRoutes(core, auth))
     .route('/', resetRoutes({ db, auth, publicUrl, now }))
     .route('/api/devices', devicesRoutes(db, auth))
@@ -71,9 +71,9 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/finance', finance.register(core))
 
   if (clientDir) {
-    app.use('*', anyone, serveStatic({ root: clientDir }))
+    app.use('*', webApp, serveStatic({ root: clientDir }))
     // The web app is a single page: unknown paths get its index.
-    app.get('*', anyone, serveStatic({ root: clientDir, path: 'index.html' }))
+    app.get('*', webApp, serveStatic({ root: clientDir, path: 'index.html' }))
   }
   return app
 }

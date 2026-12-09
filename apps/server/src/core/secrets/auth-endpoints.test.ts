@@ -7,6 +7,7 @@ import { ALMIRAH } from './secrets.ts'
 // OPS-11 for better-auth's own endpoints (/api/auth/*). The first Member, with TOTP on, sends each one a request that does
 // its job, in this order. No answer may hold a stored secret, or the TOTP secret once it has been shown at enable.
 // An endpoint better-auth adds in an upgrade fails the first test until it is given a line here.
+// Endpoints the app does not use answer 404: `signInEndpoints` in core/people/roles.ts lists the ones it does (HH-32).
 
 const password = 'made-up horse battery'
 const newPassword = 'made-up staple correct'
@@ -37,14 +38,14 @@ const notSent = {
 }
 
 const requests: Record<string, Send | string> = {
-  '/ok': { method: 'GET', status: 200 },
-  '/error': { method: 'GET', status: 200 },
+  '/ok': { method: 'GET', status: 404 },
+  '/error': { method: 'GET', status: 404 },
   '/get-session': { method: 'GET', status: 200 },
-  '/verify-password': { method: 'POST', body: () => ({ password }), status: 200 },
-  '/update-user': { method: 'POST', body: () => ({ name: 'Asha Example' }), status: 200 },
-  '/update-session': { method: 'POST', body: () => ({}), status: 400 }, // sessions have no fields a Member may change
-  '/list-sessions': { method: 'GET', status: 200 },
-  '/list-accounts': { method: 'GET', status: 200 },
+  '/verify-password': { method: 'POST', body: () => ({ password }), status: 404 },
+  '/update-user': { method: 'POST', body: () => ({ name: 'Asha Example' }), status: 404 },
+  '/update-session': { method: 'POST', body: () => ({}), status: 404 }, // sessions have no fields a Member may change
+  '/list-sessions': { method: 'GET', status: 404 },
+  '/list-accounts': { method: 'GET', status: 404 },
   '/two-factor/enable': { method: 'POST', body: () => ({ password }), status: 200 },
   '/two-factor/verify-totp': { method: 'POST', body: (k) => ({ code: totpCode(k.totpSecret) }), status: 200 },
   '/two-factor/get-totp-uri': { method: 'POST', body: () => ({ password }), status: 404 }, // turned off (HH-8)
@@ -56,9 +57,9 @@ const requests: Record<string, Send | string> = {
   '/passkey/update-passkey': { method: 'POST', body: () => ({ id: 'made-up-passkey', name: 'Made-up key' }), status: 404 },
   '/passkey/delete-passkey': { method: 'POST', body: () => ({ id: 'made-up-passkey' }), status: 404 },
   '/change-password': { method: 'POST', body: () => ({ currentPassword: password, newPassword }), status: 200 },
-  '/sign-up/email': { method: 'POST', body: () => ({ name: 'Made-up Stranger', email: 'stranger@example.test', password: newPassword }), status: 400 },
-  '/reset-password': { method: 'POST', body: () => ({ token: 'made-up-token', newPassword }), status: 400 },
-  '/reset-password/:token': { method: 'GET', path: '/reset-password/made-up-token?callbackURL=/', status: 302 },
+  '/sign-up/email': { method: 'POST', body: () => ({ name: 'Made-up Stranger', email: 'stranger@example.test', password: newPassword }), status: 404 },
+  '/reset-password': { method: 'POST', body: () => ({ token: 'made-up-token', newPassword }), status: 404 },
+  '/reset-password/:token': { method: 'GET', path: '/reset-password/made-up-token?callbackURL=/', status: 404 },
   '/request-password-reset': notSent.email,
   '/verify-email': notSent.email,
   '/send-verification-email': notSent.email,
@@ -80,9 +81,9 @@ const requests: Record<string, Send | string> = {
   '/two-factor/disable': { method: 'POST', body: () => ({ password: newPassword }), status: 200 },
   // A second device signs in: its session is the one /revoke-session ends.
   '/sign-in/email': { method: 'POST', body: () => ({ email: 'asha@example.test', password: newPassword }), status: 200, otherDevice: true },
-  '/revoke-session': { method: 'POST', body: (k) => ({ token: k.sessionToken }), status: 200 },
-  '/revoke-other-sessions': { method: 'POST', body: () => ({}), status: 200 },
-  '/revoke-sessions': { method: 'POST', body: () => ({}), status: 200 },
+  '/revoke-session': { method: 'POST', body: (k) => ({ token: k.sessionToken }), status: 404 },
+  '/revoke-other-sessions': { method: 'POST', body: () => ({}), status: 404 },
+  '/revoke-sessions': { method: 'POST', body: () => ({}), status: 404 },
   '/sign-out': { method: 'POST', body: () => ({}), status: 200 },
 }
 

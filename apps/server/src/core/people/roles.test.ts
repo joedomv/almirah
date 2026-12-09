@@ -1,6 +1,10 @@
 import { expect, test } from 'vitest'
 import { startFresh, startSignedIn } from '../../test-support.ts'
-import { anyone } from './roles.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createAuth } from './auth.ts'
+import { anyone, signInEndpoints } from './roles.ts'
 
 test('an endpoint added without a role declaration refuses every request, and never runs (HH-32, acceptance 14)', async () => {
   // Routes can be added only before the first request, so this is a server nobody has set up; the check does not depend on who asks.
@@ -48,4 +52,32 @@ test("a Limited Member's request to every endpoint that changes something shared
   }
   // Reads of what only a Full Member manages are refused too.
   for (const path of ['/api/invites', '/api/secrets']) expect((await s.app.request(path, asKavi())).status, path).toBe(403)
+})
+
+test("the web app's fallback never authorizes an /api route, even one added after it (HH-32)", async () => {
+  const { app } = await startFresh({ clientDir: mkdtempSync(join(tmpdir(), 'almirah-web-')) })
+  let ran = false
+  app.get('/api/made-up-after-the-web-app', (c) => {
+    ran = true
+    return c.text('ran')
+  })
+  expect((await app.request('/api/made-up-after-the-web-app')).status).toBeGreaterThanOrEqual(400)
+  expect(ran).toBe(false)
+})
+
+test('of the sign-in endpoints, only those the app uses are reachable, each with the access it needs (HH-32)', async () => {
+  const s = await startSignedIn()
+  const origin = 'http://almirah.example.test'
+  const post = (path: string, init: RequestInit = {}) =>
+    s.app.request(`${origin}/api/auth${path}`, { ...init, method: 'POST', headers: { ...(init.headers as Record<string, string>), 'content-type': 'application/json', origin }, body: '{}' })
+  const reachable = Object.values((await createAuth(s.db, s.secrets)).api).flatMap((endpoint) => ('path' in endpoint && endpoint.path ? [endpoint.path] : []))
+  for (const path of reachable) {
+    const access = signInEndpoints[path]
+    const res = await post(path.replace(/:\w+/g, 'made-up'))
+    if (!access) expect(res.status, `${path} is not on the list, so it is refused`).toBe(404)
+    if (access === 'member') expect(res.status, `${path} needs a signed-in Member`).toBe(401)
+  }
+  // Refused even to a signed-in Full Member: changing the name here would part it from their Person.
+  expect((await post('/update-user', s.signedIn())).status).toBe(404)
+  expect(Object.keys(signInEndpoints).filter((path) => !reachable.includes(path)), 'the list names only real endpoints').toEqual([])
 })

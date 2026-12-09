@@ -285,7 +285,7 @@ test('nobody can sign themselves up, and /api/me refuses a request with no sessi
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ name: 'Mallory Example', email: 'mallory@example.test', password }),
   })
-  expect(res.status).toBe(400)
+  expect(res.status).toBe(404) // not on the list of sign-in endpoints the app uses (HH-32)
   expect((await s.app.request('/api/me')).status).toBe(401)
 })
 
