@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { sql } from 'kysely'
 import type { Db } from './core/db/open.ts'
 import { createAuth } from './core/people/auth.ts'
+import { invitesRoutes, peopleRoutes } from './core/people/invites.ts'
 import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
@@ -44,6 +45,8 @@ export async function createApp({ db, secrets, clientDir, log = console.log, now
       return c.json({ member: { name, email, role }, almirah: { name: almirah.name, homeCurrency: almirah.home_currency } }, 200)
     })
     .route('/api/secrets', secretsRoutes(secrets, auth))
+    .route('/api/invites', invitesRoutes({ db, auth, now }))
+    .route('/api/people', peopleRoutes({ db, auth }))
 
   if (clientDir) {
     app.use('*', serveStatic({ root: clientDir }))

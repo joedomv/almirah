@@ -6,12 +6,12 @@ import { createApp } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 
-/** For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. */
-export async function startSignedIn() {
+/** For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. `now` moves its clock. */
+export async function startSignedIn(now: () => number = Date.now) {
   const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: '1.0.0' })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   let token = ''
-  const app = await createApp({ db, secrets, log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
+  const app = await createApp({ db, secrets, now, log: (line) => (token = /[0-9a-f]{32}/.exec(line)![0]) })
   const res = await app.request('/setup', {
     method: 'POST',
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),
