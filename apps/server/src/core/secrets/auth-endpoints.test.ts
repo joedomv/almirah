@@ -101,7 +101,7 @@ test('no better-auth endpoint returns a secret, the TOTP secret included once it
   const secrets = [provider, (await s.secrets.get('auth-secret', ALMIRAH))!, (await s.secrets.get('server-private-key', ALMIRAH))!]
   const jar = new Map<string, string>()
   const keep = (res: Response) => cookiesOf(res).forEach((c) => jar.set(c.split('=')[0]!, c))
-  keep(new Response(null, { headers: { 'set-cookie': (s.signedIn().headers as Record<string, string>).cookie! } }))
+  keep(new Response(null, { headers: { 'set-cookie': s.signedIn().headers.cookie! } }))
   const known: Known = { totpSecret: '', backupCode: '', sessionToken: '' }
   const answers: string[] = []
 
@@ -116,10 +116,14 @@ test('no better-auth endpoint returns a secret, the TOTP secret included once it
     expect(res.status, `${path}: ${text.slice(0, 200)}`).toBe(send.status)
     if (!send.otherDevice) keep(res)
     if (path === '/two-factor/enable') {
-      known.totpSecret = new URL((JSON.parse(text) as { totpURI: string }).totpURI).searchParams.get('secret')!
+      const { totpURI }: { totpURI: string } = JSON.parse(text)
+      known.totpSecret = new URL(totpURI).searchParams.get('secret')!
       continue // the one answer that shows it (HH-8)
     }
-    if (path === '/two-factor/generate-backup-codes') known.backupCode = (JSON.parse(text) as { backupCodes: string[] }).backupCodes[0]!
+    if (path === '/two-factor/generate-backup-codes') {
+      const { backupCodes }: { backupCodes: string[] } = JSON.parse(text)
+      known.backupCode = backupCodes[0]!
+    }
     if (send.otherDevice) {
       known.sessionToken = (await s.db.selectFrom('session').select('token').orderBy('createdAt', 'desc').executeTakeFirstOrThrow()).token
     }

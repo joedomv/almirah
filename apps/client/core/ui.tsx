@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Platform, Pressable, Text, TextInput, View, type TextInputProps, type TextStyle } from 'react-native'
 
 // APP-23: text follows the reader's text size. iOS scales points by itself; the web needs rem.
+// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- react-native-web takes a rem string where React Native's types say number
 export const size = (rem: number) => (Platform.OS === 'web' ? `${rem}rem` : rem * 16) as number
 
 const text: TextStyle = { fontSize: size(1) }

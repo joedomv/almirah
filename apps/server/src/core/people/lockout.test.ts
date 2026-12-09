@@ -17,7 +17,7 @@ test('five wrong passwords in a row, and the sixth attempt is refused even with 
   const sixth = await signIn(s.app, password)
   expect(sixth.status).toBe(429)
   expect(sixth.headers.get('set-cookie')).toBeNull()
-  expect(((await sixth.json()) as { message: string }).message).toContain('15 minutes')
+  expect(await sixth.json()).toMatchObject({ message: expect.stringContaining('15 minutes') })
   // Capital letters in the email do not get around it.
   expect((await signIn(s.app, password, 'Asha@Example.test')).status).toBe(429)
 })
@@ -49,7 +49,7 @@ test('an email with no Member is refused the same way, so the refusal does not s
 
 test('wrong passwords sent all at once get no more than five tries (HH-11)', async () => {
   const s = await startSignedIn()
-  const answers = await Promise.all(Array.from({ length: 12 }, () => signIn(s.app, 'not the password')))
+  const answers = await Promise.all(Array.from({ length: 12 }, async () => signIn(s.app, 'not the password')))
   expect(answers.filter((res) => res.status === 401)).toHaveLength(5)
   expect(answers.filter((res) => res.status === 429)).toHaveLength(7)
   expect((await signIn(s.app, password)).status).toBe(429)

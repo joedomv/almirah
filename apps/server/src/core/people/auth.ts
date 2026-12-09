@@ -28,7 +28,7 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
   // HH-11: failed sign-ins in a row, by the email typed. Counting emails with no Member too keeps the refusal from saying who has an account.
   // shortcut: kept in memory, so a restart forgets them and they are not shared between processes; move to a table if the server ever runs as more than one.
   const failed = new Map<string, { count: number; last: number }>()
-  const typedEmail = (body: unknown) => String((body as { email?: unknown } | undefined)?.email ?? '').toLowerCase()
+  const typedEmail = (body: unknown) => (typeof body === 'object' && body !== null && 'email' in body ? String(body.email) : '').toLowerCase()
 
   return betterAuth({
     appName: 'Almirah', // the name an authenticator app shows beside the code

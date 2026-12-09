@@ -15,8 +15,8 @@ export const auth = (server: string) =>
 export const passkeysWork: boolean = false
 
 export const savedServer = async (): Promise<string | null> => {
-  const saved = await SecureStore.getItemAsync(SERVER_KEY)
-  return saved ? (JSON.parse(saved) as ServerLink).server : null
+  const saved: unknown = JSON.parse((await SecureStore.getItemAsync(SERVER_KEY)) ?? 'null')
+  return typeof saved === 'object' && saved !== null && 'server' in saved && typeof saved.server === 'string' ? saved.server : null
 }
 
 // The expo client's own keys for the session (storagePrefix 'almirah'). Writing '{}' is how it clears them itself at sign-out.

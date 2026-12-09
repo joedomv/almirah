@@ -12,7 +12,7 @@ async function start() {
       const res = await s.app.request(path, as(init))
       return { status: res.status, body: (await res.json().catch(() => null)) as any }
     }
-    const me = (await call('/api/me')).body.member.personId as string
+    const me = String((await call('/api/me')).body.member.personId)
     return { call, personId: me, add: (account: object) => call('/api/finance/accounts', send('POST', account)) }
   }
   const asha = await member(s.signedIn)
@@ -107,6 +107,7 @@ test('net worth counts only what the Viewer can see, with loans and card balance
 test('the newest Balance snapshot is the balance', async () => {
   const { asha, db } = await start()
   const { body } = await asha.add({ ...savings, ownerId: null, balanceMinor: 1_00 })
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a test reaches a Finance table the core's Database type does not list
   await db.insertInto('balance_snapshot' as never).values([
     { id: 'made-up-older', account_id: body.id, on_date: '2026-01-01', amount_minor: 9_00, source: 'member' },
     { id: 'made-up-newer', account_id: body.id, on_date: '2026-03-05', amount_minor: 2_00, source: 'member' },

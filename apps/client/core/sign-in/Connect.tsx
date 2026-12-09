@@ -42,7 +42,7 @@ export function Connect({ onConnect }: { onConnect: (link: ServerLink) => void }
 
   return (
     <Screen title="Find your Almirah">
-      <Button label="Scan a QR code" onPress={scan} />
+      <Button label="Scan a QR code" onPress={() => void scan()} />
       <Field label="Or type your server's address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" onSubmitEditing={() => use(address)} />
       <Problem>{problem}</Problem>
       <Button label="Connect" onPress={() => use(address)} disabled={!address.trim()} />

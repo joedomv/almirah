@@ -13,7 +13,7 @@ function reachable(root: unknown): unknown[] {
     seen.add(value)
     for (const key of Reflect.ownKeys(value)) {
       try {
-        walk((value as Record<PropertyKey, unknown>)[key])
+        walk(Reflect.get(value, key))
       } catch {}
     }
     walk(Object.getPrototypeOf(value))
@@ -27,6 +27,7 @@ test('neither the core an Area is given, nor what a route finds on its request, 
   const core = createCore({ auth: await createAuth(s.db, s.secrets), visibility: s.visibility, now: Date.now })
   const held: unknown[] = [core]
   const app = new Hono<SignedIn<unknown>>().get('/', core.signedIn(), (c) => {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- SignedIn<unknown> names no tables; any one will do to build a query
     held.push(c.var.viewer, c.var.scoped, c.var.scoped.selectFrom('person' as never))
     return c.text('ok')
   })

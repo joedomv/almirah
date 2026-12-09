@@ -1,4 +1,4 @@
-import { sql } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
@@ -57,7 +57,7 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 async function world(privateIds?: Record<string, string>) {
   const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
   const asRavi = await s.join()
-  const db = s.db as any
+  const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
   const asha: Viewer = { personId: await personOf('asha@example.test'), role: 'full', guardianOf: [] }
@@ -109,7 +109,7 @@ const mounted = [...new Set(withPrivate.app.routes.filter((route) => !(route.met
 const requests = mounted
   .filter((route) => !(route in exempt))
   .flatMap((route) => {
-    const [method, path] = route.split(' ') as [string, string]
+    const [method = '', path = ''] = route.split(' ')
     const fixture = fixtures[route]
     const paths = fixture?.path ? [fixture.path] : path.includes(':') ? Object.values(privateIds).map((id) => path.replace(/:\w+/g, id)) : [path]
     return paths.map((sent) => ({ route, method, path: sent, fixture }))
@@ -157,7 +157,7 @@ const counted = async (w: typeof without) =>
     await Promise.all(
       privateTables.map(async (table) => {
         const row: any = await w.visibility.scoped<any>(w.ravi).selectFrom(table).select((eb: any) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()
-        return [table, row.n as number]
+        return [table, Number(row.n)]
       }),
     ),
   )

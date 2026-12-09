@@ -9,10 +9,12 @@ import { openDatabase } from './core/db/open.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 import { createVisibility } from './core/visibility/visibility.ts'
 
-type As = (init?: RequestInit) => RequestInit
+/** A request's init, with its headers as a plain record so a test can read them back. */
+type Signed = RequestInit & { headers: Record<string, string> }
+type As = (init?: RequestInit) => Signed
 const withCookie =
   (cookie: string): As =>
-  (init = {}) => ({ ...init, headers: { ...(init.headers as Record<string, string>), cookie } })
+  (init = {}) => ({ ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), cookie } })
 const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
 /**
@@ -38,7 +40,7 @@ export async function startSignedIn(now?: () => number, clientDir?: string) {
   /** Another Member joins by invite and signs in: returns what `signedIn` is for the first Member. */
   const join_ = async (name = 'Ravi Example', email = 'ravi@example.test'): Promise<As> => {
     const password = 'made-up correct staple'
-    const invite = (await (await app.request('/api/invites', signedIn(json({ server: 'https://almirah.example.test' })))).json()) as { link: string }
+    const invite: { link: string } = await (await app.request('/api/invites', signedIn(json({ server: 'https://almirah.example.test' })))).json()
     await app.request('/api/invites/accept', json({ token: new URL(invite.link).searchParams.get('token'), name, email, password }))
     const origin = 'http://almirah.example.test'
     const session = await app.request(`${origin}/api/auth/sign-in/email`, { ...json({ email, password }), headers: { 'content-type': 'application/json', origin } })

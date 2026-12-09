@@ -106,12 +106,12 @@ export function People() {
         {invites?.map((invite) => (
           <View role="listitem" key={invite.id} style={{ gap: 4 }}>
             <Body>Not used yet. Expires {when(invite.expiresAt)}.</Body>
-            <Button label={`Cancel the invite that expires ${when(invite.expiresAt)}`} onPress={() => cancel(invite.id)} disabled={busy} />
+            <Button label={`Cancel the invite that expires ${when(invite.expiresAt)}`} onPress={() => void cancel(invite.id)} disabled={busy} />
           </View>
         ))}
       </View>
       <Problem>{problem}</Problem>
-      <Button label="Invite a Member" onPress={invite} disabled={busy} />
+      <Button label="Invite a Member" onPress={() => void invite()} disabled={busy} />
     </Screen>
   )
 }

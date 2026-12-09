@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
-import { api } from '../../core/api'
+import { api, refusal } from '../../core/api'
 import { useMe } from '../../core/shell/session'
 import { AsVisibleToYou, Body, Button, Choice, Field, Lock, PRIVATE_MEANS, Problem, Screen, size, Toggle } from '../../core/ui'
 import { money, toMinor } from './money'
@@ -65,7 +65,7 @@ export function Accounts() {
     setProblem(null)
     try {
       const res = await run()
-      if (!res.ok) setProblem(((await res.json()) as { error?: string }).error ?? 'The server refused. Try again.')
+      if (!res.ok) setProblem((await refusal(res)) ?? 'The server refused. Try again.')
       else {
         then?.()
         await load()

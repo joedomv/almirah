@@ -20,7 +20,7 @@ test('a Member lists their devices, with this one marked (HH-10)', async () => {
   await signInOn(s.app, iPhone)
   const res = await s.app.request('/api/devices', s.signedIn())
   expect(res.status).toBe(200)
-  const { devices } = (await res.json()) as { devices: { id: string; name: string; current: boolean; lastSeenAt: string }[] }
+  const { devices }: { devices: { id: string; name: string; current: boolean; lastSeenAt: string }[] } = await res.json()
   expect(devices).toHaveLength(2)
   expect(devices.map((d) => d.name)).toContain('Safari on iPhone')
   expect(devices.filter((d) => d.current)).toHaveLength(1)
@@ -41,7 +41,7 @@ test("a revoked device's next request is rejected, and the others stay signed in
   const phone = await signInOn(s.app, iPhone)
   expect((await s.app.request('/api/me', { headers: { cookie: phone } })).status).toBe(200)
 
-  const { devices } = (await (await s.app.request('/api/devices', s.signedIn())).json()) as { devices: { id: string; current: boolean }[] }
+  const { devices }: { devices: { id: string; current: boolean }[] } = await (await s.app.request('/api/devices', s.signedIn())).json()
   const res = await s.app.request(`/api/devices/${devices.find((d) => !d.current)!.id}`, s.signedIn({ method: 'DELETE' }))
   expect(res.status).toBe(204)
 
@@ -64,6 +64,5 @@ test("a Member cannot revoke another Member's device (HH-10)", async () => {
 
   expect((await s.app.request('/api/devices/s2', s.signedIn({ method: 'DELETE' }))).status).toBe(404)
   expect(await s.db.selectFrom('session').select('id').where('id', '=', 's2').execute()).toHaveLength(1)
-  const { devices } = (await (await s.app.request('/api/devices', s.signedIn())).json()) as { devices: unknown[] }
-  expect(devices).toHaveLength(1)
+  expect(await (await s.app.request('/api/devices', s.signedIn())).json()).toEqual({ devices: [expect.anything()] })
 })

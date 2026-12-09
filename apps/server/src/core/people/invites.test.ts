@@ -11,10 +11,10 @@ async function start() {
   const s = await startSignedIn(() => clock.now)
   const invite = async () => {
     const res = await s.app.request('/api/invites', s.signedIn(json({ server: 'https://almirah.example.ts.net' })))
-    const body = (await res.json()) as { id: string; link: string; qr: string; expiresAt: string }
+    const body: { id: string; link: string; qr: string; expiresAt: string } = await res.json()
     return { ...body, token: new URL(body.link).searchParams.get('token')! }
   }
-  const accept = (token: string, fields = ravi) => s.app.request('/api/invites/accept', json({ token, ...fields }))
+  const accept = (token: string | undefined, fields = ravi) => s.app.request('/api/invites/accept', json({ token, ...fields }))
   const get = async (path: string) => (await s.app.request(path, s.signedIn())).json() as Promise<any>
   return { ...s, clock, invite, accept, get }
 }
@@ -85,7 +85,7 @@ test('a token that was never issued is refused', async () => {
   const s = await start()
   await s.invite()
   expect((await s.accept('0'.repeat(32))).status).toBe(403)
-  expect((await s.accept(undefined as never)).status).toBe(403)
+  expect((await s.accept(undefined)).status).toBe(403)
 })
 
 test('a Member cancels an unused invite, and it then stops working (HH-16)', async () => {

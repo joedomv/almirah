@@ -30,10 +30,14 @@ export interface AccountInput extends AccountEdit {
   balanceMinor?: number | null
 }
 
+/** The fields of a JSON object that was sent, or null when it is not one. */
+const fieldsOf = (body: unknown): Record<string, unknown> | null =>
+  typeof body === 'object' && body !== null && !Array.isArray(body) ? { ...body } : null
+
 /** Checks the fields of an Account that were sent. Returns what is wrong, as a string. */
 function checkedEdit(body: unknown): string | AccountEdit {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Send the Account as a JSON object.'
-  const sent = body as Record<string, unknown>
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the Account as a JSON object.'
   const edit: AccountEdit = {}
   if (sent.name !== undefined) {
     if (typeof sent.name !== 'string' || !sent.name.trim()) return 'Give the Account a name.'
@@ -69,7 +73,7 @@ function checkedNew(body: unknown): string | AccountInput {
   if (name === undefined) return 'Give the Account a name.'
   if (kind === undefined) return `The kind must be one of: ${accountKinds.join(', ')}.`
   if (ownerId === undefined) return 'Set ownerId to a Person, or to null for the Almirah.'
-  const { currency, balanceMinor = null } = body as { currency?: unknown; balanceMinor?: unknown }
+  const { currency, balanceMinor = null } = fieldsOf(body) ?? {}
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return 'The currency must be an ISO code, such as INR.'
   if (balanceMinor !== null && (typeof balanceMinor !== 'number' || !Number.isSafeInteger(balanceMinor))) return 'The balance must be whole minor units, such as paise.'
   return { ...edit, name, kind, ownerId, currency, balanceMinor }
@@ -87,10 +91,10 @@ const columns = (input: AccountEdit) => ({
 
 /** The Accounts the Viewer can see, each with its newest Balance snapshot. */
 async function accounts(scoped: Scoped<Tables>) {
-  const newest = (eb: ExpressionBuilder<Tables, 'account'>, column: 'amount_minor' | 'on_date') =>
+  // The newest snapshot of the Account in the outer query; the caller picks its column.
+  const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
     eb
       .selectFrom('balance_snapshot')
-      .select(`balance_snapshot.${column}`)
       .whereRef('balance_snapshot.account_id', '=', 'account.id')
       .orderBy('balance_snapshot.on_date', 'desc')
       .orderBy('balance_snapshot.id', 'desc')
@@ -98,7 +102,7 @@ async function accounts(scoped: Scoped<Tables>) {
   const rows = await scoped
     .selectFrom('account')
     .selectAll('account')
-    .select((eb) => [newest(eb, 'amount_minor').as('balance_minor'), newest(eb, 'on_date').as('balance_on')])
+    .select((eb) => [newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'), newest(eb).select('balance_snapshot.on_date').as('balance_on')])
     .orderBy('account.id')
     .execute()
   return rows.map((row) => ({
@@ -110,8 +114,8 @@ async function accounts(scoped: Scoped<Tables>) {
     ownerId: row.owner_id,
     private: row.private === 1,
     inTotals: row.in_totals === 1,
-    balanceMinor: row.balance_minor as number | null,
-    balanceOn: row.balance_on as string | null,
+    balanceMinor: row.balance_minor,
+    balanceOn: row.balance_on,
   }))
 }
 

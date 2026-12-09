@@ -102,13 +102,13 @@ export async function openDatabase(options: OpenOptions): Promise<Db> {
 function appliedMigrations(sqlite: SQLite.Database): string[] {
   const table = sqlite.prepare("select 1 from sqlite_master where type = 'table' and name = 'kysely_migration'").get()
   if (!table) return []
-  return sqlite.prepare('select name from kysely_migration').all().map((row) => (row as { name: string }).name)
+  return sqlite.prepare<[], { name: string }>('select name from kysely_migration').all().map((row) => row.name)
 }
 
 function storedVersion(sqlite: SQLite.Database): string | undefined {
   const table = sqlite.prepare("select 1 from sqlite_master where type = 'table' and name = 'meta'").get()
   if (!table) return undefined
-  return (sqlite.prepare("select value from meta where key = 'server_version'").get() as { value: string } | undefined)?.value
+  return sqlite.prepare<[], { value: string }>("select value from meta where key = 'server_version'").get()?.value
 }
 
 /** Compares release versions such as `1.10.0` and `1.9.4` part by part, as numbers. */

@@ -9,18 +9,22 @@
   },
   "scripts": {
     "typecheck": "tsc -p scripts && pnpm -r typecheck",
+    "lint": "eslint .",
     "test": "vitest run",
     "import-rule": "depcruise apps",
     "secrets-scan": "node scripts/secrets-scan.ts",
-    "check": "pnpm typecheck && pnpm test && pnpm import-rule && pnpm secrets-scan",
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm import-rule && pnpm secrets-scan",
     "build": "pnpm --filter @almirah/client build",
     "start": "pnpm --filter @almirah/server start"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
     "dependency-cruiser": "^18.9.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^31.0.1",
     "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
   }
 }

@@ -1,3 +1,4 @@
+import SQLite from 'better-sqlite3'
 import { createHash, randomBytes } from 'node:crypto'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
@@ -63,7 +64,7 @@ export function invitesRoutes({ db, auth, now }: { db: Db; auth: Auth; now: () =
             })
             if (!used) return c.json({ error: NOT_VALID }, 403)
           } catch (e) {
-            if ((e as { code?: string }).code !== 'SQLITE_CONSTRAINT_UNIQUE') throw e
+            if (!(e instanceof SQLite.SqliteError && e.code === 'SQLITE_CONSTRAINT_UNIQUE')) throw e
             return c.json({ error: 'A Member already signs in with that email.' }, 409)
           }
           return c.json({ ok: true }, 201)

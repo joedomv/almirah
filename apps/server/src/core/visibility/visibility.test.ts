@@ -88,6 +88,7 @@ test('a table with no declaration cannot be read through scoped(viewer) (HH-24)'
   const { as } = await start()
   await expect(as(asha).selectFrom('diary').selectAll().execute()).rejects.toThrow(/diary.*no visibility declaration/)
   // Core tables nobody declared, such as the secrets, are refused the same way.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the point: a table the types do not offer, because it has no declaration
   await expect(as(asha).selectFrom('secret' as never).selectAll().execute()).rejects.toThrow(/no visibility declaration/)
 })
 
@@ -222,7 +223,7 @@ test('a parent the Viewer cannot see is refused exactly as a parent that does no
   const refusal = async (write: Promise<unknown>) => {
     const error = await write.then(() => null, (e) => e)
     expect(error).toBeInstanceOf(Refused)
-    return (error as Error).message
+    return error instanceof Error ? error.message : String(error)
   }
   const hidden = await refusal(as(ravi).insert('note_line', { id: 'l7', note_id: 'n-asha-private', text: 'made-up' }))
   const missing = await refusal(as(ravi).insert('note_line', { id: 'l8', note_id: 'no-such-note', text: 'made-up' }))

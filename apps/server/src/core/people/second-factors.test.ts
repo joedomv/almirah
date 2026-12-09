@@ -23,15 +23,15 @@ test('a Member adds TOTP; signing in then takes the password and a code (HH-8)',
   const s = await startSignedIn()
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     s.app.request(`/api/auth${path}`, { method: 'POST', headers: { ...json, ...headers }, body: JSON.stringify(body) })
-  const cookie = (s.signedIn().headers as Record<string, string>).cookie!
+  const cookie = s.signedIn().headers.cookie!
 
   const enabled = await post('/two-factor/enable', { password }, { cookie })
   expect(enabled.status).toBe(200)
-  const { totpURI, backupCodes } = (await enabled.json()) as { totpURI: string; backupCodes: string[] }
+  const { totpURI, backupCodes }: { totpURI: string; backupCodes: string[] } = await enabled.json()
   expect(totpURI).toMatch(/^otpauth:\/\/totp\/Almirah/)
   expect(backupCodes.length).toBeGreaterThan(0)
   // Not on until the Member proves their app shows the right code.
-  expect(((await (await s.app.request('/api/me', s.signedIn())).json()) as { member: { totp: boolean } }).member.totp).toBe(false)
+  expect(await (await s.app.request('/api/me', s.signedIn())).json()).toMatchObject({ member: { totp: false } })
   expect((await post('/two-factor/verify-totp', { code: totpCode(totpURI) }, { cookie })).status).toBe(200)
 
   // A new device: the password alone no longer gives a session.
@@ -44,7 +44,7 @@ test('a Member adds TOTP; signing in then takes the password and a code (HH-8)',
   const second = await post('/two-factor/verify-totp', { code: totpCode(totpURI) }, { cookie: cookies(first) })
   expect(second.status).toBe(200)
   const me = await s.app.request('/api/me', { headers: { cookie: cookies(second) } })
-  expect(((await me.json()) as { member: { totp: boolean } }).member.totp).toBe(true)
+  expect(await me.json()).toMatchObject({ member: { totp: true } })
 
   // The stored secret is not the one in the authenticator app (OPS-10).
   const row = await s.db.selectFrom('totp').select('secret').executeTakeFirstOrThrow()
@@ -64,13 +64,13 @@ test('a Member can start adding a passkey for the address they reached the serve
 
 test('once TOTP is set up, its secret cannot be read back, even with the password (HH-8)', async () => {
   const s = await startSignedIn()
-  let cookie = (s.signedIn().headers as Record<string, string>).cookie!
+  let cookie = s.signedIn().headers.cookie!
   const post = async (path: string, body: unknown) => {
     const res = await s.app.request(`/api/auth${path}`, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify(body) })
     cookie = cookies(res) || cookie // turning TOTP on renews the session
     return res
   }
-  const { totpURI } = (await (await post('/two-factor/enable', { password })).json()) as { totpURI: string }
+  const { totpURI }: { totpURI: string } = await (await post('/two-factor/enable', { password })).json()
   expect((await post('/two-factor/verify-totp', { code: totpCode(totpURI) })).status).toBe(200)
   expect((await s.app.request('/api/me', { headers: { cookie } })).status).toBe(200)
 

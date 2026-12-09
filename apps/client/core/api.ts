@@ -58,6 +58,12 @@ export interface Safety {
   signOut(): Promise<void>
 }
 
+/** What the server said when it refused a request: the `error` of its JSON answer, if it sent one. */
+export async function refusal(res: { json(): Promise<unknown> }): Promise<string | undefined> {
+  const body = await res.json().catch(() => null)
+  return typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : undefined
+}
+
 /** True when the app knows its server. */
 export async function loadServer(): Promise<boolean> {
   server ||= (await savedServer()) ?? ''
@@ -148,7 +154,7 @@ export async function setUp(token: string, fields: SetupFields): Promise<string 
     body: new URLSearchParams({ token, ...fields }).toString(),
   })
   if (res.status === 404) return 'This Almirah is already set up. Sign in instead.'
-  if (!res.ok) return ((await res.json()) as { error: string }).error
+  if (!res.ok) return (await refusal(res)) ?? 'Setup failed. Try again.'
   return signInAfterJoining(fields.email, fields.password)
 }
 

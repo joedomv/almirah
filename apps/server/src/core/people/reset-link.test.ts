@@ -17,7 +17,7 @@ const askForLink = (s: Started, email: string, init = s.signedIn()) =>
   s.app.request('https://almirah.example.test/api/reset-links', {
     ...init,
     method: 'POST',
-    headers: { ...(init.headers as Record<string, string>), 'content-type': 'application/json' },
+    headers: { ...init.headers, 'content-type': 'application/json' },
     body: JSON.stringify({ email }),
   })
 
@@ -27,7 +27,8 @@ const choose = (s: Started, link: string, chosen: string) =>
 async function linkFor(s: Started): Promise<string> {
   const res = await askForLink(s, 'Asha@example.test')
   expect(res.status).toBe(201)
-  return ((await res.json()) as { link: string }).link
+  const { link }: { link: string } = await res.json()
+  return link
 }
 
 test('a signed-in Member creates a reset link, and it sets a new password once (HH-12)', async () => {
@@ -57,7 +58,7 @@ test('a signed-in Member creates a reset link, and it sets a new password once (
 
 test('a reset link needs a session to create, and a Member to be for (HH-12)', async () => {
   const s = await startSignedIn()
-  expect((await askForLink(s, 'asha@example.test', {})).status).toBe(401)
+  expect((await askForLink(s, 'asha@example.test', { headers: {} })).status).toBe(401)
   expect((await askForLink(s, 'nobody@example.test')).status).toBe(404)
 })
 
@@ -107,7 +108,7 @@ test('the operator runs `almirah reset-password` and gets a link that works (HH-
 
   expect(() => run('reset-password', 'nobody@example.test')).toThrow(/No Member signs in with nobody@example\.test/)
   expect(() => run('nonsense')).toThrow(/almirah reset-password <email>/)
-})
+}, 20_000) // it starts the command three times
 
 test('the database holds only a digest of a reset link, never the link itself (HH-12, ADR 0007)', async () => {
   const s = await startSignedIn()

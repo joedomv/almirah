@@ -1,3 +1,4 @@
+import SQLite from 'better-sqlite3'
 import {
   AliasNode,
   expressionBuilder,
@@ -75,7 +76,7 @@ export interface Visibility {
   scoped<DB>(viewer: Viewer): Scoped<DB>
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// The tables a query names are known only when it runs, so the builders here are untyped.
 type Any = any
 
 export function createVisibility(db: Kysely<Any>): Visibility {
@@ -161,6 +162,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         if (!SelectQueryNode.is(node)) throw new Error('scoped(viewer) only runs select queries.')
         const query = inner.compileQuery(scoper.transformNode(node, queryId), queryId)
         compiled.add(query)
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- compileQuery is generic in its row type, which scoping does not change
         return query as never
       },
       executeQuery: (query, options) => inner.executeQuery(mine(query), options),
@@ -181,7 +183,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const seen = (table: string, id: unknown) =>
       conn.selectFrom(table).selectAll(table).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
     // HH-22: who may decide a record's Owner and whether it is Private: that Owner or their Guardian; for the Almirah's records, any Full Member.
-    const speaksFor = (owner: unknown) => (owner === null ? viewer.role === 'full' : owner === viewer.personId || viewer.guardianOf.includes(owner as string))
+    const speaksFor = (owner: unknown) => (owner === null ? viewer.role === 'full' : owner === viewer.personId || (typeof owner === 'string' && viewer.guardianOf.includes(owner)))
     const ownerRule = 'Only its Owner, or a Guardian of its Owner, can mark a record Private or change who owns it.'
     // Said before the write, so a table's own check constraint never has to say it less clearly.
     const notAlmirahPrivate = (declaration: Declaration, row: Record<string, unknown>) => {
@@ -203,7 +205,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       try {
         await write()
       } catch (e) {
-        if ((e as { code?: string }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY') throw new Refused(SAME_AS_MISSING)
+        if (e instanceof SQLite.SqliteError && e.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') throw new Refused(SAME_AS_MISSING)
         throw e
       }
     }
@@ -218,7 +220,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         const declaration = declarationOf(table)
         const before = await seen(table, id)
         if (!before) return false
-        const { id: _never, ...rest } = patch as Record<string, unknown>
+        const { id: _never, ...rest }: Record<string, unknown> = { ...patch }
         if ('owner' in declaration && declaration.owner) {
           const decides = [declaration.owner, ...('private' in declaration && declaration.private ? [declaration.private] : [])]
           if (decides.some((column) => column in rest && rest[column] !== before[column]) && !speaksFor(before[declaration.owner])) throw new Refused(ownerRule)
@@ -239,6 +241,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       // Every write is a transaction, so a refusal after the write leaves nothing behind.
       const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(writer(viewer, trx)))
       return {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {
           const row = await db.selectFrom(table).select('id').where((eb) => eb.not(visible(viewer, table))).limit(1).executeTakeFirst()
