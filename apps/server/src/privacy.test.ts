@@ -32,6 +32,7 @@ const undeclaredOnPurpose: Record<string, string> = {
   job: 'the job runner\'s queue: job names, payloads and errors, never shown to a Member as records',
   job_schedule: 'the job runner\'s schedules',
   message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
+  ai_job: 'the model each AI job uses (ASK-20): an Almirah-wide setting read by the server\'s jobs, not a record',
 }
 
 // Routes the suite does not send, each with the reason.

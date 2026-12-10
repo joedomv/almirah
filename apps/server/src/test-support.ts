@@ -15,6 +15,8 @@ import { viewerOf } from './core/people/viewer.ts'
 import { ALMIRAH } from './core/secrets/secrets.ts'
 import { addressOf, type Message } from './core/sources/capturing.ts'
 import { createFakeGoogle } from './core/sources/fake-google.ts'
+import { MockLanguageModelV4 } from 'ai/test'
+import { createModels, type Provider } from './core/ai/models.ts'
 
 /** A request's init, with its headers as a plain record so a test can read them back. */
 type Signed = RequestInit & { headers: Record<string, string> }
@@ -31,7 +33,7 @@ export const qrOf = (text: string): Promise<string> => QRCode.toString(text, { t
 export const SETUP_PASSWORD = 'made-up setup words'
 
 /** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL. */
-export async function startFresh({ now, clientDir, publicUrl, googleFetch }: { now?: () => number; clientDir?: string; publicUrl?: string; googleFetch?: typeof fetch } = {}) {
+export async function startFresh({ now, clientDir, publicUrl, googleFetch, providers }: { now?: () => number; clientDir?: string; publicUrl?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider> } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
@@ -39,9 +41,14 @@ export async function startFresh({ now, clientDir, publicUrl, googleFetch }: { n
   const clock = { now: Date.now() }
   const time = now ?? (() => clock.now)
   // Never started: a test runs what is due with `jobs.tick()`.
-  const jobs = createJobs({ db, now: time, log: () => {} })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
-  return { app, db, secrets, visibility, jobs, dataDir, clock }
+  // Every line the server logs, so a test can scan them (acceptance 10 of Sources and capture).
+  const logs: string[] = []
+  const log = (line: string) => void logs.push(line)
+  const jobs = createJobs({ db, now: time, log })
+  // No real model is ever reached from a test: a cloud or Ollama request fails as if the network were down.
+  const models = createModels({ db, secrets, providers, fetch: async () => Promise.reject(new Error('No network in tests.')) })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log })
+  return { app, db, secrets, visibility, jobs, models, dataDir, clock, logs }
 }
 
 /**
@@ -49,8 +56,8 @@ export async function startFresh({ now, clientDir, publicUrl, googleFetch }: { n
  * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test. `publicUrl` is PUBLIC_URL.
  * `googleFetch` stands in for Google: pass a `createFakeGoogle()`'s `fetch`.
  */
-export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch) {
-  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch })
+export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch, providers?: Record<string, Provider>) {
+  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch, providers })
   const { app } = fresh
   const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
   const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
@@ -89,11 +96,38 @@ export { hdfcUpiDebit }
 /** A JSON request's init, for `app.request`. */
 export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 
-/** Asha and Ravi, both Full Members; Asha's Gmail is connected and the domains of HDFC, ICICI and IDFC FIRST Bank are Tracked. */
-export async function startWithAlerts() {
+/**
+ * A fake model, behind the AI SDK's own model interface, as the `fake:model` of a provider of that name. Asked for a verdict
+ * (its prompt names a Subject) it answers `verdict`; asked to extract, `extraction` as JSON, or the text given. `prompts`
+ * holds every request it was sent, whole; `down` makes it fail like a model that cannot be reached (CAP-25).
+ */
+export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; extraction?: unknown }, local = true) {
+  const fake = {
+    prompts: [] as string[],
+    down: false,
+    provider: { local, make: async () => ({ languageModel: () => model }) } satisfies Provider,
+  }
+  const model = new MockLanguageModelV4({
+    doGenerate: async ({ prompt }) => {
+      const sent = JSON.stringify(prompt)
+      fake.prompts.push(sent)
+      if (fake.down) throw new Error('The made-up model is down.')
+      const text = sent.includes('Subject: ') ? verdict : typeof extraction === 'string' ? extraction : JSON.stringify(extraction)
+      return { content: [{ type: 'text', text }], finishReason: { unified: 'stop', raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }
+    },
+  })
+  return fake
+}
+
+/**
+ * Asha and Ravi, both Full Members; Asha's Gmail is connected and the domains of HDFC, ICICI and IDFC FIRST Bank are Tracked.
+ * With `model` (a `fakeModel()`), the hourly job's model is it.
+ */
+export async function startWithAlerts({ model }: { model?: ReturnType<typeof fakeModel> } = {}) {
   const google = createFakeGoogle()
   const clock = { now: Date.parse('2026-12-06T10:00:00Z') }
-  const s = await startSignedIn(() => clock.now, undefined, undefined, google.fetch)
+  const s = await startSignedIn(() => clock.now, undefined, undefined, google.fetch, model && { fake: model.provider })
+  if (model) await s.models.set('parse-fallback', { model: 'fake:model', localOnly: false, fallback: null })
   const asRavi = await s.join()
   await s.secrets.set('google-client-id', ALMIRAH, google.clientId)
   await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
@@ -122,7 +156,12 @@ export async function startWithAlerts() {
     const member = await s.db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow()
     return s.visibility.scoped<any>(await viewerOf(s.db, member)).selectFrom(table).selectAll().execute()
   }
-  return { ...s, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
+  /** An hour passes, so the hourly job runs (CAP-21), and the jobs run until nothing is due. */
+  const hourly = async () => {
+    clock.now += 60 * 60_000
+    for (let i = 0; i < 5; i++) await s.jobs.tick()
+  }
+  return { ...s, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen, hourly }
 }
 
 

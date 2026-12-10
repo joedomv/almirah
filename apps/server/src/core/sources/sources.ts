@@ -12,7 +12,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, type Captures } from './capturing.ts'
+import { addressOf, isFrom, type Captures } from './capturing.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
 
 const MINUTE = 60_000
@@ -44,6 +44,13 @@ export const sourcesTables: Record<string, Declaration> = {
     example: { address: 'made-up-bank.example', area: 'finance' },
   },
   capture: { owner: 'person_id', private: 'private', example: { kind: UNMATCHED, source: 'gmail', raw_text: 'Made-up alert text' } },
+  // The Almirah's verdicts (CAP-21, CAP-23): shown to Full Members in Manage → Sources, once a Full Member's mail had the
+  // subject (`listed`), and changed only by them. The hourly job reads all of it, for every inbox, a Limited Member's too.
+  subject_verdict: {
+    owner: null,
+    internalUse: "The hourly job looks up every message's sender and subject, whoever's inbox it came from, a Limited Member's too (CAP-21).",
+    example: { sender: 'alerts@made-up-bank.example', subject: 'debit alert for your account', verdict: 'read', decided_by: 'model', listed: 1 },
+  },
 }
 
 /** The senders the Almirah ships with (CAP-6): the v1 banks, the depositories and the registrars. Each becomes Tracked once a Full Member confirms it. */
@@ -178,8 +185,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const on = message.labelIds ?? []
     if (on.includes(labels.skip)) return false
     const address = addressOf(header(message.payload, 'From') ?? '')
-    const fromTracked = tracked.some((sender) => (sender.includes('@') ? address === sender : address.endsWith(`@${sender}`) || address.endsWith(`.${sender}`)))
-    return fromTracked || (periodic && on.includes(labels.include))
+    return tracked.some((sender) => isFrom(address, sender)) || (periodic && on.includes(labels.include))
   }
 
   /** Handles one message: checked by its metadata, then its body downloaded, checked again, and stored with its Message-ID in one transaction. */
@@ -240,6 +246,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           raw_text: `${heading}\n\n${body}`,
           fields: reading ? JSON.stringify(reading.fields) : null,
           produced_by: reading ? `rule:${reading.rule.id}` : null,
+          // The Include label overrides an "ignore" verdict in the hourly job (ADR 0013).
+          included: periodic && (message.labelIds ?? []).includes(labels.include) ? 1 : 0,
         })
         if (!reading) return
         const status = await reading.area.route({ id: captureId, kind: reading.rule.kind, personId: job.personId, fields: reading.fields }, visibility.writerIn(viewer, trx))

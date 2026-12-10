@@ -1,3 +1,13 @@
+import type { Models } from '../ai/models.ts'
+import { Unavailable } from '../ai/models.ts'
+import { newId } from '../db/id.ts'
+import type { Database, Db } from '../db/open.ts'
+import type { Jobs } from '../jobs/jobs.ts'
+import { viewerOf } from '../people/viewer.ts'
+import type { Viewer, Visibility } from '../visibility/visibility.ts'
+import { addressOf, bodyOf, isFrom, type Captures } from './capturing.ts'
+import { UNMATCHED } from './sources.ts'
+
 // The hourly job for mail no rule read (CAP-21 to CAP-25, ADR 0013).
 
 const MONTH = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi
@@ -32,4 +42,124 @@ export function normalised(subject: string, names: readonly string[]) {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+// A subject worth a model's verdict names money moving, an account or a bill; a sale or a newsletter is not.
+const MONEY = /(?:\b(?:debit|credit|spent|paid|pay|payment|transaction|txn|transfer|withdraw|deposit|refund|upi|neft|imps|rtgs|nach|mandate|autopay|emi|bill|due|statement|balance|account|a\/c|card|rs|inr|received|sent)|₹)/i
+const MARKETING = /\b(?:offer|offers|sale|discount|newsletter|webinar|pre-?approved|win|survey|congratulations|exclusive|invit\w*|upgrade)\b/i
+
+/** Step 2 of CAP-21, in plain code: from a Tracked sender (or labelled Include), and a subject about money, not marketing. */
+export const worthAsking = (sender: string, subject: string, tracked: readonly string[], included: boolean) =>
+  (included || tracked.some((address) => isFrom(sender, address))) && MONEY.test(subject) && !MARKETING.test(subject)
+
+/** A Capture's raw text, as the fetch job wrote it: the From, To, Subject and Date lines, a blank line, then the body. */
+function mailOf(raw: string) {
+  const split = raw.indexOf('\n\n')
+  const heading = raw.slice(0, split < 0 ? raw.length : split)
+  const line = (name: string) => new RegExp(`^${name}: (.*)$`, 'm').exec(heading)?.[1] ?? ''
+  const body = split < 0 ? '' : raw.slice(split + 2)
+  // The body as it came: an HTML one is read as its words, as the rules read it.
+  return { from: line('From'), subject: line('Subject'), date: Date.parse(line('Date')), text: bodyOf(/<[a-z!]/i.test(body) ? { from: '', html: body } : { from: '', text: body }) }
+}
+
+/** The JSON object in a model's answer, or undefined. What it holds is checked by the Area (CAP-22). */
+function answerOf(text: string): unknown {
+  try {
+    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+  } catch {
+    return undefined
+  }
+}
+
+const VERDICT = 'You sort the email a family receives from banks and other financial senders, by its sender and subject alone. Answer with one word: "read" if such an email may report a payment, a transaction, a balance, a statement or a bill; "ignore" if not.'
+
+type Tables = Pick<Database, 'capture' | 'person' | 'tracked_sender' | 'subject_verdict' | 'review_item'>
+
+export interface HourlyOptions {
+  db: Db
+  visibility: Visibility
+  capturing: Captures
+  models: Models
+  jobs: Jobs
+  log: (line: string) => void
+}
+
+/**
+ * The hourly job (CAP-21 to CAP-25, ADR 0013) for the Captures no rule read. For each, in this order: the verdict table, by
+ * sender and normalised subject; for a subject it has no verdict for, the keyword and domain check, then the model, which
+ * sees From and Subject only; then, for "read", the model's extraction from the masked body, which becomes the Capture's
+ * fields only through the Area's checks in code, and is placed and merged by the Area's `route` as a rule's Capture is.
+ * A Capture is read as its Member, through `scoped(viewer)`. The verdict table is the job's own to write.
+ * If the model is unavailable, the run ends and every Capture still waiting waits for the next one (CAP-25).
+ */
+export async function hourlyJob({ db, visibility, capturing, models, jobs, log }: HourlyOptions) {
+  const internal = visibility.internal<Tables>()
+  const verdictOf = (sender: string, subject: string) => internal.selectFrom('subject_verdict').select(['id', 'verdict']).where('sender', '=', sender).where('subject', '=', subject).executeTakeFirst()
+  const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'keyword' | 'model') => {
+    await db.insertInto('subject_verdict').values({ id: newId(), sender, subject, verdict, decided_by: decidedBy }).onConflict((oc) => oc.doNothing()).execute()
+    return (await verdictOf(sender, subject))!
+  }
+
+  /** One Capture, as its Member. Throws `Unavailable` when the model cannot be asked. */
+  const handle = async (capture: { id: string; raw_text: string; included?: number }, member: { personId: string; role: string }, viewer: Viewer, names: string[], tracked: { address: string; area: string }[]) => {
+    const mail = mailOf(capture.raw_text)
+    const sender = addressOf(mail.from)
+    const subject = normalised(mail.subject, names)
+    const included = capture.included === 1
+    let verdict = await verdictOf(sender, subject)
+    if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword')
+    if (!verdict) {
+      // Step 3: From and Subject only, the subject as the table keys it (masked, no digits or names).
+      const { text } = await models.ask('parse-fallback', { system: VERDICT, prompt: `From: ${sender}\nSubject: ${subject}` })
+      const said = /^\W*(read|ignore)\b/i.exec(text)?.[1]?.toLowerCase()
+      if (said !== 'read' && said !== 'ignore') return log('A model gave no verdict for a subject; its mail waits for the next run.')
+      verdict = await remember(sender, subject, said, 'model')
+    }
+    // Shown in Manage → Sources only once a Full Member's mail has had it (CAP-33).
+    if (member.role === 'full') await db.updateTable('subject_verdict').set({ listed: 1 }).where('id', '=', verdict.id).execute()
+    const scoped = visibility.scoped<Tables>(viewer)
+    if (verdict.verdict === 'ignore' && !included) return void (await scoped.update('capture', capture.id, { status: 'ignored', verdict_id: verdict.id }))
+    // shortcut: mail labelled Include from a sender no one Tracks goes to the first Area that reads mail; ask which once there are two.
+    const area = capturing.area(tracked.find((t) => isFrom(sender, t.address))?.area ?? '') ?? capturing.areas().find((a) => a.extraction)
+    const extraction = area?.extraction
+    if (!area || !extraction) return
+    // Step 4: the body, masked (ASK-16), and the day it came, so the model can write the year.
+    const sent = Number.isNaN(mail.date) ? 'unknown' : new Date(mail.date).toISOString().slice(0, 10)
+    const { text, model } = await models.ask('parse-fallback', { system: extraction.ask, prompt: `Received: ${sent}\n\n${masked(mail.text)}` })
+    await db.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdict.id).execute()
+    await db.transaction().execute(async (trx) => {
+      const write = visibility.writerIn<Tables>(viewer, trx)
+      const fields = await extraction.check(answerOf(text), { text: mail.text, date: mail.date, personId: member.personId }, write)
+      await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: `model:${model}`, verdict_id: verdict.id })
+      const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, write)
+      await write.update('capture', capture.id, { status })
+    })
+  }
+
+  jobs.define('hourly-mail', async () => {
+    const tracked = await internal.selectFrom('tracked_sender').select(['address', 'area']).execute()
+    // Mail set aside under a verdict a Member has since turned to "read" is read again.
+    const revived = (await internal.selectFrom('subject_verdict').select('id').where('verdict', '=', 'read').execute()).map((v) => v.id)
+    const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).execute()
+    try {
+      for (const member of members) {
+        const viewer = await viewerOf(db, member)
+        const scoped = visibility.scoped<Tables>(viewer)
+        const names = (await scoped.selectFrom('person').select('name').execute()).map((p) => p.name)
+        const waiting = await scoped
+          .selectFrom('capture')
+          .select(['id', 'raw_text', 'included'])
+          .where('kind', '=', UNMATCHED)
+          .where('person_id', '=', member.personId)
+          .where((eb) => eb.or([eb('status', '=', 'new'), ...(revived.length ? [eb.and([eb('status', '=', 'ignored'), eb('verdict_id', 'in', revived)])] : [])]))
+          .orderBy('id')
+          .execute()
+        for (const capture of waiting) await handle(capture, member, viewer, names, tracked)
+      }
+    } catch (e) {
+      if (!(e instanceof Unavailable)) throw e
+      log(`${e.message} Mail no rule read waits for the next run.`)
+    }
+  })
+  await jobs.every('hourly-mail', 60 * 60_000)
 }
