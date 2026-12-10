@@ -17,6 +17,7 @@ import * as m0022 from './0022_discovery.ts'
 import * as m0023 from './0023_ask.ts'
 import * as m0025 from './0025_backup_prune.ts'
 import * as m0027 from './0027_onboarding.ts'
+import * as m0028 from './0028_pinned_document.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -43,4 +44,5 @@ export const migrations: Record<string, Migration> = {
   '0025_backup_prune': m0025,
   // 0026 is left for #51.
   '0027_onboarding': m0027,
+  '0028_pinned_document': m0028,
 }

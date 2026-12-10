@@ -86,6 +86,7 @@ export interface Database {
   /** A Member's conversation with Ask, held for them alone (ASK-18). */
   /** A Member's "Get started" card: dismissed or not, and the steps they skipped, as a JSON list (APP-25). */
   onboarding: { id: string; person_id: string; private: Generated<number>; dismissed: Generated<number>; skipped: Generated<string> }
+  pinned_document: { id: string; document_id: string; person_id: string }
   conversation: { id: string; person_id: string; private: Generated<number>; title: string; created_at: number }
   /** One question and its answer, with its links and withheld names as JSON (ASK-19). */
   message: { id: string; conversation_id: string; question: string; answer: string; links: string; used: string; withheld: string; as_visible: Generated<number>; local: Generated<number>; asked_at: number }

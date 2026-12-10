@@ -32,11 +32,13 @@ export const UNREADABLE = 'document.unreadable'
 export type State = 'open' | 'locked' | 'unreadable'
 const reviewKind = { locked: NEEDS_PASSWORD, unreadable: UNREADABLE } as const
 
-export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'member' | 'review_item'>
+export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'member' | 'review_item' | 'pinned_document'>
 
 export const documentTables: Record<string, Declaration> = {
   // The hash is the made-up bytes' (`made-up document bytes`), which the privacy suite writes as its file.
   document: { owner: 'owner_id', private: 'private', example: { hash: '1cca631d4d6b16d3c679de2f43c11bca8258ad3be02957c7ccbe7d5e7ac74551', type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
+  // APP-21: a Member's pin, for their devices to keep the Document offline. Theirs alone, while they see the Document.
+  pinned_document: { inherits: 'document', via: 'document_id', heldFor: 'person_id', example: {} },
 }
 
 const startsWith = (bytes: Uint8Array, at: number, expected: number[]) => expected.every((byte, i) => bytes[at + i] === byte)
@@ -255,8 +257,10 @@ export function documentsRoutes({ core, db, visibility, documents, secrets, back
   return (
     new Hono<SignedIn<DocumentTables>>()
       .get('/', core.signedIn<DocumentTables>(), async (c) => {
-        const rows = await c.var.scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'state', 'source', 'added_at']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
-        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, state: row.state, source: row.source, addedAt: row.added_at }))
+        const { scoped, viewer } = c.var
+        const rows = await scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'state', 'source', 'added_at']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
+        const pins = new Set((await scoped.selectFrom('pinned_document').select('document_id').where('person_id', '=', viewer.personId).execute()).map((pin) => pin.document_id))
+        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, state: row.state, source: row.source, addedAt: row.added_at, pinned: pins.has(row.id) }))
         return c.json({ documents: list, asVisibleToYou: await c.var.scoped.hidesAny('document') }, 200)
       })
       // CAP-29: a file from the web or the iOS app, owned by the Member who sends it.
@@ -301,6 +305,26 @@ export function documentsRoutes({ core, db, visibility, documents, secrets, back
           'content-security-policy': "sandbox; default-src 'none'",
           'cache-control': 'private, no-store',
         })
+      })
+      // APP-21: pins a Document the Viewer sees, for them alone; their devices keep it for offline use. Pinning twice is one pin.
+      .put('/:id/pin', core.signedIn<DocumentTables>(), async (c) => {
+        const { scoped, viewer } = c.var
+        const id = c.req.param('id')
+        const pinned = await scoped.transaction(async (write) => {
+          if (!(await write.selectFrom('document').select('id').where('id', '=', id).executeTakeFirst())) return false
+          const mine = await write.selectFrom('pinned_document').select('id').where('document_id', '=', id).where('person_id', '=', viewer.personId).executeTakeFirst()
+          if (!mine) await write.insert('pinned_document', { id: newId(), document_id: id, person_id: viewer.personId })
+          return true
+        })
+        return pinned ? c.body(null, 204) : c.json({ error: 'No such Document.' }, 404)
+      })
+      .delete('/:id/pin', core.signedIn<DocumentTables>(), async (c) => {
+        const { scoped, viewer } = c.var
+        await scoped.transaction(async (write) => {
+          const mine = await write.selectFrom('pinned_document').select('id').where('document_id', '=', c.req.param('id')).where('person_id', '=', viewer.personId).executeTakeFirst()
+          if (mine) await write.delete('pinned_document', mine.id)
+        })
+        return c.body(null, 204)
       })
       // CAP-31: a password for the Member's own locked PDFs. Kept, encrypted and write-only, only when it opens one of them.
       .post(

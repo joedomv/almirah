@@ -114,6 +114,9 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
   // The password of the locked PDF Asha uploaded on both servers.
   'POST /api/documents/passwords': { body: { password: 'made-up-pass' } },
+  // APP-21: a pin is the sender's own; pinning one of Asha's Private Documents is refused as if it did not exist.
+  'PUT /api/documents/:id/pin': { body: {} },
+  'DELETE /api/documents/:id/pin': { body: {} },
   // CAT-5, CAT-11: the shared list. A Category or Payee deleted or merged away is gone, so each sender takes a spare of its own.
   'POST /api/finance/categories': { body: { name: 'Made-up added' }, ignore: ['id'] },
   'PATCH /api/finance/categories/:id': { path: (here: Here) => `/api/finance/categories/${here.ids.category}`, body: { name: 'Made-up renamed' } },
@@ -280,6 +283,8 @@ async function world(privateIds?: Record<string, string>) {
       if (table === 'member_ai' && !isPrivate) row.person_id = meera
       // A card is held for its Member alone, like a conversation: the open one is Ravi's (APP-25).
       if (table === 'onboarding' && !isPrivate) row.person_id = ravi.personId
+      // A pin is held for its Member alone: Ravi's on the open Document, Asha's on her Private one (APP-21).
+      if (table === 'pinned_document') row.person_id = isPrivate ? asha.personId : ravi.personId
       if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
       // A conversation is held for its Member alone: the open one is Ravi's, so he has one to see (ASK-18).
       if (table === 'conversation' && !isPrivate) row.person_id = ravi.personId
@@ -396,14 +401,21 @@ const rootOf = (declared: Readonly<Record<string, Declaration>>, table: string):
   return 'inherits' in declaration ? rootOf(declared, declaration.inherits) : declaration
 }
 
-/** A table whose records are held for their Owner, always: no one else sees or counts them. */
-const alwaysHeld = (table: string) => {
-  const root = rootOf(declared, table)
-  return 'heldFor' in root && root.heldFor !== undefined && root.heldFor === root.owner
-}
-
 const without = await world()
 const declared = without.declared
+// The tables whose own `heldFor` column is required: every record is held for someone (a pin, APP-21).
+const heldRequired = new Set<string>()
+for (const [table, declaration] of Object.entries(declared)) {
+  if (!('heldFor' in declaration && declaration.heldFor)) continue
+  const columns = await sql<{ name: string; notnull: number }>`select name, "notnull" from pragma_table_info(${table})`.execute(without.db)
+  if (columns.rows.some((column) => column.name === declaration.heldFor && column.notnull === 1)) heldRequired.add(table)
+}
+
+/** A table whose records are always held, for their Owner or another required Person: no one else sees or counts them. */
+const alwaysHeld = (table: string) => {
+  const root = rootOf(declared, table)
+  return heldRequired.has(table) || ('heldFor' in root && root.heldFor !== undefined && root.heldFor === root.owner)
+}
 // The tables a Private record can live in: those whose root has an Owner and a Private column.
 const privateTables = Object.keys(declared).filter((table) => {
   const root = rootOf(declared, table)

@@ -317,3 +317,20 @@ test('an upload is a Source: refused, and nothing kept, until a backup target ex
   await s.app.request('/api/backups/later', s.signedIn({ method: 'POST' }))
   expect((await s.upload(s.signedIn, await madeUpPdf('Made-up statement'), 'statement.pdf')).status).toBe(201)
 })
+
+test('a Member pins a Document they see, for themselves alone; unpinning takes it back; one they cannot see cannot be pinned (APP-21)', async () => {
+  const s = await start()
+  const open: { id: string } = await (await s.upload(s.signedIn, await madeUpPdf('Made-up policy'), 'policy.pdf')).json()
+  const hidden: { id: string } = await (await s.upload(s.signedIn, await madeUpPdf('Made-up will'), 'will.pdf', { isPrivate: true })).json()
+  const pin = (as: As, id: string, method: 'PUT' | 'DELETE') => s.app.request(`/api/documents/${id}/pin`, as({ method }))
+  const pinned = async (as: As) => (await s.list(as)).documents.filter((d) => (d as { pinned?: boolean }).pinned).map((d) => d.id)
+
+  expect((await pin(s.asRavi, open.id, 'PUT')).status).toBe(204)
+  expect((await pin(s.asRavi, open.id, 'PUT')).status).toBe(204)
+  expect(await pinned(s.asRavi)).toEqual([open.id])
+  expect(await pinned(s.signedIn)).toEqual([])
+  expect((await pin(s.asRavi, hidden.id, 'PUT')).status).toBe(404)
+
+  expect((await pin(s.asRavi, open.id, 'DELETE')).status).toBe(204)
+  expect(await pinned(s.asRavi)).toEqual([])
+})
