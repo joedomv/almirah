@@ -255,3 +255,11 @@ test('before any data exists, the card says "Connect Gmail to begin" and shows n
   expect(screen.queryByRole('list', { name: 'Net worth' })).toBeNull()
   expect(screen.queryByText(/INR|Spent this month|Bills? due/)).toBeNull()
 })
+
+test('each Account shows the date of its last alert email, and a warning in words when alerts may not be reaching the inbox (APP-32, APP-23)', async () => {
+  server({ accounts: [{ ...account, lastAlertOn: '2026-11-02', alertsMissing: true }, { ...account, id: 'a2', name: 'Made-up wallet', lastAlertOn: null, alertsMissing: false }] })
+  show(<Accounts />)
+  expect(await screen.findByText('Last alert email: 2026-11-02.')).toBeTruthy()
+  expect(screen.getByText('Warning: Made-up savings has statement rows but no alert email for 30 days. Its alerts may not be reaching this inbox.')).toBeTruthy()
+  expect(screen.getByText('No alert email yet.')).toBeTruthy()
+})
