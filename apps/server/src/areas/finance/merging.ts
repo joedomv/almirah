@@ -145,3 +145,81 @@ export async function memberSet(write: Writer<Tables>, transactionId: string): P
   const row = await write.selectFrom('transaction').select('member_set').where('id', '=', transactionId).executeTakeFirst()
   return row ? JSON.parse(row.member_set) : []
 }
+
+/** The Captures behind a Transaction, oldest link first, with the fields each was read with. */
+async function capturesBehind(write: Writer<Tables>, transactionId: string) {
+  const rows = await write
+    .selectFrom('transaction_capture')
+    .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+    .select(['transaction_capture.id as link', 'capture.id', 'capture.person_id', 'capture.fields'])
+    .where('transaction_capture.transaction_id', '=', transactionId)
+    .orderBy('transaction_capture.id')
+    .execute()
+  return rows.map((row) => ({ link: row.link, id: row.id, personId: row.person_id, fields: row.fields === null ? null : readable(JSON.parse(row.fields)) }))
+}
+
+/** Fields that can make a Transaction: an amount and a date were read. */
+const readable = (fields: AlertFields): Readable['fields'] | null => {
+  const { amountMinor, date } = fields
+  return amountMinor === null || date === null ? null : { ...fields, amountMinor, date }
+}
+
+/**
+ * What the Captures behind a Transaction say, after one has left it (TXN-15): the first one's amount, date and other side,
+ * the reference any of them carries (TXN-10), and its Spender (TXN-17), unless a Member set the Spender (TXN-14).
+ */
+async function rederive(write: Writer<Tables>, transactionId: string, account: Placed) {
+  const behind = await capturesBehind(write, transactionId)
+  const first = behind.find((capture) => capture.fields !== null)
+  if (!first?.fields) return
+  const { fields } = first
+  const reference = behind.map((capture) => sameReference(capture.fields?.reference ?? null)).find((r) => r !== null) ?? null
+  const keepSpender = (await memberSet(write, transactionId)).includes('spender_id')
+  await write.update('transaction', transactionId, {
+    on_date: fields.date,
+    amount_minor: fields.amountMinor,
+    currency: fields.currency,
+    direction: fields.direction,
+    description: fields.description,
+    reference,
+    ...(!keepSpender && { spender_id: await spenderFor(write, account, { personId: first.personId, fields }) }),
+  })
+}
+
+/**
+ * TXN-15: undoes a merge. The chosen Capture leaves its Transaction for a new one of its own, made from its fields alone,
+ * and the Transaction is worked out again from the Captures still behind it. A string says why not; undefined when the
+ * Viewer can see no such Transaction.
+ */
+export async function split(write: Writer<Tables>, transactionId: string, captureId: string): Promise<string | undefined | { id: string }> {
+  const transaction = await write.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select(['account.id', 'account.owner_id']).where('transaction.id', '=', transactionId).executeTakeFirst()
+  if (!transaction) return undefined
+  const account: Placed = { id: transaction.id, owner_id: transaction.owner_id }
+  const behind = await capturesBehind(write, transactionId)
+  const leaving = behind.find((capture) => capture.id === captureId)
+  if (!leaving) return 'That Capture is not behind this Transaction.'
+  if (behind.length < 2) return 'This is the only Capture behind the Transaction, so there is no merge to undo.'
+  if (!leaving.fields) return 'That Capture has no amount or date to make a Transaction from.'
+  const id = await made(write, { id: captureId, personId: leaving.personId, fields: leaving.fields }, account)
+  await write.update('transaction_capture', leaving.link, { transaction_id: id })
+  await rederive(write, transactionId, account)
+  return { id }
+}
+
+/**
+ * A Transaction now on `account`, its Owner perhaps new (TXN-8): its Spender is worked out again from its first Capture
+ * (TXN-17), unless a Member set it (TXN-14).
+ */
+export async function respend(write: Writer<Tables>, transactionId: string, account: Placed) {
+  if ((await memberSet(write, transactionId)).includes('spender_id')) return
+  const first = (await capturesBehind(write, transactionId)).find((capture) => capture.fields !== null)
+  if (first?.fields) await write.update('transaction', transactionId, { spender_id: await spenderFor(write, account, { personId: first.personId, fields: first.fields }) })
+}
+
+/** TXN-8: a proposed Account's Transactions move into the Account its identifier is attached to. */
+export async function attach(write: Writer<Tables>, from: string, target: Placed) {
+  for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', from).orderBy('id').execute()) {
+    await write.update('transaction', id, { account_id: target.id })
+    await respend(write, id, target)
+  }
+}

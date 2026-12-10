@@ -285,3 +285,47 @@ test('a suspected duplicate on an Account the Almirah owns is for any Full Membe
   expect((await s.get<Items>('/api/review', s.asRavi)).items).toEqual([])
   expect((await decide(s, held!.id, { transactionId: null }, s.asRavi)).status).toBe(404)
 })
+
+const unmerge = (s: World, id: string, captureId: string) => s.app.request(`/api/finance/transactions/${id}/unmerge`, s.signedIn(json('POST', { captureId })))
+
+test('undoing a merge leaves the original Transaction as its remaining Captures say: a later copy of the split alert then joins the split one alone (TXN-15, TXN-10)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  // A, with no reference, then B for the same payment: the Member says B is A's.
+  await captured(s, { amountMinor: 55_500, reference: null })
+  const { id: b } = await captured(s, { amountMinor: 55_500, reference: '100000000031' })
+  const [t1] = (await transactionsOf(s, account)).filter((t) => t.amountMinor === 55_500)
+  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { transactionId: t1!.id })
+  expect((await unmerge(s, t1!.id, b)).status).toBe(200)
+  // B's copy matches the Transaction B now makes alone, by its reference; A's Transaction has none, so it no longer matches it.
+  await captured(s, { amountMinor: 55_500, reference: '100000000031' })
+  expect((await s.get<Items>('/api/review')).items).toEqual([])
+  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual(expect.arrayContaining([[null], ['100000000031', '100000000031']]))
+})
+
+test('a Capture split off by undoing a merge, or placed by a Review decision, has the Spender its identifier names, as one routed directly does (TXN-17)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  await heldByRavi(s, account)
+  await s.arrives()
+  const [merged] = await transactionsOf(s, account)
+  await unmerge(s, merged!.id, merged!.captures[1]!)
+  expect((await transactionsOf(s, account)).map((t) => t.spenderId)).toEqual([s.raviPerson, s.raviPerson])
+
+  // An alert naming account ending 9914, which two of her Accounts carry: placed by her decision, it is still Ravi's card.
+  const two = await add(s, 'Made-up two', null)
+  await named9914(s, two)
+  await captured(s, { amountMinor: 66_600, reference: '100000000051' })
+  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { accountId: account })
+  expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 66_600)!.spenderId).toBe(s.raviPerson)
+})
+
+test("confirming a proposed Account keeps a Spender the Member set on its Transaction, whoever the new Owner is (TXN-14, TXN-17)", async () => {
+  const s = await startWithAlerts()
+  await s.arrives()
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  const [transaction] = await transactionsOf(s, proposed[0]!.id)
+  await s.app.request(`/api/finance/transactions/${transaction!.id}`, s.signedIn(json('PATCH', { spenderId: s.ashaPerson })))
+  await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: "Made-up Ravi's savings", ownerId: s.raviPerson, private: false })))
+  expect((await transactionsOf(s, proposed[0]!.id)).map((t) => t.spenderId)).toEqual([s.ashaPerson])
+})

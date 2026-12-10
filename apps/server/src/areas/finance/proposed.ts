@@ -1,7 +1,7 @@
 import type { Capturing, NewCapture } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { made, place, raise, type Placed } from './merging.ts'
+import { place, raise, respend, type Placed } from './merging.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
 import type { Tables } from './schema/tables.ts'
@@ -52,31 +52,9 @@ export const capturing: Capturing<AlertFields, Tables> = {
 export const proposal = (write: Writer<Tables>, id: string) => write.selectFrom('account').select(['id', 'institution']).where('id', '=', id).where('proposed_for', 'is not', null).executeTakeFirst()
 
 /**
- * Once a proposed Account is confirmed as `account`, or its Transactions moved into it: each Transaction's Spender follows
- * the Account's Owner (TXN-17). The Captures behind them follow the Account by its declaration.
+ * Once a proposed Account is confirmed: each Transaction's Spender follows its new Owner (TXN-17), unless a Member set it
+ * (TXN-14). The Captures behind them follow the Account by its declaration.
  */
-export async function settle(write: Writer<Tables>, account: { id: string; owner_id: string | null }, from: string) {
-  for (const { id, spender_id } of await write.selectFrom('transaction').select(['id', 'spender_id']).where('account_id', '=', from).execute()) {
-    // Before, the Owner was the inbox's Member, so the Spender was too: only a Person as Owner changes it.
-    await write.update('transaction', id, { account_id: account.id, spender_id: account.owner_id ?? spender_id })
-  }
+export async function settle(write: Writer<Tables>, account: Placed) {
+  for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', account.id).execute()) await respend(write, id, account)
 }
-
-/**
- * TXN-15: undoes a merge. The chosen Capture leaves its Transaction for a new one of its own, made from its fields alone.
- * A string says why not; undefined when the Viewer can see no such Transaction.
- */
-export async function split(write: Writer<Tables>, transactionId: string, captureId: string): Promise<string | undefined | { id: string }> {
-  const transaction = await write.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select(['transaction.id', 'account.id as account_id', 'account.owner_id']).where('transaction.id', '=', transactionId).executeTakeFirst()
-  if (!transaction) return undefined
-  const links = await write.selectFrom('transaction_capture').innerJoin('capture', 'capture.id', 'transaction_capture.capture_id').select(['transaction_capture.id', 'capture.id as capture_id', 'capture.person_id', 'capture.fields']).where('transaction_capture.transaction_id', '=', transactionId).execute()
-  const link = links.find((l) => l.capture_id === captureId)
-  if (!link) return 'That Capture is not behind this Transaction.'
-  if (links.length < 2) return 'This is the only Capture behind the Transaction, so there is no merge to undo.'
-  const fields: AlertFields | null = link.fields === null ? null : JSON.parse(link.fields)
-  if (!fields || fields.amountMinor === null || fields.date === null) return 'That Capture has no amount or date to make a Transaction from.'
-  const id = await made(write, { id: captureId, personId: link.person_id, fields: { ...fields, amountMinor: fields.amountMinor, date: fields.date } }, { id: transaction.account_id, owner_id: transaction.owner_id })
-  await write.update('transaction_capture', link.id, { transaction_id: id })
-  return { id }
-}
-

@@ -4,8 +4,8 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { memberSet } from './merging.ts'
-import { proposal, settle, split } from './proposed.ts'
+import { attach, memberSet, split } from './merging.ts'
+import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 
@@ -263,7 +263,7 @@ export function routes(core: Core) {
             if (!proposed) return { refused: 404 as const, error: 'There is no proposed Account of yours with that id.' }
             if (!('accountId' in input)) {
               await write.update('account', proposed.id, { ...columns(input), proposed_for: null })
-              await settle(write, { id: proposed.id, owner_id: input.ownerId }, proposed.id)
+              await settle(write, { id: proposed.id, owner_id: input.ownerId })
               return { id: proposed.id }
             }
             const target = await write.selectFrom('account').select(['id', 'owner_id', 'institution']).where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst()
@@ -276,7 +276,7 @@ export function routes(core: Core) {
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
               await write.update('account_identifier', id, { account_id: target.id })
             }
-            await settle(write, target, proposed.id)
+            await attach(write, proposed.id, target)
             await write.delete('account', proposed.id)
             return { id: target.id }
           }),
