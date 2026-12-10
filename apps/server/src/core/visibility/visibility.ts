@@ -40,7 +40,7 @@ export interface Viewer {
  *   Person sets it, to themselves, and only they clear it. A proposed Account is held for the Member whose inbox it came from (TXN-7).
  *   An Almirah-owned table may be held too: a Payee nothing links yet is seen by the Member whose Transaction made it (CAT-1).
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
- *   `governs: { table, via }`: this table links records of `table` (by their id in column `via`); a linked record is seen
+ *   `governs: { table, via }` (or a list of them): this table links records of `table` (by their id in column `via`); a linked record is seen
  *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
  *   `heldFor` on an inheriting table: while set, that Person alone sees the record, and only while they see its parent;
  *   set and cleared as above. A Review item is held for the Member it is meant for, and inherits from its Capture (APP-12).
@@ -51,10 +51,16 @@ export interface Viewer {
  * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
  * Give one anyway when the table starts empty, so the suite has a record to test with.
  */
+/** A link an inheriting table holds, in column `via`, to a record of `table` that is seen through it. */
+export interface Governed {
+  table: string
+  via: string
+}
+
 export type Declaration =
   | { owner: null; heldFor?: string; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
-  | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: { table: string; via: string }; heldFor?: string; example: Record<string, unknown> }
+  | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: Governed | readonly Governed[]; heldFor?: string; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
@@ -140,7 +146,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
 
   /** The tables whose declaration `governs` this one: each one's link decides how a linked record is seen. */
   const linksTo = (table: string) =>
-    Object.entries(declarations).flatMap(([linking, d]) => ('governs' in d && d.governs?.table === table ? [{ linking, via: d.governs.via }] : []))
+    Object.entries(declarations).flatMap(([linking, d]) => ('governs' in d && d.governs ? [d.governs].flat().filter((link) => link.table === table).map(({ via }) => ({ linking, via })) : []))
 
   /** The one visibility rule (HH-21), as SQL over `table`'s own columns. */
   const visible = (viewer: Viewer, table: string): Expression<SqlBool> => {
