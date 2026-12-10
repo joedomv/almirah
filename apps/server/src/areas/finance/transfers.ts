@@ -58,7 +58,7 @@ export const sideOf = (write: Writer<Tables>, id: string) =>
 /** TXN-14: a Member linked or unlinked this Transaction's Transfer, so the rule never pairs it again. */
 const memberLinked = (t: { member_set: string }) => JSON.parse(t.member_set).includes('transfer')
 
-async function setByMember(write: Writer<Tables>, t: { id: string; member_set: string }) {
+export async function setByMember(write: Writer<Tables>, t: { id: string; member_set: string }) {
   if (!memberLinked(t)) await write.update('transaction', t.id, { member_set: JSON.stringify([...JSON.parse(t.member_set), 'transfer']) })
 }
 

@@ -129,6 +129,16 @@ async function paired(write: Writer<Tables>, capture: Readable, transactionId: s
   return 'merged' as const
 }
 
+/**
+ * TXN-18: a Transaction that has just become seen as confirmed (its proposed Account confirmed or attached) is paired as a
+ * Transfer if it can be; when the evidence cannot say which pair, its first Capture waits in Review.
+ */
+export async function pairOrReview(write: Writer<Tables>, transactionId: string) {
+  if ((await pair(write, transactionId)) !== 'ambiguous') return
+  const [first] = await capturesBehind(write, transactionId)
+  if (first) await raise(write, first, 'finance.transfer')
+}
+
 export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })
 
 /** A new provisional Transaction from a Capture (TXN-13, TXN-16): returns its id. */
@@ -279,6 +289,7 @@ export async function attach(write: Writer<Tables>, from: string, target: Placed
     moved.push(t.id)
     const [first] = await capturesBehind(write, t.id)
     if (all.length > 0 && first) await raise(write, first, 'finance.duplicate', target)
+    else await pairOrReview(write, t.id)
   }
   for (const waiting of await write.selectFrom('capture_account').select(['id', 'capture_id']).where('account_id', '=', from).execute()) {
     await write.update('capture_account', waiting.id, { account_id: target.id })

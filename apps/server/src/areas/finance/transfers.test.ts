@@ -144,6 +144,9 @@ test('or that it is no Transfer: nothing changes, and the item goes (TXN-21)', a
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
   expect((await transactionsOf(s, savings)).filter((t) => t.transfer !== null)).toHaveLength(1)
   expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  // The same alert again joins its Transaction, and the Member is not asked again (TXN-14).
+  await s.arrives({ ...paid({ amount: '28,750.40', date: '23-11-26', reference: '100000000303', to: 'MADE-UP FRIEND' }), messageId: 'made-up-copy' })
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
 })
 
 const [toClearingCorp] = hdfcNachDebit.fixtures
@@ -269,4 +272,20 @@ test('a Member links a credit to the purchase it refunds, or unlinks it, and no 
   expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(30_000)
   expect((await edit(credit.id, { refundOf: null })).status).toBe(200)
   expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(45_000)
+})
+
+test("a Transaction on a proposed Account is paired once the Account is confirmed, or attached to one (TXN-8, TXN-18)", async () => {
+  for (const how of ['confirmed', 'attached'] as const) {
+    const s = await startWithAlerts()
+    const savings = await confirmed(s, upi!, 'Made-up savings')
+    await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+    const card = how === 'attached' ? await added(s, 'Made-up card', 'credit_card') : undefined
+    await s.arrives(cardPayment!)
+    const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+    const body = card ? { accountId: card } : { name: 'Made-up card', ownerId: s.ashaPerson, private: false }
+    const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', body)))
+    const { id }: { id: string } = await res.json()
+    const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
+    expect((await transactionsOf(s, id))[0]!.transfer?.otherId, how).toBe(debit!.id)
+  }
 })

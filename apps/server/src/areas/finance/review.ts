@@ -4,7 +4,7 @@ import { absorb, candidates, disagree, join, link, made, place, reviewKinds, typ
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
-import { intoAccount, intoAccounts, linkTransfer, otherSides, sideOf, transferOf } from './transfers.ts'
+import { intoAccount, intoAccounts, linkTransfer, otherSides, setByMember, sideOf, transferOf } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
 
@@ -139,6 +139,9 @@ async function decideTransfer(write: Writer<Tables>, item: { id: string; capture
       if (was) await write.delete('transfer', was.id)
     }
     await linkTransfer(write, side, chosen, 'member')
+  } else {
+    // The Member says it is no Transfer: the rule never asks again (TXN-14).
+    await setByMember(write, side)
   }
   await settled(write, item, 'merged')
   return { ok: 'merged' }
