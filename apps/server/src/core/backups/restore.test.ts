@@ -9,6 +9,7 @@ import { madeUpPdf, jsonInit, startWithAlerts, testRclone } from '../../test-sup
 import { openDatabase } from '../db/open.ts'
 import { loadMasterKey } from '../secrets/master-key.ts'
 import { createSecrets } from '../secrets/secrets.ts'
+import { createRclone, inSafe } from './rclone.ts'
 
 const PASSWORD = 'made-up backup words, kept in a password manager'
 const CLI = join(import.meta.dirname, '../../cli.ts')
@@ -138,4 +139,50 @@ test('without --config, restore finds the remote in the operator\'s own rclone c
   const restored = restore(['--from', `usb:${remote}`], { dataDir, keysDir: join(dataDir, '..', 'keys-' + Date.now()), rclone, home })
   expect(restored.status, restored.out).toBe(0)
   expect(existsSync(join(dataDir, 'almirah.db'))).toBe(true)
+}, 60_000)
+
+test('an unfinished Snapshot, newer than the last good one, does not hide it from restore (review finding 5, OPS-24)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  // A run cut off after its key: no database, no completion marker.
+  const safe = createRclone({ bin: rclone, timeoutMs: 20_000 })
+  const env = await safe.operator(`usb:${remote}`, PASSWORD, operatorConfig())
+  await safe.run(['rcat', inSafe('snapshots/2099-01-01T000000-made0up/master.key')], env, 'made-up key')
+  await s.db.destroy()
+
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-restored-'))
+  const restored = restore(['--from', `usb:${remote}`, '--config', operatorConfig()], { dataDir, keysDir: join(dataDir, '..', `keys-${Date.now()}`), rclone })
+  expect(restored.status, restored.out).toBe(0)
+  expect(restored.out).not.toContain('2099')
+}, 60_000)
+
+test('a Snapshot run removes an unfinished one it finds (review finding 5, OPS-19)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  const safe = createRclone({ bin: rclone, timeoutMs: 20_000 })
+  const env = await safe.operator(`usb:${remote}`, PASSWORD, operatorConfig())
+  await safe.run(['rcat', inSafe('snapshots/2099-01-01T000000-made0up/master.key')], env, 'made-up key')
+  await s.app.request('/api/backups/run', s.signedIn(jsonInit('POST')))
+  await s.backups.idle()
+  const names: { Name: string }[] = JSON.parse((await safe.run(['lsjson', '--dirs-only', inSafe('snapshots')], env)).toString())
+  expect(names.map((entry) => entry.Name).filter((name) => name.startsWith('2099'))).toEqual([])
+}, 60_000)
+
+test('a Snapshot sends the Documents its own copy of the database names, even one deleted from the live database meanwhile (review finding 6, OPS-18)', async () => {
+  await testRclone()
+  const s = await startWithAlerts()
+  const pdf = await madeUpPdf('Made-up statement deleted at the wrong moment')
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(pdf)], 'made-up-statement.pdf'))
+  const { id }: { id: string } = await (await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))).json()
+  const remote = mkdtempSync(join(tmpdir(), 'almirah-remote-'))
+  await s.app.request('/api/backups/password', s.signedIn(jsonInit('POST', { password: PASSWORD, saved: true })))
+  await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up USB disk', config: 'type = local', folder: remote })))
+  const queued = await s.backups.snapshot()
+  // Deleted after the database was copied, before anything was sent.
+  await s.db.updateTable('capture').set({ document_id: null }).where('document_id', '=', id).execute()
+  await s.db.deleteFrom('document').where('id', '=', id).execute()
+  await Promise.all(queued)
+  const safe = createRclone({ bin: await testRclone(), timeoutMs: 20_000 })
+  const env = await safe.operator(`usb:${remote}`, PASSWORD, operatorConfig())
+  const sent: unknown[] = JSON.parse((await safe.run(['lsjson', '-R', '--files-only', inSafe('documents')], env)).toString())
+  expect(sent).toHaveLength(1)
 }, 60_000)

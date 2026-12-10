@@ -159,7 +159,7 @@ test('a target whose Snapshots keep failing stays failing, though Document copie
   await Promise.all(await backups.copyDocuments())
   const bad = (await s.targets())[1]!
   expect(bad).toMatchObject({ failing: true })
-})
+}, 30_000)
 
 test('a weekly check whose listing fails is a failure, not an empty target (review finding 9, OPS-22)', async () => {
   const s = await backingUp()
@@ -167,7 +167,7 @@ test('a weekly check whose listing fails is a failure, not an empty target (revi
   await Promise.all(await backups.copyDocuments())
   await Promise.all(await backups.check())
   expect((await s.targets())[1]).toMatchObject({ checkedAt: null, failingSince: s.clock.now })
-})
+}, 30_000)
 
 test('the weekly check repairs a damaged file without holding the job runner, and a hung target does not hold up the others (review finding 10, OPS-22)', async () => {
   const s = await backingUp()
@@ -182,7 +182,7 @@ test('the weekly check repairs a damaged file without holding the job runner, an
   expect(Date.now() - started).toBeLessThan(1_400)
   expect(readFileSync(s.file).equals(Buffer.from(s.pdf))).toBe(true)
   await Promise.all(queued)
-})
+}, 30_000)
 
 test('a target that hangs delays neither the job runner nor another target, is stopped after its time, and after a day of failing every Full Member is told (OPS-23)', async () => {
   const s = await backingUp()

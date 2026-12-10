@@ -7,6 +7,7 @@ import { newId } from '../db/id.ts'
 import type { Database } from '../db/open.ts'
 import { SafeError } from '../safe-error.ts'
 import { ALMIRAH, createSecrets } from '../secrets/secrets.ts'
+import { snapshotsOn } from './backups.ts'
 import { createRclone, inSafe } from './rclone.ts'
 
 export interface RestoreOptions {
@@ -38,8 +39,9 @@ export async function restore({ dataDir, keysDir, from, rcloneConfig, date, forc
   }
   const rclone = createRclone({ bin, timeoutMs })
   const env = await rclone.operator(from, password, rcloneConfig)
-  const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '--dirs-only', inSafe('snapshots')], env).catch(() => Buffer.from('[]'))).toString())
-  const names = listed.map((entry) => entry.Name).filter((name) => !date || name.startsWith(`${date}T`)).sort()
+  // Only finished Snapshots (review finding 5). A wrong password lists nothing.
+  const { complete } = await snapshotsOn(rclone.run, env).catch(() => ({ complete: [] as string[] }))
+  const names = complete.filter((name) => !date || name.startsWith(`${date}T`)).sort()
   const name = names.at(-1)
   if (!name) throw new SafeError(`No snapshot ${date ? `of ${date} ` : ''}was found on ${from}. Check the target, the date and the backup password.`)
   log(`Restoring the snapshot taken at ${name}.`)

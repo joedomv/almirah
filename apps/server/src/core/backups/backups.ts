@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import SQLite from 'better-sqlite3'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { sql } from 'kysely'
@@ -33,6 +34,27 @@ export const backupTables: Record<string, Declaration> = {
 
 /** Where backups stand (APP-26): set up, put off by a Full Member, or not yet chosen. */
 export type BackupState = 'ready' | 'later' | 'none'
+
+/** Written last into a Snapshot's folder: without it the Snapshot is unfinished. */
+const COMPLETE = 'complete'
+
+/** The Snapshots on a target: every folder, and those finished, by name. */
+export async function snapshotsOn(run: (args: string[], env: Record<string, string>) => Promise<Buffer>, env: Record<string, string>) {
+  await run(['mkdir', inSafe('snapshots')], env)
+  const folders: { Name: string }[] = JSON.parse((await run(['lsjson', '--dirs-only', '--no-mimetype', '--no-modtime', inSafe('snapshots')], env)).toString())
+  const markers: { Path: string }[] = JSON.parse((await run(['lsjson', '-R', '--files-only', '--max-depth', '2', '--no-mimetype', '--no-modtime', '--include', `/*/${COMPLETE}`, inSafe('snapshots')], env)).toString())
+  return { all: folders.map((folder) => folder.Name), complete: markers.map((marker) => marker.Path.split('/')[0]!) }
+}
+
+/** The Documents' content hashes a database file names. */
+export function documentsIn(databaseFile: string): string[] {
+  const sqlite = new SQLite(databaseFile, { readonly: true })
+  try {
+    return sqlite.prepare<[], { hash: string }>('select distinct hash from document').all().map((row) => row.hash)
+  } finally {
+    sqlite.close()
+  }
+}
 
 /** A Document's file on disk and on every target: `documents/<first two hex>/<hash>`, as it is kept (ADR 0001). */
 export const documentPath = (hash: string) => `${hash.slice(0, 2)}/${hash}`
@@ -98,10 +120,10 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
   // Each target's queue of work, and all work not yet finished.
   const lanes = new Map<string, { tail: Promise<void>; waiting: Set<string> }>()
   const pending = new Set<Promise<void>>()
-  const stamp = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const stamp = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
   const nameOf = (at: number) => {
     const part = Object.fromEntries(stamp.formatToParts(at).map((p) => [p.type, p.value]))
-    return `${part.year}-${part.month}-${part.day}T${part.hour}${part.minute}`
+    return `${part.year}-${part.month}-${part.day}T${part.hour}${part.minute}${part.second}`
   }
 
   type Target = { id: string; name: string; folder: string }
@@ -165,18 +187,21 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
 
   /** OPS-17: every Document's file not yet on a target, sent in one rclone run. Damaged files are never sent. */
   const copyDocuments = async (target: Target, env: Record<string, string>) => {
-    const unsent = await db
-      .selectFrom('document')
-      .select('hash')
-      .distinct()
-      .where('hash', 'not in', db.selectFrom('document_copy').select('hash').where('target_id', '=', target.id))
-      .execute()
-    const whole = unsent.map((row) => row.hash).filter((hash) => local(hash))
-    if (!whole.length) return undefined
+    const hashes = (await db.selectFrom('document').select('hash').distinct().execute()).map((row) => row.hash)
+    return (await send(target, env, hashes)).sent ? { last_copy_at: now() } : undefined
+  }
+
+  /** Sends those of `hashes` the target lacks and whose file on disk is whole. Returns how many it sent, and the hashes it could not. */
+  const send = async (target: Target, env: Record<string, string>, hashes: string[]) => {
+    const copied = new Set((await db.selectFrom('document_copy').select('hash').where('target_id', '=', target.id).execute()).map((row) => row.hash))
+    const unsent = [...new Set(hashes)].filter((hash) => !copied.has(hash))
+    const whole = unsent.filter((hash) => local(hash))
+    const lacking = unsent.filter((hash) => !whole.includes(hash))
+    if (!whole.length) return { sent: 0, lacking }
     await rclone.run(['copy', '--files-from-raw', '-', documentsDir, inSafe('documents')], env, whole.map(documentPath).join('\n'))
     const at = now()
     for (const hash of whole) await db.insertInto('document_copy').values({ id: newId(), target_id: target.id, hash, copied_at: at }).onConflict((c) => c.doNothing()).execute()
-    return { last_copy_at: at }
+    return { sent: whole.length, lacking }
   }
 
   /**
@@ -228,19 +253,25 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
      */
     async snapshot() {
       if (!masterKey) throw new Error('Snapshots need the master key.')
-      const name = nameOf(now())
+      // Unique to this run, so two runs never write into one folder; still sorted by when it was taken.
+      const name = `${nameOf(now())}-${newId().slice(-8)}`
       mkdirSync(staging, { recursive: true })
       const file = join(staging, `${newId()}.db`)
       await sql`vacuum into ${file}`.execute(db)
+      // The Documents this copy of the database names, whatever the live one says by the time it is sent.
+      const needed = documentsIn(file)
       const started = await forEachTarget('snapshot', async (target, env) => {
-        const copied = await copyDocuments(target, env)
-        // The key first: a snapshot is complete, and restorable, only once its database is there too.
+        const { lacking } = await send(target, env, needed)
+        if (lacking.length) throw new SafeError(`${lacking.length} Documents this Snapshot names are neither whole on disk nor on the target, so it is not sent.`)
         await rclone.run(['rcat', inSafe(`snapshots/${name}/master.key`)], env, masterKey)
         await rclone.run(['copyto', file, inSafe(`snapshots/${name}/almirah.db`)], env)
-        const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '--dirs-only', inSafe('snapshots')], env)).toString())
-        const keep = snapshotsToKeep(listed.map((entry) => entry.Name))
-        for (const old of listed) if (!keep.has(old.Name)) await rclone.run(['purge', inSafe(`snapshots/${old.Name}`)], env)
-        return { ...copied, last_snapshot_at: now() }
+        // Last: only a Snapshot with its marker is restored from or counted for keeping (review finding 5).
+        await rclone.run(['rcat', inSafe(`snapshots/${name}/${COMPLETE}`)], env, name)
+        const { complete, all } = await snapshotsOn(rclone.run, env)
+        const keep = snapshotsToKeep(complete)
+        // An unfinished one is from a run that stopped: this target runs one piece of work at a time.
+        for (const old of all) if (!keep.has(old)) await rclone.run(['purge', inSafe(`snapshots/${old}`)], env)
+        return { last_snapshot_at: now() }
       })
       Promise.allSettled(started).then(() => rmSync(file, { force: true })).catch(() => {})
       return started
