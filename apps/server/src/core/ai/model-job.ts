@@ -28,7 +28,20 @@ class RunOver extends Error {}
  */
 export function createModelJobs({ db, visibility, models, jobs, log, now }: { db: Db; visibility: Visibility; models: Models; jobs: Jobs; log: (line: string) => void; now: () => number }) {
   const defined: Job[] = []
+  const plain: [name: string, everyMs: number][] = []
   return {
+    /**
+     * A job of an Area's own that asks no model, such as Finance's daily Bills job: on the same jobs table, every `everyMs`,
+     * `work` runs once for each Member who has not left, as them, so it reads and writes only what they may (HH-23).
+     */
+    each<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>) {
+      plain.push([name, everyMs])
+      jobs.define(name, async () => {
+        for (const member of await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).orderBy('personId').execute()) {
+          await work(visibility.scoped<DB>(await viewerOf(db, member)))
+        }
+      })
+    },
     define<DB>(job: Job, work: (run: ModelRun<DB>) => Promise<void>) {
       defined.push(job)
       jobs.define(job, async () => {
@@ -61,9 +74,10 @@ export function createModelJobs({ db, visibility, models, jobs, log, now }: { db
         else if (over) log(`${over.message} Its work waits for the next run.`)
       })
     },
-    /** Schedules every job defined, hourly. Call once the Areas are registered, at every start. */
+    /** Schedules every job defined: the model jobs hourly, the others as they asked. Call once the Areas are registered, at every start. */
     async schedule() {
       for (const job of defined) await jobs.every(job, 60 * 60_000)
+      for (const [name, everyMs] of plain) await jobs.every(name, everyMs)
     },
   }
 }

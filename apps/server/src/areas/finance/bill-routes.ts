@@ -3,7 +3,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
-import { firstCycle, settleCycle, statusOf } from './bills.ts'
+import { confirmSuggestion, firstCycle, settleCycle, statusOf } from './bills.ts'
 import { isOn, sideOf } from './categorising.ts'
 import { dated } from './parsers/alert.ts'
 import { everies, type Every, type Tables } from './schema/tables.ts'
@@ -213,6 +213,43 @@ export function billRoutes(core: Core) {
         return result.ok ? c.json({ error: result.ok }, 400) : c.json({ ok: true }, 200)
       },
     )
+    // CAT-19: a suggestion becomes a Bill when a Member confirms it, with any changes they make; dismissed, it is never made again.
+    .post(
+      '/bills/suggestions/:id/confirm',
+      validator('json', (body: unknown, c) => {
+        const sent = fieldsOf(body)
+        const edit = sent ? checkedEdit(sent) : 'Send the Bill as a JSON object.'
+        if (typeof edit === 'string') return c.json({ error: edit }, 400)
+        const dueOn = sent?.dueOn === undefined ? undefined : day(sent.dueOn)
+        if (sent?.dueOn !== undefined && !dueOn) return c.json({ error: 'Give dueOn as a day, such as 2026-12-20.' }, 400)
+        return { ...edit, ...(dueOn && { dueOn }) }
+      }),
+      async (c) => {
+        const { dueOn, ...edit } = c.req.valid('json')
+        const id = c.req.param('id')
+        const result = await written(() =>
+          c.var.scoped.transaction(async (write) => {
+            const bill = await write.selectFrom('bill').select('account_id').where('id', '=', id).where('status', '=', 'suggested').executeTakeFirst()
+            if (!bill) return undefined
+            const refused = await payeeRefusal(write, bill.account_id, edit.payeeId)
+            if (refused) return refused
+            await write.update('bill', id, columns(edit))
+            return confirmSuggestion(write, id, core.today(), dueOn)
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, 403)
+        if (result.ok === undefined) return c.json({ error: 'There is no suggested Bill with that id.' }, 404)
+        return result.ok === true ? c.json({ ok: true }, 200) : c.json({ error: result.ok }, 400)
+      },
+    )
+    .post('/bills/suggestions/:id/dismiss', async (c) => {
+      const id = c.req.param('id')
+      const result = await written(() =>
+        c.var.scoped.transaction(async (write) => (await write.selectFrom('bill').select('id').where('id', '=', id).where('status', '=', 'suggested').executeTakeFirst()) && write.update('bill', id, { status: 'dismissed' })),
+      )
+      if ('error' in result) return c.json({ error: result.error }, 403)
+      return result.ok ? c.body(null, 204) : c.json({ error: 'There is no suggested Bill with that id.' }, 404)
+    })
     .delete('/bills/:id', async (c) => {
       const id = c.req.param('id')
       const result = await written(() =>

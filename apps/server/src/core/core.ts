@@ -47,6 +47,11 @@ export interface Core {
    * reply (`answerOf`, then the Area's own checks).
    */
   modelJob<DB>(job: Job, work: (run: ModelRun<DB>) => Promise<void>): void
+  /**
+   * A job of the Area's own that asks no model, on the one jobs table: every `everyMs` (first at the first tick after start),
+   * `work` runs once for each Member, as them.
+   */
+  memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>): void
 }
 
 /** The Almirah's time zone when `.env` sets no `TZ` (OPS-6). */
@@ -68,6 +73,10 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
     modelJob: (job, work) => {
       if (!modelJobs) throw new Error('This core was made without model jobs.')
       modelJobs.define(job, work)
+    },
+    memberJob: (name, everyMs, work) => {
+      if (!modelJobs) throw new Error('This core was made without jobs.')
+      modelJobs.each(name, everyMs, work)
     },
     declared: visibility.declared,
     now,

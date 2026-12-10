@@ -1,4 +1,5 @@
 import type { Core } from '../../core/core.ts'
+import { billsDaily, BILLS_EVERY_MS } from './bills-daily.ts'
 import { categoriseRun } from './categorise-job.ts'
 import { capturing } from './proposed.ts'
 import { routes } from './routes.ts'
@@ -12,5 +13,7 @@ export function register(core: Core) {
   core.captures(capturing)
   // CAT-2, CAT-7, CAT-8: the model step, hourly, with its own model setting (ASK-20).
   core.modelJob('categorise', categoriseRun)
+  // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.
+  core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily)
   return routes(core)
 }

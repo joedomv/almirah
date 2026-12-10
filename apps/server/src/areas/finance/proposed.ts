@@ -2,7 +2,8 @@ import type { Capturing, NewCapture } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { extraction } from './extraction.ts'
-import { classify, place, raise, respend, type Placed } from './merging.ts'
+import { upcoming } from './bills.ts'
+import { classify, place, raise, respend, type Placed, type Readable } from './merging.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
 import type { Tables } from './schema/tables.ts'
@@ -66,8 +67,8 @@ export const capturing: Capturing<AlertFields, Tables> = {
     const { identifier, amountMinor, date } = fields
     // CAP-16: an alert whose amount or date could not be read waits for a Member to look at it, an upcoming one too.
     if (amountMinor === null || date === null) return raise(write, capture, 'finance.unreadable')
-    // CAP-19: an upcoming payment never makes a Transaction; it waits for its Bill (#52).
-    if (capture.kind.startsWith('finance.upcoming.')) return 'new'
+    // CAP-19: an upcoming payment never makes a Transaction; it suggests or updates its Bill (CAT-17, CAT-23).
+    if (capture.kind.startsWith('finance.upcoming.')) return billed(write, { ...capture, fields: { ...fields, amountMinor, date } })
     // TXN-9: an alert that names no account waits for a Member to pick one.
     if (!identifier) return raise(write, capture, 'finance.no-account')
     const readable = { ...capture, fields: { ...fields, amountMinor, date } }
@@ -81,6 +82,17 @@ export const capturing: Capturing<AlertFields, Tables> = {
     const account = matches[0] ?? (await propose({ ...capture, fields: { ...fields, identifier } }, write))
     return place(write, readable, account)
   },
+}
+
+/**
+ * CAP-19: an upcoming payment goes to its Bill on the one Account it names, as an alert would (TXN-8). With none, or
+ * several, or only a proposed one, it stays `new` and is tried again each day (`billsDaily`).
+ */
+export async function billed(write: Writer<Tables>, capture: Readable) {
+  const { identifier, institution } = capture.fields
+  if (!identifier) return 'new' as const
+  const accounts = identifier.partial ? [await remembered(write, capture.personId ?? '', institution, identifier)].filter((a) => a !== undefined) : await named(write, capture.personId, institution, identifier)
+  return accounts.length === 1 ? upcoming(write, accounts[0]!.id, capture.fields) : ('new' as const)
 }
 
 /** A proposed Account the Viewer may confirm: one held for them, as no other can be seen (TXN-7, TXN-8). */

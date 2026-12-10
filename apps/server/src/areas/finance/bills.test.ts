@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { iciciCardDebit } from './parsers/icici-card-debit.ts'
+import { iciciSiPaid } from './parsers/icici-si-paid.ts'
+import { iciciSiUpcoming } from './parsers/icici-si-upcoming.ts'
 import { capturing } from './proposed.ts'
 
 // Bills and their Cycles: CAT-16 to CAT-29, acceptance 7 to 10 and 12 of the Categories spec.
@@ -169,4 +172,73 @@ test('a Member edits, pauses and deletes a Bill (CAT-21)', async () => {
   expect((await s.app.request(`/api/finance/bills/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   expect(await bills(s)).toEqual([])
   expect((await s.app.request(`/api/finance/bills/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
+})
+
+/** The Almirah's ICICI credit card ending 5521, confirmed from Asha's first card alert. */
+async function card(s: World) {
+  await s.arrives(iciciCardDebit.fixtures[0])
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up card', ownerId: null, private: false })))
+  return proposed[0]!.id
+}
+
+const suggestions = async (s: World, as = s.signedIn) => (await bills(s, as)).filter((bill) => bill.status === 'suggested')
+
+test('a standing-instruction email suggests a Bill carrying its Payee, amount, due date and instruction id (CAT-17, acceptance 7)', async () => {
+  const s = await startWithAlerts()
+  const accountId = await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  expect(await suggestions(s)).toEqual([
+    expect.objectContaining({ kind: 'payee', accountId, name: 'Shopmart', payeeId: expect.any(String), expectedMinor: 27_455, dueOn: '2026-11-29', instruction: 'Qw3rTy7UiO', every: 'month', cycles: [] }),
+  ])
+  // Seen as its Account is: Ravi sees the Almirah's card, so he sees it too (ADR 0003).
+  expect(await suggestions(s, s.asRavi)).toHaveLength(1)
+})
+
+test('a payment made under an instruction suggests its Bill, due a month on; a second one does not suggest it again (CAT-17)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiPaid.fixtures[0])
+  await s.arrives({ ...iciciSiPaid.fixtures[0]!, text: iciciSiPaid.fixtures[0]!.text!.replace('29/11/2026', '29/12/2026') })
+  expect(await suggestions(s)).toEqual([expect.objectContaining({ name: 'Shopmart', expectedMinor: 27_455, dueOn: '2026-12-29', instruction: 'Qw3rTy7UiO' })])
+})
+
+test('an upcoming notice that arrives before its Account waits, and suggests its Bill once the Account is there (CAP-19, CAT-17)', async () => {
+  const s = await startWithAlerts()
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  expect(await suggestions(s)).toEqual([])
+  await card(s)
+  s.clock.now += DAY
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  expect(await suggestions(s)).toHaveLength(1)
+})
+
+test('confirming a suggestion makes it a Bill with its first Cycle; a dismissed one is never suggested again (CAT-19)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  const [suggested] = await suggestions(s)
+  expect((await s.app.request(`/api/finance/bills/suggestions/${suggested!.id}/confirm`, s.signedIn(json('POST', { dueOn: '2026-12-29' })))).status).toBe(200)
+  expect((await bills(s))[0]).toMatchObject({ status: 'confirmed', cycles: [{ dueOn: '2026-12-29', expectedMinor: 27_455, status: 'upcoming' }] })
+  // Confirmed once: not a suggestion any more.
+  expect((await s.app.request(`/api/finance/bills/suggestions/${suggested!.id}/confirm`, s.signedIn(json('POST', {})))).status).toBe(404)
+
+  const other = await startWithAlerts()
+  await card(other)
+  await other.arrives(iciciSiUpcoming.fixtures[0])
+  const [dismissed] = await suggestions(other)
+  expect((await other.app.request(`/api/finance/bills/suggestions/${dismissed!.id}/dismiss`, other.signedIn(json('POST', {})))).status).toBe(204)
+  await other.arrives({ ...iciciSiUpcoming.fixtures[0]!, text: iciciSiUpcoming.fixtures[0]!.text!.replace('29/11/2026', '29/12/2026') })
+  await other.arrives(iciciSiPaid.fixtures[0])
+  expect(await bills(other)).toEqual([])
+})
+
+test('an upcoming notice sets the amount and due date of its Bill\'s Cycle (CAT-23)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  const [suggested] = await suggestions(s)
+  await s.app.request(`/api/finance/bills/suggestions/${suggested!.id}/confirm`, s.signedIn(json('POST', { dueOn: '2026-12-27' })))
+  await s.arrives({ ...iciciSiUpcoming.fixtures[0]!, text: iciciSiUpcoming.fixtures[0]!.text!.replace('29/11/2026', '29/12/2026').replace('274.55', '301.00') })
+  expect((await bills(s))[0]!.cycles).toEqual([expect.objectContaining({ dueOn: '2026-12-29', expectedMinor: 30_100 })])
 })

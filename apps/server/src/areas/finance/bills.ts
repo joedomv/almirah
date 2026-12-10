@@ -1,6 +1,7 @@
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { shifted } from './parsers/alert.ts'
+import { payeeFor, sideOf } from './categorising.ts'
+import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Every, Tables } from './schema/tables.ts'
 
 // Bills and their Cycles (CAT-16 to CAT-29): schedules, what a Cycle's status is today, and starting a Bill's Cycles.
@@ -118,5 +119,93 @@ export async function settleCycle(write: Writer<Tables>, cycleId: string, status
     }
   }
   await write.update('cycle', cycle.id, { status, transaction_id: status === 'paid' ? transactionId : null, set_by: 'member' })
+  return true
+}
+
+/** The instruction ids the Captures behind a Transaction carry (CAT-17). */
+async function instructionsOf(write: Writer<Tables>, transactionId: string) {
+  const rows = await write
+    .selectFrom('transaction_capture')
+    .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+    .select('capture.fields')
+    .where('transaction_capture.transaction_id', '=', transactionId)
+    .execute()
+  return [...new Set(rows.flatMap((row) => (row.fields ? [(JSON.parse(row.fields) as AlertFields).instruction] : [])).filter((id) => id !== undefined))]
+}
+
+/** The Bill on an Account, in any state, a dismissed one too, with this instruction id or for this Payee (CAT-19). */
+const billFor = (write: Writer<Tables>, accountId: string, match: { instruction?: string | null; payeeId?: string | null }) =>
+  write
+    .selectFrom('bill')
+    .select(['id', 'status', 'expected_minor'])
+    .where('account_id', '=', accountId)
+    .where((eb) => eb.or([...(match.instruction ? [eb('instruction', '=', match.instruction)] : []), ...(match.payeeId ? [eb('payee_id', '=', match.payeeId)] : []), eb.lit(false)]))
+    .orderBy('id')
+    .executeTakeFirst()
+
+/** A confirmed Account: a Bill waits until an Account is confirmed, so it never rides on a proposal (TXN-7). */
+const confirmed = (write: Writer<Tables>, accountId: string) => write.selectFrom('account').select('id').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
+
+/** CAT-19: a suggested Bill, unless the Account has one, in any state, for that instruction or Payee already. */
+async function suggest(write: Writer<Tables>, bill: Pick<Tables['bill'], 'account_id' | 'kind' | 'name' | 'payee_id' | 'instruction' | 'expected_minor' | 'first_due' | 'fixed'>) {
+  if (await billFor(write, bill.account_id, { instruction: bill.instruction, payeeId: bill.payee_id })) return
+  await write.insert('bill', { id: newId(), every: 'month', every_days: null, status: 'suggested', rate_bp: null, ...bill })
+}
+
+/** CAT-17: a payment made under an instruction suggests its Bill, next due a month after it. */
+export async function suggestedBy(write: Writer<Tables>, transactionId: string) {
+  const t = await write.selectFrom('transaction').select(['account_id', 'on_date', 'amount_minor', 'direction', 'payee_id', 'description']).where('id', '=', transactionId).executeTakeFirst()
+  if (t?.direction !== 'debit' || !(await confirmed(write, t.account_id))) return
+  const [instruction] = await instructionsOf(write, transactionId)
+  if (!instruction) return
+  const name = t.payee_id ? (await write.selectFrom('payee').select('name').where('id', '=', t.payee_id).executeTakeFirst())?.name : undefined
+  await suggest(write, { account_id: t.account_id, kind: 'payee', name: name ?? t.description ?? instruction, payee_id: t.payee_id, instruction, expected_minor: t.amount_minor, first_due: nextDue(t.on_date, { every: 'month', every_days: null }), fixed: 0 })
+}
+
+/** How far from a Cycle's due date an upcoming notice may move it (CAT-23). */
+const RETIME_DAYS = 15
+
+/**
+ * CAP-19, CAT-17, CAT-23: an upcoming payment on a confirmed Account. It sets the amount and due date of its Bill's Cycle
+ * near that date (or adds one), or those of its suggestion; with no Bill, it suggests one. Returns the Capture's status:
+ *  while its Account is only proposed, so it is tried again.
+ */
+export async function upcoming(write: Writer<Tables>, accountId: string, fields: AlertFields & { amountMinor: number; date: string }): Promise<'merged' | 'new'> {
+  if (!(await confirmed(write, accountId))) return 'new'
+  const { instruction = null, description, amountMinor, date } = fields
+  const payeeId = description && !(instruction && (await billFor(write, accountId, { instruction }))) ? (await payeeFor(write, description, { channel: 'merchant' }, await sideOf(write, accountId))).payeeId : null
+  const bill = await billFor(write, accountId, { instruction, payeeId })
+  if (!bill) {
+    await suggest(write, { account_id: accountId, kind: 'payee', name: description ?? instruction ?? 'Upcoming payment', payee_id: payeeId, instruction, expected_minor: amountMinor, first_due: date, fixed: 0 })
+  } else if (bill.status === 'suggested') {
+    await write.update('bill', bill.id, { expected_minor: amountMinor, first_due: date })
+  } else if (bill.status !== 'dismissed') {
+    const near = await write
+      .selectFrom('cycle')
+      .select(['id', 'due_on'])
+      .where('bill_id', '=', bill.id)
+      .where('status', '=', 'open')
+      .where('set_by', '=', 'code')
+      .where('due_on', '>=', shifted(date, -RETIME_DAYS))
+      .where('due_on', '<=', shifted(date, RETIME_DAYS))
+      .execute()
+    const cycle = near.sort((a, b) => Math.abs(Date.parse(a.due_on) - Date.parse(date)) - Math.abs(Date.parse(b.due_on) - Date.parse(date)))[0]
+    if (cycle) await write.update('cycle', cycle.id, { due_on: date, expected_minor: amountMinor })
+    else if (!(await write.selectFrom('cycle').select('id').where('bill_id', '=', bill.id).where('due_on', '=', date).executeTakeFirst())) {
+      await firstCycle(write, { id: bill.id, expected_minor: amountMinor }, date)
+    }
+  }
+  return 'merged'
+}
+
+/** CAT-19: a Member confirms a suggestion. Its first Cycle is on `dueOn`, else its own due date moved on by its schedule until today. */
+export async function confirmSuggestion(write: Writer<Tables>, id: string, today: string, dueOn: string | undefined): Promise<string | undefined | true> {
+  const bill = await write.selectFrom('bill').select(['id', 'expected_minor', 'first_due', 'every', 'every_days']).where('id', '=', id).where('status', '=', 'suggested').executeTakeFirst()
+  if (!bill) return undefined
+  let first = dueOn ?? bill.first_due
+  if (!first) return 'Give its first due date, as dueOn.'
+  if (!dueOn) while (first < today) first = nextDue(first, bill)
+  await write.update('bill', id, { status: 'confirmed', first_due: first })
+  await firstCycle(write, bill, first)
   return true
 }
