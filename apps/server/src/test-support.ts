@@ -13,7 +13,7 @@ import { createVisibility } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
 import { viewerOf } from './core/people/viewer.ts'
 import { ALMIRAH } from './core/secrets/secrets.ts'
-import { addressOf } from './core/sources/capturing.ts'
+import { addressOf, type Message } from './core/sources/capturing.ts'
 import { createFakeGoogle } from './core/sources/fake-google.ts'
 
 /** A request's init, with its headers as a plain record so a test can read them back. */
@@ -105,7 +105,7 @@ export async function startWithAlerts() {
   }
   await connect(s.signedIn, 'asha@example.test')
   /** An alert arrives in an inbox, Asha's unless named, and the jobs run until nothing is due. */
-  const arrives = async (alert = hdfcUpiDebit.fixtures[0]!, to = 'asha@example.test') => {
+  const arrives = async (alert: Message & { subject: string } = hdfcUpiDebit.fixtures[0]!, to = 'asha@example.test') => {
     google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, html: alert.html, date: clock.now - 60_000 })
     clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
