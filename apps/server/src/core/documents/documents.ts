@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Hono } from 'hono'
@@ -31,7 +31,7 @@ export const UNREADABLE = 'document.unreadable'
 export type State = 'open' | 'locked' | 'unreadable'
 const reviewKind = { locked: NEEDS_PASSWORD, unreadable: UNREADABLE } as const
 
-export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'review_item'>
+export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'member' | 'review_item'>
 
 export const documentTables: Record<string, Declaration> = {
   document: { owner: 'owner_id', private: 'private', example: { hash: 'e'.repeat(64), type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
@@ -58,6 +58,13 @@ export class Unfit extends Error {
   constructor(message: string, status: 413 | 415 = 415) {
     super(message)
     this.status = status
+  }
+}
+
+/** The Member has left: nothing more is written for them (review finding 8). */
+export class Left extends Error {
+  constructor() {
+    super('You have left this Almirah.')
   }
 }
 
@@ -92,6 +99,16 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
     const names = (await secrets.names(personId)).filter((name) => name.startsWith(PASSWORD))
     const values = await Promise.all(names.map((name) => secrets.get(name, personId)))
     return values.filter((value) => value !== undefined)
+  }
+
+  /** Keeps a checked file's bytes under its hash, unless they are there already. Written aside, then renamed: always whole. */
+  const publish = ({ hash, bytes }: Checked) => {
+    const path = pathOf(hash)
+    if (existsSync(path)) return
+    mkdirSync(join(dir, hash.slice(0, 2)), { recursive: true })
+    const aside = `${path}.${newId()}.part`
+    writeFileSync(aside, bytes, { flag: 'wx' })
+    renameSync(aside, path)
   }
 
   // One piece of password work at a time per Person: an upload's check of their stored passwords, and a new password's
@@ -132,8 +149,7 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
     drop: (hash: string) => rmSync(pathOf(hash), { force: true }),
 
     /**
-     * Outside any transaction: checks the file is a kind kept and what it claims to be, keeps its bytes (once per hash,
-     * CAP-32), and for a PDF tries the passwords `ownerId` has stored (CAP-31), in a child process with limits (CAP-30):
+     * Outside any transaction: checks the file is a kind kept and what it claims to be, and for a PDF tries the passwords `ownerId` has stored (CAP-31), in a child process with limits (CAP-30):
      * a PDF that cannot be read is still kept, as 'unreadable'. Throws `Unfit` for a file not kept.
      */
     async check(bytes: Uint8Array, sentName: string, claimedType: string, ownerId: string): Promise<Checked> {
@@ -147,22 +163,24 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
       }
       const state = kind.type === 'application/pdf' ? (await pdfs.open(bytes, await passwordsOf(ownerId))).state : 'open'
       const hash = createHash('sha256').update(bytes).digest('hex')
-      const path = pathOf(hash)
-      mkdirSync(join(dir, hash.slice(0, 2)), { recursive: true })
-      // Written aside, then renamed: a file under its hash is always whole.
-      const aside = `${path}.${newId()}.part`
-      writeFileSync(aside, bytes, { flag: 'wx' })
-      renameSync(aside, path)
       return { hash, type: kind.type, name: nameOf(sentName, kind.type), state, bytes }
     },
 
     /**
-     * Inside the write: the Document for a checked file, owned by `ownerId`, and its Capture. When its Owner already has
-     * that file, it is the one Document they had (CAP-32): `created` is false and nothing is written.
+     * Inside the write: the Document for a checked file, owned by `ownerId`, its Capture, and its bytes on disk (once per
+     * hash, CAP-32). When its Owner already has that file, it is the one Document they had: `created` is false, and only
+     * a Private flag asked for now is applied (review finding 3). Throws `Left` once its Owner has left (review finding 8).
+     * The file is written here, inside the transaction, so leaving's clean-up (also in one) never deletes a file between
+     * its check and this record (review finding 4).
      */
     async record(write: Writer<DocumentTables>, file: Checked, { ownerId, isPrivate, source }: { ownerId: string; isPrivate: boolean; source: 'upload' | 'gmail' }, now: number) {
-      const had = await write.selectFrom('document').select(['id', 'state']).where('owner_id', '=', ownerId).where('hash', '=', file.hash).executeTakeFirst()
-      if (had) return { id: had.id, state: had.state, created: false }
+      if (!(await write.selectFrom('member').select('personId').where('personId', '=', ownerId).where('left_at', 'is', null).executeTakeFirst())) throw new Left()
+      publish(file)
+      const had = await write.selectFrom('document').select(['id', 'state', 'private']).where('owner_id', '=', ownerId).where('hash', '=', file.hash).executeTakeFirst()
+      if (had) {
+        if (isPrivate && had.private === 0) await write.update('document', had.id, { private: 1 })
+        return { id: had.id, state: had.state, created: false }
+      }
       const id = newId()
       await write.insert('document', { id, hash: file.hash, type: file.type, name: file.name, owner_id: ownerId, private: isPrivate ? 1 : 0, source, state: file.state, added_at: now })
       // Review asks its Owner for the password while it is locked (CAP-31), and tells them when it cannot be read (CAP-30).
@@ -217,6 +235,7 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
             return c.json({ id, state }, created ? 201 : 200)
           } catch (e) {
             if (e instanceof Unfit) return c.json({ error: e.message }, e.status)
+            if (e instanceof Left) return c.json({ error: e.message }, 410)
             throw e
           }
         },
@@ -256,7 +275,11 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
           if (checking.has(person)) return c.json({ error: 'A password of yours is being tried already. Wait for it.' }, 429)
           checking.add(person)
           try {
-            const opened = await documents.exclusive(person, () => tryPassword(c.var, password))
+            const opened = await documents.exclusive(person, () => tryPassword(c.var, password)).catch((e: unknown) => {
+              if (e instanceof Left) return e
+              throw e
+            })
+            if (opened instanceof Left) return c.json({ error: opened.message }, 410)
             if (opened) return c.json({ opened }, 200)
             wrong.set(person, [...recent, core.now()])
             return c.json({ error: 'That password opens none of your locked PDFs.' }, 422)
@@ -276,6 +299,8 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
     const known = (await documents.passwordsOf(viewer.personId)).includes(password)
     await db.transaction().execute(async (trx: Kysely<Database>) => {
       const write = visibility.writerIn<DocumentTables>(viewer, trx)
+      // Checked in the transaction that keeps the password: one given as its Member leaves is not kept (review finding 8).
+      if (!(await trx.selectFrom('member').select('personId').where('personId', '=', viewer.personId).where('left_at', 'is', null).executeTakeFirst())) throw new Left()
       if (!known) await secrets.set(`${PASSWORD}${newId()}`, viewer.personId, password, trx)
       for (const id of opened) await write.update('document', id, { state: 'open' })
       // Their Review items are answered: each Capture is ready to be read.

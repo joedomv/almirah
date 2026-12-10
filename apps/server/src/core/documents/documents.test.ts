@@ -201,3 +201,65 @@ test('a password given while a PDF it fits is being uploaded opens that PDF too 
   await Promise.all([s.upload(s.signedIn, arriving, 'arriving.pdf'), s.givePassword(s.signedIn, 'made-up-pass')])
   expect(Object.fromEntries((await s.list(s.signedIn)).documents.map((d) => [d.name, d.state]))).toEqual({ 'waiting.pdf': 'open', 'arriving.pdf': 'open' })
 })
+
+/** A Member leaves, with nothing shared to hand over. */
+const leave = async (s: Awaited<ReturnType<typeof start>>, as: As) => {
+  const { digest }: { digest: string } = await (await s.app.request('/api/members/me/archive', as())).json()
+  return s.app.request('/api/members/me/leave', as({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ digest, owners: {} }) }))
+}
+const viewerOf = async (s: Awaited<ReturnType<typeof start>>, email: string) => ({ personId: await personOf(s, email), role: 'full' as const, guardianOf: [] })
+
+test('uploading again with Private chosen makes the Document Private (review finding 3)', async () => {
+  const s = await start()
+  const pdf = await madeUpPdf('Made-up statement both ways')
+  const { id }: { id: string } = await (await s.upload(s.signedIn, pdf, 'shared.pdf')).json()
+  expect((await s.list(s.asRavi)).documents.map((d) => d.id)).toEqual([id])
+  const again = await s.upload(s.signedIn, pdf, 'shared.pdf', { isPrivate: true })
+  expect(await again.json()).toEqual(expect.objectContaining({ id }))
+  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ id, private: true })])
+  expect((await s.list(s.asRavi)).documents).toEqual([])
+})
+
+test('leaving deletes a file only while no Document names it, so an upload checked meanwhile keeps its bytes (review finding 4)', async () => {
+  const s = await start()
+  const documents = createDocuments({ dir: join(s.dataDir, 'documents'), secrets: s.secrets })
+  const letter = await madeUpPdf('Made-up letter both keep')
+  const asha = await viewerOf(s, 'asha@example.test')
+  // Ravi has the letter, Private. Asha's copy is checked; Ravi leaves, the last Document naming the file; then Asha's is
+  // recorded. The three steps run in that order for real, at the module's seam.
+  await s.upload(s.asRavi, letter, 'letter.pdf', { isPrivate: true })
+  const ashas = await documents.check(letter, 'letter.pdf', 'application/pdf', asha.personId)
+  expect((await leave(s, s.asRavi)).status).toBe(200)
+  const { id } = await s.visibility.scoped<DocumentTables>(asha).transaction((write) => documents.record(write, ashas, { ownerId: asha.personId, isPrivate: true, source: 'upload' }, 0))
+  const file = await s.app.request(`/api/documents/${id}/file`, s.signedIn())
+  expect(file.status).toBe(200)
+  expect(new Uint8Array(await file.arrayBuffer())).toEqual(letter)
+})
+
+test('an upload checked before its Member left records nothing after they leave (review finding 8)', async () => {
+  const s = await start()
+  const documents = createDocuments({ dir: join(s.dataDir, 'documents'), secrets: s.secrets })
+  const ravi = await viewerOf(s, 'ravi@example.test')
+  // Checked, then Ravi leaves, then the write: in that order for real, at the module's seam.
+  const checked = await documents.check(await madeUpPdf('Made-up late upload'), 'late.pdf', 'application/pdf', ravi.personId)
+  expect((await leave(s, s.asRavi)).status).toBe(200)
+  await expect(s.visibility.scoped<DocumentTables>(ravi).transaction((write) => documents.record(write, checked, { ownerId: ravi.personId, isPrivate: true, source: 'upload' }, 0))).rejects.toThrow(/left/)
+  expect(await s.db.selectFrom('document').select('id').execute()).toEqual([])
+})
+
+test("a password whose check outlasts its Member's leaving is not kept (review finding 8)", async () => {
+  const s = await start()
+  await s.upload(s.asRavi, await madeUpPdf('Made-up locked letter', { password: 'made-up-pass', cipher: 'AES-128' }), 'locked.pdf', { isPrivate: true })
+  const ravi = await personOf(s, 'ravi@example.test')
+  const { digest }: { digest: string } = await (await s.app.request('/api/members/me/archive', s.asRavi())).json()
+  // Leaving is sent 100 ms after the password, while the password's check runs in its child process (several hundred ms
+  // here). That is timing, not a forced order: the test holds for either order.
+  const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  const [given, left] = await Promise.all([
+    s.givePassword(s.asRavi, 'made-up-pass'),
+    later(100).then(() => s.app.request('/api/members/me/leave', s.asRavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ digest, owners: {} }) }))),
+  ])
+  expect(left.status).toBe(200)
+  expect(given.status).not.toBe(200)
+  expect(await s.secrets.names(ravi)).toEqual([])
+})

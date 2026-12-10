@@ -139,7 +139,12 @@ export function leaveRoutes({ core, db, visibility, documents }: { core: Core; d
           throw e
         }
         // After the commit: a deleted Document's file goes too, unless another Document still names it (CAP-32).
-        for (const hash of deleted) if (!(await db.selectFrom('document').select('id').where('hash', '=', hash).executeTakeFirst())) documents.drop(hash)
+        // In a transaction, as an upload's record is, so a Document recorded meanwhile either names the file first or writes it again.
+        for (const hash of deleted) {
+          await db.transaction().execute(async (trx) => {
+            if (!(await trx.selectFrom('document').select('id').where('hash', '=', hash).executeTakeFirst())) documents.drop(hash)
+          })
+        }
         return c.json({ leftAt }, 200)
       },
     )
