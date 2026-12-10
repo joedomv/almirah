@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 - **One container** on any Linux box holds everything: the server, the web app's files and the background jobs. There is no second service and no cloud dependency. [ADR 0001](adr/0001-single-container-typescript-sqlite.md), [ADR 0010](adr/0010-packaging-and-remote-access.md)
-- **One server holds one Almirah.** The server is the source of truth, and the apps keep a read-only cache.
+- **One server holds one Almirah.** The server is the source of truth, and the apps keep a read-only Offline copy of what they last loaded ([ADR 0007](adr/0007-secrets-and-encryption-at-rest.md)): no second data model and no queue of writes.
 - **Remote access is outside the app.** Tailscale (or Headscale) provides the network and HTTPS.
 
 ## Stack

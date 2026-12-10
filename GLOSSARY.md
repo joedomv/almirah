@@ -80,6 +80,10 @@ _Avoid_: Number, value, stat
 The checklist on a Member's Home that takes them from sign-in to a useful Almirah. Each step links to the screen that does it and is done, to do or skipped, worked out from that Member's own records; only their dismissing it and the steps they skipped are kept. The first Member's starts at backups; an invited Member's at connecting Gmail.
 _Avoid_: Onboarding wizard, setup flow, tour
 
+**Offline copy**:
+What a device keeps so the app opens read-only when its server cannot be reached: the last answer to each read the screens made, and the pinned and recently opened Documents. It belongs to one signed-in Member on one device, is shown for at most 7 days with the time it was last updated, starts afresh each time the server is reached again, and is erased on sign-out. Ask is never in it.
+_Avoid_: Cache, sync, offline mode
+
 ## Areas
 
 **Area**:
@@ -221,6 +225,10 @@ _Avoid_: Template, regex, filter
 **Document**:
 A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.
 _Avoid_: Attachment, file, upload
+
+**Pinned Document**:
+A Document a Member chose to keep on their devices for offline use. A pin is that Member's alone and lasts while they see the Document.
+_Avoid_: Favourite, starred, saved
 
 **Review**:
 The queue of Captures that need a Member's decision: unmatched, low confidence, or a suspected duplicate.

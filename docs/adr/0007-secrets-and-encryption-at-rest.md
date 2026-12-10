@@ -22,6 +22,9 @@ The server holds tokens to every Member's mailbox, PDF passwords and provider ke
   - Never in an environment variable or inside the data volume.
 - **Backups:** the master key goes inside the encrypted backups, so a restore needs only the backup password, which the owner keeps in a password manager. Losing the key only means re-entering secrets, never losing data.
 - **At rest:** the database and documents are not encrypted by the app in v1. The setup docs strongly recommend host disk encryption (LUKS with TPM or passphrase unlock). Hosts with a TPM can optionally seal the key with `systemd-creds`.
+- **On the devices (amended 2026-12-10, #63):** the apps keep an Offline copy (APP-19 to APP-22): the last answer to each read, and the pinned and recently opened Documents. It belongs to one signed-in Member on one device, and is erased on sign-out, on a 401 (a revoked device, a Member who left), and when the app is pointed at another server. The app does not encrypt it itself; what protects it is:
+  - **iOS:** files in the app's own Caches folder (`expo-file-system`, `Paths.cache`), which iOS leaves out of iCloud and computer backups and protects with Data Protection: encrypted under a key tied to the passcode, unreadable until the phone is first unlocked after a restart. A phone with no passcode has no such protection. The session stays in the Keychain, as before.
+  - **The web:** in the page's memory only, gone when the tab closes or reloads. Never in `localStorage`, IndexedDB, the Cache API or a service worker: those outlive the tab on a shared computer, any script on the origin can read them, and they buy nothing, since the web app cannot open without its server.
 
 ## Considered Options
 

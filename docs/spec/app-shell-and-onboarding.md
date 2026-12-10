@@ -54,10 +54,10 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Offline
 
-- **APP-19** The app keeps a read-only copy of what it last loaded, and shows it when the server cannot be reached, with a "last updated" time.
-- **APP-20** Offline, anything that changes data is disabled. Nothing is queued to send later.
-- **APP-21** A Member can pin a Document. Pinned Documents, and the 20 most recently opened, are kept on the device.
-- **APP-22** Signing out, or a revoked session, deletes the device's copy.
+- **APP-19** The app keeps a read-only copy of what it last loaded, and shows it when the server cannot be reached, with a "last updated" time. (Built in #63: the Offline copy is the last answer to each read the screens made, kept by the client's transport module, nothing more: no second data model, nothing fetched ahead. "Cannot be reached" is a network failure or no answer in 15 seconds; a 401, 403 or 5xx is shown as the server said it, never from the copy. Each time the server is reached again, the copy starts afresh, since what was kept may no longer be the Viewer's to see (an Account made Private); a 4xx to a read removes what was kept for it. An answer older than 7 days is not shown. Offline, every screen says "Offline. Last updated <the oldest answer shown since>", that it is the copy as it was then, and that nothing can be changed. Ask, sign-in, a leaving Member's archive and the inbox search of APP-28 are never kept.)
+- **APP-20** Offline, anything that changes data is disabled. Nothing is queued to send later. (Every button and switch that changes data is disabled, and the notice says why in words; opening a Document, moving between months, and signing out still work.)
+- **APP-21** A Member can pin a Document. Pinned Documents, and the 20 most recently opened, are kept on the device. (A pin is the Member's own, on the server, so each of their devices keeps it; the device fetches a pinned Document when the list is read. Each is at most 25 MB (CAP-29). A Document the Member no longer sees is let go the next time the list is read from the server.)
+- **APP-22** Signing out, or a revoked session, deletes the device's copy. (Also a Member who left, a lost session (any 401), and pointing the app at another server. Signing out erases the copy first, so it goes even when the server cannot be told; the iOS app then forgets its session too, which stays valid on the server until it expires or is revoked in Devices and sign-in. Where the copy is kept, and what protects it there: ADR 0007.)
 
 ### Accessibility
 
@@ -82,7 +82,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 | `onboarding` | Member, the steps they skipped, dismissed or not. Each step's state is worked out on read, not stored | held for that Member alone; goes when they leave |
 | `notification_item` | Area, kind, the record it is about, for which Member, state ("Needs you" items; not built yet) | to its Member, and only if they can see the record |
 | `review_item` | kind (starting with the Area's name, such as `finance.duplicate`), the Capture it is about, the Member it is meant for (none: anyone who sees the Capture). Deleted when decided or dismissed | held for its Member, and only while they can see its Capture. As ADR 0003 says, a Finance item about a confirmed Account is for its Owner, or for any Full Member when the Almirah owns it; one about a proposed Account, or a Capture on no Account yet, for the inbox's Member (built in #43) |
-| `pinned_document` | Member, Document | visible to that Member |
+| `pinned_document` | Member, Document (built in #63) | held for that Member alone, while they see the Document; goes with the Document |
 
 ## API
 
@@ -94,8 +94,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 | `DELETE /api/review/:id` | Dismisses an item: its Capture is kept with status `ignored`. The Area's own route decides it (APP-14) |
 | `GET /api/onboarding`, `PATCH` | The Member's own checklist: `{ show, dismissed, steps: [{ key, title, href, state, detail }] }`. `PATCH` takes one change: `{ dismissed }`, `{ skip }` or `{ unskip }`, a step key (400 for skipping backups) |
 | `GET /api/sources/gmail/found` | APP-28: the built-in senders not yet Tracked that the Full Member's own Gmail has mail from, each with `count` and `earliest` |
-| `PUT /api/documents/:id/pin`, `DELETE` | Pin and unpin |
-| `GET /api/sync` | What changed since a given time, for the offline copy |
+| `PUT /api/documents/:id/pin`, `DELETE` | Pin and unpin, for the Viewer alone (204; 404 for a Document they do not see). `GET /api/documents` says `pinned` for each |
 
 ## Screens
 
@@ -116,6 +115,6 @@ Home; Ask; Notifications; Manage and its sections; the "Get started" card and ea
 
 ## Open questions
 
-1. **The offline copy's size.** APP-19 keeps "what it last loaded". Should it also fetch the last 90 days of Transactions ahead of time, so they are there offline even if never opened?
+1. **The offline copy's size.** APP-19 keeps "what it last loaded". Should it also fetch the last 90 days of Transactions ahead of time, so they are there offline even if never opened? (#63: not in v1. Nothing is fetched ahead but pinned Documents; `GET /api/sync` was dropped.)
 2. **Web Push** for the Home Screen web app on iOS needs checking on a real device. (#52: not built in v1, decided in build, owner to confirm; see CAT-28 and ADR 0010.)
 3. **The Finance card's three figures** in APP-9 are a first choice, to be judged once real data is on screen.
