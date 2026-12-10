@@ -88,9 +88,9 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .innerJoin('account', 'account.id', 'transaction.account_id')
     // A refund is of a purchase on its own Account, so the purchase is seen when the refund is.
     .leftJoin('transaction as purchase', 'purchase.id', 'transaction.refund_of')
-    // A refund takes its purchase's Category (TXN-22) and is from its Payee, so it reduces both.
-    .leftJoin('payee', 'payee.id', 'transaction.payee_id')
-    .leftJoin('category', 'category.id', 'transaction.category_id')
+    // A refund counts against its purchase's Category and Payee as they are now (TXN-22, review finding 6).
+    .leftJoin('payee', (join) => join.on((eb) => eb('payee.id', '=', eb.fn.coalesce('purchase.payee_id', 'transaction.payee_id'))))
+    .leftJoin('category', (join) => join.on((eb) => eb('category.id', '=', eb.fn.coalesce('purchase.category_id', 'transaction.category_id'))))
     .leftJoin('category as grp', 'grp.id', 'category.parent_id')
     .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id', 'payee.id as payee_id', 'payee.name as payee_name', 'category.id as category_id', 'category.name as category_name', 'grp.name as group_name'])
     .where('account.proposed_for', 'is', null)

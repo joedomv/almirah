@@ -186,8 +186,9 @@ type Chosen = { category_id: string | null; category_suggested: 0 | 1 }
  */
 async function chosen(write: Writer<Tables>, t: { payee_id: string | null; refund_of: string | null; direction: 'debit' | 'credit'; description: string | null }): Promise<Chosen> {
   if (t.refund_of) {
-    const purchase = await write.selectFrom('transaction').select(['category_id', 'category_suggested']).where('id', '=', t.refund_of).executeTakeFirst()
-    if (purchase) return { category_id: purchase.category_id, category_suggested: purchase.category_suggested ? 1 : 0 }
+    // Its purchase's, as it stands, and never a suggestion of its own: the purchase's is what is reviewed (review finding 6).
+    const purchase = await write.selectFrom('transaction').select('category_id').where('id', '=', t.refund_of).executeTakeFirst()
+    if (purchase) return { category_id: purchase.category_id, category_suggested: 0 }
   }
   const payee = t.payee_id ? await write.selectFrom('payee').select(['kind', 'category_id', 'suggested_id']).where('id', '=', t.payee_id).executeTakeFirst() : undefined
   if (payee?.category_id) return { category_id: payee.category_id, category_suggested: 0 }
@@ -213,6 +214,10 @@ export async function categorise(write: Writer<Tables>, transactionId: string): 
     .executeTakeFirst()
   if (!t) return false
   const next: Chosen = (await transferOf(write, t.id)) ? { category_id: null, category_suggested: 0 } : JSON.parse(t.member_set).includes('category_id') ? { category_id: t.category_id, category_suggested: 0 } : await chosen(write, t)
-  if (next.category_id !== t.category_id || next.category_suggested !== t.category_suggested) await write.update('transaction', t.id, next)
+  if (next.category_id !== t.category_id || next.category_suggested !== t.category_suggested) {
+    await write.update('transaction', t.id, next)
+    // Its refunds follow it (TXN-22).
+    for (const refund of await write.selectFrom('transaction').select('id').where('refund_of', '=', t.id).execute()) await categorise(write, refund.id)
+  }
   return next.category_suggested === 1 && t.currency === 'INR' && t.amount_minor > LARGE_MINOR
 }

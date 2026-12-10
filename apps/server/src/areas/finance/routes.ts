@@ -442,7 +442,8 @@ export function routes(core: Core) {
             if (refused) return { refused }
             const set = new Set([...(await memberSet(write, id)), ...Object.keys(changes).filter((column) => column !== 'category_suggested')])
             await write.update('transaction', id, { ...changes, member_set: JSON.stringify([...set]) })
-            if (edit.payeeId !== undefined || edit.categoryId !== undefined) await corrected(write, id, edit.always === true)
+            // A new Payee, Category or purchase refunded: its Category is worked out again (TXN-22, review finding 6).
+            if (edit.payeeId !== undefined || edit.categoryId !== undefined || edit.refundOf !== undefined) await corrected(write, id, edit.always === true)
             return true
           }),
         )

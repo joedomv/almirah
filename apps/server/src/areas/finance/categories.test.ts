@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { fakeModel, jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { hdfcCardDebit } from './parsers/hdfc-card-debit.ts'
+import { capturing } from './proposed.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 
 // Payees and Categories: CAT-1 to CAT-11, TXN-14, TXN-22, TXN-31. Every name and amount here is made up.
@@ -16,6 +17,7 @@ interface Transaction {
   description: string | null
   payee: { id: string; name: string; kind: 'person' | 'business' } | null
   category: { id: string; name: string; suggested: boolean } | null
+  refundOf: string | null
 }
 
 const [upi] = hdfcUpiDebit.fixtures
@@ -455,4 +457,31 @@ test('linking a Transfer clears a Category either side had, with no Review item,
   expect((await s.app.request(`/api/finance/transactions/${debit.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Electronics') })))).status).toBe(400)
   await s.app.request(`/api/finance/transactions/${debit.id}`, s.asRavi(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Electronics') })))
   expect((await to(s, family, 'SAMPLE GARMENTS')).category).toBeNull()
+})
+
+/** A made-up credit alert on HDFC savings ending 9914, routed as the fetch job routes one (CAP-16). */
+async function credited(s: World, amountMinor: number, date: string, from: string, reference: string) {
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const id = `made-up-capture-${reference}`
+  const { upi: _upi, vpa: _vpa, ...alert } = upi!.fields
+  const fields = { ...alert, direction: 'credit' as const, amountMinor, date, description: from, reference }
+  await asha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
+  await asha.transaction((write: any) => capturing.route({ id, kind: 'finance.alert.made-up', personId: s.ashaPerson, fields }, write))
+}
+
+test("a refund raises no suggestion of its own, and counts against its purchase's Category as it is now (TXN-22, CAT-10, review finding 6)", async () => {
+  const { s } = await withModel({ payee: 'Sample Cloud Hosting', category: 'Bills & Utilities › Mobile & broadband' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '12,000.00', reference: '100000000881' }))
+  await s.hourly()
+  await credited(s, 1_200_000, '2026-12-06', 'CLOUDHOST SERVICES C', '100000000882')
+  await s.hourly()
+  const refund = (await transactionsOf(s, account)).find((t) => t.direction === 'credit')!
+  expect(refund).toMatchObject({ refundOf: expect.any(String) })
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.category')).toHaveLength(1)
+  // The purchase is corrected, just this once: the refund goes with it.
+  await s.app.request(`/api/finance/transactions/${refund.refundOf}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Electronics') })))
+  const { groups } = await s.get<{ groups: { name: string; amountMinor: number }[] }>('/api/finance/spending?month=2026-12&by=category')
+  expect(groups.find((g) => g.name === 'Shopping › Electronics')).toMatchObject({ amountMinor: 0 })
+  expect(groups.map((g) => g.name)).not.toContain('Bills & Utilities › Mobile & broadband')
 })
