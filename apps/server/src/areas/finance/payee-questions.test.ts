@@ -286,3 +286,14 @@ test('an answer that comes after a payment it was shown was merged into another 
   const { payees } = await s.get<{ payees: { name: string; rule: unknown }[] }>('/api/finance/payees')
   expect(payees.filter((payee) => payee.name === 'Aarav Mehta').every((payee) => payee.rule === null)).toBe(true)
 })
+
+test('a Payee the merchant list named, which a Full Member says is a person, waits in People and is asked about (CAT-3, CAT-12, review finding 6)', async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'SWIGGY BANGALORE', amount: '450.00' }))
+  const { transactions } = await s.get<{ transactions: { description: string; payee: { id: string } }[] }>(`/api/finance/transactions?accountId=${account}`)
+  const payee = transactions.find((t) => t.description === 'SWIGGY BANGALORE')!.payee
+  expect((await s.app.request(`/api/finance/payees/${payee.id}`, s.signedIn(json('PATCH', { kind: 'person' })))).status).toBe(200)
+  expect(await categoriesTo(s, account, 'SWIGGY BANGALORE')).toEqual(['Uncategorised › People'])
+  expect((await questionsOf(s)).flatMap((i) => i.questions.map((q) => q.payee.name))).toEqual(['Swiggy'])
+})
