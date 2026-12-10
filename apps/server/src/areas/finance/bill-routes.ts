@@ -19,6 +19,9 @@ const day = (value: unknown) => {
   return (match && dated(match[3]!, match[2]!, match[1]!)) ?? undefined
 }
 
+/** CAT-26: what a Member may make a Cycle. */
+const cycleChoices = ['paid', 'skipped', 'open'] as const
+
 /** What a Member may change on a Bill (CAT-16, CAT-21, CAT-29). */
 export interface BillEdit {
   name?: string
@@ -225,8 +228,9 @@ export function billRoutes(core: Core) {
     .patch(
       '/cycles/:id',
       validator('json', (body: unknown, c) => {
-        const { status, transactionId = null } = fieldsOf(body) ?? {}
-        if (status !== 'paid' && status !== 'skipped' && status !== 'open') return c.json({ error: 'status must be paid, skipped or open.' }, 400)
+        const { status: sent, transactionId = null } = fieldsOf(body) ?? {}
+        const status = cycleChoices.find((known) => known === sent)
+        if (!status) return c.json({ error: 'status must be paid, skipped or open.' }, 400)
         if (transactionId !== null && typeof transactionId !== 'string') return c.json({ error: 'transactionId must be a Transaction, or null.' }, 400)
         return { status, transactionId }
       }),
