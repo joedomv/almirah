@@ -22,8 +22,9 @@ class RunOver extends Error {}
 
 /**
  * The hourly AI jobs Areas define (ASK-20), such as Finance's Categorise: each run, the work runs once for each Member who
- * has not left, as them. A run makes at most RUN_CALLS model calls, through `models.ask`, and stops after RUN_MS; when it
- * has, or no model answers, it ends quietly and the work waits for the next run, as the hourly mail job does (CAP-25).
+ * has not left, as them. A run makes at most RUN_CALLS model calls, through `models.ask`, and stops asking after RUN_MS;
+ * when it has, or no model answers, each `ask` throws, which ends that Member's work quietly; the next Member's still runs,
+ * and what was not asked waits for the next run, as the hourly mail job does (CAP-25). Do what needs no model first.
  */
 export function createModelJobs({ db, visibility, models, jobs, log, now }: { db: Db; visibility: Visibility; models: Models; jobs: Jobs; log: (line: string) => void; now: () => number }) {
   const defined: Job[] = []
@@ -33,22 +34,31 @@ export function createModelJobs({ db, visibility, models, jobs, log, now }: { db
       jobs.define(job, async () => {
         const budget = { calls: RUN_CALLS }
         const until = now() + RUN_MS
-        const ask = (system: string, prompt: string) => {
-          if (now() > until) throw new RunOver()
-          return models.ask(job, { system, prompt }, budget)
+        // Once the model cannot be asked, every later ask in this run says so at once; each Member's work still runs, so what
+        // it does without a model (an Area's rules, a catch-up) is never starved by what it asks (review finding 10).
+        let over: RunOver | Unavailable | undefined
+        const ask = async (system: string, prompt: string) => {
+          if (!over && now() > until) over = new RunOver()
+          if (over) throw over
+          try {
+            return await models.ask(job, { system, prompt }, budget)
+          } catch (e) {
+            if (e instanceof Unavailable) over = e
+            throw e
+          }
         }
         const { localOnly } = await models.settingOf(job)
-        try {
-          for (const member of await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).orderBy('personId').execute()) {
-            const viewer = await viewerOf(db, member)
-            const names = (await visibility.scoped<{ person: { name: string } }>(viewer).selectFrom('person').select('name').execute()).map((person) => person.name)
+        for (const member of await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).orderBy('personId').execute()) {
+          const viewer = await viewerOf(db, member)
+          const names = (await visibility.scoped<{ person: { name: string } }>(viewer).selectFrom('person').select('name').execute()).map((person) => person.name)
+          try {
             await work({ scoped: visibility.scoped<DB>(viewer), names, localOnly, ask })
+          } catch (e) {
+            if (!(e instanceof RunOver || e instanceof Unavailable)) throw e
           }
-        } catch (e) {
-          if (e instanceof RunOver) return log(`The ${job} job reached its limit for one run; the rest waits for the next run.`)
-          if (!(e instanceof Unavailable)) throw e
-          log(`${e.message} Its work waits for the next run.`)
         }
+        if (over instanceof RunOver) log(`The ${job} job reached its limit for one run; the rest waits for the next run.`)
+        else if (over) log(`${over.message} Its work waits for the next run.`)
       })
     },
     /** Schedules every job defined, hourly. Call once the Areas are registered, at every start. */

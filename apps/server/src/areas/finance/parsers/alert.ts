@@ -29,6 +29,8 @@ export interface AlertFields {
   reference: string | null
   /** Paid by UPI: a payment to an individual's name is a payment to a person (CAT-3). */
   upi?: true
+  /** The UPI handle the money went to, as the bank shows it: a merchant's says so (CAT-3). */
+  vpa?: string
 }
 
 // Digits grouped the Indian way (1,23,456), the Western way (123,456), or not at all; then up to two decimals.

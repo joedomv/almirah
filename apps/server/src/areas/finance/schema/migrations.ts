@@ -178,14 +178,15 @@ const m0021: Migration = {
       private integer not null default 0 check (private in (0, 1)),
       check (owner_id is not null or private = 0)
     )`.execute(db)
-    // CAT-2: a raw name as an alert wrote it (upper case, spaces collapsed), and the Payee it is. `asked` is 0 until the
-    // Categorise job's model has been asked about a raw name code could not place.
+    // CAT-2: a raw name as an alert wrote it (upper case, spaces collapsed), and the Payee it is. `waiting` is set while the
+    // Categorise job's model is to be asked about a raw name code could not place: `any` model, or a `local` one only, for a
+    // name that could be a person's (review finding 2).
     await sql`create table payee_alias (
       id text not null primary key,
       raw text not null,
       payee_id text not null references payee (id) on delete cascade,
       decided_by text not null check (decided_by in ('code', 'model', 'member')),
-      asked integer not null default 1 check (asked in (0, 1))
+      waiting text check (waiting in ('any', 'local'))
     )`.execute(db)
     await sql`create index payee_alias_raw_idx on payee_alias (raw)`.execute(db)
     await sql`alter table "transaction" add column payee_id text references payee (id)`.execute(db)
@@ -200,6 +201,26 @@ const m0021: Migration = {
       update "transaction" set category_id = old.parent_id where category_id = old.id;
       update payee set category_id = old.parent_id where category_id = old.id;
       update payee set suggested_id = old.parent_id where suggested_id = old.id;
+    end`.execute(db)
+    // CAT-10: a suggestion that stops being one (a Member chose, a rule came) answers its Review items, whoever they are held
+    // for (review finding 11).
+    await sql`create trigger suggestion_answered after update of category_suggested on "transaction"
+      when old.category_suggested = 1 and new.category_suggested = 0 begin
+      delete from review_item where kind = 'finance.category' and capture_id in (select capture_id from transaction_capture where transaction_id = new.id);
+      update capture set status = 'merged' where status = 'review'
+        and id in (select capture_id from transaction_capture where transaction_id = new.id)
+        and not exists (select 1 from review_item where review_item.capture_id = capture.id);
+    end`.execute(db)
+    // CAT-6: a Transfer has no Category, on either side, whoever links it or can see it (review finding 5).
+    await sql`create trigger transfer_uncategorised after insert on transfer begin
+      update "transaction" set category_id = null, category_suggested = 0 where id in (new.debit_id, new.credit_id);
+    end`.execute(db)
+    await sql`create trigger transfer_credit_uncategorised after update of credit_id on transfer when new.credit_id is not null begin
+      update "transaction" set category_id = null, category_suggested = 0 where id = new.credit_id;
+    end`.execute(db)
+    await sql`create trigger transfer_keeps_no_category after update of category_id on "transaction"
+      when new.category_id is not null and exists (select 1 from transfer where transfer.debit_id = new.id or transfer.credit_id = new.id) begin
+      update "transaction" set category_id = null, category_suggested = 0 where id = new.id;
     end`.execute(db)
     for (const group of builtInCategories) {
       const groupId = newId()

@@ -108,13 +108,14 @@ export function catalogueRoutes(core: Core) {
         const payees = await c.var.scoped
           .selectFrom('payee')
           .leftJoin('category', 'category.id', 'payee.category_id')
-          .select(['payee.id', 'payee.name', 'payee.kind', 'payee.category_id', 'category.name as rule_name'])
+          .leftJoin('category as grp', 'grp.id', 'category.parent_id')
+          .select(['payee.id', 'payee.name', 'payee.kind', 'payee.category_id', 'category.name as rule_name', 'grp.name as group_name'])
           .orderBy('payee.name')
           .orderBy('payee.id')
           .execute()
         const aliases = await c.var.scoped.selectFrom('payee_alias').select(['payee_id', 'raw']).orderBy('raw').execute()
         return c.json(
-          { payees: payees.map((p) => ({ id: p.id, name: p.name, kind: p.kind, rule: p.category_id ? { id: p.category_id, name: p.rule_name } : null, aliases: aliases.filter((a) => a.payee_id === p.id).map((a) => a.raw) })) },
+          { payees: payees.map((p) => ({ id: p.id, name: p.name, kind: p.kind, rule: p.category_id && p.rule_name ? { id: p.category_id, name: categoryName(p.group_name, p.rule_name) } : null, aliases: aliases.filter((a) => a.payee_id === p.id).map((a) => a.raw) })) },
           200,
         )
       })

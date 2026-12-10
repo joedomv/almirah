@@ -1,6 +1,8 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { fakeModel, jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
+import { hdfcCardDebit } from './parsers/hdfc-card-debit.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 
 // Payees and Categories: CAT-1 to CAT-11, TXN-14, TXN-22, TXN-31. Every name and amount here is made up.
@@ -295,4 +297,130 @@ test("an Account made Private moves its Transactions to Payees on its Owner's Pr
   expect(after.payee!.id).not.toBe(before.payee!.id)
   expect(after.category).toMatchObject({ name: 'Shopping › Clothing & footwear' })
   expect(JSON.stringify(await s.get('/api/finance/payees', s.asRavi))).not.toContain(after.payee!.id)
+})
+
+/** A made-up HDFC card payment to `to` (a card is a payment to a merchant, CAT-3). */
+const carded = (to: string) => ({ ...hdfcCardDebit.fixtures[0]!, text: hdfcCardDebit.fixtures[0]!.text!.replace('CLOUDHOST SERVICES C', to) })
+const settingOf = (s: World, localOnly: boolean) => s.models.set('categorise', { model: 'fake:model', localOnly, fallback: null })
+
+test("nothing that may be a person's name reaches a cloud model: not a person's, not an unclear one; an unclear one goes to a local model only (review findings 2, 13, 15)", async () => {
+  const { s, model } = await withModel({ payee: 'Made-up', category: null })
+  const account = await savings(s)
+  await s.arrives(carded('RAHUL SAMPLE BLR'))
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up card', ownerId: s.ashaPerson, private: false })))
+  await s.hourly()
+  // RAVI KUMAR (a person, by UPI) and the card's RAHUL SAMPLE (plain words) were never sent.
+  expect(categorising(model)).toEqual([])
+  expect((await to(s, account, 'RAVI KUMAR')).category).toMatchObject({ name: 'Uncategorised › People' })
+  await settingOf(s, true)
+  await s.hourly()
+  const sent = categorising(model)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('RAHUL SAMPLE')
+  expect(sent.join()).not.toContain('RAVI KUMAR')
+})
+
+test('a phone number in a raw name never reaches a model, and a name holding a code goes to a local model only (review finding 2)', async () => {
+  const { s, model } = await withModel({ payee: 'Made-up', category: null })
+  await savings(s)
+  await s.arrives(paid({ to: 'SAMPLE STORES 9876543210', reference: '100000000801' }))
+  await s.arrives(paid({ to: 'SAMPLE STORES OTP IS 482913', reference: '100000000802' }))
+  await s.hourly()
+  const sent = categorising(model)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('SAMPLE STORES')
+  for (const secret of ['9876543210', '3210', '482913']) expect(sent[0]).not.toContain(secret)
+})
+
+test("a reply naming an established Payee attaches the raw name to it: the new payment takes that Payee's Category, and the reply's Category touches nothing else (review finding 8)", async () => {
+  const { s } = await withModel({ payee: 'Sample Garments', category: 'Income › Salary' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'SAMPLE GARMENTS', reference: '100000000811' }))
+  const first = await to(s, account, 'SAMPLE GARMENTS')
+  await s.app.request(`/api/finance/transactions/${first.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Clothing & footwear'), always: true })))
+  await s.arrives(paid({ to: 'SAMPLE GARMENTS HOUSE LTD', amount: '50.00', reference: '100000000812' }))
+  await s.hourly()
+  const next = await to(s, account, 'SAMPLE GARMENTS HOUSE LTD')
+  expect(next.payee!.id).toBe(first.payee!.id)
+  expect(next.category).toMatchObject({ name: 'Shopping › Clothing & footwear', suggested: false })
+  expect((await to(s, account, 'SAMPLE GARMENTS')).category).toMatchObject({ name: 'Shopping › Clothing & footwear', suggested: false })
+  const { payees } = await s.get<{ payees: { id: string; name: string; rule: { name: string } | null }[] }>('/api/finance/payees')
+  expect(payees.find((p) => p.id === first.payee!.id)!.rule).toMatchObject({ name: 'Shopping › Clothing & footwear' })
+  expect(payees.map((p) => p.name)).not.toContain('Sample Garments House')
+})
+
+test("an established Payee without a rule keeps its history when a reply names it: the reply's Category is not written on it (review finding 8)", async () => {
+  const { s, model } = await withModel({ payee: 'Sample Cafe', category: 'Income › Salary' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'SAMPLE CAFE', reference: '100000000813' }))
+  await s.hourly()
+  model.extraction = { payee: 'Sample Cafe', category: 'Travel › Flights' }
+  await s.arrives(paid({ to: 'SAMPLE CAFE AND BAKERS', amount: '60.00', reference: '100000000814' }))
+  await s.hourly()
+  // The cafe's own raw name was the model's to name first: its reply made it a suggestion on the Payee it had just been made.
+  const old = await to(s, account, 'SAMPLE CAFE')
+  const next = await to(s, account, 'SAMPLE CAFE AND BAKERS')
+  expect(next.payee!.id).toBe(old.payee!.id)
+  expect(old.category).toMatchObject({ name: 'Income › Salary', suggested: true })
+  expect(next.category).toEqual(old.category)
+  expect(JSON.stringify(await s.get('/api/finance/payees'))).not.toContain('Flights')
+})
+
+test('a reply arriving after its Payee was merged away, or its Category deleted, changes nothing and is not asked again (review finding 7)', async () => {
+  const { s, model } = await withModel({ payee: 'Sample Host', category: 'Home & Family › Made-up garden' })
+  const account = await savings(s)
+  const garden: { id: string } = await (await s.app.request('/api/finance/categories', s.signedIn(json('POST', { name: 'Made-up garden', parentId: await categoryId(s, 'Home & Family') })))).json()
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES', reference: '100000000821' }))
+  await s.arrives(paid({ to: 'SAMPLE WIDGETS LTD', amount: '70.00', reference: '100000000822' }))
+  const host = await to(s, account, 'CLOUDHOST SERVICES')
+  const widgets = await to(s, account, 'SAMPLE WIDGETS LTD')
+  model.during = async () => {
+    model.during = undefined
+    await s.app.request(`/api/finance/payees/${host.payee!.id}/merge`, s.signedIn(json('POST', { into: widgets.payee!.id })))
+    await s.app.request(`/api/finance/categories/${garden.id}`, s.signedIn({ method: 'DELETE' }))
+  }
+  await s.hourly()
+  await s.hourly()
+  const after = await to(s, account, 'CLOUDHOST SERVICES')
+  expect(after.payee).toMatchObject({ id: widgets.payee!.id, name: 'Sample Widgets' })
+  expect(after.category).toBeNull()
+  // Asked once about each raw name, and not again.
+  expect(categorising(model)).toHaveLength(2)
+})
+
+test('the rules and the catch-up run when the model cannot: a Transaction with no Payee is named and categorised by code, a page an hour (review findings 10, 12)', async () => {
+  const { s, model } = await withModel({ payee: 'Made-up', category: null })
+  const account = await savings(s)
+  model.down = true
+  // As an upgrade leaves one: no Payee, no Category.
+  const finance: Kysely<any> = s.db
+  await finance.insertInto('transaction').values({ id: 'made-up-old-payment', account_id: account, on_date: '2026-11-02', amount_minor: 45_000, currency: 'INR', direction: 'debit', description: 'SWIGGY INSTAMART BLR', status: 'confirmed' }).execute()
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES', reference: '100000000831' }))
+  await s.hourly()
+  const old = (await transactionsOf(s, account)).find((t) => t.id === 'made-up-old-payment')!
+  expect(old.payee).toMatchObject({ name: 'Swiggy Instamart' })
+  expect(old.category).toMatchObject({ name: 'Food & Dining › Groceries' })
+})
+
+test('one merchant behind a new reference each time is one raw name to the model, asked once (review finding 10)', async () => {
+  const { s, model } = await withModel({ payee: 'Sample Grocer', category: 'Food & Dining › Groceries' })
+  await savings(s)
+  for (const ref of ['100000000841', '100000000842', '100000000843']) await s.arrives(paid({ to: `UPI/${ref}/SAMPLE GROCERY STORES`, reference: ref }))
+  await s.hourly()
+  expect(categorising(model)).toHaveLength(1)
+})
+
+test('when "always" settles what was suggested, every waiting Review item about it goes, not only the edited one (review finding 11)', async () => {
+  const { s } = await withModel({ payee: 'Sample Cloud Hosting', category: 'Bills & Utilities › Mobile & broadband' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '12,500.00', reference: '100000000851' }))
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '13,500.00', reference: '100000000852' }))
+  await s.hourly()
+  const waiting = async () => (await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.category')
+  expect(await waiting()).toHaveLength(2)
+  const t = (await transactionsOf(s, account)).find((t) => t.amountMinor === 1_250_000)!
+  await s.app.request(`/api/finance/transactions/${t.id}`, s.signedIn(json('PATCH', { categoryId: t.category!.id, always: true })))
+  expect(await waiting()).toEqual([])
+  expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 1_350_000)!.category).toMatchObject({ suggested: false })
 })

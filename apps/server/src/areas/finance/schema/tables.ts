@@ -83,8 +83,8 @@ export interface FinanceTables {
     owner_id: string | null
     private: number
   }
-  /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `asked` 0: waiting for the Categorise job's model. */
-  payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; asked: Generated<number> }
+  /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `waiting`: for the Categorise job's model, `any` or a `local` one only. */
+  payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; waiting: 'any' | 'local' | null }
 }
 
 // Finance's tables, the People it names, and the Captures and Review items it reads and raises.
