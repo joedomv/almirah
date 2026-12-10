@@ -261,3 +261,32 @@ export async function acceptInvite(token: string, fields: InviteFields): Promise
 }
 
 export { leaveInvite, openedInvite }
+
+/** A backup target as Manage → Backups shows it (OPS-14, OPS-35). Its rclone configuration is never sent back. */
+export type BackupTarget = { id: string; name: string; folder: string; lastSnapshotAt: number | null; lastCopyAt: number | null; failingSince: number | null; failing: boolean; checkedAt: number | null; missing: number | null }
+/** Where backups stand (APP-26), whether the password is set (OPS-16), and each target. */
+export type BackupStatus = { state: 'ready' | 'later' | 'none'; passwordSet: boolean; targets: BackupTarget[] }
+
+/** Manage → Backups' server calls. Each change resolves to null, or the problem in words. */
+export interface BackupCalls {
+  load(): Promise<BackupStatus>
+  later(): Promise<string | null>
+  setPassword(password: string): Promise<string | null>
+  addTarget(target: { name: string; folder: string; config: string }): Promise<string | null>
+  removeTarget(id: string): Promise<string | null>
+  runNow(): Promise<string | null>
+}
+
+const done = async (res: { ok: boolean; json(): Promise<unknown> }, otherwise: string) => (res.ok ? null : ((await refusal(res)) ?? otherwise))
+export const backupCalls: BackupCalls = {
+  load: async () => {
+    const res = await api().api.backups.targets.$get()
+    if (!res.ok) throw new Error()
+    return res.json()
+  },
+  later: async () => done(await api().api.backups.later.$post(), 'Could not save the choice. Try again.'),
+  setPassword: async (password) => done(await api().api.backups.password.$post({ json: { password, saved: true } }), 'Could not set the password. Try again.'),
+  addTarget: async (target) => done(await api().api.backups.targets.$post({ json: target }), 'Could not add the target. Try again.'),
+  removeTarget: async (id) => done(await api().api.backups.targets[':id'].$delete({ param: { id } }), 'Could not remove the target. Try again.'),
+  runNow: async () => done(await api().api.backups.run.$post(), 'Could not start a backup. Try again.'),
+}

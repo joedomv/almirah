@@ -1,8 +1,11 @@
 import { serve } from '@hono/node-server'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { holdDataLock } from './core/db/lock.ts'
 import pkg from '../package.json' with { type: 'json' }
 import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
+import { createBackups } from './core/backups/backups.ts'
 import { createJobs } from './core/jobs/jobs.ts'
 import { loadMasterKey } from './core/secrets/master-key.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
@@ -12,7 +15,11 @@ import { createModels } from './core/ai/models.ts'
 try {
   const dataDir = process.env.DATA_DIR ?? 'data'
   // Before the database opens: only then does a missing database still mean a first start (OPS-13).
-  const masterKey = loadMasterKey({ keysDir: process.env.KEYS_DIR ?? 'keys', dataDir })
+  const keysDir = process.env.KEYS_DIR ?? 'keys'
+  // Held while the server runs, so `almirah restore` never works on the same folder (OPS-25).
+  mkdirSync(dataDir, { recursive: true })
+  holdDataLock(dataDir, 'server')
+  const masterKey = loadMasterKey({ keysDir, dataDir })
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey })
   const port = Number(process.env.PORT ?? 8080)
@@ -20,7 +27,10 @@ try {
   const jobs = createJobs({ db, now: Date.now, log: console.log })
   // OLLAMA_URL: a local model's OpenAI-compatible address, such as http://host.docker.internal:11434/v1 (ASK-20).
   const models = createModels({ db, secrets, ollamaUrl: process.env.OLLAMA_URL || undefined })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone: process.env.TZ || undefined })
+  const timeZone = process.env.TZ || undefined
+  // rclone is in the image (ADR 0001); RCLONE names another binary.
+  const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
   serve({ fetch: app.fetch, port })
   jobs.start()
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)

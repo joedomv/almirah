@@ -67,6 +67,10 @@ test('no endpoint returns a secret (OPS-11, acceptance 4)', async () => {
     const res = await app.request(`/api/secrets/${name}`, put(JSON.stringify({ value: name === 'google-client-id' ? 'made-up-client.example' : value })))
     bodies.push(await res.text())
   }
+  // The backup password and a target's rclone configuration are secrets too (OPS-10, OPS-16).
+  const post = (body: unknown) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  expect((await app.request('/api/backups/password', post({ password: value, saved: true }))).status).toBe(204)
+  expect((await app.request('/api/backups/targets', post({ name: 'Made-up drive', folder: 'almirah', config: `type = drive\ntoken = ${value}` }))).status).toBe(201)
 
   // Every route the app has, so an endpoint added later is scanned too.
   for (const route of app.routes) {

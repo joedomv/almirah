@@ -1,13 +1,15 @@
 import { serve } from '@hono/node-server'
-import { randomBytes } from 'node:crypto'
 import QRCode from 'qrcode'
-import { mkdtempSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
+import { inflateRawSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
 import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createJobs } from './core/jobs/jobs.ts'
+import { createBackups } from './core/backups/backups.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 import { createVisibility } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
@@ -37,7 +39,8 @@ export const SETUP_PASSWORD = 'made-up setup words'
 export async function startFresh({ now, clientDir, publicUrl, googleFetch, providers }: { now?: () => number; clientDir?: string; publicUrl?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider> } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
-  const secrets = createSecrets({ db, masterKey: randomBytes(32) })
+  const masterKey = randomBytes(32)
+  const secrets = createSecrets({ db, masterKey })
   const visibility = createVisibility(db)
   const clock = { now: Date.now() }
   const time = now ?? (() => clock.now)
@@ -48,8 +51,12 @@ export async function startFresh({ now, clientDir, publicUrl, googleFetch, provi
   const jobs = createJobs({ db, now: time, log })
   // No real model is ever reached from a test: a cloud or Ollama request fails as if the network were down.
   const models = createModels({ db, secrets, providers, fetch: async () => Promise.reject(new Error('No network in tests.')) })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log })
-  return { app, db, secrets, visibility, jobs, models, dataDir, clock, logs }
+  // rclone is the pinned test copy when a test has fetched it (`testRclone()`), else one that is not there: every backup fails.
+  // The keys stay in memory in tests; this folder only stands where KEYS_DIR would be.
+  const keysDir = mkdtempSync(join(tmpdir(), 'almirah-keys-'))
+  const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: rcloneForTests ?? join(dataDir, 'no-rclone'), timeoutMs: 20_000, now: time, log })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, backups, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log })
+  return { app, db, secrets, visibility, jobs, models, backups, dataDir, keysDir, masterKey, clock, logs }
 }
 
 /**
@@ -67,6 +74,8 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),
   })
   const signedIn = withCookie(res.headers.get('set-cookie')!.split(';')[0]!)
+  // "Later" for backups, as a first Member may choose, so a test can connect Gmail (APP-26).
+  await app.request('/api/backups/later', signedIn({ method: 'POST' }))
 
   /** Another Member joins by invite, as a Full Member unless `role` says otherwise, and signs in: returns what `signedIn` is for the first Member. */
   const join_ = async (name = 'Ravi Example', email = 'ravi@example.test', role: 'full' | 'limited' = 'full'): Promise<As> => {
@@ -196,4 +205,46 @@ export function untar(tar: Uint8Array): Record<string, Buffer> {
     at += 512 + Math.ceil(size / 512) * 512
   }
   return files
+}
+
+// rclone for the backup tests: RCLONE when set, else the official linux-amd64 build, fetched once and checked against
+// the SHA-256 rclone publishes for it (https://downloads.rclone.org/v1.76.1/SHA256SUMS).
+const RCLONE_VERSION = 'v1.76.1'
+const RCLONE_ZIP_SHA256 = '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31'
+let rcloneForTests: string | undefined
+
+/** The path of an rclone to test backups with. Servers started after this call use it. */
+export async function testRclone(): Promise<string> {
+  rcloneForTests ??= process.env.RCLONE || (await fetchedRclone())
+  return rcloneForTests
+}
+
+async function fetchedRclone() {
+  const path = join(import.meta.dirname, '../../../node_modules/.cache/almirah', `rclone-${RCLONE_VERSION}`)
+  if (existsSync(path)) return path
+  if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('Set RCLONE to an rclone binary: only the linux-amd64 build is fetched for tests.')
+  const zip = Buffer.from(await (await fetch(`https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip`)).arrayBuffer())
+  if (createHash('sha256').update(zip).digest('hex') !== RCLONE_ZIP_SHA256) throw new Error('The rclone download does not match its published SHA-256.')
+  mkdirSync(dirname(path), { recursive: true })
+  const part = `${path}.${process.pid}.part`
+  writeFileSync(part, unzipped(zip, `rclone-${RCLONE_VERSION}-linux-amd64/rclone`), { mode: 0o755 })
+  renameSync(part, path)
+  return path
+}
+
+/** One file from a zip archive, stored or deflated: enough for rclone's release. */
+function unzipped(zip: Buffer, name: string): Buffer {
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+  let at = zip.readUInt32LE(end + 16)
+  for (let i = zip.readUInt16LE(end + 10); i > 0; i--) {
+    const nameLength = zip.readUInt16LE(at + 28)
+    if (zip.toString('utf8', at + 46, at + 46 + nameLength) === name) {
+      const local = zip.readUInt32LE(at + 42)
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
+      const data = zip.subarray(start, start + zip.readUInt32LE(at + 20))
+      return zip.readUInt16LE(at + 10) === 0 ? data : inflateRawSync(data)
+    }
+    at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32)
+  }
+  throw new Error(`${name} is not in the archive.`)
 }

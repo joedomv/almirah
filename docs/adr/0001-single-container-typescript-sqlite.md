@@ -17,7 +17,7 @@ Almirah runs as a single Docker container on any Linux box (home server, mini PC
 - **Documents:** a folder on the mounted volume.
 - **Backups and redundancy:** rclone is bundled for off-server copies to any number of targets (Google Drive, B2, SFTP, USB disk…), always encrypted with rclone crypt.
   - **Documents:** files are immutable and stored by content hash. Each new document is copied to every target by a job within minutes. A missing or corrupt local file is fetched from a target and repaired, and a weekly scrub checks every hash against a target.
-  - **Database:** Litestream streams SQLite changes continuously to one S3-style target (e.g. Backblaze B2). A nightly `VACUUM INTO` snapshot also goes to every target (keep 7 daily, 4 weekly, 12 monthly). Without an S3-style target, snapshots run hourly instead.
+  - **Database:** a nightly `VACUUM INTO` snapshot goes to every target (keep 7 daily, 4 weekly, 12 monthly). The plan was also to stream SQLite changes continuously with Litestream to one S3-style target (e.g. Backblaze B2). Continuous streaming (Litestream) is not built yet: backups are always encrypted before they leave the server, and a Litestream replica is not, unless it is given client-side encryption with a key of its own, which then needs a way to recover that key. Until both exist, the database leaves the server only in the nightly Snapshots (amended in #53's review).
   - **Disk:** a mirrored disk pair (RAID1 / ZFS mirror) is recommended in the setup docs, not required.
   - **Phones:** the apps cache pinned and recently viewed documents, so key documents open while the server is down.
   - **Restore:** one documented command rebuilds a fresh server.
@@ -31,7 +31,7 @@ Almirah runs as a single Docker container on any Linux box (home server, mini PC
 - **Postgres:** rejected. A second container to run and upgrade, for no benefit at family scale.
 - **Drizzle:** rejected for Kysely. Drizzle changes fast, and @boringnode/queue needed Kysely or Knex, so Drizzle would have meant two query layers. Raw SQL loses checked types and makes the shared visibility filter easy to forget.
 - **Hand-rolled jobs table plus croner:** kept as the fallback if `@boringnode/queue` (still 0.x) stalls. Used from #40, without croner: every schedule so far is a fixed interval.
-- **Nightly-only backups:** rejected. They risk losing a day of data, and nothing can be viewed until a restore. Litestream only targets S3-style storage, so it runs alongside the snapshots rather than replacing them.
+- **Nightly-only backups:** rejected as the end state. They risk losing a day of data, and nothing can be viewed until a restore. Litestream only targets S3-style storage, so it would run alongside the snapshots rather than replace them. Nightly-only is where v1 stands until Litestream's replica can be encrypted (see Backups above).
 - **Documents stored primarily in Google Drive or S3:** rejected. Every view would depend on a remote API and its rate limits, and encrypted files can't be browsed in Drive anyway.
 
 ## Consequences

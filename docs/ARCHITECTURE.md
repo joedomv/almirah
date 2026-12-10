@@ -28,7 +28,7 @@ flowchart LR
   Core -- per-job model --> LLM[Cloud or local LLM]
   Fin -- daily files --> Market[AMFI · NSE/BSE · NPS · Tiingo · RBI]
   Fin -- MCP, optional --> IND[INDmoney]
-  DB & Docs -- encrypted, rclone + Litestream --> Backup[Backup targets]
+  DB & Docs -- encrypted, rclone --> Backup[Backup targets]
 ```
 
 - **One container** on any Linux box holds everything: the server, the web app's files and the background jobs. There is no second service and no cloud dependency. [ADR 0001](adr/0001-single-container-typescript-sqlite.md), [ADR 0010](adr/0010-packaging-and-remote-access.md)
@@ -45,7 +45,7 @@ flowchart LR
 | Client | Expo (React Native + web), typed through Hono's RPC client | [0009](adr/0009-areas-and-the-shared-core.md) |
 | Sign-in | better-auth: password, optional passkey and TOTP | [0004](adr/0004-sign-in-and-private-enforcement.md) |
 | AI | Vercel AI SDK, a model per job, cloud or local | [0006](adr/0006-asking-questions-with-ai.md) |
-| Backups | rclone (encrypted, many targets), Litestream | [0001](adr/0001-single-container-typescript-sqlite.md) |
+| Backups | rclone (encrypted, many targets); Litestream not built (OPS-20) | [0001](adr/0001-single-container-typescript-sqlite.md) |
 | Licence | AGPL-3.0 | [0002](adr/0002-own-finance-engine-agpl.md) |
 
 ## Inside the server
@@ -146,7 +146,7 @@ The Ask module runs a tool-calling loop of at most five steps. The tools are coa
 | Fetch NAVs, prices and the USD/INR rate | Daily | [0005](adr/0005-v1-capture-sources.md) |
 | INDmoney Cross-check | Daily, per Member who connected it | [0005](adr/0005-v1-capture-sources.md) |
 | Copy each new Document to every backup target | Within minutes of arrival | [0001](adr/0001-single-container-typescript-sqlite.md) |
-| Database snapshot to every backup target | Nightly; Litestream streams continuously | [0001](adr/0001-single-container-typescript-sqlite.md) |
+| Database snapshot to every backup target | Nightly; continuous streaming not built (OPS-20) | [0001](adr/0001-single-container-typescript-sqlite.md) |
 | Check Document hashes against a backup target | Weekly | [0001](adr/0001-single-container-typescript-sqlite.md) |
 
 ## Privacy and security

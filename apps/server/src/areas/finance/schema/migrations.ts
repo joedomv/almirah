@@ -151,7 +151,7 @@ const m0018: Migration = {
   },
 }
 
-const m0020: Migration = {
+const m0021: Migration = {
   // Payees and Categories (CAT-1 to CAT-11), with the built-in Category list as it ships.
   up: async (db: Kysely<unknown>) => {
     // One two-level list (CAT-5): a group has no parent. `builtin` is the key of a shipped Category, which code names it by.
@@ -211,5 +211,5 @@ export const migrations: Record<string, Migration> = {
   '0015_finance_review': m0015,
   '0017_finance_transfers': m0017,
   '0018_finance_one_sided_transfers': m0018,
-  '0020_finance_payees_and_categories': m0020,
+  '0021_finance_payees_and_categories': m0021,
 }

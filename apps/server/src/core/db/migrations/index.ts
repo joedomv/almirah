@@ -12,6 +12,7 @@ import * as m0011 from './0011_sources.ts'
 import * as m0014 from './0014_review.ts'
 import * as m0016 from './0016_documents.ts'
 import * as m0019 from './0019_hourly_job.ts'
+import * as m0020 from './0020_backups.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -30,4 +31,5 @@ export const migrations: Record<string, Migration> = {
   '0014_review': m0014,
   '0016_documents': m0016,
   '0019_hourly_job': m0019,
+  '0020_backups': m0020,
 }

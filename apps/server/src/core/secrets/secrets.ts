@@ -8,6 +8,8 @@ export const ALMIRAH = 'almirah'
 export interface Secrets {
   /** Given `within`, a transaction, the secret is kept only if that transaction commits. */
   set(name: string, owner: string, value: string, within?: Kysely<Database>): Promise<void>
+  /** Keeps the secret only if none of that name and owner exists: one write, so two at once cannot both succeed. True when it was kept. */
+  add(name: string, owner: string, value: string): Promise<boolean>
   /** For server code that uses the secret. Never pass the result to a response, a log or the AI (OPS-11, OPS-12). */
   get(name: string, owner: string): Promise<string | undefined>
   /** The names of the secrets this owner has set, which is all the app may show (OPS-11). */
@@ -20,13 +22,22 @@ export function createSecrets({ db, masterKey }: { db: Db; masterKey: Buffer }):
   // The owner and name are authenticated with the value, so a row copied onto another does not decrypt.
   const bound = (name: string, owner: string) => Buffer.from(JSON.stringify([owner, name]))
 
+  const encrypt = (name: string, owner: string, value: string) => {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', masterKey, iv).setAAD(bound(name, owner))
+    // Stored as: 12-byte IV, 16-byte tag, ciphertext.
+    const body = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
+    return Buffer.concat([iv, cipher.getAuthTag(), body])
+  }
+
   return {
+    async add(name, owner, value) {
+      const added = await db.insertInto('secret').values({ owner, name, encrypted_value: encrypt(name, owner, value) }).onConflict((c) => c.columns(['owner', 'name']).doNothing()).executeTakeFirst()
+      return added.numInsertedOrUpdatedRows === 1n
+    },
+
     async set(name, owner, value, within = db) {
-      const iv = randomBytes(12)
-      const cipher = createCipheriv('aes-256-gcm', masterKey, iv).setAAD(bound(name, owner))
-      // Stored as: 12-byte IV, 16-byte tag, ciphertext.
-      const body = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
-      const encrypted_value = Buffer.concat([iv, cipher.getAuthTag(), body])
+      const encrypted_value = encrypt(name, owner, value)
       await within
         .insertInto('secret')
         .values({ owner, name, encrypted_value })

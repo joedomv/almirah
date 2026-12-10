@@ -67,7 +67,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 - **APP-24** After the first Member signs in, Home shows a "Get started" card with these steps: set up backups; invite the other Member; add Dependents and their Guardians; connect Gmail; confirm Tracked senders; confirm Accounts; PDF passwords; load history; connect INDmoney.
 - **APP-25** Steps can be done in any order or skipped, except backups. The card goes when every step is done or the Member dismisses it. It can be reopened from Manage.
-- **APP-26** Before any Source can be connected, a Full Member must choose a backup target and confirm they saved the backup password. Choosing "later" is allowed, and leaves a warning on Home until it is done.
+- **APP-26** Before any Source can be connected, a Full Member must choose a backup target and confirm they saved the backup password. Choosing "later" is allowed, and leaves a warning on Home until it is done. The warning is shown to Full Members, who can act on it. Until then, connecting Gmail is refused with a message pointing to Manage → Backups.
 - **APP-27** An invited Member's card starts at "connect Gmail".
 - **APP-28** After Gmail connects, the Almirah lists the built-in senders it found mail from, with a count and the earliest date, for the Member to confirm.
 - **APP-29** It then lists proposed Accounts, each with its email count, for the Member to name and to set Owner and Private.

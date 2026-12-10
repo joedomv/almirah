@@ -33,6 +33,7 @@ const undeclaredOnPurpose: Record<string, string> = {
   job_schedule: 'the job runner\'s schedules',
   message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
   ai_job: 'the model each AI job uses (ASK-20): an Almirah-wide setting read by the server\'s jobs, not a record',
+  document_copy: 'the backup jobs\' bookkeeping: which files each target already holds (OPS-17)',
 }
 
 // Routes the suite does not send, each with the reason.
@@ -110,6 +111,14 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   // CAT-4: the example Payee, which no Transaction names, so every Full Member sees it.
   'PATCH /api/finance/payees/:id': { path: (here: Here) => `/api/finance/payees/${here.ids.payee}`, body: { name: 'Made-up renamed payee' } },
   'POST /api/finance/payees/:id/merge': { path: (here: Here) => `/api/finance/payees/${here.spares.payee.shift()}/merge`, body: (here: Here) => ({ into: here.ids.payee }) },
+  'POST /api/backups/later': { body: {} },
+  // The backup password is set once (OPS-16), so Ravi, who goes first, leaves out saying he saved it and is refused;
+  // Asha's request then sets it.
+  'POST /api/backups/password': { body: async (_here: Here, get: (path: string) => Promise<any>) => ({ password: 'made-up backup words', saved: (await get('/api/me')).member.email === 'asha@example.test' }) },
+  'POST /api/backups/targets': { body: { name: 'Made-up USB disk', folder: '/made-up/folder', config: 'type = local' }, ignore: ['id'] },
+  'DELETE /api/backups/targets/:id': { path: (here: Here) => `/api/backups/targets/${here.ids.backup_target}`, body: {} },
+  // Started in the background, where it fails: the test servers have no rclone.
+  'POST /api/backups/run': { body: {} },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
 }
 

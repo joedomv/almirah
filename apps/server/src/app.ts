@@ -21,6 +21,8 @@ import type { Secrets } from './core/secrets/secrets.ts'
 import { createCapturing } from './core/sources/capturing.ts'
 import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
+import { backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
+import { dirname } from 'node:path'
 import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
@@ -50,23 +52,28 @@ export interface AppOptions {
   jobs?: Jobs
   /** How Google is reached (Gmail, OAuth). Tests pass a fake's. */
   googleFetch?: typeof fetch
+  /** Backups (OPS-14 to OPS-23). Left out, the app makes one with no master key, whose snapshots fail. */
+  backups?: Backups
   /** The model each AI job uses (ASK-20). Left out, the default providers, with Ollama on this machine. */
   models?: Models
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }) }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
   const capturing = createCapturing()
-  const documents = createDocuments({ dir: documentsDir, secrets })
+  // A Document's file that is missing or damaged is fetched back from a backup target (OPS-21).
+  const documents = createDocuments({ dir: documentsDir, secrets, recover: backups.fetch })
   const modelJobs = createModelJobs({ db, visibility, models, jobs, log, now })
   const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(reviewTables)
   core.declare(documentTables)
+  core.declare(backupTables)
+  await scheduleBackups(jobs, backups)
   // CAP-21: the mail no rule read, once an hour.
   await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
   // The Areas (ADR 0009), registered before the app is built, so the model jobs they define are scheduled at every start.
@@ -99,7 +106,8 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/members', membersRoutes(core))
     .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
-    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now }))
+    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
+    .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
