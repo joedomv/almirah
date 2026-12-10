@@ -76,6 +76,10 @@ _Avoid_: Wallet (except the kind), folio, portfolio
 An Account the Almirah has inferred from Captures and not yet confirmed. It is visible only to the Member whose inbox it came from, until they set its Owner and Private.
 _Avoid_: Draft account, pending account, detected account
 
+**Identifier**:
+What routes a Capture to an Account: an account's or a card's last four digits, a UPI ID, or a tag number. A card's identifier can name the Person who holds the card.
+_Avoid_: Account number, handle, alias
+
 **Overdraft loan**:
 A loan Account the borrower can pay into and draw from, up to a limit the lender lowers over time. It holds Transactions like a bank account, and what is owed is its balance.
 _Avoid_: OD account, home saver, flexi loan, credit line
@@ -149,6 +153,10 @@ _Avoid_: Observation (a FHIR lab measurement in Health), import, raw transaction
 **Kind**:
 What a Capture is, named by its Area and type, such as `finance.alert.hdfc.upi-debit`. The kind decides which handler receives it.
 _Avoid_: Type, template, format
+
+**Rule**:
+One anchored pattern for one sender and one email type, with made-up fixtures in the real wording, that turns a message into a Capture of one kind as it arrives.
+_Avoid_: Template, regex, filter
 
 **Document**:
 A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.

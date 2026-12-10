@@ -13,7 +13,7 @@ Finance ships first; Health and Homelab follow. With one Area there is nothing t
 - **The core's modules,** each with a small interface: People, Visibility, Sources and Captures (including discovery, Tracked senders and Review), Documents, Jobs, Ask, Secrets, DB.
 - **An Area is given no database** (added 2026-12-09). `register(core)` receives a way to declare tables and a middleware that puts `scoped(viewer)` on each request, and the same import rule stops an Area importing the database module. An Area's migrations live in its `schema/` folder and share one number sequence with the core's.
 - **Visibility by declaration.** An Area registering a table declares either "has Owner + Private" or "inherits from <table>". Undeclared tables can't be read through `scoped(viewer)`, and the core's privacy test suite runs against every declared table automatically.
-- **Captures route by kind.** Every Tracked sender and upload type belongs to an Area and carries a kind (`finance.alert.hdfc`, `finance.cas.cdsl`). The Area registers one handler per kind. Unknown kinds go to Review.
+- **Captures route by kind.** Every Tracked sender and upload type belongs to an Area and carries a kind (`finance.alert.hdfc`, `finance.cas.cdsl`). The Area registers its parsing rules and one handler; the core runs the rules on each message, and hands each Capture a rule read, with its kind, to the handler of the Area the kind names, in the transaction that stores the Capture (amended 2026-12-10, #41). Unknown kinds go to Review.
 - **The client side of an Area:** its screens, home-screen cards and Review item views. Navigation is built from the registered Areas.
 - **Cross-Area links** (a premium Bill ↔ an insurance Policy, a pharmacy Transaction ↔ a prescription) are a core `Link` table joining two UUIDv7 IDs with a kind. Each Area registers a summary card per record type, and the core renders linked records from any Area. A link is visible only when the Viewer may see both records. Links are made by Members, or suggested by the core when both sides share a Tracked sender. **Built when Health arrives**, not in v1.
 - **Repo layout:** a pnpm workspace with `apps/server` and `apps/client` (Expo, named `client` because Expo Router owns the `app/` folder inside it). Types flow through Hono's RPC client, with no shared package until something needs one.
@@ -25,7 +25,7 @@ apps/server/src/
 │   ├── register.ts
 │   ├── schema/      tables + migrations, with visibility declarations
 │   ├── parsers/     HDFC, ICICI, IDFC, Kotak; CAS; statements
-│   ├── captures/    one handler per kind
+│   ├── captures/    the handler Captures are routed to, by kind
 │   ├── model/       Accounts, merge, Transfers, Bills, Holdings, net worth
 │   ├── tools/       Ask tools
 │   └── routes.ts

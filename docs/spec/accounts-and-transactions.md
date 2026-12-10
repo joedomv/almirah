@@ -35,8 +35,8 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 ### Proposed Accounts
 
 - **TXN-6** A Capture whose institution and identifier match no Account creates or joins a **proposed Account** for that pair.
-- **TXN-7** A proposed Account, and its Captures, are visible only to the Member whose inbox they came from.
-- **TXN-8** That Member confirms it by giving a name, an Owner and a Private setting, or attaches the identifier to an existing Account. Its waiting Captures are then merged.
+- **TXN-7** A proposed Account, and its Captures, are visible only to the Member whose inbox they came from. (Built as: that Member owns it and it is Private until confirmed; no endpoint lists it, or its Transactions, to anyone else, a Guardian included.)
+- **TXN-8** That Member confirms it by giving a name, an Owner and a Private setting, or attaches the identifier to an existing Account. Its waiting Captures are then merged. (Built as: each Capture makes its provisional Transaction on the proposed Account as it arrives, hidden with it; confirming shows them, each Spender follows the new Owner (TXN-17), and each Capture becomes Private exactly when its Account is. Attaching moves the identifier and the Transactions, and the proposal is deleted. Amended 2026-12-10, #41.)
 - **TXN-9** A Capture that names no account at all goes to Review, where a Member picks the Account.
 
 ### Merging Captures into Transactions
@@ -83,10 +83,10 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 | Table | Holds | Visibility |
 |---|---|---|
-| `account` | the fields in TXN-1 and TXN-4, proposed or confirmed, proposed-for Member | has Owner and Private |
+| `account` | the fields in TXN-1 and TXN-4, proposed or confirmed (while proposed, its Owner is the Member it is proposed to, and it is Private) | has Owner and Private |
 | `account_limit` | Overdraft loan Account, date, limit, surplus, rate, interest saved, where it came from | inherits from `account` |
 | `account_identifier` | Account, type, value, holder Person | inherits from `account` |
-| `transaction` | the fields in TXN-16, which fields a Member set | inherits from `account` |
+| `transaction` | the fields in TXN-16, which fields a Member set (the Payee and Category columns arrive with their tables, #50; until then `description` keeps the other side as the Capture wrote it) | inherits from `account` |
 | `transaction_capture` | Transaction, Capture | inherits from `account` |
 | `transfer` | debit Transaction, credit Transaction, how it was linked | visible when both sides are |
 | `balance_snapshot` | Account, date, amount, where it came from | inherits from `account` |
@@ -96,8 +96,8 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | Endpoint | Does |
 |---|---|
 | `GET /api/finance/accounts`, `POST`, `PATCH /:id` | List, add, edit Accounts |
-| `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts |
-| `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope |
+| `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts: the Viewer's own. Confirm takes `{ name, ownerId, private }` (and optionally `kind`, `institution`, `inTotals`), or `{ accountId }` to attach the identifier to an Account they have |
+| `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope. (Built so far: `?accountId=`, required.) |
 | `PATCH /api/finance/transactions/:id` | A Member's edits |
 | `POST /api/finance/transactions/:id/unmerge` | Undo a merge |
 | `POST /api/finance/transfers`, `DELETE /:id` | Link and unlink a Transfer |

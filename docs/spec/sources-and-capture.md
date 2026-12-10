@@ -39,8 +39,8 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 ### From message to Capture
 
 - **CAP-15** Each message gets a **kind**: an Area and a type, such as `finance.alert.hdfc.upi-debit`. The kind comes from the rule that matched.
-- **CAP-16** Rules run when the message arrives. A rule is one anchored pattern for one sender and one email type. A match produces a Capture at once.
-- **CAP-17** A Capture holds the kind, the raw text, the fields read from it, the Source, the Person, and which rule or model produced it.
+- **CAP-16** Rules run when the message arrives. A rule is one anchored pattern for one sender and one email type. A match produces a Capture at once. (Rules live in their Area, `areas/<area>/parsers/`, and are matched against the body flattened to one line; the Capture goes to its Area's handler in the transaction that stores it, ADR 0009.)
+- **CAP-17** A Capture holds the kind, the raw text, the fields read from it, the Source, the Person, and which rule or model produced it (`rule:<id>`, such as `rule:hdfc.upi-debit`).
 - **CAP-18** A one-time-password message is ignored. It is recognised from its body, never from its subject.
 - **CAP-19** An "upcoming payment" message produces a Capture of kind *upcoming*. It never produces a Transaction.
 - **CAP-20** Every rule has at least one fixture: a made-up message that keeps the real wording. The test suite runs every fixture.
