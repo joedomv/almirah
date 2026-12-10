@@ -299,7 +299,7 @@ test("the extraction request carries the masked body only: not the message's Dat
 /** Asha's own Accounts at HDFC, ending in these digits, each proposed from a rule's alert, so all are hers to use. */
 async function withAccounts(s: Awaited<ReturnType<typeof startWithAlerts>>, ...endings: string[]) {
   const [alert] = hdfcUpiDebit.fixtures
-  for (const [i, ending] of endings.entries()) await s.arrives({ ...alert!, text: alert!.text!.replace('ending 9914', `ending ${ending}`).replace('100000000001', `10000000000${i + 2}`).replace('05-12-26', `0${i + 1}-12-26`) })
+  for (const [i, ending] of endings.entries()) await s.arrives({ ...alert!, text: alert!.text!.replace('ending 9914', `ending ${ending}`).replace('100000000001', '1'.padEnd(11, '0') + (i + 2)).replace('05-12-26', `0${i + 1}-12-26`) })
 }
 const movement = (text: string) => ({ ...unknownWording, subject: 'Debit alert for your account', text })
 
