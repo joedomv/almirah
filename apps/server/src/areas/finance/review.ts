@@ -106,17 +106,25 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   const { all } = await candidates(write, account.id, readable.fields, item.behind ? [item.behind] : [])
   const chosen = all.find((t) => t.id === transactionId)
   if (transactionId !== null && !chosen) return { refused: 400, error: 'That Transaction is not one this alert could be.' }
+  let status: 'merged' | 'review' = 'merged'
   if (item.behind) {
     // Its Capture is behind a Transaction already, one moved in from a proposed Account (TXN-8): that Transaction is the one
     // payment with the chosen one, or stays a payment of its own.
     const behind = await write.selectFrom('transaction').select(['id', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('id', '=', item.behind).executeTakeFirstOrThrow()
     if (chosen && disagree(behind, chosen)) return { refused: 400, error: 'A Member set the Spender, notes or the purchase it refunds differently on the two: make them agree first.' }
     if (chosen) await absorb(write, behind, chosen)
-  } else if (chosen) await join(write, readable, account, chosen.id)
-  else await link(write, readable.id, await made(write, readable, account))
+    else status = await classify(write, behind.id)
+  } else if (chosen) status = await join(write, readable, account, chosen.id)
+  else {
+    // A payment of its own is a new Transaction, classified as any is: a Transfer or a refund, or Review (TXN-18, TXN-22).
+    const own = await made(write, readable, account)
+    await link(write, readable.id, own)
+    status = await classify(write, own, readable)
+  }
   await write.delete('capture_account', item.about)
-  await settled(write, item, 'merged')
-  return { ok: 'merged' }
+  // The Capture keeps the status its new placement gave it: 'review' when a new item now waits for it.
+  await settled(write, item, status)
+  return { ok: status }
 }
 
 /**

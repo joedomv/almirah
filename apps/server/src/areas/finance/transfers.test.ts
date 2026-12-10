@@ -14,6 +14,7 @@ interface Transaction {
   amountMinor: number
   direction: 'debit' | 'credit'
   transfer: { id: string; otherId: string | null; toAccountId: string } | null
+  captures: string[]
 }
 
 const [upi] = hdfcUpiDebit.fixtures
@@ -473,4 +474,46 @@ test("linking by hand is refused, in the same words, when another Member's hidde
   const asAsha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
   await asAsha.insert('transaction', { id: 'made-up-top-up-2', account_id: wallet, on_date: '2026-11-21', amount_minor: 2_875_000, currency: 'INR', direction: 'credit', status: 'provisional' })
   expect((await s.app.request('/api/finance/transfers', s.signedIn(json('POST', { debitId: debit!.id, creditId: 'made-up-top-up-2' })))).status).toBe(201)
+})
+
+test('undoing a merge that moves a Transaction out of the three days undoes the pair the rule made on it, and the sides are classified again (TXN-15, TXN-18, finding 7)', async () => {
+  const s = await startWithAlerts()
+  const { savings, card } = await savingsAndCard(s)
+  // Two alerts of one card payment, three days apart, with one reference: one Transaction, dated the first, paired with the card's credit of the 22nd.
+  await captured(s, { amountMinor: 2_875_040, date: '2026-11-24', description: 'ICICI CARD PAYMENT', reference: '100000000320' })
+  await captured(s, { amountMinor: 2_875_040, date: '2026-11-27', description: 'ICICI CARD PAYMENT', reference: '100000000320' })
+  const [merged] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
+  expect(merged!.transfer).not.toBeNull()
+  // The 24th's alert leaves; what stays is dated the 27th, five days after the credit.
+  const res = await s.app.request(`/api/finance/transactions/${merged!.id}/unmerge`, s.signedIn(json('POST', { captureId: merged!.captures[0] })))
+  const { id: split }: { id: string } = await res.json()
+  const after = await transactionsOf(s, savings)
+  expect(after.find((t) => t.id === merged!.id)!.transfer).toBeNull()
+  expect(after.find((t) => t.id === split)!.transfer?.otherId).toBe((await transactionsOf(s, card))[0]!.id)
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_040)
+})
+
+test('a suspected duplicate the Member says is a payment of its own is classified as any new Transaction is (TXN-12, TXN-18, finding 8)', async () => {
+  const s = await startWithAlerts()
+  await savingsAndCard(s)
+  await captured(s, { amountMinor: 2_875_040, date: '2026-11-21', description: 'MADE-UP SHOP', reference: '100000000321' })
+  // The card payment's alert has no reference, so it may be the shop's payment: a suspected duplicate.
+  await captured(s, { amountMinor: 2_875_040, date: '2026-11-21', description: 'ICICI CARD PAYMENT', reference: null })
+  const [duplicate] = (await s.get<Items>('/api/review')).items
+  expect(duplicate!.kind).toBe('finance.duplicate')
+  expect((await s.app.request(`/api/finance/review/${duplicate!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
+  // Two debits could be the card's credit now: Review asks, and the Capture waits for it.
+  expect((await s.get<Items>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.transfer'])
+  const captures = await s.seen(s.ashaPerson, 'capture')
+  expect(captures.filter((capture) => capture.status === 'review')).toHaveLength(1)
+})
+
+test("a refund that arrives while its Account is proposed is recognised when the Account is confirmed (TXN-8, TXN-22, finding 8)", async () => {
+  const s = await startWithAlerts()
+  await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  await captured(s, credited(15_000, '2026-11-15', 'MADE-UP STORE', '100000000305'))
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: false })))
+  const all = await transactionsOf(s, proposed[0]!.id)
+  expect(all.find((t) => t.amountMinor === 15_000)).toMatchObject({ refundOf: all.find((t) => t.amountMinor === 45_000)!.id })
 })
