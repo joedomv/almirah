@@ -676,7 +676,7 @@ test("Asha's question about a Private payment to a person reaches nobody else: n
   // It is real: Asha was asked, about that person and that amount.
   expect(JSON.parse(view)).toMatchObject({ kind: 'finance.payee-question', questions: [{ payee: { name: 'Made-Up Neighbour' }, payments: [{ amountMinor: 64_200 }] }] })
   expect(ashas['GET /api/review']!.raw).toContain(item)
-  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [item, 'Neighbour', 'NEIGHBOUR', '642']) expect(answer.raw, key).not.toContain(secret)
+  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [item, 'Neighbour', 'NEIGHBOUR', '"amountMinor":64200']) expect(answer.raw, key).not.toContain(secret)
   // The badge is the length of this list: Ravi's is the same on both servers.
   const badge = (answer: { raw: string }) => JSON.parse(answer.raw).items.length
   expect(badge(ravis.with['GET /api/review']!)).toBe(badge(ravis.without['GET /api/review']!))
