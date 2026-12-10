@@ -215,6 +215,9 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
             const mine = await write.selectFrom('member_ai').select('id').where('person_id', '=', personId).executeTakeFirst()
             if (mine) await write.update('member_ai', mine.id, { discovery })
             else await write.insert('member_ai', { id: newId(), person_id: personId, private: 1, discovery })
+            // Turned on, it reads only mail from now: what came while it was off stays unread.
+            const connection = await write.selectFrom('gmail_connection').select('id').where('person_id', '=', personId).executeTakeFirst()
+            if (discovery && connection) await write.update('gmail_connection', connection.id, { discovery_after: Math.floor(now() / 1000), discovery_before: null, discovery_page: null })
           })
           return c.json({ on: discovery === 1 }, 200)
         },

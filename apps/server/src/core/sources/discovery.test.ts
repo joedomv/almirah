@@ -36,3 +36,38 @@ test('once a day, a likely finance sender that is not Tracked becomes a Review i
   expect(s.google.fetched()).not.toContain(id)
   expect(s.google.calls.some((call) => call.includes(`messages/${id}?format=metadata`))).toBe(true)
 })
+
+test("a Limited Member's inbox is never put through discovery: not one header of it is read, and they get no suggestion (CAP-33)", async () => {
+  const s = await start()
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  await s.connect(asKavi, 'kavi@example.test')
+  await s.daily()
+  s.lands(newCard, 'kavi@example.test')
+  const before = s.google.calls.length
+  await s.daily()
+  const kaviCalls = s.google.calls.slice(before).filter((call) => /format=metadata&metadataHeaders=From&metadataHeaders=Subject/.test(call))
+  expect(kaviCalls).toEqual([])
+  expect(await s.items(asKavi)).toEqual([])
+  expect(await s.items()).toEqual([])
+})
+
+test('a Member who turns discovery off gets no suggestions, and their inbox is not read for it; turned on, it reads only mail that comes after (CAP-28)', async () => {
+  const s = await start()
+  expect(await s.get('/api/sources/discovery')).toEqual({ on: true })
+  expect((await s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: false })))).status).toBe(200)
+  expect(await s.get('/api/sources/discovery')).toEqual({ on: false })
+  // Ravi's own switch is his: Asha's choice does not change it.
+  expect(await s.get('/api/sources/discovery', s.asRavi)).toEqual({ on: true })
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  expect(await s.items()).toEqual([])
+  expect(s.google.calls.some((call) => call.includes('metadataHeaders=Subject'))).toBe(false)
+  await s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: true })))
+  await s.daily()
+  expect(await s.items()).toEqual([])
+  s.lands({ from: 'alerts@samplepay.example', subject: 'Payment received for your order' })
+  await s.daily()
+  const [item] = await s.items()
+  expect(await s.get(`/api/sources/discovered/${item!.id}`)).toMatchObject({ address: 'alerts@samplepay.example' })
+})
