@@ -53,13 +53,11 @@ export interface AppOptions {
   googleFetch?: typeof fetch
   /** Backups (OPS-14 to OPS-23). Left out, the app makes one with no master key, whose snapshots fail. */
   backups?: Backups
-  /** Whether Litestream streams the database (`LITESTREAM` in `.env`): snapshots are then nightly, else hourly (OPS-20). */
-  litestream?: boolean
   /** The model each AI job uses (ASK-20). Left out, the default providers, with Ollama on this machine. */
   models?: Models
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }), litestream }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
@@ -73,7 +71,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   core.declare(reviewTables)
   core.declare(documentTables)
   core.declare(backupTables)
-  await scheduleBackups(jobs, backups, { litestream })
+  await scheduleBackups(jobs, backups)
   // CAP-21: the mail no rule read, once an hour.
   await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
   // Read once at start, so the route below holds a string and not the database (HH-23).

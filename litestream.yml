@@ -1,6 +1,0 @@
-# Litestream's configuration (OPS-20), used by the optional litestream service in compose.yml.
-# The bucket and its keys come from .env.
-dbs:
-  - path: /data/almirah.db
-    replicas:
-      - url: ${LITESTREAM_REPLICA_URL}

@@ -313,18 +313,15 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
 
 export type Backups = ReturnType<typeof createBackups>
 
-/**
- * The backup jobs (OPS-17 to OPS-22). Each only starts its work and returns at once (see `createBackups`). Snapshots are
- * nightly when Litestream streams the database, hourly when it does not (OPS-20).
- */
-export async function scheduleBackups(jobs: Jobs, backups: Backups, { litestream = false } = {}) {
+/** The backup jobs (OPS-17 to OPS-22). Each only queues its work and returns at once (see `createBackups`). */
+export async function scheduleBackups(jobs: Jobs, backups: Backups) {
   // Each resolves once its work is queued on every target, not once it is done.
   const queued = () => undefined
   jobs.define('backup-documents', () => backups.copyDocuments().then(queued))
   jobs.define('backup-snapshot', () => backups.snapshot().then(queued))
   jobs.define('backup-check', () => backups.check().then(queued))
   await jobs.every('backup-documents', 5 * MINUTE)
-  await jobs.every('backup-snapshot', litestream ? DAY : HOUR)
+  await jobs.every('backup-snapshot', DAY)
   await jobs.every('backup-check', 7 * DAY)
 }
 

@@ -201,5 +201,5 @@ The password everything sent to a backup target is encrypted with. Set once by a
 _Avoid_: Encryption key, master key, passphrase
 
 **Snapshot**:
-A consistent copy of the Almirah's database, with the master key beside it, sent to every backup target and named by when it was taken. A restore starts from one. Not a Balance snapshot.
+A consistent copy of the Almirah's database, with the master key beside it, sent to every backup target and named by when it was taken. It is finished once its completion marker is written; a restore starts only from a finished one. Not a Balance snapshot.
 _Avoid_: Backup file, dump, export
