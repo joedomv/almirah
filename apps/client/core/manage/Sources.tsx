@@ -281,7 +281,7 @@ export function GmailNotice({ personId }: { personId: string }) {
 
 /** A sender discovery suggested from the Member's own inbox (CAP-27): who it is, the subjects it was seen with, and three answers. */
 export const SenderReview: ReviewView = ({ item, onDecided }) => {
-  const [found, setFound] = useState<{ address: string; area: string; subjects: string[] }>()
+  const [found, setFound] = useState<{ address: string; area: string; subjects: string[]; canTrack: boolean }>()
   const [loadProblem, setLoadProblem] = useState<string | null>(null)
   const newest = useNewest()
   const { busy, problem, submit } = useSubmit()
@@ -306,7 +306,7 @@ export const SenderReview: ReviewView = ({ item, onDecided }) => {
     })
   return (
     <View style={{ gap: 8 }}>
-      <Body>{`${found.address} may send ${found.area} mail. Seen in your Gmail with these subjects:`}</Body>
+      <Body>{`${found.address} may send ${found.area} mail. That is the address the mail claims to be from; it has not been verified. Seen in your Gmail with these subjects:`}</Body>
       <View role="list" aria-label={`Subjects from ${found.address}`} style={{ gap: 4, paddingLeft: 16 }}>
         {found.subjects.map((subject) => (
           <View role="listitem" key={subject}>
@@ -314,11 +314,18 @@ export const SenderReview: ReviewView = ({ item, onDecided }) => {
           </View>
         ))}
       </View>
-      <Body>Track it to read its mail from every connected Gmail. Ignore it and it is not suggested again; ask later and it may be suggested again in 30 days.</Body>
-      <Button label={`Track ${found.address}`} onPress={() => answer('track')} disabled={busy} />
+      {found.canTrack && (
+        <>
+          <Body>Track it, and the address goes on the Tracked sender list every Full Member sees, and mail from it is read in every connected Gmail.</Body>
+          <Button label={`Track ${found.address}`} onPress={() => answer('track')} disabled={busy} />
+        </>
+      )}
+      <Body>Ignore it and it is not suggested to you again; ask later and new mail from it may suggest it again after 30 days.</Body>
       <Button label={`Ignore ${found.address}`} onPress={() => answer('ignore')} disabled={busy} />
       <Button label={`Ask later about ${found.address}`} onPress={() => answer('later')} disabled={busy} />
       <Problem>{problem}</Problem>
     </View>
   )
 }
+// Answered Track, Ignore or Ask later, never just dismissed: it would come straight back (review finding 11).
+SenderReview.answersOnly = true

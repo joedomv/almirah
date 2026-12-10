@@ -9,8 +9,11 @@ export interface ReviewItem {
   kind: string
 }
 
-/** The view an Area supplies for its own Review items: it shows one, and calls `onDecided` once the Member has decided it. */
-export type ReviewView = ComponentType<{ item: ReviewItem; onDecided: () => void }>
+/**
+ * The view an Area supplies for its own Review items: it shows one, and calls `onDecided` once the Member has decided it.
+ * `answersOnly`: its items take one of the view's own answers, and are offered no Dismiss.
+ */
+export type ReviewView = ComponentType<{ item: ReviewItem; onDecided: () => void }> & { answersOnly?: boolean }
 
 const counted = new Set<(waiting: number) => void>()
 
@@ -58,7 +61,7 @@ export function Review({ views }: { views: Record<string, ReviewView> }) {
           return (
             <View role="listitem" key={item.id} style={{ gap: 8, borderWidth: 1, borderRadius: 8, padding: 12 }}>
               {AreaView ? <AreaView item={item} onDecided={load} /> : <Body>This app cannot show this item yet.</Body>}
-              <Dismiss id={item.id} onDismissed={load} />
+              {!AreaView?.answersOnly && <Dismiss id={item.id} onDismissed={load} />}
             </View>
           )
         })}

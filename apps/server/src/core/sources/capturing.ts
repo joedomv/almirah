@@ -71,6 +71,8 @@ export interface Message {
 
 /** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */
 export const UNMATCHED = 'unmatched'
+/** The kind of a sender discovery suggests, its Capture's and its Review item's (CAP-27): answered, never just dismissed. */
+export const NEW_SENDER = 'sources.new-sender'
 
 /** The most of a body the rules read. Alerts are short; this bounds the work a long or hostile mail can cause. */
 export const MAX_BODY = 20_000

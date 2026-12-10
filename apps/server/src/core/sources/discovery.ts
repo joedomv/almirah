@@ -7,18 +7,15 @@ import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
-import { settled } from '../review/review.ts'
 import { viewerOf } from '../people/viewer.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, isFrom, validSender, type Captures } from './capturing.ts'
+import { addressOf, isFrom, NEW_SENDER, validSender, type Captures } from './capturing.ts'
 import { aboutMoney, answerOf, normalised, RUN_CALLS } from './hourly.ts'
 import { Rejected, type gmail } from './gmail.ts'
 
 // Sender discovery (CAP-26 to CAP-28, CAP-33, ADR 0005): once a day, each Full Member's new mail is read by From and Subject
 // only, never a body, and a likely sender no one Tracks becomes a Review item held for that Member: Track, Ignore, Ask later.
 
-/** The kind of a suggested sender's Capture and Review item. */
-export const NEW_SENDER = 'sources.new-sender'
 const DAY = 24 * 60 * 60_000
 /** On its first run for a connection, discovery looks this far back. */
 const LOOK_BACK = 30 * DAY
@@ -226,7 +223,8 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
       // CAP-28: whether discovery runs for the Viewer.
       .get('/discovery', core.signedIn<Tables>(), async (c) => {
         const setting = await c.var.scoped.selectFrom('member_ai').select('discovery').where('person_id', '=', c.var.viewer.personId).executeTakeFirst()
-        return c.json({ on: setting?.discovery !== 0 }, 200)
+        // CAP-33: never on for a Limited Member, whatever they once chose (review finding 14).
+        return c.json({ on: c.var.viewer.role === 'full' && setting?.discovery !== 0 }, 200)
       })
       // CAP-28, CAP-33: a Full Member turns their own discovery off or on; it never runs for a Limited Member.
       .put(
@@ -240,19 +238,21 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
           const discovery = c.req.valid('json').on ? 1 : 0
           const { personId } = c.var.viewer
           await c.var.scoped.transaction(async (write) => {
-            const mine = await write.selectFrom('member_ai').select('id').where('person_id', '=', personId).executeTakeFirst()
+            const mine = await write.selectFrom('member_ai').select(['id', 'discovery']).where('person_id', '=', personId).executeTakeFirst()
+            const wasOn = mine?.discovery !== 0
             if (mine) await write.update('member_ai', mine.id, { discovery })
             else await write.insert('member_ai', { id: newId(), person_id: personId, private: 1, discovery })
             // Turned on, it reads only mail from now: what came while it was off stays unread.
             const connection = await write.selectFrom('gmail_connection').select('id').where('person_id', '=', personId).executeTakeFirst()
-            if (discovery && connection) await write.update('gmail_connection', connection.id, { discovery_after: Math.floor(now() / 1000), discovery_before: null, discovery_page: null })
+            // Only when it was off: a repeated "on" keeps where the scan stands (review finding 12).
+            if (discovery && !wasOn && connection) await write.update('gmail_connection', connection.id, { discovery_after: Math.floor(now() / 1000), discovery_before: null, discovery_page: null })
           })
           return c.json({ on: discovery === 1 }, 200)
         },
       )
       .get('/discovered/:id', core.signedIn<Tables>(), async (c) => {
         const found = await suggestion(c.var.scoped, c.req.param('id'))
-        return found ? c.json({ id: found.item.id, address: found.address, area: found.area, subjects: found.subjects }, 200) : c.json({ error: none }, 404)
+        return found ? c.json({ id: found.item.id, address: found.address, area: found.area, subjects: found.subjects, canTrack: c.var.viewer.role === 'full' }, 200) : c.json({ error: none }, 404)
       })
       // CAP-27: the Member's answer. Track makes the sender known to the Almirah, so only a Full Member may (CAP-33).
       .post(
@@ -276,7 +276,9 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
               if (old) await write.delete('dismissed_sender', old.id)
               await write.insert('dismissed_sender', { id: newId(), person_id: viewer.personId, address: found.address, until: answer === 'later' ? now() + LATER : null })
             }
-            await settled(write, found.item, answer === 'track' ? 'merged' : 'ignored')
+            // The suggestion goes, with the sender and subjects it held: the Tracked or dismissed sender remembers the answer (review finding 5).
+            await write.delete('review_item', found.item.id)
+            await write.delete('capture', found.item.capture_id)
             return true
           })
           return done ? c.body(null, 204) : c.json({ error: none }, 404)

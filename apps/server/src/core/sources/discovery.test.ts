@@ -31,7 +31,7 @@ test('once a day, a likely finance sender that is not Tracked becomes a Review i
   await s.daily()
   const items = await s.items()
   expect(items).toEqual([{ id: expect.any(String), kind: 'sources.new-sender' }])
-  expect(await s.get(`/api/sources/discovered/${items[0]!.id}`)).toEqual({ id: items[0]!.id, address: 'statements@samplecard.example', area: 'finance', subjects: [newCard.subject] })
+  expect(await s.get(`/api/sources/discovered/${items[0]!.id}`)).toEqual({ id: items[0]!.id, address: 'statements@samplecard.example', area: 'finance', subjects: [newCard.subject], canTrack: true })
   // Never a body: the one request for the new mail asks for its From and Subject headers and its receipt time, and only
   // those come back (review finding 3).
   expect(s.google.callsOf('asha@example.test').filter((call) => call.includes(id))).toEqual([`GET messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=payload%28headers%29%2CinternalDate`])
@@ -240,4 +240,53 @@ test('Ask later holds back mail received during the 30 days, even when the scan 
   await s.daily()
   await s.daily()
   expect(await s.items()).toEqual([])
+})
+
+test('answering a suggestion deletes its Capture, with the sender and subjects it held; Track and Ignore keep only what they must (review finding 5)', async () => {
+  for (const said of ['track', 'ignore', 'later']) {
+    const s = await start()
+    await s.daily()
+    s.lands(newCard)
+    await s.daily()
+    const [item] = await s.items()
+    await answer(s, item!.id, said)
+    const kept = await s.db.selectFrom('capture').select('raw_text').where('raw_text', 'like', '%Sample Card statement%').execute()
+    expect(kept, said).toEqual([])
+  }
+})
+
+test('a suggestion cannot be dismissed without an answer: Track, Ignore or Ask later (review finding 11)', async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect((await s.app.request(`/api/review/${item!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(409)
+  expect(await s.items()).toEqual([item])
+})
+
+test('turning discovery on when it is on already keeps where the scan stands (review finding 12)', async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  // Retried, or sent twice: it was on, so nothing is reset and the mail is still read.
+  await s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: true })))
+  s.clock.now += 60 * 60_000
+  await s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: true })))
+  await s.daily()
+  expect(await s.items()).toHaveLength(1)
+})
+
+test("a Limited Member is told discovery is off for them; a suggestion left from before they were made Limited offers no Track (review finding 14)", async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect(await s.get(`/api/sources/discovered/${item!.id}`)).toMatchObject({ canTrack: true })
+  expect((await s.app.request(`/api/members/${s.ashaPerson}/role`, s.signedIn(jsonInit('PATCH', { role: 'limited' })))).status).toBe(200)
+  expect(await s.get('/api/sources/discovery')).toEqual({ on: false })
+  expect(await s.get(`/api/sources/discovered/${item!.id}`)).toMatchObject({ canTrack: false })
+  expect((await answer(s, item!.id, 'track')).status).toBe(403)
+  expect((await answer(s, item!.id, 'ignore')).status).toBe(204)
 })

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { Review } from '../review/Review'
 import { GmailNotice, SenderReview, Sources } from './Sources'
 
 vi.mock('expo-router', () => ({
@@ -33,7 +34,8 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
       if (request.method === 'PUT') discovery = JSON.parse(body).on
       return Response.json({ on: discovery })
     }
-    if (request.method === 'GET' && path === '/api/sources/discovered/r1') return Response.json({ id: 'r1', address: 'statements@samplecard.example', area: 'finance', subjects: ['Your Sample Card statement for November-2026 is ready'] })
+    if (request.method === 'GET' && path === '/api/review') return Response.json({ items: [{ id: 'r1', kind: 'sources.new-sender' }] })
+    if (request.method === 'GET' && path === '/api/sources/discovered/r1') return Response.json({ id: 'r1', address: 'statements@samplecard.example', area: 'finance', subjects: ['Your Sample Card statement for November-2026 is ready'], canTrack: !limitedReviewer })
     if (request.method === 'POST' && path === '/api/sources/discovered/r1') {
       if (JSON.parse(body).answer === 'track' && limitedReviewer) return Response.json({ error: 'Only a Full Member changes the Tracked senders.' }, { status: 403 })
       return new Response(null, { status: 204 })
@@ -236,12 +238,26 @@ test('a suggested sender says who it is and why, and is answered Track, Ignore o
   }
 })
 
-test('a refusal to Track is said in words, and the item stays (CAP-33)', async () => {
+test('in Notifications a suggested sender offers only Track, Ignore and Ask later: no Dismiss, which would bring it straight back (review finding 11)', async () => {
+  server()
+  render(<Review views={{ sources: SenderReview }} />)
+  await screen.findByRole('button', { name: 'Track statements@samplecard.example' })
+  expect(screen.queryByRole('button', { name: /dismiss/i })).toBeNull()
+})
+
+test('a suggestion says the address is only what the mail claims, and next to Track both of its effects (review findings 4, 13)', async () => {
+  server()
+  render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={() => {}} />)
+  await screen.findByRole('button', { name: 'Track statements@samplecard.example' })
+  expect(screen.getByText(/the address the mail claims to be from; it has not been verified/)).toBeTruthy()
+  expect(screen.getByText(/goes on the Tracked sender list every Full Member sees/)).toBeTruthy()
+  expect(screen.getByText(/mail from it is read in every connected Gmail/)).toBeTruthy()
+})
+
+test('a Member who may not Track is offered Ignore and Ask later only (review finding 14)', async () => {
   server()
   limitedReviewer = true
-  const decided = vi.fn()
-  render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={decided} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Track statements@samplecard.example' }))
-  expect(await screen.findByText('Not done: Only a Full Member changes the Tracked senders.')).toBeTruthy()
-  expect(decided).not.toHaveBeenCalled()
+  render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={() => {}} />)
+  await screen.findByRole('button', { name: 'Ignore statements@samplecard.example' })
+  expect(screen.queryByRole('button', { name: 'Track statements@samplecard.example' })).toBeNull()
 })
