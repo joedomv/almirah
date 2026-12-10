@@ -350,7 +350,11 @@ export function backupsRoutes({ core, db, visibility, secrets, backups }: { core
           checkedAt: row.checked_at,
           missing: row.missing,
         }))
-        return c.json({ state: await backups.state(), passwordSet: await passwordSet(), targets }, 200)
+        // Where backups stand, from what this Viewer reads, so it always agrees with the list above.
+        const isSet = await passwordSet()
+        const almirah = await c.var.scoped.selectFrom('almirah').select('backups_later').executeTakeFirst()
+        const state: BackupState = rows.length && isSet ? 'ready' : almirah?.backups_later ? 'later' : 'none'
+        return c.json({ state, passwordSet: isSet, targets }, 200)
       })
       // APP-26: "later". Connecting a Source is allowed, and Home warns until backups are set up.
       .post('/later', async (c) => {
