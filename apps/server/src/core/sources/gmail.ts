@@ -87,23 +87,30 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
     }
   }
 
+  /** One page of the ids a search finds, and the token of the next page if there is one. */
+  const page = async (q: string, pageToken?: string, maxResults = 500, labelIds: string[] = []): Promise<{ ids: string[]; next?: string }> => {
+    const found = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams([['q', q], ['maxResults', String(maxResults)], ...labelIds.map((id) => ['labelIds', id]), ...(pageToken ? [['pageToken', pageToken]] : [])])}`)
+    return { ids: (found.messages ?? []).map((m) => m.id), next: found.nextPageToken }
+  }
+
   return {
     profile: () => call<{ emailAddress: string }>('profile'),
     labels: () => call<{ labels?: { id: string; name: string }[] }>('labels'),
     createLabel: (name: string) => call<{ id: string; name: string }>('labels', { method: 'POST', body: { name, labelListVisibility: 'labelShow', messageListVisibility: 'show' } }),
+    page,
     /** The ids of every message the search finds, page after page; with `labelIds`, only messages carrying them all. */
     async search(q: string, labelIds: string[] = []): Promise<string[]> {
       const ids: string[] = []
       let pageToken: string | undefined
       do {
-        const page = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams([['q', q], ['maxResults', '500'], ...labelIds.map((id) => ['labelIds', id]), ...(pageToken ? [['pageToken', pageToken]] : [])])}`)
-        ids.push(...(page.messages ?? []).map((m) => m.id))
-        pageToken = page.nextPageToken
+        const found = await page(q, pageToken, 500, labelIds)
+        ids.push(...found.ids)
+        pageToken = found.next
       } while (pageToken)
       return ids
     },
-    /** A message's labels and its From and Message-ID headers, without its body. */
-    metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`),
+    /** A message's labels and the headers named (From and Message-ID unless told), without its body. */
+    metadata: (id: string, headers = ['From', 'Message-ID']) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata${headers.map((name) => `&metadataHeaders=${name}`).join('')}`),
     message: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=full`),
     /** An attachment's bytes, by the id its part gives. */
     attachment: async (id: string, attachmentId: string) =>

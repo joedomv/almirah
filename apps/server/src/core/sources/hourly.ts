@@ -83,9 +83,12 @@ export function normalised(subject: string, names: readonly string[]) {
 const MONEY = /(?:\b(?:debit|credit|spent|paid|pay|payment|transaction|txn|transfer|withdraw|deposit|refund|upi|neft|imps|rtgs|nach|mandate|autopay|emi|bill|due|statement|balance|account|a\/c|card|rs|inr|received|sent)|₹)/i
 const MARKETING = /\b(?:offer|offers|sale|discount|newsletter|webinar|pre-?approved|win|survey|congratulations|exclusive|invit\w*|upgrade)\b/i
 
+/** The keyword check: a subject about money, not marketing. Discovery (CAP-26) uses it too. */
+export const aboutMoney = (subject: string) => MONEY.test(subject) && !MARKETING.test(subject)
+
 /** Step 2 of CAP-21, in plain code: from a Tracked sender (or labelled Include), and a subject about money, not marketing. */
 export const worthAsking = (sender: string, subject: string, tracked: readonly string[], included: boolean) =>
-  (included || tracked.some((address) => isFrom(sender, address))) && MONEY.test(subject) && !MARKETING.test(subject)
+  (included || tracked.some((address) => isFrom(sender, address))) && aboutMoney(subject)
 
 /** A Capture's raw text, as the fetch job wrote it: the From, To, Subject and Date lines, a blank line, then the body. */
 function mailOf(raw: string) {

@@ -20,6 +20,7 @@ import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
 import { createCapturing } from './core/sources/capturing.ts'
 import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
+import { discoveryTables } from './core/sources/discovery.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
 import { backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
 import { dirname } from 'node:path'
@@ -68,6 +69,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone })
   core.declare(peopleTables)
   core.declare(sourcesTables)
+  core.declare(discoveryTables)
   core.declare(reviewTables)
   core.declare(documentTables)
   core.declare(backupTables)
@@ -101,7 +103,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/members', membersRoutes(core))
     .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
-    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
+    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.

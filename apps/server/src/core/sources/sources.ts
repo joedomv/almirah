@@ -6,6 +6,7 @@ import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import { MAX_FILE, Unfit, type Checked, type Documents, type DocumentTables } from '../documents/documents.ts'
 import type { Database, Db } from '../db/open.ts'
+import type { Models } from '../ai/models.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import { anyone } from '../people/roles.ts'
 import { viewerOf } from '../people/viewer.ts'
@@ -13,6 +14,7 @@ import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
 import { addressOf, isFrom, UNMATCHED, type Captures } from './capturing.ts'
+import { discovery } from './discovery.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
 
@@ -98,6 +100,8 @@ export interface SourcesOptions {
   visibility: Visibility
   secrets: Secrets
   jobs: Jobs
+  /** Discovery's model (ADR 0005, ADR 0006). */
+  models: Models
   /** Where a message's attachments are kept (CAP-30). */
   documents: Documents
   /** Google's endpoints are reached through this; tests pass a fake. */
@@ -114,7 +118,7 @@ export interface SourcesOptions {
  * Routes and jobs read and write records through a Viewer's scope: the fetch job acts as the Member whose inbox it reads.
  * The database is used directly only for the fetch job's own bookkeeping (`message_seen`) and to find active Members.
  */
-export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen }: SourcesOptions) {
+export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen }: SourcesOptions) {
   // Consent started, by OAuth `state`: which Person is connecting, and where Google sends them back.
   const started = new Map<string, { personId: string; redirectUri: string; until: number }>()
   // Consent given on Google, waiting for its Member to confirm the account in the app (CAP-1). Held in memory only.
@@ -177,6 +181,22 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate()
     date.setUTCDate(Math.min(day, lastDay))
     return date.getTime()
+  }
+
+  /**
+   * CAP-5, CAP-7, CAP-33: the Viewer (a Full Member) tracks a sender, and its mail is fetched back `months` for every
+   * connected inbox, in the transaction given. A sender Tracked already is left as it is (`added` false).
+   */
+  const track = async (trx: Kysely<Database>, viewer: Viewer, address: string, area: string, months = 24) => {
+    const write = visibility.writerIn<SourcesTables>(viewer, trx)
+    const existing = await write.selectFrom('tracked_sender').select('id').where('address', '=', address).executeTakeFirst()
+    if (existing) return { id: existing.id, added: false }
+    const id = newId()
+    const after = monthsBack(months)
+    await write.insert('tracked_sender', { id, address, area, added_by: viewer.personId, built_in: builtInSenders.some((b) => b.address === address) ? 1 : 0 })
+    const connected = await write.selectFrom('gmail_connection').select(['id', 'person_id']).where('status', '=', 'connected').execute()
+    for (const connection of connected) await jobs.enqueue('gmail-fetch', { personId: connection.person_id, connectionId: connection.id, senders: [address], after } satisfies Fetch, trx)
+    return { id, added: true }
   }
 
   /** The ids a search finds: Tracked senders' mail, and on a regular fetch what carries the Include label, asked for by its id. */
@@ -318,6 +338,9 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     return url.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   }
   const back = (outcome: 'confirm' | 'failed') => `/manage/sources?gmail=${outcome}`
+
+  // CAP-26 to CAP-28: the daily discovery job, the switch, and the answers to its suggestions.
+  const discovered = await discovery({ db, core, visibility, jobs, models, capturing, mailbox, trackedAddresses, track, log, now })
 
   return (
     new Hono<SignedIn<SourcesTables>>()
@@ -464,22 +487,13 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           return typeof checked === 'string' ? c.json({ error: checked }, 400) : checked
         }),
         async (c) => {
-          const { address, area, months = 24 } = c.req.valid('json')
-          // Tracked already: nothing to do, and nothing wrong.
-          const existing = await c.var.scoped.selectFrom('tracked_sender').select('id').where('address', '=', address).executeTakeFirst()
-          if (existing) return c.json({ id: existing.id }, 200)
-          const id = newId()
-          const after = monthsBack(months)
-          // The sender and its backfill for every connected inbox, together or not at all.
-          await db.transaction().execute(async (trx) => {
-            const write = visibility.writerIn<SourcesTables>(c.var.viewer, trx)
-            await write.insert('tracked_sender', { id, address, area, added_by: c.var.viewer.personId, built_in: builtInSenders.some((b) => b.address === address) ? 1 : 0 })
-            const connected = await write.selectFrom('gmail_connection').select(['id', 'person_id']).where('status', '=', 'connected').execute()
-            for (const connection of connected) await jobs.enqueue('gmail-fetch', { personId: connection.person_id, connectionId: connection.id, senders: [address], after } satisfies Fetch, trx)
-          })
-          return c.json({ id }, 201)
+          const { address, area, months } = c.req.valid('json')
+          // The sender and its backfill for every connected inbox, together or not at all. Tracked already: nothing wrong.
+          const { id, added } = await db.transaction().execute((trx) => track(trx, c.var.viewer, address, area, months))
+          return c.json({ id }, added ? 201 : 200)
         },
       )
+      .route('/', discovered)
   )
 }
 

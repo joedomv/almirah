@@ -1,7 +1,7 @@
 // For tests only: a fake of Google's OAuth token endpoint and the parts of the Gmail API the Almirah calls, as `fetch`.
 // Shapes follow Google's reference pages (users.messages list/get/modify, users.labels list/create, users.getProfile,
 // OAuth 2.0 for web server apps, Gmail's "handle errors" page). The search language is the subset the Almirah sends:
-// `{a b}` (any of), `-x` (not), `from:`, `label:` and `after:` (epoch seconds).
+// `{a b}` (any of), `-x` (not), `from:`, `label:`, `after:` and `before:` (epoch seconds).
 
 interface Message {
   id: string
@@ -97,6 +97,7 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       if (op === 'from') return value.includes('@') ? message.from === value : message.from.endsWith(`@${value}`) || message.from.endsWith(`.${value}`)
       if (op === 'label') return message.labelIds.some((id) => searchName(box.labels.find((l) => l.id === id)?.name ?? '') === value)
       if (op === 'after') return Number(message.internalDate) > Number(value) * 1000
+      if (op === 'before') return Number(message.internalDate) < Number(value) * 1000
       throw new Error(`The fake Gmail does not know the search term "${t}"`)
     }
     // Clauses are separated by spaces outside braces; a braced clause matches when any term in it does.
