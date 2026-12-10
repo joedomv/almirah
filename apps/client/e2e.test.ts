@@ -366,8 +366,10 @@ test('a UPI payment to a person asks Asha, its Spender, in Notifications what it
   await signIn(ravi, 'ravi@example.test', 'made-up correct staple')
   const upi = hdfcUpiDebit.fixtures[0]!
   /** A UPI payment from HDFC account ending 9919 arrives in Asha's Gmail, and the regular fetch takes it (CAP-9). */
+  // Dated the server's today, so it is among the last 90 days that are asked about (CAT-15).
+  const today = new Date(server.clock.now).toISOString().slice(0, 10)
   const paid = async (amount: string, to: string, reference: string) => {
-    const text = upi.text!.replace('ending 9914', 'ending 9919').replace('Rs.200.00', `Rs.${amount}`).replace('(RAVI KUMAR)', `(${to})`).replace('no.: 100000000001', `no.: ${reference}`)
+    const text = upi.text!.replace('on 05-12-26', `on ${today.slice(8, 10)}-${today.slice(5, 7)}-${today.slice(2, 4)}`).replace('ending 9914', 'ending 9919').replace('Rs.200.00', `Rs.${amount}`).replace('(RAVI KUMAR)', `(${to})`).replace('no.: 100000000001', `no.: ${reference}`)
     google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: upi.subject, text, date: Date.now() - 60_000 })
     server.clock.now += 5 * 60_000
     for (let i = 0; i < 3; i++) await server.jobs.tick()
@@ -383,15 +385,24 @@ test('a UPI payment to a person asks Asha, its Spender, in Notifications what it
 
   await paid('500.00', 'AARAV MEHTA', '100000000041')
   const asked = await asha.open('/notifications')
+  await asked.see(`1 payment to people on ${today}: what was it for?`)
+  // The bar counts it for her (APP-13, review finding 12).
+  await asked.page.findByRole('link', { name: 'Notifications, 1 waiting' }, { timeout: 20_000 })
+  await asked.press('button', `Answer what the payments of ${today} were for`)
   await asked.see('What were these payments to people for?')
-  await asked.see('To Aarav Mehta: INR 500.00 on 2026-12-05.')
-  // Ravi sees the Account, but is not asked, and his count does not change (APP-13).
+  await asked.see(`To Aarav Mehta: INR 500.00 on ${today}.`)
+  // Ravi sees the Account, but is not asked, and his bar counts nothing (APP-13).
   const ravis = await ravi.open('/notifications')
   await ravis.see('Nothing needs a decision.')
   expect(ravis.text()).not.toContain('Aarav')
+  await ravis.page.findByRole('link', { name: 'Notifications' }, { timeout: 20_000 })
+  expect(ravis.page.queryByRole('link', { name: /waiting/ })).toBeNull()
   await asked.press('radio', 'Always for Aarav Mehta')
   await asked.press('button', 'Aarav Mehta: Home & Family › Household help')
   await asked.see('Nothing needs a decision.')
+  // And her count clears with it.
+  await asked.page.findByRole('link', { name: 'Notifications' }, { timeout: 20_000 })
+  expect(asked.page.queryByRole('link', { name: /waiting/ })).toBeNull()
 
   // The next payment to him takes his rule, and asks nothing (acceptance 5).
   await paid('600.00', 'AARAV MEHTA', '100000000042')
