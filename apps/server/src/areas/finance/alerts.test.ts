@@ -10,6 +10,8 @@ import { rules } from './parsers/index.ts'
 
 type World = Awaited<ReturnType<typeof startWithAlerts>>
 
+const ASHA = 'asha@example.test'
+
 /** What Asha can read of a table, through scoped(viewer). */
 const ashas = (s: World, table: string) => s.seen(s.ashaPerson, table)
 
@@ -40,10 +42,21 @@ test('every fixture of every rule, delivered as mail, makes the one Capture its 
   expect(sorted(captures)).toEqual(sorted(expected))
 })
 
-test('a card alert titled "…without OTP" makes a Capture; a one-time-password mail makes none, and is not fetched again (acceptance 4, CAP-18)', async () => {
+test('a card alert titled "…without OTP" makes a Capture; a one-time-password mail makes none, and is labelled Processed (acceptance 4, CAP-13, CAP-18)', async () => {
   const s = await startWithAlerts()
   await s.arrives(hdfcCardNoOtp.fixtures[0])
-  for (const text of oneTimePasswords) await s.arrives({ from: 'alerts@hdfcbank.bank.in', subject: 'OTP For online Ecom Transaction', text })
+  const otps = []
+  for (const text of oneTimePasswords) otps.push(await s.arrives({ from: 'alerts@hdfcbank.bank.in', subject: 'OTP For online Ecom Transaction', text }))
   expect(await ashas(s, 'capture')).toEqual([expect.objectContaining({ kind: 'finance.alert.hdfc.card-no-otp' })])
-  expect(await s.db.selectFrom('message_seen').select('outcome').execute()).toEqual(Array(1 + oneTimePasswords.length).fill({ outcome: 'processed' }))
+  for (const id of otps) expect(s.google.labelsOf(ASHA, id), id).toEqual(['INBOX', 'Almirah/Processed'])
+})
+
+test('a one-time-password mail delivered again, without its label, is labelled again and never downloaded a second time (CAP-12, CAP-13, CAP-18)', async () => {
+  const s = await startWithAlerts()
+  const otp = { from: 'alerts@hdfcbank.bank.in', subject: 'OTP For online Ecom Transaction', text: oneTimePasswords[0]!, messageId: '<made-up-otp@hdfcbank.example>' }
+  const first = await s.arrives(otp)
+  const again = await s.arrives(otp)
+  expect(s.google.labelsOf(ASHA, again)).toEqual(['INBOX', 'Almirah/Processed'])
+  expect(s.google.fetched()).toEqual([first])
+  expect(await ashas(s, 'capture')).toEqual([])
 })

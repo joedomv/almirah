@@ -104,11 +104,12 @@ export async function startWithAlerts() {
     await s.app.request('/api/sources/gmail/confirm', as(jsonInit('POST')))
   }
   await connect(s.signedIn, 'asha@example.test')
-  /** An alert arrives in an inbox, Asha's unless named, and the jobs run until nothing is due. */
-  const arrives = async (alert: Message & { subject: string } = hdfcUpiDebit.fixtures[0]!, to = 'asha@example.test') => {
-    google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, html: alert.html, date: clock.now - 60_000 })
+  /** An alert arrives in an inbox, Asha's unless named, and the jobs run until nothing is due. Returns its Gmail id. */
+  const arrives = async (alert: Message & { subject: string; messageId?: string } = hdfcUpiDebit.fixtures[0]!, to = 'asha@example.test') => {
+    const id = google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, html: alert.html, messageId: alert.messageId, date: clock.now - 60_000 })
     clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
+    return id
   }
   const get = async <T>(path: string, as: As = s.signedIn): Promise<T> => (await s.app.request(path, as())).json()
   const ashaPerson = (await get<{ member: { personId: string } }>('/api/me')).member.personId
@@ -118,6 +119,6 @@ export async function startWithAlerts() {
     const member = await s.db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow()
     return s.visibility.scoped<any>(await viewerOf(s.db, member)).selectFrom(table).selectAll().execute()
   }
-  return { ...s, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
+  return { ...s, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
 }
 
