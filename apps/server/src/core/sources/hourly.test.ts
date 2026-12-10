@@ -456,3 +456,15 @@ test('a Capture another run has taken meanwhile, or already placed, is not place
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
   expect(await s.get('/api/review')).toEqual({ items: [] })
 })
+
+test('a Capture whose claim another run took over, after this run outlived it, is left to that run (review finding 11)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await withAccounts(s, '9914')
+  await s.arrives(unknownWording)
+  const [capture] = (await s.seen(s.ashaPerson, 'capture')).filter((c) => c.kind === 'unmatched')
+  model.during = () => s.db.updateTable('capture').set({ claim: 'made-up-other-run' }).where('id', '=', capture.id).execute()
+  await s.hourly()
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
+  expect((await s.seen(s.ashaPerson, 'capture')).find((c) => c.id === capture.id)).toMatchObject({ kind: 'unmatched', status: 'new' })
+})
