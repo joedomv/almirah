@@ -446,6 +446,28 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         if (mine) accessTokens.delete(mine)
         return c.body(null, 204)
       })
+      // APP-28: the built-in senders not yet Tracked that the Member's own inbox has mail from, for a Full Member to confirm
+      // (CAP-6, CAP-33). Asked of Gmail on each read, nothing kept: only ids and one message's date, never a body.
+      .get('/gmail/found', core.signedIn<SourcesTables>('full'), async (c) => {
+        const { personId } = c.var.viewer
+        const connection = await c.var.scoped.selectFrom('gmail_connection').select('id').where('person_id', '=', personId).where('status', '=', 'connected').executeTakeFirst()
+        if (!connection) return c.json({ found: [] }, 200)
+        const tracked = await trackedAddresses()
+        const box = mailbox(connection.id, personId)
+        try {
+          const found = []
+          for (const sender of builtInSenders.filter((b) => !tracked.includes(b.address)).sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))) {
+            const ids = await box.search(`from:${sender.address}`)
+            // Gmail lists the newest first; the ends of the list are read, so the order it uses does not matter.
+            const dateOf = async (id: string) => Number((await box.headers(id)).internalDate)
+            if (ids.length) found.push({ ...sender, count: ids.length, earliest: Math.min(await dateOf(ids[0]!), await dateOf(ids.at(-1)!)) })
+          }
+          return c.json({ found }, 200)
+        } catch (e) {
+          log(`Searching Gmail for built-in senders failed: ${safeMessage(e)}`)
+          return c.json({ error: 'Gmail could not be searched just now. Try again later.' }, 502)
+        }
+      })
       .get('/senders', core.signedIn<SourcesTables>(), async (c) => {
         const rows = await c.var.scoped
           .selectFrom('tracked_sender')

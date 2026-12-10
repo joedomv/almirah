@@ -662,3 +662,26 @@ test('an attachment Gmail delivers inline, in the part itself, is kept like one 
   const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'state']).execute()
   expect(documents).toEqual([{ name: 'inline.pdf', state: 'open' }])
 })
+
+test("after Gmail connects, the built-in senders found in the Member's own inbox are listed with a count and the earliest date, until Tracked (APP-28)", async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  await s.connect(s.signedIn, ASHA)
+  const earliest = Date.parse('2025-01-15T09:00:00Z')
+  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in', date: earliest })
+  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in', date: Date.parse('2026-02-01T09:00:00Z') })
+  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in' })
+  s.deliver(ASHA, { from: 'statements@cdslindia.com' })
+  s.deliver(ASHA, { from: 'a-friend@example.test' })
+  const found = async (as = s.signedIn) => (await s.app.request('/api/sources/gmail/found', as())).json()
+  expect(await found()).toEqual({
+    found: [
+      { name: 'CDSL', address: 'cdslindia.com', area: 'finance', count: 1, earliest: s.clock.now - MINUTE },
+      { name: 'HDFC Bank', address: 'hdfcbank.bank.in', area: 'finance', count: 3, earliest },
+    ],
+  })
+  // Ravi has connected no Gmail: nothing of Asha's inbox reaches him.
+  expect(await found(asRavi)).toEqual({ found: [] })
+  await s.track('hdfcbank.bank.in')
+  expect((await found()).found.map((f: { address: string }) => f.address)).toEqual(['cdslindia.com'])
+})
