@@ -526,7 +526,7 @@ test('a Member drops a locked PDF, is asked for its password, gives it, and sees
   await vi.waitFor(() => expect(documents.text()).not.toContain('Locked'), { timeout: 20_000 })
   const document = await documents.page.findByRole('group', { name: 'made-up-locked.pdf' })
   expect(document.textContent).toContain('Uploaded')
-  await documents.see('Download made-up-locked.pdf')
+  await documents.see('Open made-up-locked.pdf')
 })
 
 test('mail no rule reads waits for the hourly job; Asha sees its subject ignored in Manage → Sources, has it read, and the next run sends the model its body (CAP-21, CAP-24)', async () => {

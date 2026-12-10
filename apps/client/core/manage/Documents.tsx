@@ -8,7 +8,10 @@ import { AsVisibleToYou, Body, Button, Field, Lock, Problem, PRIVATE_MEANS, Scre
 /** A Document's state, in words (APP-23). */
 const said = { open: '', locked: '. Locked: give its password below', unreadable: '. Not readable: it could not be opened safely, so nothing will be read from it' }
 
-/** Manage → Documents: upload a file (CAP-29), see the Documents visible to you, and open locked PDFs with their password (CAP-31). */
+/**
+ * Manage → Documents: upload a file (CAP-29), see the Documents visible to you, open locked PDFs with their password
+ * (CAP-31), and open or pin a Document: pinned ones and the last opened are kept on this device (APP-21).
+ */
 export function Documents({ calls }: { calls: DocumentCalls }) {
   const [list, setList] = useState<{ documents: DocumentItem[]; asVisibleToYou: boolean } | null>(null)
   const [loadProblem, setLoadProblem] = useState<string | null>(null)
@@ -16,6 +19,8 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
   const [password, setPassword] = useState('')
   const sending = useSubmit()
   const opening = useSubmit()
+  const viewing = useSubmit()
+  const pinning = useSubmit()
   const newest = useNewest()
 
   const load = useCallback(() => newest(calls.list(), setList, () => setLoadProblem('Your Documents could not be loaded. Try again.')), [calls, newest])
@@ -71,6 +76,7 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
       )}
       <Problem>{loadProblem}</Problem>
       {list && <AsVisibleToYou when={list.asVisibleToYou} />}
+      <Problem>{viewing.problem ?? pinning.problem}</Problem>
       {list?.documents.length === 0 && <Body>No Documents yet.</Body>}
       {list?.documents.map((document) => (
         <View key={document.id} role="group" aria-label={document.name} style={{ gap: 4 }}>
@@ -82,7 +88,19 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
             {document.source === 'gmail' ? 'From Gmail' : 'Uploaded'}
             {said[document.state]}
           </Body>
-          {calls.download && <Button label={`Download ${document.name}`} onPress={() => calls.download?.(document)} />}
+          {document.pinned && <Body>Pinned: kept on this device</Body>}
+          <Button label={`Open ${document.name}`} onPress={() => viewing.submit(() => calls.open(document))} disabled={viewing.busy} worksOffline />
+          <Button
+            label={`${document.pinned ? 'Unpin' : 'Pin'} ${document.name}`}
+            onPress={() =>
+              pinning.submit(async () => {
+                const problem = await calls.pin(document, !document.pinned)
+                if (!problem) load()
+                return problem
+              })
+            }
+            disabled={pinning.busy}
+          />
         </View>
       ))}
     </Screen>

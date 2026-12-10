@@ -52,6 +52,7 @@ export const saveCopy = async (text: string): Promise<void> => {
 }
 export const eraseCopy = async (): Promise<void> => {
   copy = null
+  documents.clear()
 }
 
 /** The browser holds the session in its HTTP-only cookie, which only the server can clear. */
@@ -93,11 +94,30 @@ export const onDroppedFile = (take: (file: Chosen) => void): (() => void) => {
   }
 }
 
-/** Downloads a file from the server: same origin, so the session cookie goes with it. */
-export const downloadFile: ((url: string) => void) | null = (url) => {
+// APP-21: the Documents this device keeps, by id, in this page's memory with the rest of the copy.
+const documents = new Map<string, Blob>()
+
+export const keepDocument = async (id: string, type: string, bytes: ArrayBuffer): Promise<void> => {
+  documents.set(id, new Blob([bytes], { type }))
+}
+
+export const keptDocuments = async (): Promise<string[]> => [...documents.keys()]
+
+export const dropDocument = async (id: string): Promise<void> => {
+  documents.delete(id)
+}
+
+/** Hands a kept Document to the browser to save or show, under its own name. False when it is not kept. */
+export const openKept = async (id: string, name: string, _type: string): Promise<boolean> => {
+  const blob = documents.get(id)
+  if (!blob) return false
   const link = document.createElement('a')
-  link.href = url
+  link.href = URL.createObjectURL(blob)
+  link.download = name
   link.click()
+  // Released once the browser has had time to start saving it.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+  return true
 }
 
 /**

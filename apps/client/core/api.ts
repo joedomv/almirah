@@ -1,7 +1,7 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, downloadFile, forgetSession, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
-import { dropCopy, throughCopy } from './copy'
+import { auth, changesServer, dropDocument, forgetSession, keepDocument, keptDocuments, openKept, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
+import { dropCopy, offline, recentDocuments, throughCopy } from './copy'
 import type { ServerLink } from './sign-in/serverLink'
 
 export { contactsRegained, dropCopy, offline, onOffline } from './copy'
@@ -203,7 +203,7 @@ export interface Picked {
   addTo(form: FormData): void
 }
 
-/** What Manage → Documents asks the server and the device (CAP-29, CAP-31). Each change answers a problem in words, or null. */
+/** What Manage → Documents asks the server and the device (CAP-29, CAP-31, APP-21). Each change answers a problem in words, or null. */
 export interface DocumentCalls {
   list(): Promise<{ documents: DocumentItem[]; asVisibleToYou: boolean }>
   pick(): Promise<Picked | null>
@@ -211,16 +211,52 @@ export interface DocumentCalls {
   onDrop(take: (file: Picked) => void): () => void
   upload(file: Picked, isPrivate: boolean): Promise<string | null>
   givePassword(password: string): Promise<string | null>
-  /** Saves a Document's file; null where the device cannot yet. */
-  download: ((document: DocumentItem) => void) | null
+  /** Opens a Document's file: from the server, else, with the server unreachable, from this device when it is kept there. */
+  open(document: DocumentItem): Promise<string | null>
+  /** Pins or unpins a Document for this Member, so their devices keep it (APP-21). */
+  pin(document: DocumentItem, pinned: boolean): Promise<string | null>
 }
 
-const download = downloadFile
+/** APP-21: how many of the Documents last opened a device keeps, besides the pinned ones. */
+const RECENT = 20
+const NOT_KEPT = 'This Document is not kept on this device. It opens once the server can be reached.'
+// The Member's pins, as the server last listed them.
+let pins: string[] = []
+
+/** A Document's file: null when the server refuses it. Throws when the server cannot be reached. */
+async function fileOf(id: string): Promise<ArrayBuffer | null> {
+  const res = await withSession(`${server}/api/documents/${id}/file`)
+  return res.ok ? res.arrayBuffer() : null
+}
+
+/** Keeps the pinned and the recently opened Documents on this device, and no other (APP-21). */
+async function keepOnly(): Promise<void> {
+  const keep = new Set([...pins, ...(await recentDocuments(server))])
+  for (const id of await keptDocuments()) if (!keep.has(id)) await dropDocument(id)
+}
+
+/** After the server listed the Documents: fetches each pinned one not yet kept, and lets go of what the Member no longer sees. */
+async function keepListed(documents: DocumentItem[]): Promise<void> {
+  const listed = new Set(documents.map((document) => document.id))
+  pins = documents.filter((document) => document.pinned).map((document) => document.id)
+  await recentDocuments(server, (ids) => ids.filter((id) => listed.has(id)))
+  const kept = new Set(await keptDocuments())
+  for (const document of documents) {
+    if (!document.pinned || kept.has(document.id)) continue
+    const bytes = await fileOf(document.id)
+    if (bytes) await keepDocument(document.id, document.type, bytes)
+  }
+  await keepOnly()
+}
+
 export const documentCalls: DocumentCalls = {
   list: async () => {
     const res = await api().api.documents.$get()
     if (!res.ok) throw new Error()
-    return res.json()
+    const answer = await res.json()
+    // Only an answer from the server changes what is kept: offline, the device keeps what it has.
+    if (!offline()) void keepListed(answer.documents).catch(() => undefined)
+    return answer
   },
   pick: pickFile,
   onDrop: onDroppedFile,
@@ -236,7 +272,29 @@ export const documentCalls: DocumentCalls = {
     const res = await api().api.documents.passwords.$post({ json: { password } })
     return res.ok ? null : ((await refusal(res)) ?? 'The password could not be tried. Try again.')
   },
-  download: download && ((document) => download(`${server}/api/documents/${document.id}/file`)),
+  open: async ({ id, name, type }) => {
+    let bytes: ArrayBuffer | null
+    try {
+      bytes = await fileOf(id)
+    } catch {
+      return (await openKept(id, name, type)) ? null : NOT_KEPT
+    }
+    if (!bytes) {
+      // No longer the Member's to see: not kept either.
+      await recentDocuments(server, (ids) => ids.filter((kept) => kept !== id))
+      await dropDocument(id)
+      return 'This Document could not be opened. Try again.'
+    }
+    await keepDocument(id, type, bytes)
+    await recentDocuments(server, (ids) => [id, ...ids.filter((kept) => kept !== id)].slice(0, RECENT))
+    await keepOnly()
+    return (await openKept(id, name, type)) ? null : 'This Document could not be opened. Try again.'
+  },
+  pin: async ({ id }, pinned) => {
+    const pin = api().api.documents[':id'].pin
+    const res = pinned ? await pin.$put({ param: { id } }) : await pin.$delete({ param: { id } })
+    return res.ok ? null : ((await refusal(res)) ?? 'That could not be saved. Try again.')
+  },
 }
 
 /** First run from the app (HH-6): creates the Almirah and the first Member, then signs in. */

@@ -111,6 +111,14 @@ export async function throughCopy(server: string, input: RequestInfo | URL, init
   return res
 }
 
+/** The Documents most recently opened on this device, newest first, after `change` (APP-21). Kept with the copy. */
+export async function recentDocuments(server: string, change: (ids: string[]) => string[] = (ids) => ids): Promise<string[]> {
+  const copy = await current(server)
+  copy.recent = change(copy.recent)
+  save(copy)
+  return copy.recent
+}
+
 /** Erases the copy from this device: on sign-out, a lost session, and another server (APP-22). */
 export async function dropCopy(): Promise<void> {
   live = { server: live?.server ?? '', answers: {}, recent: [] }

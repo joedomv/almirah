@@ -73,10 +73,6 @@ export const pickFile = async (): Promise<{ name: string; addTo(form: FormData):
 /** Nothing is dropped in the iOS app. */
 export const onDroppedFile = (_take: unknown): (() => void) => () => {}
 
-// shortcut: the iOS app cannot download a Document's file yet; it needs the Keychain session on a file download
-// (expo-file-system). Add it with pinned Documents (APP-21).
-export const downloadFile: ((url: string) => void) | null = null
-
 // iOS keeps at most 64 pending local notifications for an app: the earliest are kept.
 const MOST_REMINDERS = 60
 
@@ -119,4 +115,28 @@ export const saveCopy = async (text: string): Promise<void> => {
 
 export const eraseCopy = async (): Promise<void> => {
   if (COPY.exists) COPY.delete()
+}
+
+// APP-21: the Documents this device keeps, each as `<id>.<extension>` beside the copy, so they go with it.
+const DOCUMENTS = new Directory(COPY, 'documents')
+const EXTENSION: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }
+const kept = (id: string, type: string) => new File(DOCUMENTS, `${id}.${EXTENSION[type] ?? 'bin'}`)
+
+export const keepDocument = async (id: string, type: string, bytes: ArrayBuffer): Promise<void> => {
+  DOCUMENTS.create({ intermediates: true, idempotent: true })
+  await kept(id, type).write(new Uint8Array(bytes))
+}
+
+export const keptDocuments = async (): Promise<string[]> => (DOCUMENTS.exists ? DOCUMENTS.list().map((file) => file.name.replace(/\.[^.]*$/, '')) : [])
+
+export const dropDocument = async (id: string): Promise<void> => {
+  if (DOCUMENTS.exists) for (const file of DOCUMENTS.list()) if (file.name.startsWith(`${id}.`)) file.delete()
+}
+
+/** Shows a kept Document in iOS's own viewer (Quick Look), from which it can be shared. False when it is not kept. */
+export const openKept = async (id: string, name: string, type: string): Promise<boolean> => {
+  const file = kept(id, type)
+  if (!file.exists) return false
+  await file.preview({ title: name, mimeType: type })
+  return true
 }
