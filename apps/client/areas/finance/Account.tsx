@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api } from '../../core/api'
-import { Body, Lock, Problem, Screen, size } from '../../core/ui'
+import { Body, Lock, Problem, Screen, size, useNewest } from '../../core/ui'
 import { money } from './money'
 import { identifierText } from './ProposedAccounts'
 
@@ -17,15 +17,18 @@ const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 export function Account({ id }: { id: string }) {
   const [loaded, setLoaded] = useState<Loaded>()
   const [problem, setProblem] = useState<string | null>(null)
+  const newest = useNewest()
 
   useEffect(() => {
-    Promise.all([api().api.finance.accounts.$get(), api().api.people.$get(), api().api.finance.transactions.$get({ query: { accountId: id } })])
-      .then(async ([a, p, t]) => {
-        if (!a.ok || !p.ok || !t.ok) throw new Error()
-        setLoaded({ account: (await a.json()).accounts.find((account) => account.id === id), people: (await p.json()).people, transactions: (await t.json()).transactions })
-      })
-      .catch(() => setProblem('The Account could not be loaded.'))
-  }, [id])
+    // Another Account: the last one's details go at once, and its answer, should it come late, is dropped.
+    setLoaded(undefined)
+    setProblem(null)
+    const answer = Promise.all([api().api.finance.accounts.$get(), api().api.people.$get(), api().api.finance.transactions.$get({ query: { accountId: id } })]).then(async ([a, p, t]) => {
+      if (!a.ok || !p.ok || !t.ok) throw new Error()
+      return { account: (await a.json()).accounts.find((account) => account.id === id), people: (await p.json()).people, transactions: (await t.json()).transactions }
+    })
+    newest(answer, setLoaded, () => setProblem('The Account could not be loaded.'))
+  }, [id, newest])
 
   const { account, people = [], transactions = [] } = loaded ?? {}
   const spender = (personId: string | null) => people.find((person) => person.id === personId)?.name ?? 'someone'

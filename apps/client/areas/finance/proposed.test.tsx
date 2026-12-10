@@ -104,3 +104,32 @@ test('an Account with no Transactions yet says so', async () => {
   show(<Account id="a2" />)
   expect(await screen.findByText('No Transactions yet.')).toBeTruthy()
 })
+
+test("when the Account changes, the previous one's late answer never replaces it, and its details go at once", async () => {
+  const accounts = [
+    { ...joint, id: 'a2', name: 'Made-up first', identifiers: [{ type: 'account', value: '1111', holderId: null }] },
+    { ...joint, id: 'a3', name: 'Made-up second', identifiers: [{ type: 'account', value: '2222', holderId: null }] },
+  ]
+  // Answers for the first Account wait until released; the second's come at once.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init).url)
+    if (url.searchParams.get('accountId') === 'a2') await held
+    if (url.pathname === '/api/people') return Response.json({ people })
+    if (url.pathname === '/api/finance/accounts') return Response.json({ accounts, asVisibleToYou: false })
+    return Response.json({ transactions: [{ ...paid, accountId: url.searchParams.get('accountId'), description: `FOR ${url.searchParams.get('accountId')}` }] })
+  })
+  const { rerender } = show(<Account id="a2" />)
+  rerender(
+    <SessionProvider value={{ me, refresh: () => {} }}>
+      <Account id="a3" />
+    </SessionProvider>,
+  )
+  expect(await screen.findByText('Account ending 2222')).toBeTruthy()
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(screen.getByRole('heading', { name: 'Made-up second' })).toBeTruthy()
+  expect(screen.queryByText('Account ending 1111')).toBeNull()
+  expect(screen.queryByText(/FOR a2/)).toBeNull()
+})
