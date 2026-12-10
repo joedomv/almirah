@@ -1,0 +1,56 @@
+import { newId } from '../../core/db/id.ts'
+import type { Writer } from '../../core/visibility/visibility.ts'
+import { shifted } from './parsers/alert.ts'
+import type { Tables } from './schema/tables.ts'
+
+// Transfers between the Almirah's own Accounts (TXN-18 to TXN-21).
+
+/** A Transaction as pairing needs it. */
+interface Side {
+  id: string
+  account_id: string
+  amount_minor: number
+  currency: string
+  direction: 'debit' | 'credit'
+  on_date: string
+}
+
+const opposite = { debit: 'credit', credit: 'debit' } as const
+
+/**
+ * TXN-18: the Transactions the Viewer sees that may be the other side of `t`: on another confirmed Account, the opposite
+ * direction, the same amount and currency, within three days, and in no Transfer a Member linked (TXN-14).
+ */
+const otherSides = (write: Writer<Tables>, t: Side) =>
+  write
+    .selectFrom('transaction')
+    .innerJoin('account', 'account.id', 'transaction.account_id')
+    .select(['transaction.id', 'transaction.account_id', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date'])
+    .where('account.proposed_for', 'is', null)
+    .where('transaction.account_id', '!=', t.account_id)
+    .where('transaction.direction', '=', opposite[t.direction])
+    .where('transaction.amount_minor', '=', t.amount_minor)
+    .where('transaction.currency', '=', t.currency)
+    .where('transaction.on_date', '>=', shifted(t.on_date, -3))
+    .where('transaction.on_date', '<=', shifted(t.on_date, 3))
+    .orderBy('transaction.id')
+    .execute()
+
+const sideOf = (write: Writer<Tables>, id: string) =>
+  write.selectFrom('transaction').select(['id', 'account_id', 'amount_minor', 'currency', 'direction', 'on_date']).where('id', '=', id).executeTakeFirst()
+
+/** Links two Transactions as a Transfer, the debit first. */
+export async function linkTransfer(write: Writer<Tables>, one: Side, other: Side, linkedBy: 'rule' | 'member') {
+  const [debit, credit] = one.direction === 'debit' ? [one, other] : [other, one]
+  const id = newId()
+  await write.insert('transfer', { id, debit_id: debit.id, credit_id: credit.id, linked_by: linkedBy })
+  return id
+}
+
+/** TXN-18: a new Transaction is paired with the one other side the Viewer can see. */
+export async function pair(write: Writer<Tables>, transactionId: string) {
+  const t = await sideOf(write, transactionId)
+  if (!t) return
+  const [other, ...more] = await otherSides(write, t)
+  if (other && more.length === 0) await linkTransfer(write, t, other, 'rule')
+}

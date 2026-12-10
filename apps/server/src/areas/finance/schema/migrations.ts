@@ -111,4 +111,17 @@ const m0015: Migration = {
   },
 }
 
-export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012, '0013_finance_merging': m0013, '0015_finance_review': m0015 }
+const m0017: Migration = {
+  // Transfers between the Almirah's own Accounts (TXN-18 to TXN-20).
+  up: async (db: Kysely<unknown>) => {
+    // A Transaction is one side of one Transfer at most. A side that goes (merged away, or deleted when its Member leaves) takes the Transfer with it.
+    await sql`create table transfer (
+      id text not null primary key,
+      debit_id text not null unique references "transaction" (id) on delete cascade,
+      credit_id text not null unique references "transaction" (id) on delete cascade,
+      linked_by text not null check (linked_by in ('rule', 'member'))
+    )`.execute(db)
+  },
+}
+
+export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012, '0013_finance_merging': m0013, '0015_finance_review': m0015, '0017_finance_transfers': m0017 }

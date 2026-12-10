@@ -310,6 +310,15 @@ export function routes(core: Core) {
         const links = rows.length
           ? await c.var.scoped.selectFrom('transaction_capture').select(['transaction_id', 'capture_id']).where('transaction_id', 'in', rows.map((row) => row.id)).orderBy('id').execute()
           : []
+        // TXN-18: the Transfer each is a side of, seen only when both sides are.
+        const ids = rows.map((row) => row.id)
+        const transfers = ids.length
+          ? await c.var.scoped.selectFrom('transfer').select(['id', 'debit_id', 'credit_id']).where((eb) => eb.or([eb('debit_id', 'in', ids), eb('credit_id', 'in', ids)])).execute()
+          : []
+        const transferOf = (id: string) => {
+          const found = transfers.find((t) => t.debit_id === id || t.credit_id === id)
+          return found ? { id: found.id, otherId: found.debit_id === id ? found.credit_id : found.debit_id } : null
+        }
         const transactions = rows.map((row) => ({
           id: row.id,
           accountId: row.account_id,
@@ -325,6 +334,7 @@ export function routes(core: Core) {
           originalAmountMinor: row.original_amount_minor,
           originalCurrency: row.original_currency,
           captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
+          transfer: transferOf(row.id),
         }))
         return c.json({ transactions }, 200)
       },

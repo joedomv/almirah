@@ -182,6 +182,8 @@ async function world(privateIds?: Record<string, string>) {
       if ('inherits' in declaration) {
         await add(declaration.inherits)
         row[declaration.via] = ids[declaration.inherits]
+        // A record seen when both of its parents are (a Transfer) names the same one twice: the suite has one record per table.
+        if (declaration.alsoVia) row[declaration.alsoVia] = ids[declaration.inherits]
       } else {
         // A table whose records own themselves (a Person) keeps its id as its Owner; the Almirah's records have no Owner column.
         if (declaration.owner !== 'id' && declaration.owner !== null) row[declaration.owner] = asha.personId

@@ -1,0 +1,52 @@
+import { expect, test } from 'vitest'
+import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { iciciCardPayment } from './parsers/icici-card-payment.ts'
+
+// Transfers between the Almirah's own Accounts, refunds, and the spending total: TXN-18 to TXN-22, TXN-29 to TXN-31.
+
+type World = Awaited<ReturnType<typeof startWithAlerts>>
+
+interface Transaction {
+  id: string
+  amountMinor: number
+  direction: 'debit' | 'credit'
+  transfer: { id: string; otherId: string } | null
+}
+
+const [upi] = hdfcUpiDebit.fixtures
+const [cardPayment] = iciciCardPayment.fixtures
+
+/** A made-up UPI debit from HDFC savings ending 9914, as the alert writes it. */
+const paid = ({ amount = '200.00', date = '05-12-26', reference = '100000000001', to = 'RAVI KUMAR' }) => ({
+  ...upi!,
+  text: upi!.text!.replace('Rs.200.00', `Rs.${amount}`).replace('on 05-12-26', `on ${date}`).replace('no.: 100000000001', `no.: ${reference}`).replace('(RAVI KUMAR)', `(${to})`),
+})
+
+/** An alert arrives in Asha's inbox and the Account it proposes is confirmed as hers, shared. Returns the Account's id. */
+async function confirmed(s: World, alert: Parameters<World['arrives']>[0], name: string) {
+  await s.arrives(alert)
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  const id = proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${id}/confirm`, s.signedIn(json('POST', { name, ownerId: s.ashaPerson, private: false })))
+  return id
+}
+
+const transactionsOf = async (s: World, accountId: string, as = s.signedIn) => (await s.get<{ transactions: Transaction[] }>(`/api/finance/transactions?accountId=${accountId}`, as)).transactions
+
+/** Asha's HDFC savings (from a ₹200 UPI payment on 5 December) and her ICICI card (from a ₹28,750.40 bill payment received on 22 November). */
+async function savingsAndCard(s: World) {
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const card = await confirmed(s, cardPayment!, 'Made-up card')
+  return { savings, card }
+}
+
+test('a card bill payment seen in the savings Account and on the card is one Transfer (TXN-18, TXN-19, acceptance 5)', async () => {
+  const s = await startWithAlerts()
+  const { savings, card } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
+  const [credit] = await transactionsOf(s, card)
+  expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: credit!.id })
+  expect(credit!.transfer).toEqual({ id: debit!.transfer!.id, otherId: debit!.id })
+})

@@ -1,7 +1,8 @@
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import type { AlertFields } from './parsers/alert.ts'
+import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { pair } from './transfers.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
 
@@ -62,10 +63,6 @@ export async function raise(write: Writer<Tables>, capture: { id: string; person
   return 'review' as const
 }
 
-const DAY = 24 * 60 * 60_000
-/** A `YYYY-MM-DD` day moved by some days, counted in UTC so the device's time zone never matters. */
-const shifted = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10)
-
 /** What a Capture or a Transaction is matched on (TXN-10). */
 type Matched = Pick<AlertFields, 'direction' | 'reference'> & { amountMinor: number; date: string }
 
@@ -100,7 +97,9 @@ export async function place(write: Writer<Tables>, capture: Readable, account: P
   const { all, strong } = await candidates(write, account.id, capture.fields)
   if (strong.length === 1) return join(write, capture, account, strong[0]!.id)
   if (all.length > 0) return raise(write, capture, 'finance.duplicate', account)
-  await link(write, capture.id, await made(write, capture, account))
+  const id = await made(write, capture, account)
+  await link(write, capture.id, id)
+  await pair(write, id)
   return 'merged'
 }
 

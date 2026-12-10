@@ -50,6 +50,8 @@ export interface FinanceTables {
   transaction_capture: { id: string; transaction_id: string; capture_id: string }
   /** The Account a suspected duplicate is about, while its Review item waits (TXN-12). */
   capture_account: { id: string; capture_id: string; account_id: string }
+  /** Two Transactions that move money between the Almirah's own Accounts: never spending or income (TXN-18). `rule` paired them, or a `member` did (TXN-20). */
+  transfer: { id: string; debit_id: string; credit_id: string; linked_by: 'rule' | 'member' }
 }
 
 // Finance's tables, the People it names, and the Captures and Review items it reads and raises.
@@ -79,4 +81,6 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   transaction_capture: { inherits: 'transaction', via: 'transaction_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
   // A suspected duplicate's Capture is seen as the Account it may belong to, so its Review item reaches who reviews that Account (ADR 0003).
   capture_account: { inherits: 'account', via: 'account_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
+  // Seen only by a Viewer who sees both sides, so a Transfer never tells anyone of a Private Account on the other side (TXN-18).
+  transfer: { inherits: 'transaction', via: 'debit_id', alsoVia: 'credit_id', example: { linked_by: 'rule' } },
 }

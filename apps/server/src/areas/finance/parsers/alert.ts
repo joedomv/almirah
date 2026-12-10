@@ -63,3 +63,7 @@ export function dated(day: string, month: string, year: string): string | null {
   if (m < 1 || at.getUTCMonth() !== m - 1 || at.getUTCDate() !== d) return null
   return at.toISOString().slice(0, 10)
 }
+
+const DAY = 24 * 60 * 60_000
+/** A `YYYY-MM-DD` day moved by some days, counted in UTC so the device's time zone never matters. */
+export const shifted = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10)
