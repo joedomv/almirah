@@ -2,6 +2,7 @@ import { Link, usePathname } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api } from '../api'
+import { onWaiting } from '../review/Review'
 import { size, useNewest } from '../ui'
 
 // APP-5: four fixed items. No Area adds one (APP-6).
@@ -41,10 +42,7 @@ export function Bar({ wide }: { wide: boolean }) {
   )
 }
 
-/**
- * How many Review items wait for the Member (APP-13), asked again on every move between sections.
- * shortcut: a decision made on Notifications shows in the count at the next move; a shared count would update it at once.
- */
+/** How many Review items wait for the Member (APP-13): asked on every move between sections, and told by Review whenever it loads. */
 function useWaiting(pathname: string) {
   const [waiting, setWaiting] = useState(0)
   const newest = useNewest()
@@ -54,5 +52,6 @@ function useWaiting(pathname: string) {
       .then(async (res) => (res.ok ? (await res.json()).items.length : 0))
     newest(answer, setWaiting, () => setWaiting(0))
   }, [pathname, newest])
+  useEffect(() => onWaiting(setWaiting), [])
   return waiting
 }

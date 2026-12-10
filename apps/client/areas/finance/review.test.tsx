@@ -2,11 +2,13 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Review } from '../../core/review/Review'
+import { Bar } from '../../core/shell/Bar'
 import { SessionProvider } from '../../core/shell/session'
 import { Account } from './Account'
 import { FinanceReview } from './ReviewItem'
 
 vi.mock('expo-router', () => ({
+  usePathname: () => '/notifications',
   Link: ({ href, children, accessibilityLabel }: any) => (
     <a href={href} aria-label={accessibilityLabel}>
       {children}
@@ -77,7 +79,28 @@ test('a suspected duplicate is said to be a payment of its own, or the Transacti
   show(<Review views={{ finance: FinanceReview }} />)
   fireEvent.click(await screen.findByRole('radio', { name: 'A payment of its own' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save which payment it is' }))
-  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"accountId":"a1","transactionId":null}']))
+  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":null}']))
+})
+
+test('or the Member picks the Transaction it is, and that one is sent (TXN-12)', async () => {
+  const calls = server()
+  show(<Review views={{ finance: FinanceReview }} />)
+  fireEvent.click(await screen.findByRole('radio', { name: '2026-12-05. RAVI KUMAR. INR 200.00' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save which payment it is' }))
+  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":"t1"}']))
+})
+
+test('the count on the bar follows a decision at once, without a move to another section (APP-13)', async () => {
+  server()
+  show(
+    <>
+      <Bar wide={false} />
+      <Review views={{ finance: FinanceReview }} />
+    </>,
+  )
+  await screen.findByRole('link', { name: 'Notifications, 2 waiting' })
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Dismiss' }))[0]!)
+  expect(await screen.findByRole('link', { name: 'Notifications, 1 waiting' })).toBeTruthy()
 })
 
 test('an item from an Area this app has no view for still says so, and can be dismissed', async () => {
@@ -92,6 +115,7 @@ test('a Transaction merged from two alerts says so, and the merge can be undone 
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
+    if (request.method === 'POST' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method === 'POST') calls.push(`${url.pathname} ${await request.text()}`)
     if (url.pathname === '/api/people') return Response.json({ people: [{ id: 'p1', name: 'Asha Example' }] })
     if (url.pathname === '/api/finance/accounts') return Response.json({ accounts: [{ id: 'a1', name: 'Made-up HDFC savings', private: false, currency: 'INR', balanceMinor: null, identifiers: [] }], asVisibleToYou: false })

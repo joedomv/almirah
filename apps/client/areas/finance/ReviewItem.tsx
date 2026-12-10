@@ -54,9 +54,8 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
   const decide = () =>
     submit(async () => {
       if (choice === undefined) return duplicate ? 'Choose which payment it is.' : 'Choose an Account.'
-      const accountId = duplicate ? (loaded.candidates.find((t) => t.id === choice) ?? loaded.candidates[0])?.accountId : choice
-      if (!accountId) return 'There is no Account to put it in.'
-      const json = duplicate ? { accountId, transactionId: choice === OWN ? null : choice } : { accountId }
+      // A suspected duplicate is about one Account already: the server knows which (TXN-12).
+      const json = duplicate ? { transactionId: choice === OWN ? null : choice } : { accountId: choice }
       const res = await api().api.finance.review[':id'].$post({ param: { id: item.id }, json })
       if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
       onDecided()

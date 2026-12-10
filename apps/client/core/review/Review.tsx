@@ -12,6 +12,16 @@ export interface ReviewItem {
 /** The view an Area supplies for its own Review items: it shows one, and calls `onDecided` once the Member has decided it. */
 export type ReviewView = ComponentType<{ item: ReviewItem; onDecided: () => void }>
 
+const counted = new Set<(waiting: number) => void>()
+
+/** APP-13: hears how many items wait each time Review loads them, so the bar's count follows a decision at once. */
+export function onWaiting(listener: (waiting: number) => void) {
+  counted.add(listener)
+  return () => {
+    counted.delete(listener)
+  }
+}
+
 /** The Review group of Notifications (APP-11): the Viewer's own items, each in the view of the Area that raised it (APP-14). */
 export function Review({ views }: { views: Record<string, ReviewView> }) {
   const [items, setItems] = useState<ReviewItem[]>()
@@ -25,7 +35,14 @@ export function Review({ views }: { views: Record<string, ReviewView> }) {
         if (!res.ok) throw new Error()
         return (await res.json()).items
       })
-    newest(answer, setItems, () => setProblem('The Review items could not be loaded.'))
+    newest(
+      answer,
+      (loaded) => {
+        setItems(loaded)
+        for (const listener of counted) listener(loaded.length)
+      },
+      () => setProblem('The Review items could not be loaded.'),
+    )
   }, [newest])
   useEffect(load, [load])
 
