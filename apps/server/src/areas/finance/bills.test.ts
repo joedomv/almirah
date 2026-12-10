@@ -339,3 +339,21 @@ test('an Overdraft loan\'s interest Bill expects more after a withdrawal, and it
   expect(await expected()).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
   expect(overdraft).toBeTruthy()
 })
+
+test('a payment that could pay two Cycles waits in Review for its Member, who says which it paid, or none (CAT-24)', async () => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  await added(s, accountId, { payeeId, expectedMinor: 100_000, name: 'Made-up tuition, first child' })
+  await added(s, accountId, { payeeId, expectedMinor: 105_000, name: 'Made-up tuition, second child', dueOn: '2026-12-21' })
+  await captured(s, { amountMinor: 102_000, date: '2026-12-20' })
+  expect((await bills(s)).flatMap((b) => b.cycles.map((c) => c.status))).toEqual(['upcoming', 'upcoming'])
+  const { items } = await s.get<{ items: { id: string; kind: string }[] }>('/api/review')
+  const item = items.find((i) => i.kind === 'finance.bill-payment')!
+  expect((await s.get<{ items: unknown[] }>('/api/review', s.asRavi)).items).toEqual([])
+  const view = await s.get<{ cycles: { id: string; bill: string; dueOn: string }[] }>(`/api/finance/review/${item.id}`)
+  expect(view.cycles.map((c) => c.bill)).toEqual(['Made-up tuition, first child', 'Made-up tuition, second child'])
+  expect((await s.app.request(`/api/finance/review/${item.id}`, s.signedIn(json('POST', { cycleId: view.cycles[1]!.id })))).status).toBe(200)
+  const after = await bills(s)
+  expect(after.map((b) => b.cycles[0]!.status)).toEqual(['upcoming', 'paid'])
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((i) => i.kind === 'finance.bill-payment')).toEqual([])
+})

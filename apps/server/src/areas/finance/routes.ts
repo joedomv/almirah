@@ -109,9 +109,10 @@ function checkedDecision(body: unknown): string | Decision {
     if (sent.always !== undefined && typeof sent.always !== 'boolean') return 'always must be true or false.'
     return { categoryId: sent.categoryId, ...(sent.always !== undefined && { always: sent.always }) }
   }
+  if (sent && 'cycleId' in sent) return sent.cycleId === null || typeof sent.cycleId === 'string' ? { cycleId: sent.cycleId } : 'cycleId must be a Cycle, or null.'
   const { transactionId } = sent ?? {}
   if (transactionId === null || typeof transactionId === 'string') return { transactionId }
-  return 'Send accountId; or transactionId: a Transaction, or null for a payment of its own; or categoryId.'
+  return 'Send accountId; or transactionId: a Transaction, or null for a payment of its own; or categoryId; or cycleId.'
 }
 
 /** TXN-14: what a Member may set on a Transaction. A Transfer is linked at /transfers. */

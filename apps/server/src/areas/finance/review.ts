@@ -1,5 +1,6 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
+import { payableCycles, settleCycle } from './bills.ts'
 import { categoriesOf, categoryName } from './catalogue.ts'
 import { absorb, candidates, categorised, classify, disagree, join, link, made, memberSet, place, reviewKinds, type Readable } from './merging.ts'
 import { corrected, refusal } from './payees.ts'
@@ -73,12 +74,15 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const into = side ? await intoAccounts(write, side) : []
   // CAT-10: the Transaction whose Category was suggested, and the list to choose from.
   const suggested = kind === 'finance.category' && item.behind ? await suggestedOf(write, item.behind) : undefined
+  // CAT-24: the Cycles its payment could have paid.
+  const cycles = kind === 'finance.bill-payment' && item.behind ? await payableCycles(write, item.behind) : []
   return {
     id: item.id,
     kind,
     fields,
     ...(suggested && { transaction: suggested, categories: await categoriesOf(write) }),
     accounts: [...accounts, ...into].map(({ id, name }) => ({ id, name })),
+    cycles,
     candidates: [
       ...found.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: null })),
       ...otherSidesOf.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: t.account_name })),
@@ -89,9 +93,10 @@ export async function reviewView(write: Writer<Tables>, id: string) {
 
 /**
  * A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is,
- * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9).
+ * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9);
+ * or the Cycle a payment paid, null for none (CAT-24).
  */
-export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean }
+export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean } | { cycleId: string | null }
 
 type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
@@ -104,6 +109,8 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   if (item.kind === 'finance.transfer') return decideTransfer(write, item, decision, linker)
   if (item.kind === 'finance.refund') return decideRefund(write, item, decision)
   if (item.kind === 'finance.category') return decideCategory(write, item, decision)
+  if (item.kind === 'finance.bill-payment') return decideCycle(write, item, decision)
+  if ('cycleId' in decision) return { refused: 400, error: 'Only a payment that could pay several Cycles is decided with cycleId.' }
   if ('categoryId' in decision) return { refused: 400, error: 'Only a suggested Category is decided with categoryId.' }
   if (item.kind !== 'finance.duplicate') {
     if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
@@ -151,7 +158,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
 async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision, linker: Linker): Promise<Outcome> {
   const side = item.behind ? await sideOf(write, item.behind) : undefined
   if (!side) return { refused: 404, error: 'There is no Review item of yours with that id.' }
-  if ('categoryId' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
+  if ('categoryId' in decision || 'cycleId' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
   let freed: string[]
   if ('accountId' in decision) {
     if (!(await intoAccounts(write, side)).some((account) => account.id === decision.accountId)) return { refused: 400, error: 'That is not an Account this payment could have gone into.' }
@@ -221,5 +228,17 @@ async function decideCategory(write: Writer<Tables>, item: { id: string; capture
   await write.update('transaction', item.behind, { category_id: decision.categoryId, category_suggested: 0, member_set: JSON.stringify([...set]) })
   // Answers this item too.
   await corrected(write, item.behind, decision.always === true)
+  return { ok: 'merged' }
+}
+
+/** CAT-24, CAT-26: the Member says which of the Cycles a payment could pay it paid, or none (null). Their answer is never changed by code. */
+async function decideCycle(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
+  if (!('cycleId' in decision)) return { refused: 400, error: 'Say which Cycle it paid, as cycleId, or null when it paid none.' }
+  if (!item.behind) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  if (decision.cycleId !== null) {
+    if (!(await payableCycles(write, item.behind)).some((cycle) => cycle.id === decision.cycleId)) return { refused: 400, error: 'That is not a Cycle this payment could pay.' }
+    await settleCycle(write, decision.cycleId, 'paid', item.behind)
+  }
+  await settled(write, item, 'merged')
   return { ok: 'merged' }
 }

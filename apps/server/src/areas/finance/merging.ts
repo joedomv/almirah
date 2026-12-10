@@ -13,10 +13,10 @@ import { pair, reopened, transferOf } from './transfers.ts'
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
  * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); whether a
- * large Transaction's suggested Category is right (CAT-10); or only to look at an alert whose amount
+ * large Transaction's suggested Category is right (CAT-10); which Bill's Cycle a payment paid, when it could be several (CAT-24); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -138,10 +138,10 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
   const refunded = paired === 'none' ? await refund(write, transactionId) : 'none'
   const status = await categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
-  // CAT-24: the Cycle it pays, if any; CAT-17: the Bill its instruction suggests.
-  await paying(write, transactionId)
+  // CAT-24: the Cycle it pays, if any, or which one a Member says when it could pay several; CAT-17: the Bill its instruction suggests.
+  const billed = await paying(write, transactionId)
   await suggestedBy(write, transactionId)
-  return status
+  return billed === 'ambiguous' && about ? ask(write, about, 'finance.bill-payment') : status
 }
 
 /** CAT-7 to CAT-10: its Category is chosen again; a large suggestion waits in Review, once. Returns the status for its Capture. */

@@ -56,14 +56,14 @@ const amountFits = (amountMinor: number, cycle: { expected_minor: number; fixed:
  * any interest entry in it, a debit that is no Transfer (ADR 0003), whatever its amount. A Cycle a Member settled, or one
  * already paid, is never a candidate (CAT-26).
  */
-async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'id' | 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id'>) {
+export async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'id' | 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id'>) {
   const transfer = await transferOf(write, t.id)
   const into = transfer?.debit_id === t.id ? transfer.to_account_id : null
   const open = await write
     .selectFrom('cycle')
     .innerJoin('bill', 'bill.id', 'cycle.bill_id')
     .innerJoin('account', 'account.id', 'bill.account_id')
-    .select(['cycle.id', 'cycle.expected_minor', 'bill.kind', 'bill.fixed', 'bill.payee_id', 'bill.instruction', 'bill.account_id', 'account.owner_id', 'account.private'])
+    .select(['cycle.id', 'cycle.due_on', 'cycle.expected_minor', 'bill.name', 'bill.kind', 'bill.fixed', 'bill.payee_id', 'bill.instruction', 'bill.account_id', 'account.owner_id', 'account.private'])
     .where('bill.status', '=', 'confirmed')
     .where('bill.account_id', 'in', into ? [t.account_id, into] : [t.account_id])
     .where('cycle.status', '=', 'open')
@@ -102,6 +102,12 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
   if (!fits[0]) return 'none'
   await write.update('cycle', fits[0].id, { status: 'paid', transaction_id: t.id })
   return 'paid'
+}
+
+/** CAT-24: the Cycles a Transaction may pay, as its Review item shows them, with their Bills' names. */
+export async function payableCycles(write: Writer<Tables>, transactionId: string) {
+  const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id']).where('id', '=', transactionId).executeTakeFirst()
+  return t ? (await payable(write, t)).map((cycle) => ({ id: cycle.id, bill: cycle.name, dueOn: cycle.due_on, expectedMinor: cycle.expected_minor })) : []
 }
 
 /** An Account's Owner and Private, as seeing it needs. */
