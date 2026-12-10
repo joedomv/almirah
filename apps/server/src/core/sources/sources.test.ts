@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sql } from 'kysely'
 import { expect, test } from 'vitest'
-import { startSignedIn } from '../../test-support.ts'
+import { madeUpPdf, startSignedIn } from '../../test-support.ts'
 import type { Db } from '../db/open.ts'
 import { ALMIRAH } from '../secrets/secrets.ts'
 import type { Viewer } from '../visibility/visibility.ts'
@@ -624,4 +624,28 @@ test('a Gmail answer that is not JSON fails the fetch by its kind, without its t
   const failed = await s.jobs.failed()
   expect(failed.length).toBeGreaterThan(0)
   for (const job of failed) expect(job).toEqual({ name: 'gmail-fetch', attempts: 5, error: 'Gmail sent an answer that is not JSON (status 200).' })
+})
+
+test("a fetched message's attachments are kept as Documents, owned by the inbox's Person and Private; a locked PDF waits for its password (CAP-30, CAP-31)", async () => {
+  const s = await start()
+  await s.track('hdfcbank.bank.in')
+  await s.connect(s.signedIn, ASHA)
+  const statement = await madeUpPdf('Made-up March statement')
+  const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-128' })
+  const attachments = [
+    { name: 'statement.pdf', type: 'application/pdf', bytes: statement },
+    { name: 'locked.pdf', type: 'application/pdf', bytes: locked },
+    // Not a kind kept: left in the mail.
+    { name: 'invite.ics', type: 'text/calendar', bytes: new TextEncoder().encode('BEGIN:VCALENDAR') },
+  ]
+  s.deliver(ASHA, { from: 'statements@hdfcbank.bank.in', subject: 'Made-up statement', attachments })
+  await s.work()
+  const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'owner_id', 'private', 'locked', 'source']).orderBy('name').execute()
+  const asha = (await viewerOf(s, ASHA)).personId
+  expect(documents).toEqual([
+    { name: 'locked.pdf', owner_id: asha, private: 1, locked: 1, source: 'gmail' },
+    { name: 'statement.pdf', owner_id: asha, private: 1, locked: 0, source: 'gmail' },
+  ])
+  // The message itself is a Capture as before, beside one for each Document.
+  expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'new'], ['document', 'review'], ['unmatched', 'new']])
 })

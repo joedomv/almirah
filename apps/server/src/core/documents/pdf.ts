@@ -12,7 +12,7 @@ export async function openPdf(bytes: Uint8Array, passwords: readonly string[]): 
   for (const password of [undefined, ...passwords]) {
     try {
       // pdf.js takes over the buffer it is given, so each try gets its own copy.
-      const pdf = await getDocumentProxy(new Uint8Array(bytes), { password, isEvalSupported: false, stopAtErrors: true })
+      const pdf = await getDocumentProxy(new Uint8Array(bytes), { password, stopAtErrors: true })
       try {
         const { text } = await extractText(pdf, { mergePages: true })
         return { text, password }
