@@ -38,6 +38,7 @@ export interface Viewer {
  *   `heldFor`: a column holding a Person's id. While it is set, that Person alone sees the record and all that inherits from
  *   it: not their Guardian, nobody else; to anyone else it is no record at all, and `hidesAny` does not count it. Only that
  *   Person sets it, to themselves, and only they clear it. A proposed Account is held for the Member whose inbox it came from (TXN-7).
+ *   An Almirah-owned table may be held too: a Payee nothing links yet is seen by the Member whose Transaction made it (CAT-1).
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  *   `governs: { table, via }`: this table links records of `table` (by their id in column `via`); a linked record is seen
  *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
@@ -51,7 +52,7 @@ export interface Viewer {
  * Give one anyway when the table starts empty, so the suite has a record to test with.
  */
 export type Declaration =
-  | { owner: null; example?: Record<string, unknown>; internalUse?: string }
+  | { owner: null; heldFor?: string; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
   | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: { table: string; via: string }; heldFor?: string; example: Record<string, unknown> }
 
@@ -148,7 +149,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const id = eb.ref(`${table}.id`)
     // Linked: seen when a link to it is. Not linked: its own rule.
     return eb.or([
-      eb.and([own, ...links.map(({ linking, via }) => eb.not(eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`))))]),
+      // A link column may be null (no Payee yet): `not in` a list holding null is never true, so nulls are left out.
+      eb.and([own, ...links.map(({ linking, via }) => eb.not(eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(`${linking}.${via}`, 'is not', null))))]),
       ...links.map(({ linking, via }) => eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(visible(viewer, linking)))),
     ])
   }
