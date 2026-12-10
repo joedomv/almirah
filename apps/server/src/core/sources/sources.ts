@@ -87,6 +87,9 @@ interface Fetch {
   ids?: string[]
 }
 
+/** Whether a Member's history is still loading (APP-30): a fetch for chosen senders, the backfill, is still queued for them. */
+export const historyLoading = (jobs: Jobs) => async (personId: string) => (await jobs.queued('gmail-fetch')).some((job) => typeof job === 'object' && job !== null && 'personId' in job && job.personId === personId && 'senders' in job)
+
 /** The connection a fetch started with is gone, or its Member has left: the work stops, and nothing is written. */
 class Gone extends SafeError {}
 
@@ -256,6 +259,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         const live = await write.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
         if (!live || !(await activeMember(job.personId, trx))) throw new Gone('The Gmail connection is gone.')
         await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
+        // APP-30: the progress the Member is shown, counted with the message, in the same transaction.
+        await trx.updateTable('gmail_connection').set((eb) => ({ handled: eb('handled', '+', 1) })).where('id', '=', job.connectionId).execute()
         // Private, like the message's Capture, until its Owner shares it.
         for (const file of files) await documents.record(visibility.writerIn<DocumentTables>(viewer, trx), file, { ownerId: job.personId, isPrivate: true, source: 'gmail' }, now())
         // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.

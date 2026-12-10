@@ -19,7 +19,8 @@ import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
 import { createCapturing } from './core/sources/capturing.ts'
-import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
+import { historyLoading, sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
+import { onboardingRoutes, onboardingTables, type Step } from './core/onboarding/onboarding.ts'
 import { discoveryTables } from './core/sources/discovery.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
 import { backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
@@ -74,7 +75,9 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   const modelJobs = createModelJobs({ db, visibility, models, jobs, log, now })
   // The tools Areas give Ask (ASK-5).
   const asking = createAskRegistry()
-  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs, asking })
+  // The Areas' steps on the "Get started" card (APP-24).
+  const steps: Step<any>[] = []
+  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs, asking, steps })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(discoveryTables)
@@ -82,6 +85,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   core.declare(documentTables)
   core.declare(backupTables)
   core.declare(askTables)
+  core.declare(onboardingTables)
   await scheduleBackups(jobs, backups)
   // CAP-21: the mail no rule read, once an hour.
   await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
@@ -119,6 +123,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
+    .route('/api/onboarding', onboardingRoutes({ core, backups: () => backups.state(), loadingHistory: historyLoading(jobs), areaSteps: steps }))
     .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: noPricesYet, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)

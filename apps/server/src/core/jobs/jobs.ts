@@ -32,6 +32,8 @@ export interface Jobs {
    * payload's `personId` is one of `personIds`. Never the kept error: only whether the server stopped during the last try.
    */
   recentFailures(shown: { almirah: string[]; member: string[]; personIds: readonly string[] }, limit?: number): Promise<{ name: string; attempts: number; stopped: boolean }[]>
+  /** The payloads of the jobs of `name` still waiting or running, such as a Member's history still loading (APP-30). */
+  queued(name: string): Promise<unknown[]>
   /** The names of the jobs defined so far. */
   names(): string[]
   /** Starts the loop, ticking every `intervalMs`. */
@@ -171,6 +173,7 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
         .execute()
       return rows.map((row) => ({ ...row, stopped: row.stopped === 1 }))
     },
+    queued: async (name) => (await db.selectFrom('job').select('payload').where('name', '=', name).where('status', '!=', 'failed').execute()).map((job): unknown => JSON.parse(job.payload)),
     names: () => [...handlers.keys()],
     start(intervalMs = 5_000) {
       if (timer) return

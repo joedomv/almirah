@@ -4,6 +4,7 @@ import type { AskRegistry, Asking } from './ask/ask.ts'
 import type { Job } from './ai/models.ts'
 import type { Db } from './db/open.ts'
 import type { DocumentFile, Documents, DocumentTables } from './documents/documents.ts'
+import type { Step } from './onboarding/onboarding.ts'
 import type { Auth } from './people/auth.ts'
 import { declaresRole, FULL_MEMBERS_ONLY } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
@@ -60,13 +61,15 @@ export interface Core {
    * reads only through the `scoped` it is given, and returns nothing a model must not see: no ids, full numbers or raw text.
    */
   ask<DB>(asking: Asking<DB>): void
+  /** A step of the Area's own on the "Get started" card (APP-24), shown after the core's Sources steps. */
+  gettingStarted<DB>(step: Step<DB>): void
 }
 
 /** The Almirah's time zone when `.env` sets no `TZ` (OPS-6). */
 export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [] }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[] }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
   const clock = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
@@ -101,6 +104,7 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
       if (!asking) throw new Error('This core was made without Ask.')
       asking.add(tools)
     },
+    gettingStarted: (step) => void steps.push(step),
     declared: visibility.declared,
     now,
     // Set once at setup and never secret: a Limited Member, who cannot read the Almirah's record, gets totals in it too.
@@ -124,3 +128,4 @@ export { settled, type ReviewTables } from './review/review.ts'
 export { answerOf, holdsSecret, masked } from './sources/hourly.ts'
 export type { ModelRun } from './ai/model-job.ts'
 export type { Asking, Link, Tool, ToolResult, ToolRun, About, Reader, Used } from './ask/ask.ts'
+export type { Step } from './onboarding/onboarding.ts'
