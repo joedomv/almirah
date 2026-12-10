@@ -32,6 +32,7 @@ const undeclaredOnPurpose: Record<string, string> = {
   job: 'the job runner\'s queue: job names, payloads and errors, never shown to a Member as records',
   job_schedule: 'the job runner\'s schedules',
   message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
+  ai_job: 'the model each AI job uses (ASK-20): an Almirah-wide setting read by the server\'s jobs, not a record',
   document_copy: 'the backup jobs\' bookkeeping: which files each target already holds (OPS-17)',
 }
 
@@ -53,7 +54,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined }
+type Here = { seen: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -95,6 +96,10 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'DELETE /api/sources/gmail/pending': { body: {} },
   'DELETE /api/sources/gmail': { body: {} },
   'POST /api/sources/senders': { body: { address: 'made-up-shop.example', area: 'finance' } },
+  // The one disclosure decided on (CAP-23, review finding 4): how many of a Tracked sender's subjects other Full Members'
+  // inboxes had, as a count. The subjects themselves are compared: Ravi is shown only his own inbox's.
+  'GET /api/sources/senders': { body: undefined, ignore: ['fromOthers'] },
+  'PATCH /api/sources/verdicts/:id': { path: (here: Here) => `/api/sources/verdicts/${here.seen ?? here.ids.subject_verdict}`, body: { verdict: 'ignore' } },
   // A fresh form each time: the same made-up PDF, uploaded by whoever sends it.
   'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
   // The password of the locked PDF Asha uploaded on both servers.
@@ -264,7 +269,9 @@ async function world(privateIds?: Record<string, string>) {
   const merged = link && { transaction: link.id, capture: link.capture_id }
   // One of the two Accounts her alerts for account ending 9915 name: the one she says the first is about.
   const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired } }
+  // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
+  const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */

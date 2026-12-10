@@ -13,6 +13,8 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-}
       # The Almirah's time zone (OPS-6): periods such as "this month" are its own.
       TZ: ${TZ:-Asia/Kolkata}
+      # A local model's address, for a job set to ollama:<model> (ASK-20). Empty: localhost.
+      OLLAMA_URL: ${OLLAMA_URL:-}
       # "on" when the litestream service below runs: database snapshots are then nightly, else hourly (OPS-20).
       LITESTREAM: ${LITESTREAM:-off}
     volumes:

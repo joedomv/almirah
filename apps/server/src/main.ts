@@ -7,6 +7,7 @@ import { createBackups } from './core/backups/backups.ts'
 import { createJobs } from './core/jobs/jobs.ts'
 import { loadMasterKey } from './core/secrets/master-key.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
+import { createModels } from './core/ai/models.ts'
 
 // The composition root: the one place that will list the Areas (ADR 0009).
 try {
@@ -18,10 +19,12 @@ try {
   const port = Number(process.env.PORT ?? 8080)
   // An empty SETUP_PASSWORD, as compose passes when .env has none, means none (HH-2).
   const jobs = createJobs({ db, now: Date.now, log: console.log })
+  // OLLAMA_URL: a local model's OpenAI-compatible address, such as http://host.docker.internal:11434/v1 (ASK-20).
+  const models = createModels({ db, secrets, ollamaUrl: process.env.OLLAMA_URL || undefined })
   const timeZone = process.env.TZ || undefined
   // rclone is in the image (ADR 0001); RCLONE names another binary.
   const backups = createBackups({ db, secrets, dataDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, backups, litestream: process.env.LITESTREAM === 'on', clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, litestream: process.env.LITESTREAM === 'on', clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
   serve({ fetch: app.fetch, port })
   jobs.start()
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)

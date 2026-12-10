@@ -11,12 +11,22 @@ interface Connection {
   status: string
   testingClient: boolean
 }
+interface Subject {
+  id: string
+  subject: string
+  verdict: 'read' | 'ignore'
+  decidedBy: 'rule' | 'keyword' | 'model' | 'member'
+  needsRule: boolean
+}
 interface Sender {
   id: string
   address: string
   area: string
   addedBy: string | null
   builtIn: boolean
+  subjects: Subject[]
+  /** Subjects other Members' inboxes had: a count, never their text (CAP-23). */
+  fromOthers: number
 }
 interface BuiltIn {
   name: string
@@ -32,13 +42,24 @@ const TESTING = 'This happened about seven days after connecting: the Google cli
 const stateOf = (c: Connection) =>
   c.status === 'connected' ? `connected as ${c.address}` : c.status === 'rejected' ? `${REFUSED}${c.testingClient ? ` ${TESTING}` : ''}` : 'disconnected'
 
+/** What became of a subject's mail, in words (CAP-21, CAP-24, APP-23). */
+const verdictOf = (t: Subject) =>
+  t.decidedBy === 'rule'
+    ? 'parsed by rule.'
+    : t.decidedBy === 'member'
+      ? `${t.verdict === 'read' ? 'read' : 'ignored'}, set by a Member.`
+      : t.verdict === 'read'
+        ? 'read by AI.'
+        : 'ignored.'
+
 const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
 
 /**
  * Manage → Sources: the Google setup guide (OPS-36, OPS-37), each Member's Gmail (CAP-1, CAP-3, CAP-4), and the Tracked senders (CAP-5 to CAP-8).
  * A Limited Member sees only their own Gmail: the guide and the Tracked senders are a Full Member's (CAP-33).
  * `open` sends the Member to Google's consent screen; `outcome` is what the server said when Google sent them back: `confirm` or `failed`.
- * shortcut: no subjects, verdicts, "needs a rule" or discovery switch yet; they arrive with #45 and #46.
+ * Each Tracked sender lists its subjects and what became of their mail; a Full Member reads or ignores a subject (CAP-21, CAP-24).
+ * shortcut: no discovery switch yet; it arrives with #46.
  */
 export function Sources({ personId, full, open = Linking.openURL, outcome }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string }) {
   const [gmail, setGmail] = useState<{ connections: Connection[]; pending: string | null; clientSet: boolean; redirectUri: string }>()
@@ -106,6 +127,10 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
       setAddress('')
       return null
     })
+
+  // A Member's verdict for a subject: the model is not asked about it again; mail set aside under it is read at the next run.
+  const decide = (id: string, verdict: 'read' | 'ignore') =>
+    change(async () => ((await api().api.sources.verdicts[':id'].$patch({ param: { id }, json: { verdict } })).ok ? null : 'The verdict could not be saved. Try again.'))
 
   const mine = gmail?.connections.find((c) => c.personId === personId)
   const steps = [
@@ -188,6 +213,23 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
             <Body>
               {[s.address, s.area, ...(s.builtIn ? ['built in'] : []), ...(s.addedBy ? [`added by ${s.addedBy}`] : [])].join(', ')}
             </Body>
+            <View role="list" aria-label={`Subjects from ${s.address}`} style={{ gap: 4, paddingLeft: 16 }}>
+              {s.subjects.map((t) => (
+                <View role="listitem" key={t.id}>
+                  <Body>
+                    {t.subject}: {verdictOf(t)}
+                    {t.needsRule ? ' Needs a rule.' : ''}
+                  </Body>
+                  {/* A rule reads its own alerts whatever this says; for a rule's subject it decides only mail no rule reads. */}
+                  <Button
+                    label={`${t.verdict === 'read' ? 'Ignore' : 'Read'} ${t.decidedBy === 'rule' ? 'mail no rule reads titled ' : ''}"${t.subject}"`}
+                    onPress={() => decide(t.id, t.verdict === 'read' ? 'ignore' : 'read')}
+                    disabled={busy}
+                  />
+                </View>
+              ))}
+            </View>
+            {s.fromOthers > 0 && <Body>{`And ${s.fromOthers} ${s.fromOthers === 1 ? 'subject' : 'subjects'} from other Members' mail.`}</Body>}
           </View>
         ))}
       </View>

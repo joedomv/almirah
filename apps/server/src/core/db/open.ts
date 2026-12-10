@@ -58,7 +58,20 @@ export interface Database {
     status: Generated<'new' | 'merged' | 'review' | 'ignored'>
     /** The Document it came from, if any. */
     document_id?: string | null
+    /** It carried the Almirah/Include label, which overrides an "ignore" verdict (ADR 0013). */
+    included?: Generated<number>
+    /** The verdict it was set aside by, so a Member's override brings it back (CAP-21). */
+    verdict_id?: string | null
+    /** The hourly run reading it, and until when (review finding 11). */
+    claim?: string | null
+    claimed_until?: number | null
   }
+  /** The verdict per sender and normalised subject (CAP-21, CAP-23, CAP-24). */
+  subject_verdict: { id: string; sender: string; subject: string; verdict: 'read' | 'ignore'; decided_by: 'rule' | 'keyword' | 'model' | 'member'; extracted: Generated<number>; limited_to: Generated<string> }
+  /** A Full Member's inbox had this shared subject (review finding 4). */
+  subject_seen: { id: string; verdict_id: string; person_id: string | null }
+  /** The model an AI job uses, by the job's name (ASK-20 to ASK-22). */
+  ai_job: { id: string; model: string; local_only: number; fallback: string | null }
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }

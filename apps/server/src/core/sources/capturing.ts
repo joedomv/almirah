@@ -41,6 +41,25 @@ export interface Capturing<F, DB> {
   area: string
   rules: readonly Rule<F>[]
   route(capture: NewCapture<F>, write: Writer<DB>): Promise<'merged' | 'review' | 'new'>
+  /** How the hourly job reads this Area's mail that no rule read (CAP-21, CAP-22). Left out, such mail waits. */
+  extraction?: Extraction<F, DB>
+}
+
+/**
+ * A model's reading of a body, for an Area (CAP-22). The model is asked `ask` and answers JSON; `check` turns that answer
+ * into the Capture's fields, in code, as the inbox's Member. The answer is untrusted (the body may hold instructions aimed
+ * at the model): every value must be checked against `text`, and nothing in it may choose an Account, an Owner or a Person.
+ * A value that fails its check is left out, so `route` sends the Capture to Review.
+ */
+export interface Extraction<F, DB> {
+  /** The kind of a Capture a model read, such as `finance.alert.model`. */
+  kind: string
+  /** The instructions the model is given, with the body (masked) as its prompt. */
+  ask: string
+  /** The fields the answer may have, each a string or null. An answer with any other is no answer (review finding 9). */
+  answers: readonly string[]
+  /** `answer` is undefined when the model gave none that fits `answers`: the fields must then send the Capture to Review. */
+  check(answer: Record<string, string | null> | undefined, message: { text: string; date: number; personId: string }, write: Writer<DB>): Promise<F>
 }
 
 /** A message as the rules see it: its From header, and its text/plain body, else its HTML one. */
@@ -50,11 +69,17 @@ export interface Message {
   html?: string
 }
 
+/** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */
+export const UNMATCHED = 'unmatched'
+
 /** The most of a body the rules read. Alerts are short; this bounds the work a long or hostile mail can cause. */
 export const MAX_BODY = 20_000
 
 /** The address in a From header, lower-cased: `Bank <alerts@bank.example>` gives `alerts@bank.example`. */
 export const addressOf = (from: string) => (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase()
+
+/** A lower-cased address is a Tracked sender's: that address, or any at that domain or below it. */
+export const isFrom = (address: string, sender: string) => (sender.includes('@') ? address === sender : address.endsWith(`@${sender}`) || address.endsWith(`.${sender}`))
 
 /**
  * Gmail's plain text keeps table pipes, bold stars and links: flattened to one line of words before matching.
@@ -104,7 +129,7 @@ export function htmlToText(html: string): string {
 }
 
 /** A message's body as the rules read it: the text part, else the HTML part's words, flattened. */
-const bodyOf = (message: Message) => flatten(message.text ?? htmlToText(message.html ?? ''))
+export const bodyOf = (message: Message) => flatten(message.text ?? htmlToText(message.html ?? ''))
 
 // An OTP mail opens by issuing the code: "123456 is your One Time Password", "Your OTP for … is: 123456", "Your OTP: 123456",
 // after at most a greeting. An alert that only mentions an OTP (a charge "without OTP/PIN", "never share your OTP", a
@@ -145,6 +170,10 @@ export function createCapturing() {
       if (stray) throw new Error(`Rule ${stray.id} has kind ${stray.kind}, outside the ${area.area} Area.`)
       areas.push(area)
     },
+    /** Every Area that captures. */
+    areas: (): readonly Capturing<unknown, unknown>[] => areas,
+    /** The Area registered by that name. */
+    area: (name: string) => areas.find((area) => area.area === name),
     /** The Area and rule that read a message, and the fields read; 'ignored' for a one-time password (CAP-18); undefined when no rule reads it (CAP-16). */
     read(message: Message) {
       if (isOneTimePassword(message)) return 'ignored' as const

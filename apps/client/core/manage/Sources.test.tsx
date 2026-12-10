@@ -18,12 +18,12 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as unknown[], builtIn = [hdfc], pending = null as string | null } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null } = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const path = new URL(request.url).pathname
-    const body = ['POST', 'PUT'].includes(request.method) ? await request.text() : ''
+    const body = ['POST', 'PUT', 'PATCH'].includes(request.method) ? await request.text() : ''
     calls.push(`${request.method} ${path}${body ? ' ' + body : ''}`)
     if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
@@ -49,9 +49,15 @@ function server({ connections = [asha], clientSet = true, senders = [] as unknow
     }
     if (path === '/api/sources/senders') {
       const { address }: { address: string } = JSON.parse(body)
-      senders = [...senders, { id: 's9', address, area: 'finance', addedBy: 'Asha Example', builtIn: address === hdfc.address }]
+      senders = [...senders, { id: 's9', address, area: 'finance', addedBy: 'Asha Example', builtIn: address === hdfc.address, subjects: [] }]
       builtIn = builtIn.filter((b) => b.address !== address)
       return Response.json({ id: 's9' }, { status: 201 })
+    }
+    if (request.method === 'PATCH' && path.startsWith('/api/sources/verdicts/')) {
+      const id = path.split('/').pop()
+      const { verdict }: { verdict: string } = JSON.parse(body)
+      senders = senders.map((s) => ({ ...s, subjects: (s.subjects ?? []).map((t) => (t.id === id ? { ...t, verdict, decidedBy: 'member', needsRule: false } : t)) }))
+      return Response.json({ id })
     }
     return Response.json({ error: 'unknown' }, { status: 404 })
   })
@@ -108,7 +114,7 @@ test('coming back from Google, the outcome is said in words', async () => {
 })
 
 test('Tracked senders are listed; a built-in one is tracked when confirmed, and another is added with a backfill depth (CAP-5, CAP-6, CAP-8)', async () => {
-  const calls = server({ senders: [{ id: 's1', address: 'made-up-card.example', area: 'finance', addedBy: 'Ravi Example', builtIn: false }] })
+  const calls = server({ senders: [{ id: 's1', address: 'made-up-card.example', area: 'finance', addedBy: 'Ravi Example', builtIn: false, subjects: [] }] })
   render(<Sources personId="p1" full open={() => {}} />)
   const list = await screen.findByRole('list', { name: 'Tracked senders' })
   expect(within(list).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['made-up-card.example, finance, added by Ravi Example'])
@@ -163,3 +169,26 @@ test('confirming connects the account (CAP-1)', async () => {
   expect(calls).toContain('POST /api/sources/gmail/confirm')
 })
 
+
+test('each Tracked sender lists its subjects in words, flags one that needs a rule, and a Full Member reads or ignores one (CAP-21, CAP-24, APP-23)', async () => {
+  const subjects = [
+    { id: 'v1', subject: 'debit alert for your account', verdict: 'read', decidedBy: 'model', needsRule: true },
+    { id: 'v2', subject: 'an exclusive offer for <name>', verdict: 'ignore', decidedBy: 'keyword', needsRule: false },
+    { id: 'v3', subject: 'you have done a upi txn', verdict: 'read', decidedBy: 'rule', needsRule: false },
+  ]
+  const calls = server({ senders: [{ id: 's1', address: 'hdfcbank.bank.in', area: 'finance', addedBy: 'Asha Example', builtIn: true, subjects, fromOthers: 2 }] })
+  render(<Sources personId="p1" full open={() => {}} />)
+  const list = await screen.findByRole('list', { name: 'Subjects from hdfcbank.bank.in' })
+  expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+    expect.stringContaining('debit alert for your account: read by AI. Needs a rule.'),
+    expect.stringContaining('an exclusive offer for <name>: ignored.'),
+    expect.stringContaining('you have done a upi txn: parsed by rule.'),
+  ])
+  // A rule reads its alerts whatever the verdict; the verdict still decides that subject's mail no rule reads (review finding 13).
+  expect(within(list).getByRole('button', { name: 'Ignore mail no rule reads titled "you have done a upi txn"' })).toBeTruthy()
+  // Subjects other Members' inboxes had are a count, with no text (review finding 4).
+  expect(screen.getByText('And 2 subjects from other Members\' mail.')).toBeTruthy()
+  fireEvent.click(within(list).getByRole('button', { name: 'Read "an exclusive offer for <name>"' }))
+  expect(await screen.findByText(/an exclusive offer for <name>: read, set by a Member\./)).toBeTruthy()
+  expect(calls).toContain('PATCH /api/sources/verdicts/v2 {"verdict":"read"}')
+})

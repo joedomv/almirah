@@ -1,4 +1,4 @@
-import { createFakeGoogle, hdfcUpiDebit, iciciCardPayment, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
+import { createFakeGoogle, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -17,6 +17,8 @@ let close = () => {}
 // Google, as far as Gmail goes: the server reaches it, and the test plays the person on its consent screen.
 const google = createFakeGoogle()
 let server: Awaited<ReturnType<typeof startSignedIn>>
+// The model of the hourly job (CAP-21): asked to extract, it names no account, so its reading waits in Review.
+const model = fakeModel({ extraction: { amount: '100.00', last4: null, date: null, direction: 'debit', description: null } })
 
 beforeAll(async () => {
   const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
@@ -25,7 +27,8 @@ beforeAll(async () => {
   // Backups go through a real rclone, to a local folder.
   await testRclone()
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
-  server = await startSignedIn(undefined, clientDir, undefined, google.fetch)
+  server = await startSignedIn(undefined, clientDir, undefined, google.fetch, { fake: model.provider })
+  await server.models.set('parse-fallback', { model: 'fake:model', localOnly: false, fallback: null })
   ;({ origin, close } = await server.listen())
   google.register(`${origin}/api/sources/gmail/callback`)
 }, 300_000)
@@ -409,6 +412,41 @@ test('a Member drops a locked PDF, is asked for its password, gives it, and sees
   expect(document.textContent).toContain('Uploaded')
   await documents.see('Download made-up-locked.pdf')
 })
+
+test('mail no rule reads waits for the hourly job; Asha sees its subject ignored in Manage → Sources, has it read, and the next run sends the model its body (CAP-21, CAP-24)', async () => {
+  // Its own setup, so it runs alone too (review finding 14): the Google client, HDFC Tracked, and Asha's Gmail connected,
+  // each only if an earlier test has not done it already.
+  const asAsha = server.signedIn
+  for (const [name, value] of [['google-client-id', google.clientId], ['google-client-secret', google.clientSecret]]) await server.app.request(`/api/secrets/${name}`, asAsha(jsonInit('PUT', { value })))
+  await server.app.request('/api/sources/senders', asAsha(jsonInit('POST', { address: 'hdfcbank.bank.in', area: 'finance' })))
+  const { connections }: { connections: { personId: string; status: string }[] } = await (await server.app.request('/api/sources/gmail', asAsha())).json()
+  if (!connections.some((c) => c.status === 'connected')) {
+    const started: { url: string } = await (await server.app.request('/api/sources/gmail/connect', asAsha(jsonInit('POST')))).json()
+    const state = new URL(started.url).searchParams.get('state') ?? ''
+    await server.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent('asha@example.test', started.url) })}`)
+    await server.app.request('/api/sources/gmail/confirm', asAsha(jsonInit('POST')))
+  }
+  const hour = async () => {
+    server.clock.now += 60 * 60_000
+    for (let i = 0; i < 5; i++) await server.jobs.tick()
+  }
+  // A run first, so the schedule's first firing is spent; then the mail. No rule reads it, and its subject names no money.
+  await hour()
+  google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: 'Made-up notice', text: 'Rs 100.00 debited from a made-up account', date: server.clock.now - 60_000 })
+  server.clock.now += 5 * 60_000
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  await hour()
+
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const sources = await asha.open('/manage/sources')
+  await expect.poll(async () => (await sources.list('Subjects from hdfcbank.bank.in')).join(' '), { timeout: 20_000 }).toContain('made-up notice: ignored.')
+  expect(model.prompts.filter((prompt) => prompt.includes('Rs 100.00 debited'))).toEqual([])
+  await sources.press('button', 'Read "made-up notice"')
+  await sources.see(/made-up notice: read, set by a Member\./)
+  await hour()
+  expect(model.prompts.some((prompt) => prompt.includes('Rs 100.00 debited from a made-up account'))).toBe(true)
+}, 120_000)
 
 test('a Full Member sets the backup password, adds a target and backs up now, and Home stops warning (OPS-14 to OPS-18, APP-26)', async () => {
   const asha = browser()

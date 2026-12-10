@@ -23,6 +23,8 @@ import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
 import { backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
 import { dirname } from 'node:path'
+import { createModels, type Models } from './core/ai/models.ts'
+import { hourlyJob } from './core/sources/hourly.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -53,9 +55,11 @@ export interface AppOptions {
   backups?: Backups
   /** Whether Litestream streams the database (`LITESTREAM` in `.env`): snapshots are then nightly, else hourly (OPS-20). */
   litestream?: boolean
+  /** The model each AI job uses (ASK-20). Left out, the default providers, with Ollama on this machine. */
+  models?: Models
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), timeZone, now, log }), litestream }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), timeZone, now, log }), litestream }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
@@ -70,6 +74,8 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   core.declare(documentTables)
   core.declare(backupTables)
   await scheduleBackups(jobs, backups, { litestream })
+  // CAP-21: the mail no rule read, once an hour.
+  await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()

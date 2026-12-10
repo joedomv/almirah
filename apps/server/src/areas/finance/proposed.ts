@@ -1,6 +1,7 @@
 import type { Capturing, NewCapture } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
+import { extraction } from './extraction.ts'
 import { classify, place, raise, respend, type Placed } from './merging.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
@@ -59,6 +60,7 @@ export async function rememberPartial(write: Writer<Tables>, accountId: string, 
 export const capturing: Capturing<AlertFields, Tables> = {
   area: 'finance',
   rules,
+  extraction,
   async route(capture, write) {
     const { fields } = capture
     const { identifier, amountMinor, date } = fields
