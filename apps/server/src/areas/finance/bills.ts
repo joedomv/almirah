@@ -127,6 +127,8 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
   const marked = await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', 'in', legs).execute()
   if (marked.some((cycle) => cycle.set_by === 'member')) return 'paid'
   for (const cycle of marked) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null })
+  // A Member said it pays no Cycle (review finding 8).
+  if (rows.some((leg) => (JSON.parse(leg.member_set) as unknown[]).includes(PAYS_NONE))) return 'none'
   const fits = new Map<string, string>()
   for (const leg of rows) for (const cycle of await payable(write, leg)) if (!fits.has(cycle.id)) fits.set(cycle.id, leg.id)
   if (fits.size > 1) return 'ambiguous'
@@ -135,6 +137,9 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
   await write.update('cycle', only[0], { status: 'paid', transaction_id: only[1] })
   return 'paid'
 }
+
+/** In a Transaction's `member_set`: a Member said it pays no Cycle, so code never matches it (CAT-26). */
+export const PAYS_NONE = 'cycle'
 
 /** CAT-24: after a Transfer is linked or unlinked, each of its legs is matched again as the payment it now is (review finding 5). */
 export async function repaid(write: Writer<Tables>, transactionIds: readonly string[]) {
@@ -160,6 +165,8 @@ export async function settleCycle(write: Writer<Tables>, cycleId: string, status
   if (transactionId !== null) {
     if (!(await write.selectFrom('transaction').select('id').where('id', '=', transactionId).executeTakeFirst())) return 'There is no Transaction with that id.'
     if (!(await mayPay(write, cycle.bill_id, transactionId))) return NOT_SEEN_BY_ALL
+    // One payment, one Cycle, as a Member says (review finding 8).
+    if (await write.selectFrom('cycle').select('id').where('transaction_id', '=', transactionId).where('set_by', '=', 'member').where('id', '!=', cycle.id).executeTakeFirst()) return 'A Member has said that payment pays another Cycle.'
     // What code had marked paid by it is not, now that a Member says which Cycle it paid.
     for (const other of await write.selectFrom('cycle').select('id').where('transaction_id', '=', transactionId).where('set_by', '=', 'code').execute()) {
       await write.update('cycle', other.id, { status: 'open', transaction_id: null })

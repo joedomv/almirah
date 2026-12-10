@@ -289,6 +289,8 @@ export function billRoutes(core: Core) {
         const status = cycleChoices.find((known) => known === sent)
         if (!status) return c.json({ error: 'status must be paid, skipped or open.' }, 400)
         if (transactionId !== null && typeof transactionId !== 'string') return c.json({ error: 'transactionId must be a Transaction, or null.' }, 400)
+        // A Transaction pays a Cycle: it comes only with paid (review finding 8).
+        if (transactionId !== null && status !== 'paid') return c.json({ error: 'Send transactionId only with status paid.' }, 400)
         return { status, transactionId }
       }),
       async (c) => {

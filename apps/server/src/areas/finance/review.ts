@@ -1,6 +1,6 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { payableCycles, settleCycle } from './bills.ts'
+import { PAYS_NONE, payableCycles, settleCycle } from './bills.ts'
 import { categoriesOf, categoryName } from './catalogue.ts'
 import { absorb, candidates, categorised, classify, disagree, join, link, made, memberSet, place, reviewKinds, type Readable } from './merging.ts'
 import { corrected, refusal } from './payees.ts'
@@ -238,6 +238,10 @@ async function decideCycle(write: Writer<Tables>, item: { id: string; capture_id
   if (decision.cycleId !== null) {
     if (!(await payableCycles(write, item.behind)).some((cycle) => cycle.id === decision.cycleId)) return { refused: 400, error: 'That is not a Cycle this payment could pay.' }
     await settleCycle(write, decision.cycleId, 'paid', item.behind)
+  } else {
+    // Kept on the Transaction, so matching it again asks nothing and pays nothing (review finding 8).
+    const set = new Set([...(await memberSet(write, item.behind)), PAYS_NONE])
+    await write.update('transaction', item.behind, { member_set: JSON.stringify([...set]) })
   }
   await settled(write, item, 'merged')
   return { ok: 'merged' }

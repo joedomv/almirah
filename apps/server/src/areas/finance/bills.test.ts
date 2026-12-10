@@ -485,3 +485,24 @@ test('a payment that paid a Cycle and is then refunded in full no longer pays it
   await captured(s, { direction: 'credit', amountMinor: 100_000, date: '2026-12-21' })
   expect(await cycleOf(s, billId)).toMatchObject({ transactionId: null })
 })
+
+test('a Transaction is linked only with paid, and to one Cycle a Member chose; a Member\'s "none" in Review holds when it is matched again (review finding 8)', async () => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  await added(s, accountId, { payeeId, expectedMinor: 100_000, name: 'Made-up tuition, first child' })
+  await added(s, accountId, { payeeId, expectedMinor: 105_000, name: 'Made-up tuition, second child', dueOn: '2026-12-21' })
+  await captured(s, { amountMinor: 102_000, date: '2026-12-20' })
+  const [first, second] = await bills(s)
+  const { transactions } = await s.get<{ transactions: { id: string; amountMinor: number }[] }>(`/api/finance/transactions?accountId=${accountId}`)
+  const paid = transactions.find((t) => t.amountMinor === 102_000)!.id
+  expect((await patchCycle(s, first!.cycles[0]!.id, { status: 'skipped', transactionId: paid })).status).toBe(400)
+  // "None" in Review: the Member says it paid neither.
+  const { items } = await s.get<{ items: { id: string; kind: string }[] }>('/api/review')
+  await s.app.request(`/api/finance/review/${items.find((i) => i.kind === 'finance.bill-payment')!.id}`, s.signedIn(json('POST', { cycleId: null })))
+  await s.app.request(`/api/finance/transactions/${paid}`, s.signedIn(json('PATCH', { payeeId })))
+  expect((await bills(s)).map((b) => b.cycles[0]!.transactionId)).toEqual([null, null])
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((i) => i.kind === 'finance.bill-payment')).toEqual([])
+  // Then she links it after all: to one Cycle, not two.
+  expect((await patchCycle(s, first!.cycles[0]!.id, { status: 'paid', transactionId: paid })).status).toBe(200)
+  expect((await patchCycle(s, second!.cycles[0]!.id, { status: 'paid', transactionId: paid })).status).toBe(400)
+})
