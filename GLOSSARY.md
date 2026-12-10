@@ -141,7 +141,7 @@ The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 552
 _Avoid_: Merchant, vendor, counterparty, beneficiary
 
 **Payee question**:
-"What was this for?": what the Almirah asks a Spender about their payments to a person, or to a name that may be one, whose Payee has no rule. One question a person while it is open; a day's questions are one Review item. Answered for these payments only, or always for that person.
+"What was this for?": what the Almirah asks a Spender about their payments to a person, or to a name that may be one, whose Payee has no rule. One question a person while it is open; a day's questions are one Review item. Only payments of the last 90 days are asked about. Answered for the payments shown only, or always for that person.
 _Avoid_: Prompt, nudge, person question
 
 **Payee alias**:
