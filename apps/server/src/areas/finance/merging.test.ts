@@ -244,11 +244,11 @@ async function referencesOn(s: World, account: string) {
 
 // Three Captures for 555.00 on one day: A carries no reference, B and C carry different ones. B and C are two payments,
 // so they must never share a Transaction, whatever the order; A cannot be told apart from either, so it never merges.
-const abc = { A: null, B: '100000000031', C: '100000000032' } as const
+const abc: Record<string, string | null> = { A: null, B: '100000000031', C: '100000000032' }
 test.each(['ABC', 'ACB', 'BAC', 'BCA', 'CAB', 'CBA'])('A, B and C arriving in the order %s: two references never merge, and a match with no reference to settle it goes to Review (TXN-10, TXN-12)', async (order) => {
   const s = await startWithAlerts()
   const account = await shared(s)
-  for (const name of order) await captured(s, { amountMinor: 55_500, reference: abc[name as keyof typeof abc] })
+  for (const name of order) await captured(s, { amountMinor: 55_500, reference: abc[name] ?? null })
   const on = (await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))
   // Nothing was merged automatically: every Transaction has one Capture. A, first, is a Transaction of its own; later, it waits.
   expect(on.every((refs) => refs.length === 1)).toBe(true)
