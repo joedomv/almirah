@@ -289,3 +289,26 @@ test("a Transaction on a proposed Account is paired once the Account is confirme
     expect((await transactionsOf(s, id))[0]!.transfer?.otherId, how).toBe(debit!.id)
   }
 })
+
+test('spending by Spender, for a scope of Persons, which narrows and never widens (TXN-31, APP-8)', async () => {
+  const s = await startWithAlerts()
+  await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '450.00', date: '10-12-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  const store = (await transactionsOf(s, (await s.get<{ accounts: { id: string }[] }>('/api/finance/accounts')).accounts[0]!.id)).find((t) => t.amountMinor === 45_000)!
+  await s.app.request(`/api/finance/transactions/${store.id}`, s.signedIn(json('PATCH', { spenderId: s.raviPerson })))
+  const december = 'from=2026-12-01&to=2026-12-31&by=spender'
+  expect((await spending(s, december)).groups).toEqual([
+    { id: s.raviPerson, name: 'Ravi Example', amountMinor: 45_000 },
+    { id: s.ashaPerson, name: expect.any(String), amountMinor: 20_000 },
+  ])
+  expect(await spending(s, `${december}&persons=${s.raviPerson}`)).toMatchObject({ totalMinor: 45_000, groups: [{ id: s.raviPerson }] })
+  expect((await spending(s, `${december}&persons=made-up-nobody`)).totalMinor).toBe(0)
+  expect((await s.app.request('/api/finance/spending?by=payee', s.signedIn())).status).toBe(400)
+})
+
+test('a foreign amount with no exchange rate for its day is listed apart, by currency, and never guessed into the total (TXN-30)', async () => {
+  const s = await startWithAlerts()
+  await confirmed(s, upi!, 'Made-up savings')
+  await captured(s, { amountMinor: 1_250, currency: 'USD', date: '2026-12-08', reference: '100000000307' })
+  expect(await spending(s, 'from=2026-12-01&to=2026-12-31')).toMatchObject({ currency: 'INR', totalMinor: 20_000, unconverted: [{ currency: 'USD', amountMinor: 1_250 }] })
+})
