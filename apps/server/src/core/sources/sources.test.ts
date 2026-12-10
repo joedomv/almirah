@@ -322,8 +322,8 @@ test('Tracked senders are one shared list: each has an address or domain, an Are
   await s.track('made-up-card.example', {}, asRavi)
   const listed: { senders: unknown[] } = await (await s.app.request('/api/sources/senders', asRavi())).json()
   expect(listed.senders).toEqual([
-    { id: expect.any(String), address: 'alerts@made-up-bank.example', area: 'finance', addedBy: 'Asha Example', builtIn: false, subjects: [] },
-    { id: expect.any(String), address: 'made-up-card.example', area: 'finance', addedBy: 'Ravi Example', builtIn: false, subjects: [] },
+    { id: expect.any(String), address: 'alerts@made-up-bank.example', area: 'finance', addedBy: 'Asha Example', builtIn: false, subjects: [], fromOthers: 0 },
+    { id: expect.any(String), address: 'made-up-card.example', area: 'finance', addedBy: 'Ravi Example', builtIn: false, subjects: [], fromOthers: 0 },
   ])
   // Tracking it again changes nothing.
   expect((await s.track('made-up-card.example')).status).toBe(200)

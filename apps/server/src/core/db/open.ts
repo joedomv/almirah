@@ -67,7 +67,9 @@ export interface Database {
     claimed_until?: number | null
   }
   /** The verdict per sender and normalised subject (CAP-21, CAP-23, CAP-24). */
-  subject_verdict: { id: string; sender: string; subject: string; verdict: 'read' | 'ignore'; decided_by: 'rule' | 'keyword' | 'model' | 'member'; extracted: Generated<number>; listed: Generated<number> }
+  subject_verdict: { id: string; sender: string; subject: string; verdict: 'read' | 'ignore'; decided_by: 'rule' | 'keyword' | 'model' | 'member'; extracted: Generated<number>; limited_to: Generated<string> }
+  /** A Full Member's inbox had this shared subject (review finding 4). */
+  subject_seen: { id: string; verdict_id: string; person_id: string | null }
   /** The model an AI job uses, by the job's name (ASK-20 to ASK-22). */
   ai_job: { id: string; model: string; local_only: number; fallback: string | null }
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */

@@ -11,6 +11,8 @@ test('a subject is normalised before lookup: digits, dates and names become plac
   expect(normalised('Asha, Rs.1,250.00 debited from a/c XX7302 on 05-12-26', names)).toBe('<name>, rs.#,#.# debited from a/c xxxx# on #-#-#')
   expect(normalised('Dear MEERA SAMPLE, your  bill is ready', names)).toBe('dear <name> <name>, your bill is ready')
   expect(normalised('Payment due 5 Dec', names)).toBe('payment due # <month>')
+  // A name that is not plain ASCII, and an amount in words (review finding 4).
+  expect(normalised('Payment for Éva Sample: five thousand rupees', ['Éva Sample'])).toBe('payment for <name> <name>: # # rupees')
 })
 
 test('before a body is sent to a model, anything shaped like a full account or card number keeps only its last four digits, and a PAN, a link, an address and a password are hidden (ASK-16)', () => {
@@ -472,4 +474,40 @@ test('a Capture whose claim another run took over, after this run outlived it, i
   await s.hourly()
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
   expect((await s.seen(s.ashaPerson, 'capture')).find((c) => c.id === capture.id)).toMatchObject({ kind: 'unmatched', status: 'new' })
+})
+
+const sendersFor = async (s: Awaited<ReturnType<typeof startWithAlerts>>, as = s.signedIn) => (await s.get<{ senders: { address: string; subjects: Subject[]; fromOthers: number }[] }>('/api/sources/senders', as)).senders
+
+test("a Member sees the text of a subject only from their own inbox; another Member's subjects show as a count for that sender, and cannot be changed by them (CAP-23, review finding 4)", async () => {
+  const s = await startWithAlerts({ model: fakeModel({ extraction }) })
+  await s.arrives()
+  await s.arrives({ ...unknownWording, subject: 'Payment to Sample Oncology Clinic' })
+  await s.hourly()
+  const ashas = (await sendersFor(s)).find((t) => t.address === 'hdfcbank.bank.in')!
+  expect(ashas.subjects.map((t) => t.subject)).toContain('payment to sample oncology clinic')
+  expect(ashas.fromOthers).toBe(0)
+  const ravis = (await sendersFor(s, s.asRavi)).find((t) => t.address === 'hdfcbank.bank.in')!
+  expect(ravis).toMatchObject({ subjects: [], fromOthers: ashas.subjects.length })
+  const clinic = ashas.subjects.find((t) => t.subject.includes('clinic'))!
+  expect((await s.app.request(`/api/sources/verdicts/${clinic.id}`, s.asRavi(jsonInit('PATCH', { verdict: 'ignore' })))).status).toBe(404)
+})
+
+test("a Limited Member's mail never changes what a Full Member is shown: no subject, no verdict or its source, no count and no \"needs a rule\" (CAP-24, CAP-33, review finding 5)", async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  await s.arrives(unknownWording)
+  await s.arrives({ ...unknownWording, subject: 'An exclusive offer' })
+  await s.hourly()
+  const before = { asha: await sendersFor(s), ravi: await sendersFor(s, s.asRavi) }
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  await s.connect(asKavi, 'kavi@example.test')
+  // The subject Asha's mail had, read five times; a rule's alert under the subject Asha's offer had; a subject of Kavi's own.
+  for (let n = 1; n <= 5; n++) await s.arrives({ ...unknownWording, text: unknownWording.text.replace('2,450.00', `${n},000.00`) }, 'kavi@example.test')
+  await s.arrives({ ...hdfcUpiDebit.fixtures[0]!, subject: 'An exclusive offer' }, 'kavi@example.test')
+  await s.arrives({ ...unknownWording, subject: 'Debit alert for your pocket money' }, 'kavi@example.test')
+  await s.hourly()
+  await s.hourly()
+  expect(model.prompts.filter((p) => p.includes('pocket money'))).toHaveLength(1)
+  expect({ asha: await sendersFor(s), ravi: await sendersFor(s, s.asRavi) }).toEqual(before)
 })

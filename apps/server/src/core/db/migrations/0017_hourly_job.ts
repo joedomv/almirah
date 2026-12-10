@@ -10,8 +10,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     local_only integer not null default 0 check (local_only in (0, 1)),
     fallback text
   )`.execute(db)
-  // The Almirah's verdict per sender and normalised subject (CAP-23). `listed`: a Full Member's mail has had this subject,
-  // so Manage → Sources may show it; one only a Limited Member's mail had is never shown (CAP-33).
+  // The verdict per sender and normalised subject (CAP-23). `limited_to` is '' for the Almirah's shared verdicts, which only
+  // Full Members' mail and Members' overrides write; or the Person id of a Limited Member, for one learnt from their mail
+  // alone, which no one is shown and only their mail uses (CAP-33, review finding 5). Every inbox looks up the shared ones.
   // `extracted`: how many times a model read a body under it; 5 means "needs a rule" (CAP-24).
   await sql`create table subject_verdict (
     id text not null primary key,
@@ -20,8 +21,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     verdict text not null check (verdict in ('read', 'ignore')),
     decided_by text not null check (decided_by in ('rule', 'keyword', 'model', 'member')),
     extracted integer not null default 0,
-    listed integer not null default 0 check (listed in (0, 1)),
-    unique (sender, subject)
+    limited_to text not null default '',
+    unique (sender, subject, limited_to)
+  )`.execute(db)
+  // Which Full Member's inbox had which shared subject: a Member is shown a subject's text only from their own (review finding 4).
+  await sql`create table subject_seen (
+    id text not null primary key,
+    verdict_id text not null references subject_verdict (id) on delete cascade,
+    person_id text references person (id),
+    unique (verdict_id, person_id)
   )`.execute(db)
   // `included`: the message carried the Almirah/Include label, which overrides an "ignore" verdict (ADR 0013).
   // `verdict_id`: the verdict an ignored message was set aside by, so a Member's override brings it back. No foreign key:

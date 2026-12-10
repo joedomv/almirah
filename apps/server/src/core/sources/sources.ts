@@ -31,7 +31,7 @@ const WAIT = 10 * MINUTE
 /** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
 const NEEDS_RULE = 5
 
-type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict'>
+type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen'>
 
 /** How Sources' records are seen (HH-24). `message_seen` is left undeclared: it is the fetch job's own bookkeeping. */
 export const sourcesTables: Record<string, Declaration> = {
@@ -45,13 +45,15 @@ export const sourcesTables: Record<string, Declaration> = {
     example: { address: 'made-up-bank.example', area: 'finance' },
   },
   capture: { owner: 'person_id', private: 'private', example: { kind: UNMATCHED, source: 'gmail', raw_text: 'Made-up alert text' } },
-  // The Almirah's verdicts (CAP-21, CAP-23): shown to Full Members in Manage → Sources, once a Full Member's mail had the
-  // subject (`listed`), and changed only by them. The hourly job reads all of it, for every inbox, a Limited Member's too.
+  // The verdicts (CAP-21, CAP-23): the Almirah's shared ones (`limited_to` ''), and a Limited Member's own. Read by Members
+  // only through Manage → Sources, which shows each the subjects of their own inbox. The hourly job reads all of it.
   subject_verdict: {
     owner: null,
     internalUse: "The hourly job looks up every message's sender and subject, whoever's inbox it came from, a Limited Member's too (CAP-21).",
-    example: { sender: 'alerts@made-up-bank.example', subject: 'debit alert for your account', verdict: 'read', decided_by: 'model', listed: 1 },
+    example: { sender: 'alerts@made-up-bank.example', subject: 'debit alert for your account', verdict: 'read', decided_by: 'model' },
   },
+  // Which Full Member's inbox had which shared subject: seen by that Member alone (review finding 4).
+  subject_seen: { inherits: 'subject_verdict', via: 'verdict_id', heldFor: 'person_id', example: {} },
 }
 
 /** The senders the Almirah ships with (CAP-6): the v1 banks, the depositories and the registrars. Each becomes Tracked once a Full Member confirms it. */
@@ -252,7 +254,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         })
         if (!reading) return
         const names = (await write.selectFrom('person').select('name').execute()).map((p) => p.name)
-        await ruleRead(trx, addressOf(header(message.payload, 'From') ?? ''), normalised(header(message.payload, 'Subject') ?? '', names), viewer.role === 'full')
+        await ruleRead(trx, addressOf(header(message.payload, 'From') ?? ''), normalised(header(message.payload, 'Subject') ?? '', names), viewer)
         const status = await reading.area.route({ id: captureId, kind: reading.rule.kind, personId: job.personId, fields: reading.fields }, visibility.writerIn(viewer, trx))
         await write.update('capture', captureId, { status })
       })
@@ -417,11 +419,15 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           .select(['tracked_sender.id', 'tracked_sender.address', 'tracked_sender.area', 'tracked_sender.built_in', 'person.name'])
           .orderBy('tracked_sender.address')
           .execute()
-        // CAP-21, CAP-24: each sender's subjects, as a Full Member's mail has had them (CAP-33). A Limited Member sees none.
-        const verdicts = await c.var.scoped.selectFrom('subject_verdict').select(['id', 'sender', 'subject', 'verdict', 'decided_by', 'extracted']).where('listed', '=', 1).orderBy('subject').execute()
-        const subjectsOf = (match: (sender: string) => boolean) =>
-          verdicts.filter((v) => match(v.sender)).map((v) => ({ id: v.id, subject: v.subject, verdict: v.verdict, decidedBy: v.decided_by, needsRule: v.decided_by !== 'rule' && v.extracted >= NEEDS_RULE }))
-        const senders = rows.map((row) => ({ id: row.id, address: row.address, area: row.area, addedBy: row.name, builtIn: row.built_in === 1, subjects: subjectsOf((sender) => isFrom(sender, row.address)) }))
+        // CAP-21, CAP-23, CAP-24: each sender's shared subjects. A Member is shown the text of those their own inbox had; the
+        // rest only as a count (review finding 4). A Limited Member's own verdicts are never shown, and they see no list (CAP-33).
+        const mine = new Set((await c.var.scoped.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', c.var.viewer.personId).execute()).map((seen) => seen.verdict_id))
+        const verdicts = await c.var.scoped.selectFrom('subject_verdict').select(['id', 'sender', 'subject', 'verdict', 'decided_by', 'extracted']).where('limited_to', '=', '').orderBy('subject').execute()
+        const senders = rows.map((row) => {
+          const theirs = verdicts.filter((v) => isFrom(v.sender, row.address))
+          const subjects = theirs.filter((v) => mine.has(v.id)).map((v) => ({ id: v.id, subject: v.subject, verdict: v.verdict, decidedBy: v.decided_by, needsRule: v.decided_by !== 'rule' && v.extracted >= NEEDS_RULE }))
+          return { id: row.id, address: row.address, area: row.area, addedBy: row.name, builtIn: row.built_in === 1, subjects, fromOthers: theirs.length - subjects.length }
+        })
         return c.json({ senders, builtIn: builtInSenders.filter((b) => !senders.some((s) => s.address === b.address)) }, 200)
       })
       // A Full Member sets a subject's verdict; the model is not asked about it again (CAP-21). Mail set aside under it is read at the next run.
@@ -436,8 +442,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         }),
         async (c) => {
           const id = c.req.param('id')
-          // Only a verdict Manage shows: one only a Limited Member's mail had is not there to change (CAP-33).
-          const shown = await c.var.scoped.selectFrom('subject_verdict').select('id').where('id', '=', id).where('listed', '=', 1).executeTakeFirst()
+          // Only a subject the Member is shown, from their own inbox: another's is a count to them (review finding 4).
+          const shown = await c.var.scoped.selectFrom('subject_seen').select('id').where('verdict_id', '=', id).where('person_id', '=', c.var.viewer.personId).executeTakeFirst()
           if (!shown) return c.json({ error: 'There is no subject with that id.' }, 404)
           await c.var.scoped.update('subject_verdict', id, { verdict: c.req.valid('json').verdict, decided_by: 'member' })
           return c.json({ id }, 200)

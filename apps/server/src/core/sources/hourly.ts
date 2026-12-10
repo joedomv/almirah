@@ -37,7 +37,7 @@ function numberMasked(run: string) {
 export const masked = (text: string, names: readonly string[] = []) =>
   nameWords(names)
     .reduce(
-      (out, word) => out.replace(new RegExp(`\\b${escaped(word)}\\b`, 'gi'), '[name]'),
+      (out, word) => out.replace(wholeWord(word), '[name]'),
       text
         .replace(/https?:\/\/\S+/gi, '[link]')
         .replace(/[\w.+-]+@[\w.-]+/g, '[address]')
@@ -49,6 +49,10 @@ export const masked = (text: string, names: readonly string[] = []) =>
     .replace(NUMBERISH, numberMasked)
     .replace(/\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{20,}\b/gi, '[hidden]')
 
+/** A word on its own, in any script: `\b` sees no edge before "É" (review finding 4). */
+const wholeWord = (word: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(word)}(?![\\p{L}\\p{N}])`, 'giu')
+// An amount written in words is an amount (review finding 4).
+const NUMBER_WORD = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|lakhs?|crores?|million|billion)\b/gi
 const nameWords = (names: readonly string[]) => names.flatMap((name) => name.split(/\s+/)).filter((word) => word.length > 1)
 
 // A code issued in the mail ("Your OTP for login is 482913", "482913 is your OTP", "password: …"), or a link to sign in.
@@ -64,10 +68,11 @@ export const holdsSecret = (text: string) => ISSUED_CODE.test(text) || CODE_FIRS
  * names and every run of digits become placeholders, so "Statement for November-2026" and "…October-2026" share one verdict.
  */
 export function normalised(subject: string, names: readonly string[]) {
-  const named = nameWords(names).reduce((text, word) => text.replace(new RegExp(`\\b${escaped(word)}\\b`, 'gi'), '<name>'), masked(subject))
+  const named = nameWords(names).reduce((text, word) => text.replace(wholeWord(word), '<name>'), masked(subject))
   return named
     .replace(GREETED, (_, greeting: string, greeted: string) => greeting + greeted.replace(/[A-Za-z'-]+/g, '<name>'))
     .replace(MONTH, '<month>')
+    .replace(NUMBER_WORD, '#')
     .replace(/\d+/g, '#')
     .toLowerCase()
     .replace(/\s+/g, ' ')
@@ -151,10 +156,18 @@ class RunOver extends Error {}
  */
 export async function hourlyJob({ db, visibility, capturing, models, jobs, log, now }: HourlyOptions) {
   const internal = visibility.internal<Tables>()
-  const verdictOf = (sender: string, subject: string) => internal.selectFrom('subject_verdict').select(['id', 'verdict']).where('sender', '=', sender).where('subject', '=', subject).executeTakeFirst()
-  const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'keyword' | 'model') => {
-    await db.insertInto('subject_verdict').values({ id: newId(), sender, subject, verdict, decided_by: decidedBy }).onConflict((oc) => oc.doNothing()).execute()
-    return (await verdictOf(sender, subject))!
+  /**
+   * Whose verdicts a Member's mail writes: the Almirah's shared ones for a Full Member; a Limited Member's own, so their mail
+   * never changes what a Full Member is shown (CAP-33, review finding 5). Every inbox uses the shared ones first.
+   */
+  const circleOf = (member: { personId: string; role: string }) => (member.role === 'full' ? '' : member.personId)
+  const verdictIn = (sender: string, subject: string, circle: string) =>
+    internal.selectFrom('subject_verdict').select(['id', 'verdict', 'limited_to']).where('sender', '=', sender).where('subject', '=', subject).where('limited_to', '=', circle).executeTakeFirst()
+  const verdictOf = async (sender: string, subject: string, member: { personId: string; role: string }) =>
+    (await verdictIn(sender, subject, '')) ?? (member.role === 'full' ? undefined : await verdictIn(sender, subject, member.personId))
+  const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'keyword' | 'model', member: { personId: string; role: string }) => {
+    await db.insertInto('subject_verdict').values({ id: newId(), sender, subject, verdict, decided_by: decidedBy, limited_to: circleOf(member) }).onConflict((oc) => oc.doNothing()).execute()
+    return (await verdictIn(sender, subject, circleOf(member)))!
   }
 
   interface Run {
@@ -189,8 +202,8 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     const subject = normalised(mail.subject, names)
     const included = capture.included === 1
     if (run.unclear.has(`${sender}\n${subject}`)) return
-    let verdict = await verdictOf(sender, subject)
-    if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword')
+    let verdict = await verdictOf(sender, subject, member)
+    if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword', member)
     if (!verdict) {
       // Step 3: From and Subject only, the subject as the table keys it (masked, no digits or names).
       const { text, complete } = await ask(run, VERDICT, `From: ${sender}\nSubject: ${subject}`)
@@ -199,10 +212,10 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
         run.unclear.add(`${sender}\n${subject}`)
         return log('A model gave no verdict for a subject; its mail waits for the next run.')
       }
-      verdict = await remember(sender, subject, said, 'model')
+      verdict = await remember(sender, subject, said, 'model', member)
     }
-    // Shown in Manage → Sources only once a Full Member's mail has had it (CAP-33).
-    if (member.role === 'full') await db.updateTable('subject_verdict').set({ listed: 1 }).where('id', '=', verdict.id).execute()
+    // A Full Member is shown the subjects of their own inbox (review finding 4).
+    if (member.role === 'full') await db.insertInto('subject_seen').values({ id: newId(), verdict_id: verdict.id, person_id: member.personId }).onConflict((oc) => oc.doNothing()).execute()
     const scoped = visibility.scoped<Tables>(viewer)
     if (verdict.verdict === 'ignore' && !included) return void (await scoped.update('capture', capture.id, { status: 'ignored', verdict_id: verdict.id }))
     // shortcut: mail labelled Include from a sender no one Tracks goes to the first Area that reads mail; ask which once there are two.
@@ -214,6 +227,8 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     const { localOnly } = await models.settingOf('parse-fallback')
     const reply = !localOnly && holdsSecret(mail.text) ? undefined : await ask(run, extraction.ask, masked(mail.text, names))
     const verdictId = verdict.id
+    // CAP-24 counts only the readings of the verdict's own circle: a Limited Member's never moves a shared count.
+    const counts = verdict.limited_to === circleOf(member)
     await db.transaction().execute(async (trx) => {
       const write = visibility.writerIn<Tables>(viewer, trx)
       // Still this run's, still waiting, and still to be read: else another run, or a Member, has decided it meanwhile.
@@ -228,7 +243,7 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
       const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, areaWrite)
       await write.update('capture', capture.id, { status })
       // CAP-24, with the Capture's outcome: a reading that was not placed is not counted (review finding 8).
-      if (reply) await trx.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdictId).execute()
+      if (reply && counts) await trx.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdictId).execute()
     })
   }
 
@@ -270,18 +285,14 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
 }
 
 /**
- * A rule read a message with this sender and subject (CAP-16): the table says so, for Manage → Sources, unless a Member
- * set its verdict. `listed` when the inbox is a Full Member's (CAP-33). Written inside the fetch job's transaction.
+ * A rule read a Full Member's message with this sender and subject (CAP-16): the Almirah's shared verdict says so, unless a
+ * Member set it, and the Member is shown it. A Limited Member's mail changes nothing a Full Member is shown (review finding 5).
+ * Written inside the fetch job's transaction.
  */
-export async function ruleRead(trx: Kysely<Database>, sender: string, subject: string, listed: boolean) {
-  await trx
-    .insertInto('subject_verdict')
-    .values({ id: newId(), sender, subject, verdict: 'read', decided_by: 'rule', listed: listed ? 1 : 0 })
-    .onConflict((oc) =>
-      oc
-        .columns(['sender', 'subject'])
-        .doUpdateSet((eb) => ({ verdict: 'read', decided_by: 'rule', listed: listed ? 1 : eb.ref('subject_verdict.listed') }))
-        .where('subject_verdict.decided_by', '!=', 'member'),
-    )
-    .execute()
+export async function ruleRead(trx: Kysely<Database>, sender: string, subject: string, member: { personId: string; role: string }) {
+  if (member.role !== 'full') return
+  await trx.insertInto('subject_verdict').values({ id: newId(), sender, subject, verdict: 'read', decided_by: 'rule' }).onConflict((oc) => oc.doNothing()).execute()
+  await trx.updateTable('subject_verdict').set({ verdict: 'read', decided_by: 'rule' }).where('sender', '=', sender).where('subject', '=', subject).where('limited_to', '=', '').where('decided_by', '!=', 'member').execute()
+  const { id } = await trx.selectFrom('subject_verdict').select('id').where('sender', '=', sender).where('subject', '=', subject).where('limited_to', '=', '').executeTakeFirstOrThrow()
+  await trx.insertInto('subject_seen').values({ id: newId(), verdict_id: id, person_id: member.personId }).onConflict((oc) => oc.doNothing()).execute()
 }
