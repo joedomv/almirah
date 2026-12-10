@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { ALMIRAH } from '../../core/secrets/secrets.ts'
 import { addressOf } from '../../core/sources/capturing.ts'
 import { createFakeGoogle, startSignedIn } from '../../test-support.ts'
+import { viewerOf } from '../../core/people/viewer.ts'
 import { spenderOf } from './proposed.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 
@@ -19,20 +20,30 @@ async function start() {
   await s.secrets.set('google-client-id', ALMIRAH, google.clientId)
   await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
   for (const address of ['hdfcbank.bank.in', 'hdfcbank.net']) await s.app.request('/api/sources/senders', s.signedIn(json('POST', { address, area: 'finance' })))
-  const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(json('POST')))).json()
-  const state = new URL(started.url).searchParams.get('state') ?? ''
-  await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent('asha@example.test', started.url) })}`)
-  await s.app.request('/api/sources/gmail/confirm', s.signedIn(json('POST')))
   type As = typeof s.signedIn
-  /** An alert arrives in Asha's inbox, and the jobs run until nothing is due. */
-  const arrives = async (alert = upi!) => {
-    google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: clock.now - 60_000 })
+  /** The Member signed in as `as` connects the Gmail at `address` (CAP-1). */
+  const connect = async (as: As, address: string) => {
+    const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', as(json('POST')))).json()
+    const state = new URL(started.url).searchParams.get('state') ?? ''
+    await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent(address, started.url) })}`)
+    await s.app.request('/api/sources/gmail/confirm', as(json('POST')))
+  }
+  await connect(s.signedIn, 'asha@example.test')
+  /** An alert arrives in an inbox, Asha's unless named, and the jobs run until nothing is due. */
+  const arrives = async (alert = upi!, to = 'asha@example.test') => {
+    google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: clock.now - 60_000 })
     clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
   }
   const get = async <T>(path: string, as: As = s.signedIn): Promise<T> => (await s.app.request(path, as())).json()
   const ashaPerson = (await get<{ member: { personId: string } }>('/api/me')).member.personId
-  return { ...s, asRavi, arrives, get, ashaPerson }
+  const raviPerson = (await get<{ member: { personId: string } }>('/api/me', asRavi)).member.personId
+  /** What a Person can read of a table through scoped(viewer), with the Viewer built as the server builds it. */
+  const seen = async (personId: string, table: string) => {
+    const member = await s.db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow()
+    return s.visibility.scoped<any>(await viewerOf(s.db, member)).selectFrom(table).selectAll().execute()
+  }
+  return { ...s, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
 }
 
 interface Proposed {
@@ -177,4 +188,63 @@ test('the Spender is the card holder when one is named, else a Person who owns t
   expect(spenderOf('holder', 'owner', 'inbox')).toBe('holder')
   expect(spenderOf(null, 'owner', 'inbox')).toBe('owner')
   expect(spenderOf(null, null, 'inbox')).toBe('inbox')
+})
+
+const confirm = (s: Awaited<ReturnType<typeof start>>, id: string, body: unknown) => s.app.request(`/api/finance/accounts/${id}/confirm`, s.signedIn(json('POST', body)))
+
+test("a Guardian of the inbox's Member gets nothing of the proposal either: not by any read, not by an error, and not by an alert of their own (TXN-7)", async () => {
+  const s = await start()
+  // Ravi is made Asha's Guardian, so the ordinary Private rule would show him her Private records.
+  await s.db.insertInto('guardian').values({ id: 'made-up-guardian', person_id: s.ashaPerson, guardian_id: s.raviPerson }).execute()
+  await s.arrives()
+  const [proposal] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  for (const table of ['account', 'account_identifier', 'transaction', 'transaction_capture', 'capture']) expect(await s.seen(s.raviPerson, table), table).toEqual([])
+  // His requests about it are answered exactly as about an id that does not exist.
+  for (const id of [proposal!.id, 'made-up-missing']) {
+    expect((await s.app.request(`/api/finance/accounts/${id}`, s.asRavi(json('PATCH', { name: 'Made-up' })))).status, id).toBe(404)
+    expect((await s.app.request(`/api/finance/accounts/${id}/confirm`, s.asRavi(json('POST', { name: 'Made-up', ownerId: null, private: false })))).status, id).toBe(404)
+    expect((await s.app.request(`/api/finance/transactions?accountId=${id}`, s.asRavi())).status, id).toBe(404)
+  }
+  // The same account's alert in his own inbox proposes his own Account; it never joins hers.
+  await s.connect(s.asRavi, 'ravi@example.test')
+  await s.arrives(upi, 'ravi@example.test')
+  const his = (await s.get<Proposed>('/api/finance/accounts/proposed', s.asRavi)).proposed
+  expect(his.map((p) => p.id)).not.toContain(proposal!.id)
+  expect(his).toEqual([expect.objectContaining({ transactions: 1 })])
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([expect.objectContaining({ id: proposal!.id, transactions: 1 })])
+})
+
+test('someone else\'s proposal does not change what "As visible to you" says to anyone (TXN-7, APP-10)', async () => {
+  const s = await start()
+  const before = [await s.get<{ asVisibleToYou: boolean }>('/api/finance/accounts', s.asRavi), await s.get<{ asVisibleToYou: boolean }>('/api/finance/net-worth', s.asRavi)]
+  await s.arrives()
+  const after = [await s.get<{ asVisibleToYou: boolean }>('/api/finance/accounts', s.asRavi), await s.get<{ asVisibleToYou: boolean }>('/api/finance/net-worth', s.asRavi)]
+  expect(after).toEqual(before)
+  expect(before.map((answer) => answer.asVisibleToYou)).toEqual([false, false])
+})
+
+test('once linked to a confirmed Account, a Capture is seen exactly as that Account is, also after the Account is made Private, and for alerts that come later (TXN-8)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const [proposal] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  await confirm(s, proposal!.id, { name: 'Made-up savings', ownerId: s.ashaPerson, private: false })
+  await s.arrives(hdfcUpiDebit.fixtures[1])
+  expect(await s.seen(s.raviPerson, 'capture')).toHaveLength(2)
+  await s.app.request(`/api/finance/accounts/${proposal!.id}`, s.signedIn(json('PATCH', { private: true })))
+  expect(await s.seen(s.raviPerson, 'capture')).toEqual([])
+  expect(await s.seen(s.ashaPerson, 'capture')).toHaveLength(2)
+})
+
+test('a Member whose Captures stand behind a shared Transaction can still leave; the Transaction stays (TXN-8, HH-27, HH-28)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const [proposal] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  await confirm(s, proposal!.id, { name: 'Made-up family savings', ownerId: null, private: false })
+  // A later alert, whose Capture was made Private to her when it arrived.
+  await s.arrives(hdfcUpiDebit.fixtures[1])
+  const archive = await s.get<{ digest: string; shared: { id: string }[] }>('/api/members/me/archive')
+  const left = await s.app.request('/api/members/me/leave', s.signedIn(json('POST', { digest: archive.digest, owners: Object.fromEntries(archive.shared.map((record) => [record.id, null])) })))
+  expect(left.status).toBe(200)
+  const { transactions } = await s.get<{ transactions: unknown[] }>(`/api/finance/transactions?accountId=${proposal!.id}`, s.asRavi)
+  expect(transactions).toHaveLength(2)
 })

@@ -33,8 +33,8 @@ const m0007: Migration = {
 const m0012: Migration = {
   // Proposed Accounts (TXN-6 to TXN-8), identifiers (TXN-3), and Transactions with the Captures behind them (TXN-16).
   up: async (db: Kysely<unknown>) => {
-    // A proposed Account is Private to the Member whose inbox it came from, its Owner, until they confirm it (TXN-7).
-    await sql`alter table account add column proposed integer not null default 0 check (proposed = 0 or (proposed = 1 and private = 1))`.execute(db)
+    // A proposed Account is held for the Member whose inbox it came from, its Owner, and Private, until they confirm it (TXN-7).
+    await sql`alter table account add column proposed_for text references person (id) check (proposed_for is null or (proposed_for = owner_id and private = 1))`.execute(db)
     // The kinds of identifier as this migration shipped them (TXN-3). `holder_id` names the Person who holds a card.
     await sql`create table account_identifier (
       id text not null primary key,
@@ -61,11 +61,11 @@ const m0012: Migration = {
       original_currency text
     )`.execute(db)
     await sql`create index transaction_account_idx on "transaction" (account_id, on_date)`.execute(db)
-    // Every Capture stays linked to its Transaction (TXN-15).
+    // Every Capture stays linked to its Transaction (TXN-15). A Private Capture deleted when its Member leaves takes its link with it (HH-28).
     await sql`create table transaction_capture (
       id text not null primary key,
       transaction_id text not null references "transaction" (id),
-      capture_id text not null references capture (id)
+      capture_id text not null references capture (id) on delete cascade
     )`.execute(db)
     await sql`create index transaction_capture_capture_idx on transaction_capture (capture_id)`.execute(db)
   },

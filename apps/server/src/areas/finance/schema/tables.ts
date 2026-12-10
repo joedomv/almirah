@@ -20,8 +20,8 @@ export interface FinanceTables {
     owner_id: string | null
     private: number
     in_totals: number
-    /** 1 while it waits for its Member to confirm it (TXN-6 to TXN-8). */
-    proposed: number
+    /** While it waits for its Member to confirm it: that Member, who alone sees it (TXN-6 to TXN-8). */
+    proposed_for: string | null
   }
   balance_snapshot: { id: string; account_id: string; on_date: string; amount_minor: number; source: string }
   account_identifier: { id: string; account_id: string; type: IdentifierType; value: string; holder_id: string | null }
@@ -49,6 +49,8 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   account: {
     owner: 'owner_id',
     private: 'private',
+    // TXN-7: a proposed Account, and all that inherits from it, is seen by the Member it is proposed to alone.
+    heldFor: 'proposed_for',
     example: { name: 'Made-up savings', kind: 'savings', institution: 'Example Bank', currency: 'INR', in_totals: 1 },
   },
   balance_snapshot: {
@@ -62,6 +64,6 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     via: 'account_id',
     example: { on_date: '2026-01-02', amount_minor: 12_345, currency: 'INR', direction: 'debit', description: 'MADE-UP STORE', status: 'provisional' },
   },
-  // The privacy suite links its example to the example Capture.
-  transaction_capture: { inherits: 'transaction', via: 'transaction_id', example: {} },
+  // A Capture behind a Transaction is seen exactly as its Account is (TXN-8). The privacy suite links its example to the example Capture.
+  transaction_capture: { inherits: 'transaction', via: 'transaction_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
 }

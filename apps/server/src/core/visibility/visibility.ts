@@ -35,15 +35,20 @@ export interface Viewer {
  *   Leave `private` out for a table whose records are never Private. `owner: null` means the Almirah owns every record.
  *   `internalUse` on an Almirah-owned table: why the server itself reads all of it, whoever it acts for (`internal`).
  *   `goesWithOwner`: a record never handed to anyone else, such as a Gmail connection: deleted when its Owner leaves (HH-27).
+ *   `heldFor`: a column holding a Person's id. While it is set, that Person alone sees the record and all that inherits from
+ *   it: not their Guardian, nobody else; to anyone else it is no record at all, and `hidesAny` does not count it. Only that
+ *   Person sets it, to themselves, and only they clear it. A proposed Account is held for the Member whose inbox it came from (TXN-7).
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
+ *   `governs: { table, via }`: this table links records of `table` (by their id in column `via`); a linked record is seen
+ *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
  * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
  * Give one anyway when the table starts empty, so the suite has a record to test with.
  */
 export type Declaration =
   | { owner: null; example?: Record<string, unknown>; internalUse?: string }
-  | { owner: string; private?: string; goesWithOwner?: true; example: Record<string, unknown> }
-  | { inherits: string; via: string; example: Record<string, unknown> }
+  | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
+  | { inherits: string; via: string; governs?: { table: string; via: string }; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
@@ -105,8 +110,24 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     return declaration
   }
 
+  /** The tables whose declaration `governs` this one: each one's link decides how a linked record is seen. */
+  const linksTo = (table: string) =>
+    Object.entries(declarations).flatMap(([linking, d]) => ('governs' in d && d.governs?.table === table ? [{ linking, via: d.governs.via }] : []))
+
   /** The one visibility rule (HH-21), as SQL over `table`'s own columns. */
   const visible = (viewer: Viewer, table: string): Expression<SqlBool> => {
+    const eb = expressionBuilder<Any, Any>()
+    const own = ownRule(viewer, table)
+    const links = linksTo(table)
+    if (!links.length) return own
+    const id = eb.ref(`${table}.id`)
+    // Linked: seen when a link to it is. Not linked: its own rule.
+    return eb.or([
+      eb.and([own, ...links.map(({ linking, via }) => eb.not(eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`))))]),
+      ...links.map(({ linking, via }) => eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(visible(viewer, linking)))),
+    ])
+  }
+  const ownRule = (viewer: Viewer, table: string): Expression<SqlBool> => {
     const eb = expressionBuilder<Any, Any>()
     const declaration = declarationOf(table)
     if ('inherits' in declaration) {
@@ -118,7 +139,22 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     if (declaration.owner) any.push(eb(eb.ref(`${table}.${declaration.owner}`), 'in', [viewer.personId, ...viewer.guardianOf]))
     // The Viewer is a Full Member and the record is not Private.
     if (viewer.role === 'full') any.push('private' in declaration && declaration.private ? eb(eb.ref(`${table}.${declaration.private}`), '=', 0) : eb.lit(true))
-    return any.length ? eb.or(any) : eb.lit(false)
+    const usual = any.length ? eb.or(any) : eb.lit(false)
+    if (!('heldFor' in declaration && declaration.heldFor)) return usual
+    // Held: for that Person alone. Not held: the usual rule. Never NULL, so `not visible` (hidesAny) means what it says.
+    const heldFor = eb.ref(`${table}.${declaration.heldFor}`)
+    return eb.or([eb.and([eb(heldFor, 'is', null), usual]), eb.and([eb(heldFor, 'is not', null), eb(heldFor, '=', viewer.personId)])])
+  }
+
+  /** The records of `table` held for someone, directly or through what they inherit from: `hidesAny` never counts these. */
+  const held = (table: string): Expression<SqlBool> => {
+    const eb = expressionBuilder<Any, Any>()
+    const declaration = declarationOf(table)
+    if ('inherits' in declaration) {
+      const parent = declaration.inherits
+      return eb(eb.ref(`${table}.${declaration.via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(held(parent)))
+    }
+    return 'heldFor' in declaration && declaration.heldFor ? eb(eb.ref(`${table}.${declaration.heldFor}`), 'is not', null) : eb.lit(false)
   }
 
   /** Rewrites every table a query reads into "the rows of that table this Viewer may see". */
@@ -205,6 +241,14 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     // HH-22: who may decide a record's Owner and whether it is Private: that Owner or their Guardian; for the Almirah's records, any Full Member.
     const speaksFor = (owner: unknown) => (owner === null ? viewer.role === 'full' : owner === viewer.personId || (typeof owner === 'string' && viewer.guardianOf.includes(owner)))
     const ownerRule = 'Only its Owner, or a Guardian of its Owner, can mark a record Private or change who owns it.'
+    // A record is held when it is added, by the Person it is held for; later it can only be let go, by them.
+    const heldRule = (declaration: Declaration, before: Record<string, unknown> | undefined, row: Record<string, unknown>) => {
+      if (!('heldFor' in declaration && declaration.heldFor) || !(declaration.heldFor in row)) return
+      const was = before ? (before[declaration.heldFor] ?? null) : undefined
+      const now = row[declaration.heldFor] ?? null
+      const allowed = was === undefined ? now === null || now === viewer.personId : now === was || (now === null && was === viewer.personId)
+      if (!allowed) throw new Refused(SAME_AS_MISSING)
+    }
     // Said before the write, so a table's own check constraint never has to say it less clearly.
     const notAlmirahPrivate = (declaration: Declaration, row: Record<string, unknown>) => {
       if (!('private' in declaration) || !declaration.private || !row[declaration.private]) return
@@ -235,6 +279,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       async insert(table: string, row: { id: string }) {
         const declaration = declarationOf(table)
         notAlmirahPrivate(declaration, row)
+        heldRule(declaration, undefined, row)
         await run(() => conn.insertInto(table).values(row).execute())
         await stillSeen(table, row.id, declaration)
       },
@@ -248,6 +293,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
           if (decides.some((column) => column in rest && rest[column] !== before[column]) && !speaksFor(before[declaration.owner])) throw new Refused(ownerRule)
         }
         notAlmirahPrivate(declaration, { ...before, ...rest })
+        heldRule(declaration, before, rest)
         if (Object.keys(rest).length) await run(() => conn.updateTable(table).set(rest).where('id', '=', id).execute())
         await stillSeen(table, id, declaration)
         return true
@@ -284,7 +330,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         async hidesAny(table: string) {
           // A Limited Member sees only their own, so the answer is always yes: asking would tell them whether others have records.
           if (viewer.role === 'limited') return true
-          const row = await db.selectFrom(table).select('id').where((eb) => eb.not(visible(viewer, table))).limit(1).executeTakeFirst()
+          // A record held for someone else is no record at all to this Viewer, so it is never counted as hidden.
+          const row = await db.selectFrom(table).select('id').where((eb) => eb.and([eb.not(visible(viewer, table)), eb.not(held(table))])).limit(1).executeTakeFirst()
           return row !== undefined
         },
         insert: (table: string, row: { id: string }) => transaction((write) => write.insert(table, row)),

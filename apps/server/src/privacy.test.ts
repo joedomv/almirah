@@ -151,7 +151,7 @@ async function world(privateIds?: Record<string, string>) {
   if (privateIds) await seed(privateIds, true)
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
-  const proposed = (await db.selectFrom('account').select('id').where('proposed', '=', 1).executeTakeFirst())?.id
+  const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
   return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed } }
 }
 

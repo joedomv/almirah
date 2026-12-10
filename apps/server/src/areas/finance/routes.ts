@@ -4,7 +4,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { proposedTo, settle, type Tables } from './proposed.ts'
+import { proposal, settle, type Tables } from './proposed.ts'
 import { accountKinds, type AccountKind } from './schema/tables.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
@@ -118,7 +118,7 @@ async function accounts(scoped: Scoped<Tables>) {
     .selectFrom('account')
     .selectAll('account')
     .select((eb) => [newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'), newest(eb).select('balance_snapshot.on_date').as('balance_on')])
-    .where('account.proposed', '=', 0)
+    .where('account.proposed_for', 'is', null)
     .orderBy('account.id')
     .execute()
   const identifiers = await identifiersOf(scoped, rows.map((row) => row.id))
@@ -177,7 +177,7 @@ export function routes(core: Core) {
         // The Account and its first balance are saved together or not at all.
         const result = await written(c.var.scoped, input, () =>
           c.var.scoped.transaction(async (write) => {
-            await write.insert('account', { id, institution: null, private: 0, in_totals: 1, proposed: 0, currency: input.currency, ...columns(input), name: input.name, kind: input.kind, owner_id: input.ownerId })
+            await write.insert('account', { id, institution: null, private: 0, in_totals: 1, currency: input.currency, ...columns(input), name: input.name, kind: input.kind, owner_id: input.ownerId })
             if (balanceMinor !== null) {
               const on_date = new Date(core.now()).toISOString().slice(0, 10)
               await write.insert('balance_snapshot', { id: newId(), account_id: id, on_date, amount_minor: balanceMinor, source: 'member' })
@@ -196,7 +196,7 @@ export function routes(core: Core) {
       async (c) => {
         const edit = c.req.valid('json')
         // A proposed Account changes only by being confirmed (TXN-8).
-        if (await c.var.scoped.selectFrom('account').select('id').where('id', '=', c.req.param('id')).where('proposed', '=', 1).executeTakeFirst()) {
+        if (await c.var.scoped.selectFrom('account').select('id').where('id', '=', c.req.param('id')).where('proposed_for', 'is not', null).executeTakeFirst()) {
           return c.json({ error: 'Confirm this proposed Account first.' }, 409)
         }
         const result = await written(c.var.scoped, edit, () => c.var.scoped.update('account', c.req.param('id'), columns(edit)))
@@ -204,14 +204,13 @@ export function routes(core: Core) {
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
       },
     )
-    // TXN-6, TXN-7: the Accounts proposed to this Member from their own inbox, waiting for them.
+    // TXN-6, TXN-7: the Accounts proposed to this Member from their own inbox, waiting for them: held for them, so nobody else's show.
     .get('/accounts/proposed', async (c) => {
       const rows = await c.var.scoped
         .selectFrom('account')
         .select(['account.id', 'account.name', 'account.institution', 'account.kind', 'account.currency'])
         .select((eb) => eb.selectFrom('transaction').whereRef('transaction.account_id', '=', 'account.id').select((count) => count.fn.countAll<number>().as('n')).as('transactions'))
-        .where('account.proposed', '=', 1)
-        .where('account.owner_id', '=', c.var.viewer.personId)
+        .where('account.proposed_for', 'is not', null)
         .orderBy('account.id')
         .execute()
       const identifiers = await identifiersOf(c.var.scoped, rows.map((row) => row.id))
@@ -226,17 +225,17 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const input = c.req.valid('json')
-        const { scoped, viewer } = c.var
+        const { scoped } = c.var
         const result = await written(scoped, 'accountId' in input ? {} : input, () =>
           scoped.transaction(async (write) => {
-            const proposed = await proposedTo(write, viewer.personId, c.req.param('id'))
+            const proposed = await proposal(write, c.req.param('id'))
             if (!proposed) return { status: 404 as const }
             if (!('accountId' in input)) {
-              await write.update('account', proposed.id, { ...columns(input), proposed: 0 })
-              await settle(write, { id: proposed.id, owner_id: input.ownerId, private: input.private ? 1 : 0 }, proposed.id)
+              await write.update('account', proposed.id, { ...columns(input), proposed_for: null })
+              await settle(write, { id: proposed.id, owner_id: input.ownerId }, proposed.id)
               return { id: proposed.id }
             }
-            const target = await write.selectFrom('account').select(['id', 'owner_id', 'private']).where('id', '=', input.accountId).where('proposed', '=', 0).executeTakeFirst()
+            const target = await write.selectFrom('account').select(['id', 'owner_id', 'private']).where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst()
             if (!target) return { status: 400 as const }
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
               await write.update('account_identifier', id, { account_id: target.id })
@@ -253,7 +252,7 @@ export function routes(core: Core) {
         return c.json({ id: result.ok.id }, 200)
       },
     )
-    // TXN-16: an Account's Transactions, newest first. A proposed Account's only for the Member it is proposed to (TXN-7).
+    // TXN-16: an Account's Transactions, newest first.
     .get(
       '/transactions',
       validator('query', (query, c) => (typeof query.accountId === 'string' && query.accountId ? { accountId: query.accountId } : c.json({ error: 'Say which Account, as ?accountId=.' }, 400))),
@@ -263,7 +262,6 @@ export function routes(core: Core) {
           .selectFrom('account')
           .select('id')
           .where('id', '=', accountId)
-          .where((eb) => eb.or([eb('proposed', '=', 0), eb('owner_id', '=', c.var.viewer.personId)]))
           .executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
         const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
