@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { read } from '../../../core/sources/capturing.ts'
+import { isOneTimePassword, oneTimePasswords, read } from '../../../core/sources/capturing.ts'
 import { rules } from './index.ts'
 
 // CAP-20: every rule has a made-up fixture in the real wording, and the suite runs every one of them.
@@ -13,6 +13,8 @@ describe.each(rules.map((rule) => [rule.id, rule] as const))('rule %s', (_id, ru
     expect(read([rule], fixture)?.fields).toEqual(fixture.fields)
     // Each rule is tried on its own, so the order of the list never decides what a message is.
     expect(rules.filter((other) => read([other], fixture)).map((other) => other.id)).toEqual([rule.id])
+    // CAP-18: nor is it taken for a one-time password, which would leave it no Capture at all.
+    expect(isOneTimePassword(fixture)).toBe(false)
   })
 
   test.each((rule.mustNotRead ?? []).map((message, i) => [i + 1, message] as const))('made-up message %i from the same sender, which it must not read, is read by no rule (CAP-16)', (_n, message) => {
@@ -32,4 +34,8 @@ test('a message in the right wording from a sender the rule is not written for i
 test('a message from the right sender in a wording no rule knows is not read', () => {
   const [fixture] = rules[0]!.fixtures
   expect(read(rules, { from: fixture!.from, text: 'Dear Customer, Rs 100.00 debited from a made-up account.' })).toBeUndefined()
+})
+
+test('no rule reads a one-time-password mail, from any of the banks (CAP-18)', () => {
+  for (const from of ['alerts@hdfcbank.bank.in', 'credit_cards@icici.bank.in', 'transactionalerts@idfcfirstbank.com']) for (const text of oneTimePasswords) expect(read(rules, { from, text }), text).toBeUndefined()
 })

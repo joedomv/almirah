@@ -103,10 +103,28 @@ export function htmlToText(html: string): string {
   })
 }
 
+/** A message's body as the rules read it: the text part, else the HTML part's words, flattened. */
+const bodyOf = (message: Message) => flatten(message.text ?? htmlToText(message.html ?? ''))
+
+// "123456 is your One Time Password", "the OTP for … is: 123456", "your OTP is 4321". An alert that only mentions an OTP,
+// such as a charge made "without OTP", gives no code, so it never matches.
+const ONE_TIME_PASSWORD = /\b\d{4,8} is (?:your|the) (?:One Time Password|OTP)\b|\b(?:One Time Password|OTP)(?: \(OTP\))?(?: for [^©]{1,120}?)? is:? ?\d{4,8}\b/i
+
+/** CAP-18: a one-time-password mail, recognised from its body, never its subject. It becomes no Capture. */
+export const isOneTimePassword = (message: Message) => ONE_TIME_PASSWORD.test(bodyOf(message))
+
+/** Made-up one-time-password mails. The first keeps the wording of the prototype's HDFC one; the others are the usual shapes. */
+export const oneTimePasswords = [
+  'Dear Customer, 123456 is your One Time Password for the transaction of Rs. 899.00 at SAMPLE STORE on your HDFC Bank Credit Card ending 7302. Do not share it with anyone.',
+  'Dear Customer, 654321 is the One Time Password (OTP) for your transaction of INR 1,250.00 at SAMPLE SHOP on your ICICI Bank Credit Card XX5521.',
+  'Dear Customer, your OTP is 4321. It is valid for 5 minutes.',
+  '| Your OTP for the transaction of INR 500.00 at SAMPLE MART is: 876543 |',
+]
+
 /** The first rule that reads the message, and the fields it read; undefined when none does. */
 export function read<F>(rules: readonly Rule<F>[], message: Message): { rule: Rule<F>; fields: F } | undefined {
   const from = addressOf(message.from)
-  const body = flatten(message.text ?? htmlToText(message.html ?? ''))
+  const body = bodyOf(message)
   for (const rule of rules) {
     if (!rule.from.test(from)) continue
     const groups = rule.pattern.exec(body)?.groups
@@ -125,8 +143,9 @@ export function createCapturing() {
       if (stray) throw new Error(`Rule ${stray.id} has kind ${stray.kind}, outside the ${area.area} Area.`)
       areas.push(area)
     },
-    /** The Area and rule that read a message, and the fields read; undefined when no rule does (CAP-16). */
+    /** The Area and rule that read a message, and the fields read; 'ignored' for a one-time password (CAP-18); undefined when no rule reads it (CAP-16). */
     read(message: Message) {
+      if (isOneTimePassword(message)) return 'ignored' as const
       for (const area of areas) {
         const reading = read(area.rules, message)
         if (reading) return { area, ...reading }
