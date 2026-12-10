@@ -9,12 +9,14 @@ describe.each(rules.map((rule) => [rule.id, rule] as const))('rule %s', (_id, ru
     expect(rule.kind).toMatch(/^finance\.[a-z0-9.-]+$/)
   })
 
-  test.each(rule.fixtures.map((fixture, i) => [i + 1, fixture] as const))('fixture %i reads as its fields, and no other rule reads it at all (CAP-16)', (_n, fixture) => {
+  test.each(rule.fixtures.map((fixture, i) => [i + 1, fixture] as const))('fixture %i reads as its fields; no other rule reads it, nor any rule when it comes from a sender none is written for (CAP-16)', (_n, fixture) => {
     expect(read([rule], fixture)?.fields).toEqual(fixture.fields)
     // Each rule is tried on its own, so the order of the list never decides what a message is.
     expect(rules.filter((other) => read([other], fixture)).map((other) => other.id)).toEqual([rule.id])
     // CAP-18: nor is it taken for a one-time password, which would leave it no Capture at all.
     expect(isOneTimePassword(fixture)).toBe(false)
+    // In the same words from a sender no rule is written for, it is read by none.
+    expect(read(rules, { ...fixture, from: 'Made-up <alerts@not-a-bank.example>' })).toBeUndefined()
   })
 
   test.each((rule.mustNotRead ?? []).map((message, i) => [i + 1, message] as const))('made-up message %i from the same sender, which it must not read, is read by no rule (CAP-16)', (_n, message) => {
@@ -24,11 +26,6 @@ describe.each(rules.map((rule) => [rule.id, rule] as const))('rule %s', (_id, ru
 
 test('no two rules share an id', () => {
   expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length)
-})
-
-test('a message in the right wording from a sender the rule is not written for is not read', () => {
-  const [fixture] = rules[0]!.fixtures
-  expect(read(rules, { from: 'Made-up <alerts@not-a-bank.example>', text: fixture!.text })).toBeUndefined()
 })
 
 test('a message from the right sender in a wording no rule knows is not read', () => {
