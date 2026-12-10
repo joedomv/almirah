@@ -81,7 +81,7 @@ The checklist on a Member's Home that takes them from sign-in to a useful Almira
 _Avoid_: Onboarding wizard, setup flow, tour
 
 **Offline copy**:
-What a device keeps so the app opens read-only when its server cannot be reached: the last answer to each read the screens made, and the pinned and recently opened Documents. It belongs to one signed-in Member on one device, is shown for at most 7 days with the time it was last updated, starts afresh each time the server is reached again, and is erased on sign-out. Ask is never in it.
+What a device keeps so the app opens read-only when its server cannot be reached: the last answer to each kept read (named in one list), and the pinned and recently opened Documents, up to 200 MB. It belongs to one server and one signed-in Member on one device, starts afresh each time the server is reached again, is shown for at most 7 days after the last contact with the time it was last updated, and is erased whenever a session ends on the device. Ask is never in it.
 _Avoid_: Cache, sync, offline mode
 
 ## Areas
