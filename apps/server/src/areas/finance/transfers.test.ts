@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { hdfcNachDebit } from './parsers/hdfc-nach-debit.ts'
+import { absorb } from './merging.ts'
 import { capturing } from './proposed.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 
@@ -15,6 +16,7 @@ interface Transaction {
   direction: 'debit' | 'credit'
   transfer: { id: string; otherId: string | null; toAccountId: string } | null
   captures: string[]
+  refundOf: string | null
 }
 
 const [upi] = hdfcUpiDebit.fixtures
@@ -516,4 +518,68 @@ test("a refund that arrives while its Account is proposed is recognised when the
   await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: false })))
   const all = await transactionsOf(s, proposed[0]!.id)
   expect(all.find((t) => t.amountMinor === 15_000)).toMatchObject({ refundOf: all.find((t) => t.amountMinor === 45_000)!.id })
+})
+
+test('a credit is a refund by itself only within 90 days of a payment to the same name on its Account, for no more than it; else Review asks (TXN-22, finding 9)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '500.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  // ₹5,000 from a party with the same name is more than was paid it: it may be income.
+  await captured(s, credited(500_000, '2026-11-15', 'MADE-UP STORE', '100000000305'))
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(50_000)
+  const [item] = (await s.get<Items>('/api/review')).items
+  expect(item!.kind).toBe('finance.refund')
+  const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 50_000)!
+  const view = await s.get<{ candidates: { id: string }[] }>(`/api/finance/review/${item!.id}`)
+  expect(view.candidates.map((c) => c.id)).toEqual([purchase.id])
+  // The Member says it is no refund: it stays income, and is not asked again.
+  expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(50_000)
+  // ₹100 from it four months on is too long after to be sure: Review asks, and the Member says it is the refund.
+  await captured(s, credited(10_000, '2027-03-20', 'MADE-UP STORE', '100000000306'))
+  const [later] = (await s.get<Items>('/api/review')).items
+  expect(later!.kind).toBe('finance.refund')
+  expect((await s.app.request(`/api/finance/review/${later!.id}`, s.signedIn(json('POST', { transactionId: purchase.id })))).status).toBe(200)
+  expect((await spending(s, 'from=2027-03-01&to=2027-03-31')).totalMinor).toBe(-10_000)
+})
+
+test('a payment that was a Transfer is no purchase: a credit from the same name is not its refund (TXN-22, finding 9)', async () => {
+  const s = await startWithAlerts()
+  const { savings } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+  await captured(s, credited(10_000, '2026-11-25', 'ICICI CARD PAYMENT', '100000000307'))
+  expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 10_000)!).toMatchObject({ refundOf: null })
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+test("a refund counts against the Spender of the purchase it refunds, in the refund's own period (TXN-22, TXN-31, finding 10)", async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '450.00', date: '28-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 45_000)!
+  await s.app.request(`/api/finance/transactions/${purchase.id}`, s.signedIn(json('PATCH', { spenderId: s.raviPerson })))
+  // The refund comes in Asha's inbox, in December.
+  await captured(s, credited(15_000, '2026-12-02', 'MADE-UP STORE', '100000000305'))
+  const december = await spending(s, 'from=2026-12-01&to=2026-12-31&by=spender')
+  expect(december.groups).toEqual([
+    { id: s.ashaPerson, name: expect.any(String), amountMinor: 20_000 },
+    { id: s.raviPerson, name: 'Ravi Example', amountMinor: -15_000 },
+  ])
+  expect((await spending(s, `from=2026-12-01&to=2026-12-31&persons=${s.ashaPerson}`)).totalMinor).toBe(20_000)
+})
+
+test('when a purchase is merged into another, its refund refunds the one that stays (TXN-22, finding 10)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  await captured(s, credited(15_000, '2026-11-15', 'MADE-UP STORE', '100000000305'))
+  const all = await transactionsOf(s, savings)
+  const [from, refund] = [all.find((t) => t.amountMinor === 45_000)!, all.find((t) => t.amountMinor === 15_000)!]
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  await asha.insert('transaction', { id: 'made-up-stays', account_id: savings, on_date: '2026-11-10', amount_minor: 45_000, currency: 'INR', direction: 'debit', description: 'MADE-UP STORE', status: 'provisional' })
+  await asha.transaction(async (write: any) => {
+    const whole = (id: string) => write.selectFrom('transaction').select(['id', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('id', '=', id).executeTakeFirstOrThrow()
+    await absorb(write, await whole(from.id), await whole('made-up-stays'))
+  })
+  expect((await transactionsOf(s, savings)).find((t) => t.id === refund.id)).toMatchObject({ refundOf: 'made-up-stays' })
 })

@@ -10,10 +10,10 @@ import { pair, reopened, transferOf } from './transfers.ts'
 /**
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
- * Transfer, when more than one could be (TXN-18); or only to look at an alert whose amount
+ * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -129,7 +129,8 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   const about = capture ?? (await capturesBehind(write, transactionId))[0]
   const paired = await pair(write, transactionId)
   if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
-  if (paired === 'none') await refund(write, transactionId)
+  // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
+  if (paired === 'none' && (await refund(write, transactionId)) === 'review') return about ? ask(write, about, 'finance.refund') : 'merged'
   return 'merged'
 }
 

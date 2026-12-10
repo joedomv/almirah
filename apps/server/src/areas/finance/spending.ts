@@ -66,8 +66,9 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
   const rows = await scoped
     .selectFrom('transaction')
     .innerJoin('account', 'account.id', 'transaction.account_id')
-    .leftJoin('person', 'person.id', 'transaction.spender_id')
-    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'person.name as spender_name'])
+    // A refund is of a purchase on its own Account, so the purchase is seen when the refund is.
+    .leftJoin('transaction as purchase', 'purchase.id', 'transaction.refund_of')
+    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id'])
     .where('account.proposed_for', 'is', null)
     .where('account.in_totals', '=', 1)
     // Debits, and refunds of them (TXN-22).
@@ -76,12 +77,19 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
-    .$if(persons !== undefined, (query) => query.where('transaction.spender_id', 'in', scope.length ? scope : ['']))
     .execute()
+  const names = new Map((await scoped.selectFrom('person').select(['id', 'name']).execute()).map((person) => [person.id, person.name]))
+  // A refund counts against whoever spent what it gives back, in its own period (TXN-22, TXN-31).
+  const spenderOf = (row: (typeof rows)[number]) => (row.direction === 'credit' ? row.purchase_spender_id : row.spender_id)
   const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {
     account: (row) => ({ id: row.account_id, name: row.account_name }),
-    spender: (row) => ({ id: row.spender_id, name: row.spender_name ?? 'No Spender' }),
+    spender: (row) => {
+      const id = spenderOf(row)
+      return { id, name: (id && names.get(id)) ?? 'No Spender' }
+    },
   }
-  const spent = rows.map((row) => ({ amountMinor: row.direction === 'debit' ? row.amount_minor : -row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
+  const spent = rows
+    .filter((row) => persons === undefined || scope.includes(spenderOf(row) ?? ''))
+    .map((row) => ({ amountMinor: row.direction === 'debit' ? row.amount_minor : -row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
   return { ...totalled(spent, home, rateOn), asVisibleToYou: await scoped.hidesAny('account') }
 }

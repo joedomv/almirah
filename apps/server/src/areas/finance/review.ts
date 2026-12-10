@@ -3,6 +3,7 @@ import type { Writer } from '../../core/visibility/visibility.ts'
 import { absorb, candidates, classify, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
+import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
@@ -63,6 +64,8 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const accounts = kind === 'finance.no-account' || kind === 'finance.two-accounts' ? await eligible(write, item.person_id, fields).execute() : []
   const found = kind === 'finance.duplicate' && readable && item.account_id ? (await candidates(write, item.account_id, readable.fields, item.behind ? [item.behind] : [])).all : []
   const side = kind === 'finance.transfer' && item.behind ? await sideOf(write, item.behind) : undefined
+  const credit = kind === 'finance.refund' && item.behind ? await creditOf(write, item.behind) : undefined
+  const purchases = credit ? await purchasesFor(write, credit) : []
   const otherSidesOf = side ? await otherSides(write, side) : []
   // TXN-19: the Accounts its counterparty says it may have gone into.
   const into = side ? await intoAccounts(write, side) : []
@@ -74,6 +77,7 @@ export async function reviewView(write: Writer<Tables>, id: string) {
     candidates: [
       ...found.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: null })),
       ...otherSidesOf.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: t.account_name })),
+      ...purchases.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: null })),
     ],
   }
 }
@@ -90,6 +94,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   const { readable } = item
   if (!readable) return { refused: 400, error: "This alert's amount or date could not be read, so it can only be dismissed." }
   if (item.kind === 'finance.transfer') return decideTransfer(write, item, decision, linker)
+  if (item.kind === 'finance.refund') return decideRefund(write, item, decision)
   if (item.kind !== 'finance.duplicate') {
     if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
     const account = await eligible(write, item.person_id, item.fields).where('account.id', '=', decision.accountId).executeTakeFirst()
@@ -152,5 +157,19 @@ async function decideTransfer(write: Writer<Tables>, item: { id: string; capture
   } else freed = await ruledOut(write, side.id)
   await settled(write, item, 'merged')
   for (const id of freed) await classify(write, id)
+  return { ok: 'merged' }
+}
+
+/** The credit an item's Capture is behind, as refunds need it. */
+const creditOf = (write: Writer<Tables>, id: string) => write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'description']).where('id', '=', id).where('direction', '=', 'credit').executeTakeFirst()
+
+/** TXN-22: the Member says which purchase a credit refunds, or that it refunds none (null). */
+async function decideRefund(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
+  if (!('transactionId' in decision)) return { refused: 400, error: 'Say which purchase it refunds, as transactionId, or null when it refunds none.' }
+  const credit = item.behind ? await creditOf(write, item.behind) : undefined
+  if (!credit) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  if (decision.transactionId !== null && !(await purchasesFor(write, credit)).some((t) => t.id === decision.transactionId)) return { refused: 400, error: 'That is not a purchase this credit could refund.' }
+  await refunds(write, credit.id, decision.transactionId)
+  await settled(write, item, 'merged')
   return { ok: 'merged' }
 }
