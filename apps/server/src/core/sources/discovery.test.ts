@@ -71,3 +71,81 @@ test('a Member who turns discovery off gets no suggestions, and their inbox is n
   const [item] = await s.items()
   expect(await s.get(`/api/sources/discovered/${item!.id}`)).toMatchObject({ address: 'alerts@samplepay.example' })
 })
+
+const answer = (s: Awaited<ReturnType<typeof start>>, id: string, said: string, as = s.signedIn) => s.app.request(`/api/sources/discovered/${id}`, as(jsonInit('POST', { answer: said })))
+
+test("a suggestion is the inbox Member's alone: no other Member sees its sender, its subjects or that it exists (CAP-27)", async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect(await s.items(s.asRavi)).toEqual([])
+  expect((await s.app.request(`/api/sources/discovered/${item!.id}`, s.asRavi())).status).toBe(404)
+  expect((await answer(s, item!.id, 'track', s.asRavi)).status).toBe(404)
+  const senders = JSON.stringify(await s.get('/api/sources/senders', s.asRavi))
+  expect(senders).not.toContain('samplecard')
+})
+
+test("Track adds the sender to the Almirah's Tracked senders, and its mail is fetched; it is not suggested again (CAP-5, CAP-27)", async () => {
+  const s = await start()
+  await s.daily()
+  const id = s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect((await answer(s, item!.id, 'track')).status).toBe(204)
+  expect(await s.items()).toEqual([])
+  const { senders } = await s.get<{ senders: { address: string; area: string }[] }>('/api/sources/senders', s.asRavi)
+  expect(senders).toContainEqual(expect.objectContaining({ address: 'statements@samplecard.example', area: 'finance' }))
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  expect(s.google.fetched()).toContain(id)
+  s.lands({ ...newCard, subject: 'Your Sample Card statement for December-2026 is ready' })
+  await s.daily()
+  expect(await s.items()).toEqual([])
+})
+
+test('Ignore is remembered: the sender is not suggested again, whatever comes from it (CAP-28)', async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect((await answer(s, item!.id, 'ignore')).status).toBe(204)
+  expect(await s.items()).toEqual([])
+  for (let day = 0; day < 40; day += 10) {
+    s.lands({ ...newCard, subject: `Payment due on your Sample Card in ${day + 5} days` })
+    s.clock.now += 9 * 24 * 60 * 60_000
+    await s.daily()
+  }
+  expect(await s.items()).toEqual([])
+  // Nobody else's choice: Ravi's inbox would still be asked about it.
+  expect(await s.seen(s.raviPerson, 'dismissed_sender')).toEqual([])
+})
+
+test('Ask later sets the suggestion aside for 30 days; new mail from the sender after that suggests it again (CAP-27)', async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect((await answer(s, item!.id, 'later')).status).toBe(204)
+  s.lands({ ...newCard, subject: 'Your Sample Card statement for December-2026 is ready' })
+  await s.daily()
+  expect(await s.items()).toEqual([])
+  s.clock.now += 30 * 24 * 60 * 60_000
+  await s.daily()
+  expect(await s.items()).toEqual([])
+  s.lands({ ...newCard, subject: 'Your Sample Card statement for January-2027 is ready' })
+  await s.daily()
+  expect(await s.items()).toHaveLength(1)
+})
+
+test('an answer that is none of the three is refused, and changes nothing', async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  expect((await answer(s, item!.id, 'maybe')).status).toBe(400)
+  expect(await s.items()).toEqual([item])
+})
