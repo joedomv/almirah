@@ -28,7 +28,7 @@ test('an answer of declared figures, copied as given or by value, is shown', () 
   expect(unshown('Rs. 1000 and INR 125000.00 on December 5, 2026.', figures, [])).toEqual([])
 })
 
-test.each([
+const notShown: [string, string, Parameters<typeof declared>[0]][] = [
   ['a refund turned into a payment', 'You got back ₹50.00.', { amounts: [[-50_00, 'INR']] }],
   ['an amount in another currency', 'You spent $500.00.', { amounts: [[500_00, 'INR']] }],
   ['a percentage no tool computed', 'That is 12% of it.', { amounts: [[500_00, 'INR']], counts: [12] }],
@@ -44,8 +44,10 @@ test.each([
   ['a teen in words', 'Fifteen Payees got paid.', {}],
   ['a day no result gave', 'On 6 December 2026.', { dates: ['2026-12-05'] }],
   ['a date no result gave', 'On 2026-12-06.', { dates: ['2026-12-05'] }],
-] as const)('%s is not shown', (_case, answer, figures) => {
-  expect(unshown(answer, declared(figures as Parameters<typeof declared>[0]), []).length).toBeGreaterThan(0)
+]
+
+test.each(notShown)('%s is not shown', (_case, answer, figures) => {
+  expect(unshown(answer, declared(figures), []).length).toBeGreaterThan(0)
 })
 
 test('digits in a label, a Payee name or a masked Account ending are no figure, and the label itself may be copied', () => {

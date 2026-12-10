@@ -65,6 +65,16 @@ export interface ToolRun<DB> {
 /** A tool's answer: `result` is sent to the model as it is, built with `ToolRun`'s helpers. `asVisibleToYou` is the server's alone. */
 export type ToolResult = { result: Record<string, unknown>; links: Link[]; used: Used; asVisibleToYou: boolean } | { error: string }
 
+/** What a question is answered with: the answer and its links as the Member may read them now, and "How I got this". */
+export interface Answered {
+  conversationId: string
+  answer: string
+  verified: boolean
+  links: Link[]
+  steps: { tool: string; input: unknown; result: unknown }[]
+  asVisibleToYou: boolean
+}
+
 /** A read-only tool an Area offers Ask (ASK-4, ASK-5). `run` checks its own input (ASK-8) and reads only through `run.read`. */
 export interface Tool<DB> extends ToolDefinition {
   run(input: Record<string, unknown>, run: ToolRun<DB>): Promise<ToolResult>
@@ -219,7 +229,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
   }
 
   /** One question, start to end (ASK-1, ASK-3). */
-  async function answer(scoped: Scoped<Tables>, viewer: Viewer, { question, conversationId, about }: Body): Promise<{ status: 200; body: object } | { status: 400 | 404 | 409 | 429 | 503; body: { error: string } }> {
+  async function answer(scoped: Scoped<Tables>, viewer: Viewer, { question, conversationId, about }: Body): Promise<{ status: 200; body: Answered } | { status: 400 | 404 | 409 | 429 | 503; body: { error: string } }> {
     const read = readerOf(scoped)
     const refused = (status: 400 | 404 | 409 | 429 | 503, error: string) => ({ status, body: { error } })
     // ASK-17: with AI off, nothing is sent.
@@ -297,10 +307,10 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
     const steps: { tool: string; input: unknown; result: unknown }[] = []
     const links: Link[] = context ? [context.link] : []
     const used: Used = {}
-    const use = (more: Used) => {
+    const addUsed = (more: Used) => {
       for (const [table, ids] of Object.entries(more)) used[table] = [...(used[table] ?? []), ...ids]
     }
-    if (context) use(context.used)
+    if (context) addUsed(context.used)
     let asVisibleToYou = false
     let said: string | undefined
     let late = false
@@ -339,7 +349,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           const value: JSONValue = JSON.parse(JSON.stringify('error' in answered ? { error: answered.error } : answered.result))
           if (!('error' in answered)) {
             links.push(...answered.links)
-            use(answered.used)
+            addUsed(answered.used)
             asVisibleToYou ||= answered.asVisibleToYou
           }
           steps.push({ tool: call.name, input, result: value })
@@ -380,7 +390,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
     const names = view.gone ? undefined : await namesFor(read, ins, steps.map((step) => JSON.stringify(step)))
     if (view.gone || !names) return { status: 200, body: { conversationId: id, answer: GONE, verified: false, links: [], steps: [], asVisibleToYou: false } }
     const restore = (said: string) => ins.restore(said, names)
-    return { status: 200, body: { conversationId: id, answer: view.answer, verified, links: view.links, steps: steps.map((step) => restoredIn(step, restore)), asVisibleToYou } }
+    return { status: 200, body: { conversationId: id, answer: view.answer, verified, links: view.links, steps: steps.map((step) => ({ tool: step.tool, input: restoredIn(step.input, restore), result: restoredIn(step.result, restore) })), asVisibleToYou } }
   }
 
   return (
@@ -413,8 +423,8 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           if (asking.has(personId)) return c.json({ error: 'You are already asking a question. Wait for its answer, then ask again.' }, 409)
           asking.add(personId)
           try {
-            const { status, body } = await answer(c.var.scoped, c.var.viewer, c.req.valid('json'))
-            return c.json(body, status)
+            const answered = await answer(c.var.scoped, c.var.viewer, c.req.valid('json'))
+            return answered.status === 200 ? c.json(answered.body, 200) : c.json(answered.body, answered.status)
           } finally {
             asking.delete(personId)
           }

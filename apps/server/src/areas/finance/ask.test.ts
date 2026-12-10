@@ -485,9 +485,8 @@ describe('one question costs a bounded amount (review finding 9)', () => {
     const s = await startWithAlerts({ asker })
     for (let i = 0; i < 52; i++) await accountWithSpend(s, s.signedIn, { name: `Made-up wallet ${i}`, ownerId: s.ashaPerson, isPrivate: false, amountMinor: 100 + i })
     const { body } = await ask(s, 'Which wallets?')
-    const result = body.steps[0]!.result as { groups: unknown[]; notListed: string }
-    expect(result.groups).toHaveLength(50)
-    expect(result.notListed).toBe('and 2 more')
+    expect(body.steps[0]!.result).toHaveProperty('groups.length', 50)
+    expect(body.steps[0]!.result).toMatchObject({ notListed: 'and 2 more' })
   })
 
   test(`a Member may ask ${DAILY_QUESTIONS} questions a day`, async () => {
