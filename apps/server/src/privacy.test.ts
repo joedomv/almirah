@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
+import { billsDaily } from './areas/finance/bills-daily.ts'
 import { capturing } from './areas/finance/proposed.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -54,7 +55,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[] } }
+type Here = { seen: string | undefined; suggested: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[] }; billed: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -114,6 +115,12 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'DELETE /api/finance/categories/:id': { path: (here: Here) => `/api/finance/categories/${here.spares.category.shift()}`, body: {} },
   // CAT-4: the example Payee, which no Transaction names, so every Full Member sees it.
   'PATCH /api/finance/payees/:id': { path: (here: Here) => `/api/finance/payees/${here.ids.payee}`, body: { name: 'Made-up renamed payee' } },
+  'POST /api/finance/bills': { body: (here: Here) => ({ accountId: here.ids.account, name: 'Made-up water', every: 'month', expectedMinor: 30_000, dueOn: '2026-03-20' }), ignore: ['id'] },
+  'PATCH /api/finance/bills/:id': { path: (here: Here) => `/api/finance/bills/${here.ids.bill}`, body: { name: 'Made-up renamed bill' } },
+  'DELETE /api/finance/bills/:id': { path: (here: Here) => `/api/finance/bills/${here.spares.bill.shift()}`, body: {} },
+  'POST /api/finance/bills/suggestions/:id/confirm': { path: (here: Here) => `/api/finance/bills/suggestions/${here.spares.suggestion.shift()}/confirm`, body: { dueOn: '2026-03-20' } },
+  'POST /api/finance/bills/suggestions/:id/dismiss': { path: (here: Here) => `/api/finance/bills/suggestions/${here.spares.suggestion.shift()}/dismiss`, body: {} },
+  'PATCH /api/finance/cycles/:id': { path: (here: Here) => `/api/finance/cycles/${here.ids.cycle}`, body: { status: 'skipped' } },
   'POST /api/finance/payees/:id/merge': { path: (here: Here) => `/api/finance/payees/${here.spares.payee.shift()}/merge`, body: (here: Here) => ({ into: here.ids.payee }) },
   'POST /api/backups/later': { body: {} },
   // The backup password is set once (OPS-16), so Ravi, who goes first, leaves out saying he saved it and is refused;
@@ -196,9 +203,9 @@ async function world(privateIds?: Record<string, string>) {
   const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
   const ashaId = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
   const asAsha = s.visibility.scoped<any>({ personId: ashaId, role: 'full', guardianOf: [] })
-  const routed = async (account: string, reference: string | null, amountMinor = 31_400, description = alert.fields.description) => {
+  const routed = async (account: string, reference: string | null, amountMinor = 31_400, description = alert.fields.description, date = alert.fields.date) => {
     const id = newId()
-    const fields = { ...alert.fields, identifier: { type: 'account' as const, value: account }, amountMinor, reference, description }
+    const fields = { ...alert.fields, identifier: { type: 'account' as const, value: account }, amountMinor, reference, description, date }
     await asAsha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: ashaId, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
     await asAsha.transaction((write: any) => capturing.route({ id, kind: 'finance.alert.made-up', personId: ashaId, fields }, write))
   }
@@ -277,12 +284,24 @@ async function world(privateIds?: Record<string, string>) {
   const unpaired = privateIds && { debit: newId(), credit }
   if (unpaired) await transaction(unpaired.debit, privateIds!.account!, 'debit')
   // Spares for the requests that delete a Category or merge a Payee away: one for each sender.
-  const spares = { category: [newId(), newId()], payee: [newId(), newId()] }
+  const spares = { category: [newId(), newId()], payee: [newId(), newId()], bill: [newId(), newId()], suggestion: [newId(), newId(), newId(), newId()] }
   for (const id of spares.category) await db.insertInto('category').values({ id, name: 'Made-up spare', parent_id: null, kind: 'expense', builtin: null }).execute()
   // On the example Payee's side, so merging one into it is allowed.
+  // Bills on Asha's open example Account, to delete, and suggestions, to confirm and to dismiss: one of each for each sender.
+  for (const id of [...spares.bill, ...spares.suggestion]) {
+    const status = spares.bill.includes(id) ? 'confirmed' : 'suggested'
+    await db.insertInto('bill').values({ ...declared.bill!.example, id, account_id: ids.account, name: 'Made-up spare bill', status, first_due: '2026-03-20' }).execute()
+  }
   for (const id of spares.payee) await db.insertInto('payee').values({ id, name: 'Made-up spare payee', kind: 'business', named_by: 'code', held_for: null, owner_id: asha.personId, private: 0 }).execute()
   // On both: a payment from the Almirah's Account to a clinic (open question 3).
   await routed('9916', '100000000016', 31_600, 'MADE-UP CLINIC')
+  // On the second only: three monthly payments from Asha's own Private Account to a tutor, which the daily Bills job, run as
+  // each Member, suggests as a Bill of that Account (CAT-18): seen by those who see the Account alone.
+  if (privateIds) for (const [i, date] of ['2025-12-04', '2026-01-05', '2026-02-04'].entries()) await routed('9917', `10000000002${i}`, 250_000, 'MADE-UP PRIVATE TUTOR', date)
+  for (const viewer of [ashaId, await (async () => (await s.db.selectFrom('member').select('personId').where('email', '=', 'ravi@example.test').executeTakeFirstOrThrow()).personId)()]) {
+    await billsDaily(() => '2026-03-04')(s.visibility.scoped<any>({ personId: viewer, role: 'full', guardianOf: [] }))
+  }
+  const billed = (await finance.selectFrom('bill').select('id').where('name', 'like', '%Tutor%').executeTakeFirst())?.id
   let apart: number | undefined
   let clinic: { payee: Row; alias: Row; shared: Row } | undefined
   if (privateIds) {
@@ -318,7 +337,7 @@ async function world(privateIds?: Record<string, string>) {
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
   const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested }, apart, clinic }
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -577,5 +596,19 @@ test("a Private payment's Payee, alias and rule reach nobody else, by any route,
   for (const [table, id] of [['payee', payee.id], ['payee_alias', alias.id]] as const) {
     expect(await withPrivate.visibility.scoped<any>(withPrivate.ravi).selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
     expect(await withPrivate.visibility.scoped<any>({ personId: withPrivate.kavi, role: 'limited', guardianOf: [] }).selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
+  }
+})
+
+test("a Bill suggested from Asha's Private Account's payments, and her Private Bill with its Cycle, reach nobody who cannot see the Account: not Ravi by any route, Home, Notifications and Spending included, nor in any count (ADR 0003, CAT-18)", async () => {
+  const { billed } = withPrivate.here
+  // It is real: Asha sees it, and her Private example Bill and Cycle, which is due (the reminder a phone would schedule).
+  expect(billed).toEqual(expect.any(String))
+  const hers = JSON.parse(ashas['GET /api/finance/bills']!.raw).bills
+  expect(hers.map((bill: { id: string }) => bill.id)).toEqual(expect.arrayContaining([billed, privateIds.bill]))
+  expect(hers.find((bill: { id: string }) => bill.id === privateIds.bill).cycles).toEqual([expect.objectContaining({ id: privateIds.cycle, status: 'due' })])
+  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [billed!, privateIds.bill!, privateIds.cycle!, 'Tutor']) expect(answer.raw, key).not.toContain(secret)
+  for (const table of ['bill', 'cycle']) {
+    expect(counts.with[table], table).toBe(counts.without[table])
+    expect(rows.stranger[table]).toEqual([])
   }
 })
