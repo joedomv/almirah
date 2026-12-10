@@ -21,7 +21,7 @@ export const billsDaily = (today: () => string) => (scoped: Scoped<Tables>) =>
       const status = await billed(write, { id: capture.id, personId: capture.person_id, fields: { ...fields, amountMinor: fields.amountMinor, date: fields.date } })
       if (status !== 'new') await write.update('capture', capture.id, { status })
     }
-    await suggestRepeated(write)
+    await suggestRepeated(write, today())
     await suggestOwn(write)
     await rolledOver(write, today())
     // ADR 0014: and what a change of Owner or Private made unfit to show paid, among the Bills the Member who made it could not see.

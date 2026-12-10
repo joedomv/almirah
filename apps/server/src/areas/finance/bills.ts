@@ -302,43 +302,60 @@ const MONTH_SLACK_DAYS = 4
 
 const daysBetween = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / (24 * 60 * 60_000)
 
+/** CAT-18: how far back repeated payments are looked for: a little over a year. */
+const LOOK_BACK_DAYS = 400
+
+/** Whether two amounts are within 20% of each other (CAT-18). */
+const near = (a: number, b: number) => 5 * Math.max(a, b) <= 6 * Math.min(a, b)
+
 /**
- * CAT-18: the latest run of payments that are monthly within four days of each other, with amounts within 20% of each other.
- * `payments` are one Payee's on one Account, oldest first.
+ * CAT-18: the latest run of at least three payments a month apart (within four days), with amounts within 20% of each
+ * other, among one Payee's payments on one Account, oldest first. A payment of another amount between them (a deposit
+ * beside the rent) does not break it; one of about the same amount does, as that is frequent buying, not a Bill.
  */
 export function steadyRun<P extends { on_date: string; amount_minor: number }>(payments: readonly P[]): P[] {
-  const run: P[] = []
-  for (const payment of [...payments].reverse()) {
-    const later = run[0]
-    if (later && daysBetween(nextDue(payment.on_date, { every: 'month', every_days: null }), later.on_date) > MONTH_SLACK_DAYS) break
-    const amounts = [...run, payment].map((p) => p.amount_minor)
-    if (5 * Math.max(...amounts) > 6 * Math.min(...amounts)) break
-    run.unshift(payment)
+  for (let end = payments.length - 1; end >= REPEATS - 1; end--) {
+    const run = [payments[end]!]
+    for (let i = end - 1; i >= 0; i--) {
+      const payment = payments[i]!
+      const amounts = [...run.map((p) => p.amount_minor), payment.amount_minor]
+      if (daysBetween(nextDue(payment.on_date, { every: 'month', every_days: null }), run[0]!.on_date) <= MONTH_SLACK_DAYS && near(Math.max(...amounts), Math.min(...amounts))) run.unshift(payment)
+    }
+    if (run.length < REPEATS) continue
+    const [low, high] = [Math.min(...run.map((p) => p.amount_minor)), Math.max(...run.map((p) => p.amount_minor))]
+    const between = payments.filter((p) => !run.includes(p) && p.on_date >= run[0]!.on_date && p.on_date <= run.at(-1)!.on_date)
+    if (!between.some((p) => near(p.amount_minor, low) || near(p.amount_minor, high))) return run
   }
-  return run
+  return []
 }
 
-/** CAT-18: suggests a Bill for each Payee paid steadily from an Account the Viewer sees, unless the Account has one for it already. */
-export async function suggestRepeated(write: Writer<Tables>) {
+/**
+ * CAT-18: suggests a Bill for each Payee paid steadily from an Account the Viewer sees in the last thirteen months or so,
+ * unless the Account has one for it already. Transfers, and payments refunded in full, are no payment to a Payee.
+ */
+export async function suggestRepeated(write: Writer<Tables>, today: string) {
   const payments = await write
     .selectFrom('transaction')
     .innerJoin('account', 'account.id', 'transaction.account_id')
     .innerJoin('payee', 'payee.id', 'transaction.payee_id')
-    .select(['transaction.account_id', 'transaction.payee_id', 'payee.name', 'transaction.on_date', 'transaction.amount_minor'])
+    .select(['transaction.id', 'transaction.account_id', 'transaction.payee_id', 'transaction.currency', 'payee.name', 'transaction.on_date', 'transaction.amount_minor'])
+    .select((eb) => eb.selectFrom('transaction as refund').whereRef('refund.refund_of', '=', 'transaction.id').select((r) => r.fn.sum<number>('refund.amount_minor').as('n')).as('refunded'))
     .where('account.proposed_for', 'is', null)
     .where('transaction.direction', '=', 'debit')
+    .where('transaction.on_date', '>=', shifted(today, -LOOK_BACK_DAYS))
+    .where('transaction.id', 'not in', write.selectFrom('transfer').select('debit_id'))
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()
   const byPayee = new Map<string, typeof payments>()
-  for (const p of payments) {
-    const key = `${p.account_id} ${p.payee_id}`
+  for (const p of payments.filter((p) => Number(p.refunded ?? 0) < p.amount_minor)) {
+    const key = `${p.account_id} ${p.payee_id} ${p.currency}`
     byPayee.set(key, [...(byPayee.get(key) ?? []), p])
   }
   for (const group of byPayee.values()) {
     const run = steadyRun(group)
     const last = run.at(-1)
-    if (run.length < REPEATS || !last) continue
+    if (!last) continue
     const fixed = run.every((p) => p.amount_minor === last.amount_minor) ? 1 : 0
     await suggest(write, { account_id: last.account_id, kind: 'payee', name: last.name, payee_id: last.payee_id, instruction: null, expected_minor: last.amount_minor, first_due: nextDue(last.on_date, { every: 'month', every_days: null }), fixed })
   }

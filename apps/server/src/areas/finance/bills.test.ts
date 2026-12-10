@@ -552,3 +552,30 @@ test('a notice under a new instruction id for the same Payee is a Bill of its ow
   expect((await bills(s)).find((b) => b.id === first!.id)!.cycles.map((c) => c.dueOn)).toEqual(['2026-12-27'])
   expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([expect.objectContaining({ instruction: 'Zx9cVb8NmL', dueOn: '2026-12-28' })])
 })
+
+const rent = (date: string, amountMinor = 2_500_000) => ({ description: 'MADE-UP LANDLORD', date, amountMinor })
+
+test.each([
+  ['three monthly rents, and a deposit of another amount in between and after', 1, [rent('2026-09-05'), rent('2026-09-20', 5_000_000), rent('2026-10-05'), rent('2026-11-05'), rent('2026-11-20', 300_000)]],
+  ['weekly purchases of about the same amount, some a month apart', 0, ['2026-09-05', '2026-09-12', '2026-09-19', '2026-09-26', '2026-10-03', '2026-10-05', '2026-10-12', '2026-10-19', '2026-11-05'].map((d) => rent(d))],
+  ['three monthly payments more than thirteen months ago', 0, [rent('2025-07-05'), rent('2025-08-05'), rent('2025-09-05')]],
+])('%s: %i Bill suggestions (CAT-18, review finding 11)', async (_what, count, payments) => {
+  const s = await startWithAlerts()
+  await shared(s)
+  for (const payment of payments) await captured(s, payment)
+  await daily(s)
+  expect((await suggestions(s)).filter((b) => b.name.match(/landlord/i))).toHaveLength(count)
+})
+
+test('payments that are Transfers, or refunded in full, are no repeated payment (CAT-18, review finding 11)', async () => {
+  const s = await startWithAlerts()
+  await shared(s)
+  // An SIP each month, into Asha's own investments: a Transfer (TXN-19).
+  await identified(s, 'investment', '7704', { ownerId: s.ashaPerson })
+  for (const date of ['2026-09-05', '2026-10-05', '2026-11-05']) await captured(s, { description: 'MADE-UP CLEARING CORP', date, amountMinor: 500_000 })
+  // Three monthly payments to a shop, the middle one refunded in full.
+  for (const date of ['2026-09-07', '2026-10-07', '2026-11-07']) await captured(s, { description: 'MADE-UP GADGETS STORE', date, amountMinor: 300_000 })
+  await captured(s, { description: 'MADE-UP GADGETS STORE', direction: 'credit', date: '2026-10-08', amountMinor: 300_000 })
+  await daily(s)
+  expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([])
+})
