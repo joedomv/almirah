@@ -1,70 +1,81 @@
 import { newId } from '../../core/db/id.ts'
-import { Refused, type Writer } from '../../core/visibility/visibility.ts'
+import { Refused, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { counterpartyOf } from './counterparty.ts'
 import { shifted } from './parsers/alert.ts'
+import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import type { AccountKind, Tables } from './schema/tables.ts'
 
 // Transfers between the Almirah's own Accounts (TXN-18 to TXN-21).
+//
+// Which Accounts may pair at all: two of one Person's, or any with one of the Almirah's. A Transfer across two Members'
+// Accounts is never made, by the rule or by a Member, so a Member who speaks for one side's Owner can always see what that
+// side is paired with (see `mayLink`).
 
-/** A Transaction as pairing needs it. */
-interface Side {
+/** A Transaction as pairing needs it, with its Account's Owner. */
+export interface Side {
   id: string
   account_id: string
+  owner_id: string | null
   amount_minor: number
   currency: string
   direction: 'debit' | 'credit'
   on_date: string
-}
-
-/** A Transaction as a counterparty pattern needs it: who spent it, and to whom (TXN-19). */
-interface Paid extends Side {
   description: string | null
   spender_id: string | null
+  member_set: string
 }
 
 const opposite = { debit: 'credit', credit: 'debit' } as const
 
+/** TXN-14: a Member linked, unlinked or ruled out this Transaction's Transfer, so the rule never pairs it again. */
+const decided = (t: { member_set: string }) => JSON.parse(t.member_set).includes('transfer')
+
+/** A Transaction on a confirmed Account, as the Viewer sees it: one on a proposed Account is paired once that is confirmed. */
+export const sideOf = (write: Writer<Tables>, id: string): Promise<Side | undefined> =>
+  write
+    .selectFrom('transaction')
+    .innerJoin('account', 'account.id', 'transaction.account_id')
+    .select(['transaction.id', 'transaction.account_id', 'account.owner_id', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'transaction.description', 'transaction.spender_id', 'transaction.member_set'])
+    .where('transaction.id', '=', id)
+    .where('account.proposed_for', 'is', null)
+    .executeTakeFirst()
+
+/** The Transfer a Transaction is a side of, as the Viewer sees it. */
+export const transferOf = (write: Writer<Tables>, transactionId: string) =>
+  write
+    .selectFrom('transfer')
+    .select(['id', 'debit_id', 'credit_id', 'to_account_id', 'linked_by'])
+    .where((eb) => eb.or([eb('debit_id', '=', transactionId), eb('credit_id', '=', transactionId)]))
+    .executeTakeFirst()
+
 /**
- * TXN-18: the Transactions the Viewer sees that may be the other side of `t`: on another confirmed Account, the opposite
- * direction, the same amount and currency, within three days, and in no Transfer a Member linked (TXN-14).
+ * TXN-18: the Transactions the Viewer sees that may be the other side of `t`: on another confirmed Account that may pair
+ * with its own, the opposite direction, the same amount and currency, within three days; and neither ruled out by a Member
+ * nor in a Transfer a Member linked (TXN-14).
  */
 export const otherSides = (write: Writer<Tables>, t: Side) =>
   write
     .selectFrom('transaction')
     .innerJoin('account', 'account.id', 'transaction.account_id')
-    .select(['transaction.id', 'transaction.account_id', 'account.name as account_name', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'transaction.description'])
+    .select(['transaction.id', 'transaction.account_id', 'account.owner_id', 'account.name as account_name', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'transaction.description', 'transaction.spender_id', 'transaction.member_set'])
     .where('account.proposed_for', 'is', null)
     .where('transaction.account_id', '!=', t.account_id)
+    .$if(t.owner_id !== null, (query) => query.where((eb) => eb.or([eb('account.owner_id', 'is', null), eb('account.owner_id', '=', t.owner_id)])))
     .where('transaction.direction', '=', opposite[t.direction])
     .where('transaction.amount_minor', '=', t.amount_minor)
     .where('transaction.currency', '=', t.currency)
     .where('transaction.on_date', '>=', shifted(t.on_date, -3))
     .where('transaction.on_date', '<=', shifted(t.on_date, 3))
+    .where('transaction.member_set', 'not like', '%"transfer"%')
     .where('transaction.id', 'not in', write.selectFrom('transfer').select('debit_id').where('linked_by', '=', 'member'))
-    .where('transaction.id', 'not in', write.selectFrom('transfer').select('credit_id').where('linked_by', '=', 'member'))
+    .where('transaction.id', 'not in', write.selectFrom('transfer').select('credit_id').where('linked_by', '=', 'member').where('credit_id', 'is not', null))
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()
 
-/** A Transaction on a confirmed Account, as the Viewer sees it: one on a proposed Account is paired once that is confirmed. */
-export const sideOf = (write: Writer<Tables>, id: string) =>
-  write
-    .selectFrom('transaction')
-    .innerJoin('account', 'account.id', 'transaction.account_id')
-    .select(['transaction.id', 'transaction.account_id', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'transaction.description', 'transaction.spender_id', 'transaction.member_set'])
-    .where('transaction.id', '=', id)
-    .where('account.proposed_for', 'is', null)
-    .executeTakeFirst()
-
-/** TXN-14: a Member linked or unlinked this Transaction's Transfer, so the rule never pairs it again. */
-const memberLinked = (t: { member_set: string }) => JSON.parse(t.member_set).includes('transfer')
-
-export async function setByMember(write: Writer<Tables>, t: { id: string; member_set: string }) {
-  if (!memberLinked(t)) await write.update('transaction', t.id, { member_set: JSON.stringify([...JSON.parse(t.member_set), 'transfer']) })
-}
-
 /**
- * TXN-19: debits whose counterparty says where the money went, though no alert comes from there: to a clearing corporation,
- * into an investment Account (an SIP); an EMI, into a loan Account. A Transfer's other side is made there.
+ * TXN-19: debits whose counterparty says where the money went, though no alert may ever come from there: to a clearing
+ * corporation, into an investment Account (an SIP); an EMI, into a loan Account.
  */
 const patterns: { counterparty: RegExp; kinds: readonly AccountKind[] }[] = [
   { counterparty: /\bclearing\b/i, kinds: ['investment'] },
@@ -73,14 +84,14 @@ const patterns: { counterparty: RegExp; kinds: readonly AccountKind[] }[] = [
 
 /**
  * The Accounts a debit's counterparty says it went into (TXN-19): the Spender's own, confirmed, of the kind its pattern
- * names, among those the Viewer sees. None for a debit no pattern recognises, or with no Spender.
+ * names, among those the Viewer sees, when the debit's Account may pair with them. None for a debit no pattern recognises.
  */
-export async function intoAccounts(write: Writer<Tables>, t: Paid) {
+export async function intoAccounts(write: Writer<Tables>, t: Side) {
   const pattern = t.direction === 'debit' && t.description ? patterns.find(({ counterparty }) => counterparty.test(t.description!)) : undefined
-  if (!pattern || t.spender_id === null) return []
+  if (!pattern || t.spender_id === null || (t.owner_id !== null && t.owner_id !== t.spender_id)) return []
   return write
     .selectFrom('account')
-    .select(['id', 'name'])
+    .select(['id', 'name', 'owner_id'])
     .where('proposed_for', 'is', null)
     .where('owner_id', '=', t.spender_id)
     .where('kind', 'in', pattern.kinds)
@@ -90,60 +101,96 @@ export async function intoAccounts(write: Writer<Tables>, t: Paid) {
     .execute()
 }
 
-/** TXN-19: the other side of a recognised debit, made in the Account it went into, and the two linked as a Transfer. */
-export async function intoAccount(write: Writer<Tables>, t: Paid, accountId: string, linkedBy: 'rule' | 'member') {
-  const credit = { ...t, id: newId(), account_id: accountId, direction: 'credit' as const }
-  await write.insert('transaction', {
-    id: credit.id,
-    account_id: accountId,
-    on_date: t.on_date,
-    amount_minor: t.amount_minor,
-    currency: t.currency,
-    direction: 'credit',
-    description: t.description,
-    spender_id: t.spender_id,
-    status: 'provisional',
-  })
-  await linkTransfer(write, t, credit, linkedBy)
-}
-
-/** The Transfer a Transaction is a side of, as the Viewer sees it. */
-export const transferOf = (write: Writer<Tables>, transactionId: string) =>
+/** One-sided Transfers into `t`'s Account that `t`, a credit, may be the credit side of (TXN-19): the same amount, within three days. */
+const waitingFor = (write: Writer<Tables>, t: Side) =>
   write
     .selectFrom('transfer')
-    .select(['id', 'debit_id', 'credit_id', 'linked_by'])
-    .where((eb) => eb.or([eb('debit_id', '=', transactionId), eb('credit_id', '=', transactionId)]))
-    .executeTakeFirst()
+    .innerJoin('transaction as debit', 'debit.id', 'transfer.debit_id')
+    .select(['transfer.id', 'transfer.debit_id', 'transfer.linked_by'])
+    .where('transfer.credit_id', 'is', null)
+    .where('transfer.to_account_id', '=', t.account_id)
+    .where('debit.amount_minor', '=', t.amount_minor)
+    .where('debit.currency', '=', t.currency)
+    .where('debit.on_date', '>=', shifted(t.on_date, -3))
+    .where('debit.on_date', '<=', shifted(t.on_date, 3))
+    .orderBy('transfer.id')
+    .execute()
 
-/** Links two Transactions as a Transfer, the debit first. */
-export async function linkTransfer(write: Writer<Tables>, one: Side, other: Side, linkedBy: 'rule' | 'member') {
-  const [debit, credit] = one.direction === 'debit' ? [one, other] : [other, one]
+/** Links a debit and its credit, or for a one-sided Transfer the Account it went into, as a Transfer. */
+async function linked(write: Writer<Tables>, debit: Side, credit: Side | null, toAccountId: string, linkedBy: 'rule' | 'member') {
   const id = newId()
-  await write.insert('transfer', { id, debit_id: debit.id, credit_id: credit.id, linked_by: linkedBy })
+  await write.insert('transfer', { id, debit_id: debit.id, credit_id: credit?.id ?? null, to_account_id: toAccountId, linked_by: linkedBy })
   return id
 }
 
+/** The two sides of a pair, the debit first. */
+const ordered = (one: Side, other: Side): [Side, Side] => (one.direction === 'debit' ? [one, other] : [other, one])
+
+/** What tells a matching amount and date apart from chance (TXN-19): a pattern, or one side's alert naming the other Account. */
+async function corroborated(write: Writer<Tables>, debit: Side, credit: Side) {
+  // A card bill payment: the card's own alert says a payment was received.
+  const kinds = await write
+    .selectFrom('transaction_capture')
+    .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+    .select('capture.kind')
+    .where('transaction_capture.transaction_id', '=', credit.id)
+    .execute()
+  if (kinds.some(({ kind }) => kind === iciciCardPayment.kind)) return true
+  return (await names(write, debit.description, credit.account_id)) || (await names(write, credit.description, debit.account_id))
+}
+
+/** An alert's other side names an Account: one of its identifiers, or its Owner's own name. */
+async function names(write: Writer<Tables>, description: string | null, accountId: string) {
+  const said = counterpartyOf(description)
+  if (!said) return false
+  const identifiers = await write.selectFrom('account_identifier').select('value').where('account_id', '=', accountId).execute()
+  if (identifiers.some(({ value }) => new RegExp(`(^|[^0-9A-Z])${value.toUpperCase().replace(/[^0-9A-Z]/g, '')}($|[^0-9A-Z])`).test(said))) return true
+  const owner = await write.selectFrom('account').innerJoin('person', 'person.id', 'account.owner_id').select('person.name').where('account.id', '=', accountId).executeTakeFirst()
+  return owner !== undefined && counterpartyOf(owner.name) === said
+}
+
+export type Paired = 'paired' | 'none' | 'ambiguous'
+
 /**
- * TXN-18: a Transaction in no Transfer is paired with the other side the Viewer can see, when nothing else could be either
- * side: one Transaction could be its other side, and nothing but it could be that one's. When the evidence cannot tell one
- * pair from another (two debits and one credit of the same amount), it is `ambiguous`, for Review, and nothing is guessed:
- * a pair the rule made earlier stays until the Member decides.
+ * TXN-18, TXN-19: pairs a Transaction in no Transfer, when the evidence settles it:
+ * - a credit takes the one one-sided Transfer waiting in its Account for it;
+ * - one Transaction could be its other side, nothing else could be that one's, and a pattern or an alert corroborates it;
+ * - with no other side, a debit's counterparty names the one Account it went into.
+ * Anything else that matches is `ambiguous`, for Review ("Is this a Transfer?"), and nothing is guessed. A pair the rule made
+ * that this Transaction now contests is reopened: it goes, and this one's Review item decides.
  */
-export async function pair(write: Writer<Tables>, transactionId: string): Promise<'paired' | 'none' | 'ambiguous'> {
+export async function pair(write: Writer<Tables>, transactionId: string): Promise<Paired> {
   const t = await sideOf(write, transactionId)
-  if (!t || memberLinked(t) || (await transferOf(write, t.id))) return 'none'
-  const [other, ...more] = await otherSides(write, t)
-  if (!other) {
-    // No alert shows the other side: the counterparty may say which Account it is in. Where there is none, it is spending (TXN-21).
+  if (!t || decided(t) || (await transferOf(write, t.id))) return 'none'
+  if (t.direction === 'credit') {
+    const waiting = await waitingFor(write, t)
+    if (waiting.length === 1) {
+      await write.update('transfer', waiting[0]!.id, { credit_id: t.id })
+      return 'paired'
+    }
+    if (waiting.length > 1) return 'ambiguous'
+  }
+  const candidates = await otherSides(write, t)
+  if (candidates.length === 0) {
     const [into, ...others] = await intoAccounts(write, t)
     if (!into) return 'none'
     if (others.length > 0) return 'ambiguous'
-    await intoAccount(write, t, into.id, 'rule')
+    await linked(write, t, null, into.id, 'rule')
     return 'paired'
   }
-  if (more.length > 0 || (await otherSides(write, other)).some((rival) => rival.id !== t.id)) return 'ambiguous'
+  if (candidates.length > 1) return 'ambiguous'
+  const other = candidates[0]!
+  const rivals = (await otherSides(write, other)).filter((rival) => rival.id !== t.id)
+  const taken = await transferOf(write, other.id)
+  if (taken || rivals.length > 0) {
+    // A pair the rule made with one of the rivals is contested now: it is reopened, for the Member to decide.
+    if (taken?.linked_by === 'rule' && rivals.some((rival) => rival.id === taken.debit_id || rival.id === taken.credit_id)) await write.delete('transfer', taken.id)
+    return taken?.linked_by === 'member' ? 'none' : 'ambiguous'
+  }
+  const [debit, credit] = ordered(t, other)
+  if (!(await corroborated(write, debit, credit))) return 'ambiguous'
   try {
-    await linkTransfer(write, t, other, 'rule')
+    await linked(write, debit, credit, credit.account_id, 'rule')
   } catch (e) {
     // The other side is already paired with one this Viewer cannot see: to them it stays as it was, and nothing is said.
     if (e instanceof Refused) return 'none'
@@ -152,40 +199,89 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   return 'paired'
 }
 
-/**
- * TXN-20: a Member links a debit and a credit on two Accounts as a Transfer, whatever their amounts. Neither may be in a
- * Transfer already, seen or not: both are answered alike, so a hidden one is never told apart.
- */
-export async function linkByMember(write: Writer<Tables>, debitId: string, creditId: string): Promise<{ id: string } | { refused: 400 | 404 | 409; error: string }> {
-  const [debit, credit] = [await sideOf(write, debitId), await sideOf(write, creditId)]
-  if (!debit || !credit) return { refused: 404, error: 'There is no Transaction with that id.' }
-  if (debit.direction !== 'debit' || credit.direction !== 'credit') return { refused: 400, error: 'Give a debit as debitId and a credit as creditId.' }
-  if (debit.account_id === credit.account_id) return { refused: 400, error: 'A Transfer moves money between two Accounts.' }
-  const taken = { refused: 409 as const, error: 'One of them is part of a Transfer already: unlink that first.' }
-  if ((await transferOf(write, debit.id)) || (await transferOf(write, credit.id))) return taken
-  try {
-    const id = await linkTransfer(write, debit, credit, 'member')
-    for (const side of [debit, credit]) await setByMember(write, side)
-    return { id }
-  } catch (e) {
-    if (e instanceof Refused) return taken
-    throw e
-  }
+/** Who is linking, as `mayLink` needs it: the Viewer, and whether they see every Account (`hidesAny` is false). */
+export interface Linker {
+  viewer: Viewer
+  seesAll: boolean
 }
 
 /**
- * TXN-20: a Member unlinks a Transfer; neither side is paired by the rule again (TXN-14). A side made for the Transfer from
- * no alert (TXN-19) goes with it. False when the Viewer sees no such Transfer.
+ * Whether a Member may link a Transaction on an Account of this Owner (TXN-20), decided before anything is said about the
+ * Transaction's own Transfer, so an answer never tells of a Transfer they cannot see. They may when they would see whatever
+ * it could be paired with: a Full Member who speaks for its Owner (that Person or their Guardian) sees all of that Person's
+ * Accounts and the Almirah's; one of the Almirah's may pair with anyone's, so only a Member who sees every Account may.
  */
+const mayLink = ({ viewer, seesAll }: Linker, ownerId: string | null) =>
+  viewer.role === 'full' && (ownerId === null ? seesAll : ownerId === viewer.personId || viewer.guardianOf.includes(ownerId))
+
+const NOT_YOURS = 'You can link a Transfer only between Accounts whose every possible other side you can see: ask a Member who sees them all.'
+
+/** TXN-14: a Member's say on these Transactions' Transfers is theirs: the rule never pairs them again. */
+async function decidedBy(write: Writer<Tables>, sides: readonly { id: string }[]) {
+  for (const { id } of sides) {
+    const t = await write.selectFrom('transaction').select('member_set').where('id', '=', id).executeTakeFirst()
+    if (t && !decided(t)) await write.update('transaction', id, { member_set: JSON.stringify([...JSON.parse(t.member_set), 'transfer']) })
+  }
+}
+
+type Refusal = { refused: 400 | 403 | 404 | 409; error: string }
+
+/**
+ * TXN-20: a Member's Transfer: a debit and a credit, or a debit and the Account it went into (TXN-19). Both Accounts must be
+ * ones that may pair, and the Member must pass `mayLink` for both. A pair the rule made with either side gives way, and
+ * what it leaves is returned for the caller to classify again; one a Member made is answered as taken.
+ */
+export async function linkByMember(write: Writer<Tables>, linker: Linker, debitId: string, other: { creditId: string } | { accountId: string }): Promise<{ id: string; freed: string[] } | Refusal> {
+  const debit = await sideOf(write, debitId)
+  const credit = 'creditId' in other ? await sideOf(write, other.creditId) : undefined
+  const into =
+    'accountId' in other
+      ? await write.selectFrom('account').select(['id', 'owner_id']).where('id', '=', other.accountId).where('proposed_for', 'is', null).executeTakeFirst()
+      : credit && { id: credit.account_id, owner_id: credit.owner_id }
+  if (!debit || !into) return { refused: 404, error: 'There is no Transaction or Account with that id.' }
+  if (debit.direction !== 'debit' || (credit && credit.direction !== 'credit')) return { refused: 400, error: 'Give a debit as debitId and a credit as creditId.' }
+  if (debit.account_id === into.id) return { refused: 400, error: 'A Transfer moves money between two Accounts.' }
+  if (debit.owner_id !== null && into.owner_id !== null && debit.owner_id !== into.owner_id) return { refused: 400, error: "A Transfer is between one Person's Accounts, or with one of the Almirah's." }
+  if (!mayLink(linker, debit.owner_id) || !mayLink(linker, into.owner_id)) return { refused: 403, error: NOT_YOURS }
+  const sides = [debit, ...(credit ? [credit] : [])]
+  const freed: string[] = []
+  for (const side of sides) {
+    const was = await transferOf(write, side.id)
+    if (!was) continue
+    if (was.linked_by === 'member') return { refused: 409, error: 'One of them is part of a Transfer already: unlink that first.' }
+    await write.delete('transfer', was.id)
+    freed.push(...[was.debit_id, was.credit_id].filter((id): id is string => id !== null && !sides.some((s) => s.id === id)))
+  }
+  const id = await linked(write, debit, credit ?? null, into.id, 'member')
+  await decidedBy(write, sides)
+  return { id, freed }
+}
+
+/** TXN-18: a Member says this Transaction is no Transfer, with any candidate. Returns the candidates, for the caller to classify again. */
+export async function ruledOut(write: Writer<Tables>, transactionId: string) {
+  const t = await sideOf(write, transactionId)
+  if (!t) return []
+  const candidates = await otherSides(write, t)
+  await decidedBy(write, [t])
+  return candidates.map(({ id }) => id)
+}
+
+/** TXN-20: a Member unlinks a Transfer; neither side is paired by the rule again (TXN-14), and no Transaction is deleted. False when the Viewer sees no such Transfer. */
 export async function unlink(write: Writer<Tables>, id: string) {
   const transfer = await write.selectFrom('transfer').select(['debit_id', 'credit_id']).where('id', '=', id).executeTakeFirst()
   if (!transfer) return false
   await write.delete('transfer', id)
-  for (const sideId of [transfer.debit_id, transfer.credit_id]) {
-    const fromAlert = await write.selectFrom('transaction_capture').select('id').where('transaction_id', '=', sideId).executeTakeFirst()
-    const side = await write.selectFrom('transaction').select(['id', 'member_set']).where('id', '=', sideId).executeTakeFirstOrThrow()
-    if (fromAlert) await setByMember(write, side)
-    else await write.delete('transaction', sideId)
-  }
+  await decidedBy(write, [{ id: transfer.debit_id }, ...(transfer.credit_id ? [{ id: transfer.credit_id }] : [])])
   return true
+}
+
+/**
+ * TXN-18: after a split or a merge changed a Transaction's amount, date or Captures, a pair the rule made on it no longer
+ * has the evidence it was made on: it goes. Returns its sides, for the caller to classify again.
+ */
+export async function reopened(write: Writer<Tables>, transactionId: string) {
+  const was = await transferOf(write, transactionId)
+  if (!was || was.linked_by !== 'rule') return []
+  await write.delete('transfer', was.id)
+  return [was.debit_id, was.credit_id].filter((id): id is string => id !== null)
 }

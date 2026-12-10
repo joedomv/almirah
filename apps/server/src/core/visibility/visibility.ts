@@ -43,8 +43,9 @@ export interface Viewer {
  *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
  *   `heldFor` on an inheriting table: while set, that Person alone sees the record, and only while they see its parent;
  *   set and cleared as above. A Review item is held for the Member it is meant for, and inherits from its Capture (APP-12).
- *   `alsoVia`: a second column naming a record of `inherits`; the record is seen only when both are. A Transfer is seen
- *   by a Viewer who sees both of its Transactions, so it never tells anyone of a side they cannot see (TXN-18).
+ *   `also`: more parents, each `{ inherits, via }`; the record is seen only when each one it names is too, and a null
+ *   column names none. A Transfer is seen by a Viewer who sees its debit, its credit if it has one, and the Account it
+ *   goes into, so it never tells anyone of a side or an Account they cannot see (TXN-18).
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
  * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
  * Give one anyway when the table starts empty, so the suite has a record to test with.
@@ -52,7 +53,7 @@ export interface Viewer {
 export type Declaration =
   | { owner: null; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
-  | { inherits: string; via: string; alsoVia?: string; governs?: { table: string; via: string }; heldFor?: string; example: Record<string, unknown> }
+  | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: { table: string; via: string }; heldFor?: string; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
@@ -122,8 +123,17 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     return declaration
   }
 
-  /** The columns an inheriting record names its parents by: one, or two with `alsoVia`. */
-  const viaColumns = (declaration: { via: string; alsoVia?: string }) => (declaration.alsoVia ? [declaration.via, declaration.alsoVia] : [declaration.via])
+  /** The parents an inheriting record names: its own, and those in `also`, which a null column leaves out. */
+  const parentsOf = (declaration: { inherits: string; via: string; also?: readonly { inherits: string; via: string }[] }) => [
+    { inherits: declaration.inherits, via: declaration.via, optional: false },
+    ...(declaration.also ?? []).map((parent) => ({ ...parent, optional: true })),
+  ]
+  /** `table`'s column `via` names a record of `parent` that `which` says of; for an optional parent, a null column is enough too. */
+  const names = (table: string, { inherits: parent, via, optional }: ReturnType<typeof parentsOf>[number], which: Expression<SqlBool>, none: boolean) => {
+    const eb = expressionBuilder<Any, Any>()
+    const named = eb(eb.ref(`${table}.${via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(which))
+    return optional && none ? eb.or([eb(eb.ref(`${table}.${via}`), 'is', null), named]) : named
+  }
 
   /** The tables whose declaration `governs` this one: each one's link decides how a linked record is seen. */
   const linksTo = (table: string) =>
@@ -146,8 +156,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const eb = expressionBuilder<Any, Any>()
     const declaration = declarationOf(table)
     if ('inherits' in declaration) {
-      const parent = declaration.inherits
-      const inherited = eb.and(viaColumns(declaration).map((via) => eb(eb.ref(`${table}.${via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(visible(viewer, parent)))))
+      const inherited = eb.and(parentsOf(declaration).map((parent) => names(table, parent, visible(viewer, parent.inherits), true)))
       return declaration.heldFor ? heldOr(viewer, table, declaration.heldFor, inherited) : inherited
     }
     const any: Expression<SqlBool>[] = []
@@ -175,8 +184,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const eb = expressionBuilder<Any, Any>()
     const declaration = declarationOf(table)
     if ('inherits' in declaration) {
-      const parent = declaration.inherits
-      const viaParent = eb.or(viaColumns(declaration).map((via) => eb(eb.ref(`${table}.${via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(held(parent)))))
+      const viaParent = eb.or(parentsOf(declaration).map((parent) => names(table, parent, held(parent.inherits), false)))
       return declaration.heldFor ? eb.or([viaParent, eb(eb.ref(`${table}.${declaration.heldFor}`), 'is not', null)]) : viaParent
     }
     return 'heldFor' in declaration && declaration.heldFor ? eb(eb.ref(`${table}.${declaration.heldFor}`), 'is not', null) : eb.lit(false)

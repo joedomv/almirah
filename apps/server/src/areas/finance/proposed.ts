@@ -1,7 +1,7 @@
 import type { Capturing, NewCapture } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { pairOrReview, place, raise, respend, type Placed } from './merging.ts'
+import { classify, place, raise, respend, type Placed } from './merging.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
 import type { Tables } from './schema/tables.ts'
@@ -91,6 +91,6 @@ export const proposal = (write: Writer<Tables>, id: string) => write.selectFrom(
 export async function settle(write: Writer<Tables>, account: Placed) {
   for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', account.id).orderBy('id').execute()) {
     await respend(write, id, account)
-    await pairOrReview(write, id)
+    await classify(write, id)
   }
 }

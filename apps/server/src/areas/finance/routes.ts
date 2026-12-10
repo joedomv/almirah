@@ -3,13 +3,13 @@ import type { ExpressionBuilder } from 'kysely'
 import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
-import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
-import { attach, memberSet, split } from './merging.ts'
+import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { attach, classify, memberSet, split } from './merging.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Period } from './spending.ts'
-import { linkByMember, unlink } from './transfers.ts'
+import { linkByMember, unlink, type Linker } from './transfers.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -149,6 +149,9 @@ async function refundable(write: Writer<Tables>, creditId: string, debitId: stri
   const [credit, debit] = await Promise.all([creditId, debitId].map((id) => write.selectFrom('transaction').select(['account_id', 'direction']).where('id', '=', id).executeTakeFirst()))
   return credit?.direction === 'credit' && debit?.direction === 'debit' && credit.account_id === debit.account_id
 }
+
+/** TXN-20: who is linking a Transfer, and whether they see every Account, as `linkByMember` decides it. */
+const linkerOf = async (scoped: Scoped<Tables>, viewer: Viewer): Promise<Linker> => ({ viewer, seesAll: !(await scoped.hidesAny('account')) })
 
 /** The columns an input sets. */
 const columns = (input: AccountEdit) => ({
@@ -339,11 +342,11 @@ export function routes(core: Core) {
         // TXN-18: the Transfer each is a side of, seen only when both sides are.
         const ids = rows.map((row) => row.id)
         const transfers = ids.length
-          ? await c.var.scoped.selectFrom('transfer').select(['id', 'debit_id', 'credit_id']).where((eb) => eb.or([eb('debit_id', 'in', ids), eb('credit_id', 'in', ids)])).execute()
+          ? await c.var.scoped.selectFrom('transfer').select(['id', 'debit_id', 'credit_id', 'to_account_id']).where((eb) => eb.or([eb('debit_id', 'in', ids), eb('credit_id', 'in', ids)])).execute()
           : []
         const transferOf = (id: string) => {
           const found = transfers.find((t) => t.debit_id === id || t.credit_id === id)
-          return found ? { id: found.id, otherId: found.debit_id === id ? found.credit_id : found.debit_id } : null
+          return found ? { id: found.id, otherId: found.debit_id === id ? found.credit_id : found.debit_id, toAccountId: found.to_account_id } : null
         }
         const transactions = rows.map((row) => ({
           id: row.id,
@@ -405,7 +408,15 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const { debitId, creditId } = c.req.valid('json')
-        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => linkByMember(write, debitId, creditId)))
+        const linker = await linkerOf(c.var.scoped, c.var.viewer)
+        const result = await written(c.var.scoped, {}, () =>
+          c.var.scoped.transaction(async (write) => {
+            const linked = await linkByMember(write, linker, debitId, { creditId })
+            // What a pair the rule had made leaves is classified again (TXN-18).
+            if (!('refused' in linked)) for (const id of linked.freed) await classify(write, id)
+            return linked
+          }),
+        )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ id: result.ok.id }, 201)
@@ -446,7 +457,8 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const decision = c.req.valid('json')
-        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision)))
+        const linker = await linkerOf(c.var.scoped, c.var.viewer)
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision, linker)))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ status: result.ok.ok }, 200)

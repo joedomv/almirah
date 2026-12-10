@@ -207,8 +207,11 @@ async function world(privateIds?: Record<string, string>) {
       if ('inherits' in declaration) {
         await add(declaration.inherits)
         row[declaration.via] = ids[declaration.inherits]
-        // A record seen when both of its parents are (a Transfer) names the same one twice: the suite has one record per table.
-        if (declaration.alsoVia) row[declaration.alsoVia] = ids[declaration.inherits]
+        // A record seen when each of its parents is (a Transfer) names each table's one record: the suite has one per table.
+        for (const parent of declaration.also ?? []) {
+          await add(parent.inherits)
+          row[parent.via] = ids[parent.inherits]
+        }
       } else {
         // A table whose records own themselves (a Person) keeps its id as its Owner; the Almirah's records have no Owner column.
         if (declaration.owner !== 'id' && declaration.owner !== null) row[declaration.owner] = asha.personId
@@ -232,13 +235,12 @@ async function world(privateIds?: Record<string, string>) {
   const ids = Object.fromEntries(Object.keys(declared).map((table) => [table, newId()]))
   await seed(ids, false)
   if (privateIds) await seed(privateIds, true)
-  // A credit on the Almirah's Account and, on the second only, a debit on Asha's Private Account, which no rule paired. Asha
-  // links them as a Transfer (TXN-20); Ravi, who cannot see the debit, is told there is no such Transaction.
-  const family = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up family current').executeTakeFirstOrThrow()).id
+  // A credit on Asha's open example Account and, on the second only, a debit on her Private Account, which no rule paired.
+  // She speaks for both, so she links them as a Transfer (TXN-20); Ravi, who cannot see the debit, is told there is no such Transaction.
   const transaction = (id: string, account_id: string, direction: string) =>
     db.insertInto('transaction').values({ id, account_id, on_date: '2026-01-05', amount_minor: 4_200, currency: 'INR', direction, status: 'provisional' }).execute()
   const credit = newId()
-  await transaction(credit, family, 'credit')
+  await transaction(credit, ids.account!, 'credit')
   const unpaired = privateIds && { debit: newId(), credit }
   if (unpaired) await transaction(unpaired.debit, privateIds!.account!, 'debit')
   const kavi = await personOf('kavi@example.test')

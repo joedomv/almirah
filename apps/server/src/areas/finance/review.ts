@@ -1,10 +1,10 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { absorb, candidates, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
+import { absorb, candidates, classify, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
-import { intoAccount, intoAccounts, linkTransfer, otherSides, setByMember, sideOf, transferOf } from './transfers.ts'
+import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
 
@@ -64,8 +64,8 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const found = kind === 'finance.duplicate' && readable && item.account_id ? (await candidates(write, item.account_id, readable.fields, item.behind ? [item.behind] : [])).all : []
   const side = kind === 'finance.transfer' && item.behind ? await sideOf(write, item.behind) : undefined
   const otherSidesOf = side ? await otherSides(write, side) : []
-  // TXN-19: with no other side to pick, the Accounts its counterparty says it may have gone into.
-  const into = side && otherSidesOf.length === 0 ? await intoAccounts(write, side) : []
+  // TXN-19: the Accounts its counterparty says it may have gone into.
+  const into = side ? await intoAccounts(write, side) : []
   return {
     id: item.id,
     kind,
@@ -81,15 +81,15 @@ export async function reviewView(write: Writer<Tables>, id: string) {
 /** A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is, null for a payment of its own (TXN-12). */
 export type Decision = { accountId: string } | { transactionId: string | null }
 
-type Outcome = { refused: 400 | 404; error: string } | { ok: 'merged' | 'review' }
+type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
 /** Carries out a Member's decision on a Finance Review item. Choosing an Account may raise a new item, for a suspected duplicate there. */
-export async function decide(write: Writer<Tables>, id: string, decision: Decision): Promise<Outcome> {
+export async function decide(write: Writer<Tables>, id: string, decision: Decision, linker: Linker): Promise<Outcome> {
   const item = await itemOf(write, id)
   if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const { readable } = item
   if (!readable) return { refused: 400, error: "This alert's amount or date could not be read, so it can only be dismissed." }
-  if (item.kind === 'finance.transfer') return decideTransfer(write, item, decision)
+  if (item.kind === 'finance.transfer') return decideTransfer(write, item, decision, linker)
   if (item.kind !== 'finance.duplicate') {
     if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
     const account = await eligible(write, item.person_id, item.fields).where('account.id', '=', decision.accountId).executeTakeFirst()
@@ -120,29 +120,29 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
 }
 
 /**
- * TXN-18, TXN-20: the Member says which Transaction is the other side of the one an item's Capture is behind, linking the
- * two as they say, or that there is none (null); or, for a debit its counterparty recognises, which Account it went into
- * (TXN-19). A pair the rule made earlier with either one gives way.
+ * TXN-18, TXN-20: "Is this a Transfer?" The Member says which Transaction is the other side of the one an item's Capture is
+ * behind, or for a debit its counterparty recognises which Account it went into (TXN-19); or that it is no Transfer with any
+ * of them (null). Either way it is the Member's say (TXN-14). What their answer frees (a pair the rule had made, the
+ * candidates they ruled out) is classified again.
  */
-async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
+async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision, linker: Linker): Promise<Outcome> {
   const side = item.behind ? await sideOf(write, item.behind) : undefined
   if (!side) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  let freed: string[]
   if ('accountId' in decision) {
-    // TXN-19: the Account its counterparty says it went into, of the several that could be it.
     if (!(await intoAccounts(write, side)).some((account) => account.id === decision.accountId)) return { refused: 400, error: 'That is not an Account this payment could have gone into.' }
-    if (!(await transferOf(write, side.id))) await intoAccount(write, side, decision.accountId, 'member')
+    const linked = await linkByMember(write, linker, side.id, { accountId: decision.accountId })
+    if ('refused' in linked) return linked
+    freed = linked.freed
   } else if (decision.transactionId !== null) {
     const chosen = (await otherSides(write, side)).find((t) => t.id === decision.transactionId)
     if (!chosen) return { refused: 400, error: 'That Transaction is not one that could be its other side.' }
-    for (const id of [side.id, chosen.id]) {
-      const was = await transferOf(write, id)
-      if (was) await write.delete('transfer', was.id)
-    }
-    await linkTransfer(write, side, chosen, 'member')
-  } else {
-    // The Member says it is no Transfer: the rule never asks again (TXN-14).
-    await setByMember(write, side)
-  }
+    const [debit, credit] = side.direction === 'debit' ? [side, chosen] : [chosen, side]
+    const linked = await linkByMember(write, linker, debit.id, { creditId: credit.id })
+    if ('refused' in linked) return linked
+    freed = linked.freed
+  } else freed = await ruledOut(write, side.id)
   await settled(write, item, 'merged')
+  for (const id of freed) await classify(write, id)
   return { ok: 'merged' }
 }

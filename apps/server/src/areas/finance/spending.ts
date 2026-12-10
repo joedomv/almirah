@@ -75,7 +75,7 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .where('transaction.on_date', '>=', from)
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
-    .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id'))
+    .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
     .$if(persons !== undefined, (query) => query.where('transaction.spender_id', 'in', scope.length ? scope : ['']))
     .execute()
   const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {

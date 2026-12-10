@@ -126,4 +126,35 @@ const m0017: Migration = {
   },
 }
 
-export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012, '0013_finance_merging': m0013, '0015_finance_review': m0015, '0017_finance_transfers': m0017 }
+const m0018: Migration = {
+  // A Transfer into an investment or loan Account is one-sided until a real credit arrives (TXN-18, TXN-19): it names the
+  // Account it goes into. #44's first build made a credit there from no alert; those credits go.
+  up: async (db: Kysely<unknown>) => {
+    // A credit side that goes (its Member left) leaves a one-sided Transfer into its Account.
+    await sql`create table transfer_new (
+      id text not null primary key,
+      debit_id text not null unique references "transaction" (id) on delete cascade,
+      credit_id text unique references "transaction" (id) on delete set null,
+      to_account_id text not null references account (id),
+      linked_by text not null check (linked_by in ('rule', 'member'))
+    )`.execute(db)
+    // A credit with no Capture behind it was made for its Transfer.
+    const made = sql`not exists (select 1 from transaction_capture where transaction_capture.transaction_id = transfer.credit_id)`
+    await sql`insert into transfer_new (id, debit_id, credit_id, to_account_id, linked_by)
+      select transfer.id, debit_id, case when ${made} then null else credit_id end, "transaction".account_id, linked_by
+      from transfer join "transaction" on "transaction".id = transfer.credit_id`.execute(db)
+    const gone = await sql<{ id: string }>`select credit_id as id from transfer where ${made}`.execute(db)
+    await sql`drop table transfer`.execute(db)
+    await sql`alter table transfer_new rename to transfer`.execute(db)
+    for (const { id } of gone.rows) await sql`delete from "transaction" where id = ${id}`.execute(db)
+  },
+}
+
+export const migrations: Record<string, Migration> = {
+  '0007_finance_account': m0007,
+  '0012_finance_transactions': m0012,
+  '0013_finance_merging': m0013,
+  '0015_finance_review': m0015,
+  '0017_finance_transfers': m0017,
+  '0018_finance_one_sided_transfers': m0018,
+}

@@ -101,7 +101,7 @@ export async function place(write: Writer<Tables>, capture: Readable, account: P
   if (all.length > 0) return raise(write, capture, 'finance.duplicate', account)
   const id = await made(write, capture, account)
   await link(write, capture.id, id)
-  return paired(write, capture, id)
+  return classify(write, id, capture)
 }
 
 /**
@@ -117,26 +117,26 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
   if (Object.keys(changes).length) await write.update('transaction', transactionId, changes)
   await link(write, capture.id, transactionId)
   // This Capture's Member may see an Account the Transaction's first Member could not: they may pair it (TXN-18).
-  return paired(write, capture, transactionId)
-}
-
-/** TXN-18: the Transaction a Capture is behind is paired as a Transfer if it can be; when the evidence cannot say which pair, it waits in Review. */
-async function paired(write: Writer<Tables>, capture: Readable, transactionId: string) {
-  const paired = await pair(write, transactionId)
-  if (paired === 'ambiguous') return raise(write, capture, 'finance.transfer')
-  // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
-  if (paired === 'none') await refund(write, transactionId)
-  return 'merged' as const
+  return classify(write, transactionId, capture)
 }
 
 /**
- * TXN-18: a Transaction that has just become seen as confirmed (its proposed Account confirmed or attached) is paired as a
- * Transfer if it can be; when the evidence cannot say which pair, its first Capture waits in Review.
+ * What a Transaction is, once a Capture is placed on it or it changed (placed, split, merged, its Account confirmed): one
+ * side of a Transfer (TXN-18), else perhaps a refund (TXN-22). When the evidence cannot settle it, the Capture it was placed
+ * from (or its first) waits in Review, once. Returns the status for that Capture.
  */
-export async function pairOrReview(write: Writer<Tables>, transactionId: string) {
-  if ((await pair(write, transactionId)) !== 'ambiguous') return
-  const [first] = await capturesBehind(write, transactionId)
-  if (first) await raise(write, first, 'finance.transfer')
+export async function classify(write: Writer<Tables>, transactionId: string, capture?: { id: string; personId: string | null }): Promise<'merged' | 'review'> {
+  const about = capture ?? (await capturesBehind(write, transactionId))[0]
+  const paired = await pair(write, transactionId)
+  if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
+  if (paired === 'none') await refund(write, transactionId)
+  return 'merged'
+}
+
+/** A Review item about a Capture, unless one of that kind waits for it already. */
+async function ask(write: Writer<Tables>, capture: { id: string; personId: string | null }, kind: ReviewKind) {
+  if (await write.selectFrom('review_item').select('id').where('capture_id', '=', capture.id).where('kind', '=', kind).executeTakeFirst()) return 'review' as const
+  return raise(write, capture, kind)
 }
 
 export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })
@@ -289,7 +289,7 @@ export async function attach(write: Writer<Tables>, from: string, target: Placed
     moved.push(t.id)
     const [first] = await capturesBehind(write, t.id)
     if (all.length > 0 && first) await raise(write, first, 'finance.duplicate', target)
-    else await pairOrReview(write, t.id)
+    else await classify(write, t.id)
   }
   for (const waiting of await write.selectFrom('capture_account').select(['id', 'capture_id']).where('account_id', '=', from).execute()) {
     await write.update('capture_account', waiting.id, { account_id: target.id })

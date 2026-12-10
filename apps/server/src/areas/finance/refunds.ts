@@ -1,15 +1,10 @@
 import type { Writer } from '../../core/visibility/visibility.ts'
 import type { Tables } from './schema/tables.ts'
+import { counterpartyOf as counterparty } from './counterparty.ts'
 import { transferOf } from './transfers.ts'
 
 // Refunds (TXN-22).
 
-/**
- * Who a Transaction's money went to or came from, as refunds compare it: the other side's name as the alert wrote it,
- * without case or extra spaces.
- * shortcut: Payees arrive with #50; then this becomes the Transaction's Payee, and `refund` compares `payee_id` instead.
- */
-export const counterparty = (description: string | null) => description?.replace(/\s+/g, ' ').trim().toUpperCase() || null
 
 /**
  * TXN-22: a credit from someone the Account has paid before is a refund of the latest such payment on or before its day,

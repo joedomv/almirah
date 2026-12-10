@@ -13,7 +13,7 @@ interface Transaction {
   id: string
   amountMinor: number
   direction: 'debit' | 'credit'
-  transfer: { id: string; otherId: string } | null
+  transfer: { id: string; otherId: string | null; toAccountId: string } | null
 }
 
 const [upi] = hdfcUpiDebit.fixtures
@@ -49,8 +49,8 @@ test('a card bill payment seen in the savings Account and on the card is one Tra
   await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
   const [credit] = await transactionsOf(s, card)
-  expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: credit!.id })
-  expect(credit!.transfer).toEqual({ id: debit!.transfer!.id, otherId: debit!.id })
+  expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: credit!.id, toAccountId: card })
+  expect(credit!.transfer).toEqual({ id: debit!.transfer!.id, otherId: debit!.id, toAccountId: card })
 })
 
 interface Spending {
@@ -109,16 +109,18 @@ interface Items {
   items: { id: string; kind: string }[]
 }
 
-test('two debits and one credit of the same amount: the second debit goes to Review, which pairs the one the Member picks (TXN-18, TXN-20)', async () => {
+test('two debits and one credit of the same amount: the pair the rule made is reopened, and Review pairs the one the Member picks (TXN-18, TXN-20, finding 3)', async () => {
   const s = await startWithAlerts()
   const { savings, card } = await savingsAndCard(s)
   await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
   await s.arrives(paid({ amount: '28,750.40', date: '23-11-26', reference: '100000000303', to: 'MADE-UP FRIEND' }))
   const [second, first] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
   const [credit] = await transactionsOf(s, card)
-  // The first was the only one when it came, so it paired; the second could be it as well, so nothing is guessed.
-  expect(first!.transfer?.otherId).toBe(credit!.id)
+  // The first was the only one when it came, so it paired; the second could be it as well, so that pair is undone and
+  // nothing is guessed: both count as spending until the Member says.
+  expect(first!.transfer).toBeNull()
   expect(second!.transfer).toBeNull()
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2 * 2_875_040)
   const { items } = await s.get<Items>('/api/review')
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.transfer' }])
   const view = await s.get<{ candidates: { id: string; accountName: string }[] }>(`/api/finance/review/${items[0]!.id}`)
@@ -158,15 +160,48 @@ async function added(s: World, name: string, kind: string, ownerId: string | nul
   return id
 }
 
-test("a debit to a clearing corporation is a Transfer into the Spender's investment Account, and absent from spending (TXN-19, acceptance 6)", async () => {
+test("a debit to a clearing corporation is a one-sided Transfer into the Spender's investment Account, and absent from spending (TXN-19, acceptance 6)", async () => {
   const s = await startWithAlerts()
   const savings = await confirmed(s, upi!, 'Made-up savings')
   const investments = await added(s, 'Made-up investments', 'investment')
   await s.arrives(toClearingCorp!)
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 5_000_000)
-  const [credit] = await transactionsOf(s, investments)
-  expect(credit).toMatchObject({ amountMinor: 5_000_000, direction: 'credit', transfer: { otherId: debit!.id } })
+  expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: null, toAccountId: investments })
+  // No Transaction is made from no alert: the investment Account's holdings come from its CAS (ADR 0003).
+  expect(await transactionsOf(s, investments)).toEqual([])
   expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+})
+
+/** Gives an Account an institution and an identifier, as no screen does yet, so a made-up Capture can name it. */
+async function named(s: World, accountId: string, value: string) {
+  await s.app.request(`/api/finance/accounts/${accountId}`, s.signedIn(json('PATCH', { institution: 'HDFC Bank' })))
+  await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('account_identifier', { id: `made-up-${value}`, account_id: accountId, type: 'account', value })
+}
+
+test('a real credit that arrives later in the Account a one-sided Transfer went into becomes its credit side (TXN-18)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const investments = await added(s, 'Made-up investments', 'investment')
+  await named(s, investments, '7788')
+  await s.arrives(toClearingCorp!)
+  await captured(s, { identifier: { type: 'account', value: '7788' }, direction: 'credit', amountMinor: 5_000_000, date: '2026-12-08', description: 'SAMPLE CLEARING CORP', reference: '100000000308' })
+  const [credit] = await transactionsOf(s, investments)
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 5_000_000)
+  expect(credit!.transfer).toEqual({ id: debit!.transfer!.id, otherId: debit!.id, toAccountId: investments })
+  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+})
+
+test("a one-sided Transfer from a Private Account into a shared one tells someone who sees only the shared one nothing (TXN-18, finding 1)", async () => {
+  const s = await startWithAlerts()
+  await s.arrives(upi!)
+  const savings = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${savings}/confirm`, s.signedIn(json('POST', { name: 'Made-up Private savings', ownerId: s.ashaPerson, private: true })))
+  const loan = await added(s, 'Made-up home loan', 'loan')
+  await s.arrives(paid({ amount: '31,400.00', date: '05-12-26', reference: '100000000304', to: 'MADE-UP BANK EMI' }))
+  expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 3_140_000)!.transfer).toMatchObject({ otherId: null, toAccountId: loan })
+  // Ravi sees the loan, and nothing of the payment into it.
+  expect(await transactionsOf(s, loan, s.asRavi)).toEqual([])
+  expect(await s.seen(s.raviPerson, 'transfer')).toEqual([])
 })
 
 test('with no investment Account of the Spender, it is ordinary spending (TXN-21)', async () => {
@@ -189,17 +224,20 @@ test('with two, the Member picks which one in Review (TXN-19)', async () => {
   const view = await s.get<{ accounts: { id: string; name: string }[] }>(`/api/finance/review/${item!.id}`)
   expect(view.accounts.map((a) => a.name)).toEqual(['Made-up investments', 'Made-up other investments'])
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { accountId: other })))).status).toBe(200)
-  expect(await transactionsOf(s, other)).toEqual([expect.objectContaining({ amountMinor: 5_000_000, transfer: expect.objectContaining({ id: expect.any(String) }) })])
+  expect(await transactionsOf(s, other)).toEqual([])
+  expect((await s.seen(s.ashaPerson, 'transfer')).map((t) => String(t.to_account_id))).toEqual([other])
   expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
 })
 
-test("an EMI is a Transfer into the Spender's loan Account, and absent from spending (TXN-19)", async () => {
+test("an EMI is a one-sided Transfer into the Spender's loan Account, and absent from spending (TXN-19)", async () => {
   const s = await startWithAlerts()
   const savings = await confirmed(s, upi!, 'Made-up savings')
   const loan = await added(s, 'Made-up home loan', 'loan')
-  await s.arrives(paid({ amount: '31,400.00', date: '05-12-26', reference: '100000000304', to: 'MADE-UP BANK HOME LOAN EMI' }))
+  // The other side names an EMI and nothing else the patterns know (finding 15).
+  await s.arrives(paid({ amount: '31,400.00', date: '05-12-26', reference: '100000000304', to: 'MADE-UP BANK EMI' }))
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 3_140_000)
-  expect(await transactionsOf(s, loan)).toEqual([expect.objectContaining({ amountMinor: 3_140_000, direction: 'credit', transfer: expect.objectContaining({ otherId: debit!.id }) })])
+  expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: null, toAccountId: loan })
+  expect(await transactionsOf(s, loan)).toEqual([])
   expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
 })
 
@@ -229,7 +267,7 @@ test('a credit from someone the Account has paid before is a refund, and reduces
   expect(refund).toMatchObject({ refundOf: purchase!.id })
 })
 
-test('a Member links two Transactions as a Transfer and unlinks it; a side made for a Transfer goes with it (TXN-20)', async () => {
+test('a Member links two Transactions as a Transfer and unlinks it; unlinking never deletes a Transaction (TXN-20)', async () => {
   const s = await startWithAlerts()
   const { savings, card } = await savingsAndCard(s)
   await s.arrives(paid({ amount: '28,750.00', date: '21-11-26', reference: '100000000301', to: 'MADE-UP FRIEND' }))
@@ -241,7 +279,7 @@ test('a Member links two Transactions as a Transfer and unlinks it; a side made 
   const linked = await link({ debitId: debit!.id, creditId: credit!.id })
   expect(linked.status).toBe(201)
   const { id }: { id: string } = await linked.json()
-  expect((await transactionsOf(s, card))[0]!.transfer).toEqual({ id, otherId: debit!.id })
+  expect((await transactionsOf(s, card))[0]!.transfer).toEqual({ id, otherId: debit!.id, toAccountId: card })
   expect((await link({ debitId: debit!.id, creditId: credit!.id })).status).toBe(409)
   expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(0)
 
@@ -250,11 +288,19 @@ test('a Member links two Transactions as a Transfer and unlinks it; a side made 
   expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_000)
   expect((await s.app.request(`/api/finance/transfers/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
 
-  // An SIP's other side was made for its Transfer, from no alert: unlinking it removes that side.
+  // A credit whose Capture is gone (its Member left) is a real Transaction still: unlinking keeps it (finding 2).
+  const again = await link({ debitId: debit!.id, creditId: credit!.id })
+  const { id: relinked }: { id: string } = await again.json()
+  await s.db.deleteFrom('transaction_capture' as never).where('transaction_id' as never, '=', credit!.id as never).execute()
+  expect((await s.app.request(`/api/finance/transfers/${relinked}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect((await transactionsOf(s, card)).map((t) => t.id)).toEqual([credit!.id])
+
+  // A one-sided Transfer, unlinked, leaves its debit and makes or deletes nothing.
   const investments = await added(s, 'Made-up investments', 'investment')
   await s.arrives(toClearingCorp!)
-  const [made] = await transactionsOf(s, investments)
-  expect((await s.app.request(`/api/finance/transfers/${made!.transfer!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  const sip = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 5_000_000)!
+  expect((await s.app.request(`/api/finance/transfers/${sip.transfer!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect((await transactionsOf(s, savings)).find((t) => t.id === sip.id)!.transfer).toBeNull()
   expect(await transactionsOf(s, investments)).toEqual([])
 })
 
@@ -311,4 +357,88 @@ test('a foreign amount with no exchange rate for its day is listed apart, by cur
   await confirmed(s, upi!, 'Made-up savings')
   await captured(s, { amountMinor: 1_250, currency: 'USD', date: '2026-12-08', reference: '100000000307' })
   expect(await spending(s, 'from=2026-12-01&to=2026-12-31')).toMatchObject({ currency: 'INR', totalMinor: 20_000, unconverted: [{ currency: 'USD', amountMinor: 1_250 }] })
+})
+
+/** An Account of Asha's that a made-up Capture can name, as HDFC Bank account `value`. */
+async function another(s: World, name: string, kind: string, value: string, ownerId: string | null = s.ashaPerson) {
+  const id = await added(s, name, kind, ownerId)
+  await named(s, id, value)
+  return id
+}
+
+test("a debit and a credit that match only by amount and date are not paired: Review asks 'Is this a Transfer?', and the Member says yes (TXN-18, finding 3)", async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const wallet = await another(s, 'Made-up wallet', 'wallet', '7701')
+  await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'MADE-UP SHOP' }))
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
+  const [credit] = await transactionsOf(s, wallet)
+  expect([debit!.transfer, credit!.transfer]).toEqual([null, null])
+  const { items } = await s.get<Items>('/api/review')
+  expect(items.map((item) => item.kind)).toEqual(['finance.transfer'])
+  expect((await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(json('POST', { transactionId: debit!.id })))).status).toBe(200)
+  expect((await transactionsOf(s, wallet))[0]!.transfer).toMatchObject({ otherId: debit!.id })
+})
+
+test('a debit whose alert names the other Account by its identifier pairs by itself (TXN-18, finding 3)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const wallet = await another(s, 'Made-up wallet', 'wallet', '7701')
+  await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'WALLET TOPUP 7701' }))
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
+  expect((await transactionsOf(s, wallet))[0]!.transfer).toMatchObject({ otherId: debit!.id })
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+test("Ravi's salary and Asha's purchase of the same amount, on two Members' Accounts, are never paired, nor offered as a pair (TXN-18, finding 3)", async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const ravis = await added(s, "Made-up Ravi's salary account", 'savings', s.raviPerson, s.asRavi)
+  await s.app.request(`/api/finance/accounts/${ravis}`, s.asRavi(json('PATCH', { institution: 'HDFC Bank' })))
+  await s.visibility.scoped<any>({ personId: s.raviPerson, role: 'full', guardianOf: [] }).insert('account_identifier', { id: 'made-up-7702', account_id: ravis, type: 'account', value: '7702' })
+  await s.arrives(paid({ amount: '50,000.00', date: '10-11-26', reference: '100000000311', to: 'RAVI EXAMPLE' }))
+  // His salary, as a made-up Capture from his inbox.
+  const asRavi = s.visibility.scoped<any>({ personId: s.raviPerson, role: 'full', guardianOf: [] })
+  const fields = { ...upi!.fields, identifier: { type: 'account' as const, value: '7702' }, direction: 'credit' as const, amountMinor: 5_000_000, date: '2026-11-10', description: 'MADE-UP EMPLOYER', reference: '100000000312' }
+  await asRavi.insert('capture', { id: 'made-up-salary', kind: 'finance.alert.made-up', person_id: s.raviPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
+  await asRavi.transaction((write: any) => capturing.route({ id: 'made-up-salary', kind: 'finance.alert.made-up', personId: s.raviPerson, fields }, write))
+  expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 5_000_000)!.transfer).toBeNull()
+  expect((await transactionsOf(s, ravis, s.asRavi))[0]!.transfer).toBeNull()
+  expect([await s.get<Items>('/api/review'), await s.get<Items>('/api/review', s.asRavi)]).toEqual([{ items: [] }, { items: [] }])
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(5_000_000)
+})
+
+test('after a Member unlinks a pair, a new credit of the same amount does not claim the debit (TXN-14, finding 4)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const wallet = await another(s, 'Made-up wallet', 'wallet', '7701')
+  await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'WALLET TOPUP 7701' }))
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
+  await s.app.request(`/api/finance/transfers/${debit!.transfer!.id}`, s.signedIn({ method: 'DELETE' }))
+  // Another credit into the wallet, a day later, for the same amount: the debit the Member unlinked is not its other side.
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-12', description: 'MADE-UP SENDER', reference: '100000000313' })
+  const credits = await transactionsOf(s, wallet)
+  expect(credits).toHaveLength(2)
+  expect(credits.map((t) => t.transfer)).toEqual([null, null])
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+test("a Member's answer in Review is theirs as a link by hand is: unlinked later, the rule does not pair it again (TXN-14, finding 4)", async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const wallet = await another(s, 'Made-up wallet', 'wallet', '7701')
+  await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'MADE-UP SHOP' }))
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  const [item] = (await s.get<Items>('/api/review')).items
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
+  await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: debit!.id })))
+  const [credit] = await transactionsOf(s, wallet)
+  await s.app.request(`/api/finance/transfers/${credit!.transfer!.id}`, s.signedIn({ method: 'DELETE' }))
+  // The same credit alert again joins its Transaction; nothing pairs or asks.
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  expect((await transactionsOf(s, wallet)).map((t) => t.transfer)).toEqual([null])
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
 })
