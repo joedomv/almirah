@@ -109,8 +109,8 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   if (item.behind) {
     // Its Capture is behind a Transaction already, one moved in from a proposed Account (TXN-8): that Transaction is the one
     // payment with the chosen one, or stays a payment of its own.
-    const behind = await write.selectFrom('transaction').select(['id', 'reference', 'spender_id', 'notes', 'member_set']).where('id', '=', item.behind).executeTakeFirstOrThrow()
-    if (chosen && disagree(behind, chosen)) return { refused: 400, error: 'A Member set the Spender or notes differently on the two: make them agree first.' }
+    const behind = await write.selectFrom('transaction').select(['id', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('id', '=', item.behind).executeTakeFirstOrThrow()
+    if (chosen && disagree(behind, chosen)) return { refused: 400, error: 'A Member set the Spender, notes or the purchase it refunds differently on the two: make them agree first.' }
     if (chosen) await absorb(write, behind, chosen)
   } else if (chosen) await join(write, readable, account, chosen.id)
   else await link(write, readable.id, await made(write, readable, account))

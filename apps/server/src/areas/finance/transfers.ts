@@ -45,8 +45,22 @@ export const otherSides = (write: Writer<Tables>, t: Side) =>
     .orderBy('transaction.id')
     .execute()
 
+/** A Transaction on a confirmed Account, as the Viewer sees it: one on a proposed Account is paired once that is confirmed. */
 export const sideOf = (write: Writer<Tables>, id: string) =>
-  write.selectFrom('transaction').select(['id', 'account_id', 'amount_minor', 'currency', 'direction', 'on_date', 'description', 'spender_id']).where('id', '=', id).executeTakeFirst()
+  write
+    .selectFrom('transaction')
+    .innerJoin('account', 'account.id', 'transaction.account_id')
+    .select(['transaction.id', 'transaction.account_id', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'transaction.description', 'transaction.spender_id', 'transaction.member_set'])
+    .where('transaction.id', '=', id)
+    .where('account.proposed_for', 'is', null)
+    .executeTakeFirst()
+
+/** TXN-14: a Member linked or unlinked this Transaction's Transfer, so the rule never pairs it again. */
+const memberLinked = (t: { member_set: string }) => JSON.parse(t.member_set).includes('transfer')
+
+async function setByMember(write: Writer<Tables>, t: { id: string; member_set: string }) {
+  if (!memberLinked(t)) await write.update('transaction', t.id, { member_set: JSON.stringify([...JSON.parse(t.member_set), 'transfer']) })
+}
 
 /**
  * TXN-19: debits whose counterparty says where the money went, though no alert comes from there: to a clearing corporation,
@@ -117,7 +131,7 @@ export async function linkTransfer(write: Writer<Tables>, one: Side, other: Side
  */
 export async function pair(write: Writer<Tables>, transactionId: string): Promise<'paired' | 'none' | 'ambiguous'> {
   const t = await sideOf(write, transactionId)
-  if (!t || (await transferOf(write, t.id))) return 'none'
+  if (!t || memberLinked(t) || (await transferOf(write, t.id))) return 'none'
   const [other, ...more] = await otherSides(write, t)
   if (!other) {
     // No alert shows the other side: the counterparty may say which Account it is in. Where there is none, it is spending (TXN-21).
@@ -136,4 +150,42 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
     throw e
   }
   return 'paired'
+}
+
+/**
+ * TXN-20: a Member links a debit and a credit on two Accounts as a Transfer, whatever their amounts. Neither may be in a
+ * Transfer already, seen or not: both are answered alike, so a hidden one is never told apart.
+ */
+export async function linkByMember(write: Writer<Tables>, debitId: string, creditId: string): Promise<{ id: string } | { refused: 400 | 404 | 409; error: string }> {
+  const [debit, credit] = [await sideOf(write, debitId), await sideOf(write, creditId)]
+  if (!debit || !credit) return { refused: 404, error: 'There is no Transaction with that id.' }
+  if (debit.direction !== 'debit' || credit.direction !== 'credit') return { refused: 400, error: 'Give a debit as debitId and a credit as creditId.' }
+  if (debit.account_id === credit.account_id) return { refused: 400, error: 'A Transfer moves money between two Accounts.' }
+  const taken = { refused: 409 as const, error: 'One of them is part of a Transfer already: unlink that first.' }
+  if ((await transferOf(write, debit.id)) || (await transferOf(write, credit.id))) return taken
+  try {
+    const id = await linkTransfer(write, debit, credit, 'member')
+    for (const side of [debit, credit]) await setByMember(write, side)
+    return { id }
+  } catch (e) {
+    if (e instanceof Refused) return taken
+    throw e
+  }
+}
+
+/**
+ * TXN-20: a Member unlinks a Transfer; neither side is paired by the rule again (TXN-14). A side made for the Transfer from
+ * no alert (TXN-19) goes with it. False when the Viewer sees no such Transfer.
+ */
+export async function unlink(write: Writer<Tables>, id: string) {
+  const transfer = await write.selectFrom('transfer').select(['debit_id', 'credit_id']).where('id', '=', id).executeTakeFirst()
+  if (!transfer) return false
+  await write.delete('transfer', id)
+  for (const sideId of [transfer.debit_id, transfer.credit_id]) {
+    const fromAlert = await write.selectFrom('transaction_capture').select('id').where('transaction_id', '=', sideId).executeTakeFirst()
+    const side = await write.selectFrom('transaction').select(['id', 'member_set']).where('id', '=', sideId).executeTakeFirstOrThrow()
+    if (fromAlert) await setByMember(write, side)
+    else await write.delete('transaction', sideId)
+  }
+  return true
 }

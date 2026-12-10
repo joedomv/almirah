@@ -50,7 +50,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined }
+type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -73,6 +73,10 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PATCH /api/finance/transactions/:id': { body: { notes: 'Made-up note' } },
   // The Transaction of Asha's proposal, which her first alert, arriving twice, made from two Captures (TXN-15).
   'POST /api/finance/transactions/:id/unmerge': { path: (here: Here) => `/api/finance/transactions/${here.merged?.transaction}/unmerge`, body: (here: Here) => ({ captureId: here.merged?.capture ?? 'made-up-capture' }) },
+  // Two Transactions no rule paired, one on Asha's Private Account, on the server that has them: she links them (TXN-20).
+  'POST /api/finance/transfers': { body: (here: Here) => ({ debitId: here.unpaired?.debit ?? 'made-up-debit', creditId: here.unpaired?.credit ?? 'made-up-credit' }), ignore: ['id'] },
+  // Asha's Private Transfer, among her Private records, unlinked (TXN-20).
+  'DELETE /api/finance/transfers/:id': { body: {} },
   'GET /api/finance/transactions': { path: (here: Here) => `/api/finance/transactions?accountId=${here.ids.account}`, body: undefined },
   // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
   'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
@@ -201,6 +205,15 @@ async function world(privateIds?: Record<string, string>) {
   const ids = Object.fromEntries(Object.keys(declared).map((table) => [table, newId()]))
   await seed(ids, false)
   if (privateIds) await seed(privateIds, true)
+  // A credit on the Almirah's Account and, on the second only, a debit on Asha's Private Account, which no rule paired. Asha
+  // links them as a Transfer (TXN-20); Ravi, who cannot see the debit, is told there is no such Transaction.
+  const family = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up family current').executeTakeFirstOrThrow()).id
+  const transaction = (id: string, account_id: string, direction: string) =>
+    db.insertInto('transaction').values({ id, account_id, on_date: '2026-01-05', amount_minor: 4_200, currency: 'INR', direction, status: 'provisional' }).execute()
+  const credit = newId()
+  await transaction(credit, family, 'credit')
+  const unpaired = privateIds && { debit: newId(), credit }
+  if (unpaired) await transaction(unpaired.debit, privateIds!.account!, 'debit')
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
@@ -213,7 +226,7 @@ async function world(privateIds?: Record<string, string>) {
   const merged = link && { transaction: link.id, capture: link.capture_id }
   // One of the two Accounts her alerts for account ending 9915 name: the one she says the first is about.
   const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs } }
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */

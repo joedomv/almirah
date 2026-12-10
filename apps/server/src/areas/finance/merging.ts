@@ -3,7 +3,7 @@ import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
 import { refund } from './refunds.ts'
-import { pair } from './transfers.ts'
+import { pair, transferOf } from './transfers.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
 
@@ -77,7 +77,7 @@ export async function candidates(write: Writer<Tables>, accountId: string, { amo
   const ours = sameReference(reference)
   const all = await write
     .selectFrom('transaction')
-    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'member_set'])
+    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set'])
     .where('account_id', '=', accountId)
     .where('amount_minor', '=', amountMinor)
     .where('direction', '=', direction)
@@ -227,10 +227,11 @@ export async function respend(write: Writer<Tables>, transactionId: string, acco
 }
 
 /** A Transaction as merging two of them needs it. */
-type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes'> & { member_set: string }
+type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes' | 'refund_of'> & { member_set: string }
 
-// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50.
-const EDITABLE = ['spender_id', 'notes'] as const
+// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50. A Transfer
+// link lives in its own record: the one Transaction absorbed hands its Transfer on when the other has none.
+const EDITABLE = ['spender_id', 'notes', 'refund_of'] as const
 
 /** Two Transactions disagree when a Member set the same field on both, to different values (TXN-14). */
 export function disagree(one: Whole, other: Whole) {
@@ -250,8 +251,11 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
     ...(into.reference === null && { reference: from.reference }),
     ...(taken.includes('spender_id') && { spender_id: from.spender_id }),
     ...(taken.includes('notes') && { notes: from.notes }),
+    ...(taken.includes('refund_of') && { refund_of: from.refund_of }),
     member_set: JSON.stringify([...mine, ...taken]),
   })
+  const moving = await transferOf(write, from.id)
+  if (moving && !(await transferOf(write, into.id))) await write.update('transfer', moving.id, moving.debit_id === from.id ? { debit_id: into.id } : { credit_id: into.id })
   await write.delete('transaction', from.id)
 }
 
@@ -263,7 +267,7 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
  */
 export async function attach(write: Writer<Tables>, from: string, target: Placed) {
   const moved: string[] = []
-  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
+  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
     const { all, strong } = await candidates(write, target.id, { amountMinor: t.amount_minor, direction: t.direction, date: t.on_date, reference: t.reference }, moved)
     const only = strong.length === 1 ? strong[0]! : undefined
     if (only && !disagree(t, only)) {

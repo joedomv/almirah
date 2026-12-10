@@ -3,12 +3,13 @@ import type { ExpressionBuilder } from 'kysely'
 import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
-import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
+import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
 import { attach, memberSet, split } from './merging.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Period } from './spending.ts'
+import { linkByMember, unlink } from './transfers.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -106,17 +107,19 @@ function checkedDecision(body: unknown): string | Decision {
   return 'Send accountId, or transactionId: a Transaction, or null for a payment of its own.'
 }
 
-/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50, Transfer links with #44. */
+/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50; a Transfer is linked at /transfers. */
 interface TransactionEdit {
   spenderId?: string | null
   notes?: string | null
+  /** The purchase a credit refunds, on the same Account; null when it refunds nothing (TXN-22). */
+  refundOf?: string | null
 }
 
 function checkedTransactionEdit(body: unknown): string | TransactionEdit {
   const sent = fieldsOf(body)
   if (!sent) return 'Send the changes as a JSON object.'
   const edit: TransactionEdit = {}
-  for (const key of ['spenderId', 'notes'] as const) {
+  for (const key of ['spenderId', 'notes', 'refundOf'] as const) {
     const value = sent[key]
     if (value === undefined) continue
     if (value !== null && typeof value !== 'string') return `${key} must be text, or null.`
@@ -139,6 +142,12 @@ function checkedPeriod(query: Record<string, string | string[]>, now: number): s
   const grouping = groupings.find((known) => known === by)
   if (!grouping) return `by must be one of: ${groupings.join(', ')}.`
   return { from, to, by: grouping, ...(persons !== undefined && { persons: persons.split(',').filter(Boolean) }) }
+}
+
+/** TXN-22: a credit may refund a debit on its own Account, so a refund never names a Transaction on an Account someone cannot see. */
+async function refundable(write: Writer<Tables>, creditId: string, debitId: string) {
+  const [credit, debit] = await Promise.all([creditId, debitId].map((id) => write.selectFrom('transaction').select(['account_id', 'direction']).where('id', '=', id).executeTakeFirst()))
+  return credit?.direction === 'credit' && debit?.direction === 'debit' && credit.account_id === debit.account_id
 }
 
 /** The columns an input sets. */
@@ -370,17 +379,44 @@ export function routes(core: Core) {
         if (typeof edit.spenderId === 'string' && !(await scoped.selectFrom('person').select('id').where('id', '=', edit.spenderId).executeTakeFirst())) {
           return c.json({ error: 'The Spender must be a Person of this Almirah.' }, 400)
         }
-        const changes = { ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }), ...(edit.notes !== undefined && { notes: edit.notes }) }
+        const changes = {
+          ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }),
+          ...(edit.notes !== undefined && { notes: edit.notes }),
+          ...(edit.refundOf !== undefined && { refund_of: edit.refundOf }),
+        }
         const result = await written(scoped, {}, () =>
           scoped.transaction(async (write) => {
+            if (typeof edit.refundOf === 'string' && !(await refundable(write, c.req.param('id'), edit.refundOf))) return 'not refundable' as const
             const set = new Set([...(await memberSet(write, c.req.param('id'))), ...Object.keys(changes)])
             return write.update('transaction', c.req.param('id'), { ...changes, member_set: JSON.stringify([...set]) })
           }),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
+        if (result.ok === 'not refundable') return c.json({ error: 'A refund is a credit, linked to a debit on the same Account.' }, 400)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
       },
     )
+    // TXN-20: a Member links a debit and a credit as a Transfer.
+    .post(
+      '/transfers',
+      validator('json', (body: unknown, c) => {
+        const { debitId, creditId } = fieldsOf(body) ?? {}
+        return typeof debitId === 'string' && typeof creditId === 'string' ? { debitId, creditId } : c.json({ error: 'Send debitId and creditId, the two Transactions.' }, 400)
+      }),
+      async (c) => {
+        const { debitId, creditId } = c.req.valid('json')
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => linkByMember(write, debitId, creditId)))
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
+        return c.json({ id: result.ok.id }, 201)
+      },
+    )
+    // TXN-20: a Member unlinks a Transfer.
+    .delete('/transfers/:id', async (c) => {
+      const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => unlink(write, c.req.param('id'))))
+      if ('error' in result) return c.json({ error: result.error }, result.status)
+      return result.ok ? c.body(null, 204) : c.json({ error: 'There is no Transfer with that id.' }, 404)
+    })
     // TXN-15: undoes a merge, splitting the chosen Capture into a Transaction of its own.
     .post(
       '/transactions/:id/unmerge',

@@ -30,6 +30,8 @@ const ownThings: Record<string, string> = {
   'POST /api/finance/accounts/:id/confirm': 'an Account proposed from their own inbox (TXN-8)',
   'POST /api/finance/review/:id': 'a Review item meant for them, about their own Capture (APP-12)',
   'PATCH /api/finance/transactions/:id': 'Transactions of their own Accounts; the visibility rule refuses any other (TXN-14)',
+  'POST /api/finance/transfers': 'Transactions of their own Accounts; the visibility rule refuses any other (TXN-20)',
+  'DELETE /api/finance/transfers/:id': 'a Transfer between their own Accounts; the visibility rule refuses any other (TXN-20)',
   'POST /api/finance/transactions/:id/unmerge': 'Transactions of their own Accounts; the visibility rule refuses any other (TXN-15)',
   'DELETE /api/review/:id': 'a Review item meant for them, about their own Capture (APP-12)',
   'DELETE /api/devices/:id': 'their own devices (HH-10)',

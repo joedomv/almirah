@@ -225,3 +225,48 @@ test('a credit from someone the Account has paid before is a refund, and reduces
   const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 45_000)
   expect(refund).toMatchObject({ refundOf: purchase!.id })
 })
+
+test('a Member links two Transactions as a Transfer and unlinks it; a side made for a Transfer goes with it (TXN-20)', async () => {
+  const s = await startWithAlerts()
+  const { savings, card } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '28,750.00', date: '21-11-26', reference: '100000000301', to: 'MADE-UP FRIEND' }))
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_000)
+  const [credit] = await transactionsOf(s, card)
+  const link = (body: unknown, as = s.signedIn) => s.app.request('/api/finance/transfers', as(json('POST', body)))
+  expect((await link({ debitId: credit!.id, creditId: debit!.id })).status).toBe(400)
+  expect((await link({ debitId: debit!.id, creditId: 'made-up-missing' })).status).toBe(404)
+  const linked = await link({ debitId: debit!.id, creditId: credit!.id })
+  expect(linked.status).toBe(201)
+  const { id }: { id: string } = await linked.json()
+  expect((await transactionsOf(s, card))[0]!.transfer).toEqual({ id, otherId: debit!.id })
+  expect((await link({ debitId: debit!.id, creditId: credit!.id })).status).toBe(409)
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(0)
+
+  expect((await s.app.request(`/api/finance/transfers/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect((await transactionsOf(s, card))[0]!.transfer).toBeNull()
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_000)
+  expect((await s.app.request(`/api/finance/transfers/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
+
+  // An SIP's other side was made for its Transfer, from no alert: unlinking it removes that side.
+  const investments = await added(s, 'Made-up investments', 'investment')
+  await s.arrives(toClearingCorp!)
+  const [made] = await transactionsOf(s, investments)
+  expect((await s.app.request(`/api/finance/transfers/${made!.transfer!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await transactionsOf(s, investments)).toEqual([])
+})
+
+test('a Member links a credit to the purchase it refunds, or unlinks it, and no later Capture changes that (TXN-14, TXN-22)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  await captured(s, credited(15_000, '2026-11-15', 'MADE-UP STORE ONLINE', '100000000305'))
+  const all = await transactionsOf(s, savings)
+  const purchase = all.find((t) => t.amountMinor === 45_000)!
+  const credit = all.find((t) => t.amountMinor === 15_000)!
+  const edit = (id: string, body: unknown) => s.app.request(`/api/finance/transactions/${id}`, s.signedIn(json('PATCH', body)))
+  expect((await edit(credit.id, { refundOf: credit.id })).status).toBe(400)
+  expect((await edit(credit.id, { refundOf: purchase.id })).status).toBe(200)
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(30_000)
+  expect((await edit(credit.id, { refundOf: null })).status).toBe(200)
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(45_000)
+})
