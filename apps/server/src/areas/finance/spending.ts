@@ -82,7 +82,7 @@ export interface Period {
  * nothing about that side shows. With `persons`, only what they spent. Each with the Transaction, Account, Spender, Payee and
  * Category it counts under, for Spending's groups and Ask's rows (ASK-9).
  */
-export async function spentIn(scoped: Scoped<Tables>, { from, to, persons }: Pick<Period, 'from' | 'to' | 'persons'>) {
+export async function spentIn(scoped: Pick<Scoped<Tables>, 'selectFrom'>, { from, to, persons }: Pick<Period, 'from' | 'to' | 'persons'>) {
   // An empty scope is nobody's spending; '' matches no Person.
   const scope = persons?.split(',').filter(Boolean) ?? []
   const rows = await scoped

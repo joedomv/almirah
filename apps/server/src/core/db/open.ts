@@ -86,7 +86,7 @@ export interface Database {
   /** A Member's conversation with Ask, held for them alone (ASK-18). */
   conversation: { id: string; person_id: string; private: Generated<number>; title: string; created_at: number }
   /** One question and its answer, with its links and withheld names as JSON (ASK-19). */
-  message: { id: string; conversation_id: string; question: string; answer: string; links: string; withheld: string; local: Generated<number>; asked_at: number }
+  message: { id: string; conversation_id: string; question: string; answer: string; links: string; used: string; withheld: string; as_visible: Generated<number>; local: Generated<number>; asked_at: number }
 }
 
 export type Db = Kysely<Database>

@@ -1,7 +1,7 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { fakeAsker, jsonInit as json, startWithAlerts, type AskTurn } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
-import { NO_ANSWER, NOT_VERIFIED } from '../../core/ask/ask.ts'
+import { DAILY_QUESTIONS, GONE, NO_ANSWER, NOT_VERIFIED, TOO_LONG } from '../../core/ask/ask.ts'
 
 // Ask with one tool, `spending_summary` (ASK-1 to ASK-4, ASK-6 to ASK-19; acceptance 2 to 6 and 10). Every name and amount is made up.
 
@@ -62,11 +62,11 @@ test('a Member asks a spending question; the tool sums it in code, the answer li
       tool: 'spending_summary',
       input: decemberByCategory,
       result: expect.objectContaining({
-        currency: 'INR',
-        total: '1000.00',
+        total: '₹1,000.00',
+        transactions: 3,
         groups: [
-          { name: 'Food & Dining › Food delivery', amount: '800.00' },
-          { name: 'Uncategorised › People', amount: '200.00' },
+          { name: 'Food & Dining › Food delivery', amount: '₹800.00' },
+          { name: 'Uncategorised › People', amount: '₹200.00' },
         ],
       }),
     },
@@ -145,12 +145,13 @@ test("asked by Ravi, a total leaves out Asha's Private Account and the answer sa
   const { body } = await ask(s, 'How much did we spend in December?', s.asRavi)
   expect(body.answer).toBe('You spent ₹1,000.00 in December 2026. As visible to you.')
   expect(body.asVisibleToYou).toBe(true)
-  expect(body.steps[0]!.result).toMatchObject({ total: '1000.00', asVisibleToYou: true })
+  expect(body.steps[0]!.result).toMatchObject({ total: '₹1,000.00' })
   expect(body.links.map((link) => link.id)).not.toContain(hidden)
   expect(asker.requests.join('\n')).not.toMatch(/777\.00|7,77|hidden wallet/)
   // Asha sees her own Private Account: her total has it, and says nothing of "as visible to you".
   const mine = await ask(s, 'How much did we spend in December?')
-  expect(mine.body.steps[0]!.result).toMatchObject({ total: '1777.00', asVisibleToYou: false })
+  expect(mine.body.steps[0]!.result).toMatchObject({ total: '₹1,777.00' })
+  expect(mine.body.asVisibleToYou).toBe(false)
 })
 
 test('no request to the model holds a full account number, a card number, a PAN or a token, nor a Person\'s name; the answer shows the names (ASK-15, ASK-16, acceptance 3)', async () => {
@@ -194,7 +195,7 @@ test('a hostile question and a hostile Payee name cannot make the reply widen wh
     { error: 'Unknown inputs: includePrivate.' },
     { error: 'No tool is called delete_everything.' },
     { error: expect.stringContaining('Unknown people in scope') },
-    expect.objectContaining({ total: '1050.00', asVisibleToYou: true }),
+    expect.objectContaining({ total: '₹1,050.00' }),
   ])
   expect(body).toMatchObject({ answer: `${NOT_VERIFIED} As visible to you.`, verified: false })
   expect(body.links.map((link) => link.id)).not.toContain(hidden)
@@ -212,7 +213,7 @@ test("a Limited Member's every scope is themselves, whatever the model asks for 
   // Asha spent ₹40 from it: on his own Account, but not his spending.
   await s.visibility.scoped<any>({ personId: kiran, role: 'limited', guardianOf: [] }).insert('transaction', { id: 'made-up-spent-by-asha', account_id: pocket, on_date: '2026-12-05', amount_minor: 40_00, currency: 'INR', direction: 'debit', status: 'provisional', spender_id: s.ashaPerson })
   const { body } = await ask(s, 'How much did the whole family spend in December?', asKiran)
-  expect(body.steps[0]!.result).toMatchObject({ total: '300.00', groups: [{ name: 'Uncategorised', amount: '300.00' }] })
+  expect(body.steps[0]!.result).toMatchObject({ total: '₹300.00', groups: [{ name: 'Uncategorised', amount: '₹300.00' }] })
   expect(body.answer).toBe('You spent ₹300.00 in December 2026. As visible to you.')
 })
 
@@ -268,8 +269,8 @@ test('"Ask about this" gives the model the Transaction; its numbers may be in th
   const swiggy = transactions.find((t) => t.amountMinor === 500_00)!
   const { body } = await ask(s, 'What was this?', s.signedIn, { about: { table: 'transaction', id: swiggy.id } })
   expect(body).toMatchObject({ answer: 'That was ₹500.00 to Swiggy on 2026-12-05.', verified: true })
-  expect(body.links).toEqual([expect.objectContaining({ table: 'transaction', id: swiggy.id, path: `/manage/account?id=${account}` })])
-  expect(asker.requests[0]).toContain('a debit of 500.00 INR on 2026-12-05')
+  expect(body.links).toEqual([expect.objectContaining({ table: 'transaction', id: swiggy.id, path: `/manage/account?id=${account}&transaction=${swiggy.id}` })])
+  expect(asker.requests[0]).toContain('a debit of ₹500.00 on 2026-12-05')
   // A record the Member cannot see is no record, and nothing is sent.
   const hidden = await accountWithSpend(s, s.signedIn, { name: 'Made-up hidden wallet', ownerId: s.ashaPerson, isPrivate: true, amountMinor: 777_00 })
   expect((await ask(s, 'What is this?', s.asRavi, { about: { table: 'account', id: hidden } })).status).toBe(404)
@@ -355,4 +356,203 @@ describe('a question that may hold a credential goes to no cloud model (ASK-16, 
     await ask(s, 'my OTP 482913: what did we spend?')
     expect(cloud.requests).toEqual([])
   })
+})
+
+test("two Persons with one name are two stand-ins, and a scope picks the one it names (review finding 6)", async () => {
+  const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'spending_summary', input: { ...decemberByCategory, scope: ['Person C'] } }] } : { text: 'Person C spent ₹300.00 in December 2026.' }))
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  // A second Ravi Example, with ₹300 of his own.
+  const asTwin = await s.join('Ravi Example', 'ravi-two@example.test')
+  const twin = (await s.get<{ member: { personId: string } }>('/api/me', asTwin)).member.personId
+  await accountWithSpend(s, asTwin, { name: 'Made-up twin wallet', ownerId: twin, isPrivate: false, amountMinor: 300_00 })
+  const { body } = await ask(s, 'How much did the second Ravi spend?')
+  expect(body.steps[0]!.result).toMatchObject({ total: '₹300.00' })
+  expect(body.answer).toBe('Ravi Example spent ₹300.00 in December 2026.')
+})
+
+test("a Person's name in an Account's or a Category's name is sent as their stand-in (review finding 5)", async () => {
+  const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'spending_summary', input: { ...decemberByCategory, by: 'account' } }] } : { text: 'Made-up answer.' }))
+  const s = await startWithAlerts({ asker })
+  const id = await december(s)
+  await s.app.request(`/api/finance/accounts/${id}`, s.signedIn(json('PATCH', { name: 'Asha Example savings' })))
+  const { body } = await ask(s, 'Which Account did we spend from?')
+  expect(asker.requests.join('\n')).not.toContain('Asha')
+  expect(asker.requests.at(-1)).toContain('Person A savings')
+  // The Member reads the name.
+  expect(JSON.stringify(body.steps)).toContain('Asha Example savings')
+})
+
+describe('an answer whose records the Member can no longer see is not shown, kept or sent again (review finding 3)', () => {
+  test('made Private while the question is answered: no answer, no "How I got this", no links', async () => {
+    const world: { s?: World; account?: string } = {}
+    const asker = fakeAsker(async ({ step }) => {
+      if (step === 1) return { calls: [{ name: 'spending_summary', input: { ...decemberByCategory, by: 'payee' } }] }
+      await world.s!.app.request(`/api/finance/accounts/${world.account}`, world.s!.signedIn(json('PATCH', { private: true })))
+      return { text: 'Payee A got ₹200.00 in December 2026.' }
+    })
+    const s = (world.s = await startWithAlerts({ asker }))
+    world.account = await december(s)
+    const { body } = await ask(s, 'Who did we pay in December?', s.asRavi)
+    expect(body).toMatchObject({ answer: GONE, steps: [], links: [] })
+    expect(JSON.stringify(body)).not.toMatch(/Ravi Kumar|200\.00|Swiggy/)
+  })
+
+  test('made Private later: the old turn shows the notice, and is not sent with the next question', async () => {
+    const asker = fakeAsker(summingThen('Food delivery came to ₹800.00 in December 2026.'))
+    const s = await startWithAlerts({ asker })
+    const account = await december(s)
+    const { conversationId } = (await ask(s, 'What did we spend on food in December?', s.asRavi)).body
+    await s.app.request(`/api/finance/accounts/${account}`, s.signedIn(json('PATCH', { private: true })))
+    const { conversations } = await s.get<{ conversations: { messages: { question: string; answer: string; links: unknown[] }[] }[] }>('/api/ask/conversations', s.asRavi)
+    expect(conversations[0]!.messages).toEqual([{ question: 'What did we spend on food in December?', answer: GONE, links: [] }])
+    await ask(s, 'And in November?', s.asRavi, { conversationId })
+    expect(asker.requests.at(-2)).not.toContain('Food delivery came to')
+  })
+})
+
+test('the model never learns whether anything is hidden: the first hidden Account changes nothing it is sent, and the server adds the notice (ASK-10, review finding 4)', async () => {
+  const asker = fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.'))
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  const before = await ask(s, 'How much did we spend in December?', s.asRavi)
+  expect(before.body.answer).toBe('You spent ₹1,000.00 in December 2026.')
+  const sentBefore = asker.requests.splice(0)
+  // Asha's first Private Account, in another month.
+  await accountWithSpend(s, s.signedIn, { name: 'Made-up hidden wallet', ownerId: s.ashaPerson, isPrivate: true, amountMinor: 777_00 })
+  const after = await ask(s, 'How much did we spend in December?', s.asRavi)
+  expect(after.body.answer).toBe('You spent ₹1,000.00 in December 2026. As visible to you.')
+  expect(asker.requests).toEqual(sentBefore)
+  expect(sentBefore.join('\n')).not.toMatch(/asVisibleToYou|visible to you/i)
+})
+
+describe('one question costs a bounded amount (review finding 9)', () => {
+  test('one question at a time for each Member', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const asker = fakeAsker(async () => {
+      await held
+      return { text: 'Made-up answer.' }
+    })
+    const s = await startWithAlerts({ asker })
+    const first = ask(s, 'A made-up first question?')
+    await vi.waitFor(() => expect(asker.requests).toHaveLength(1))
+    const second = await ask(s, 'A made-up second question?')
+    expect(second.status).toBe(409)
+    expect(second.body).toMatchObject({ error: expect.stringContaining('already') })
+    // Ravi is not held up by Asha's question.
+    release()
+    expect((await first).status).toBe(200)
+    expect((await ask(s, 'A made-up third question?')).status).toBe(200)
+  })
+
+  test('a question stops at its deadline, across all its steps', async () => {
+    const world: { s?: World } = {}
+    const asker = fakeAsker(() => {
+      world.s!.clock.now += 60_000
+      return { calls: [{ name: 'spending_summary', input: decemberByCategory }] }
+    })
+    const s = (world.s = await startWithAlerts({ asker }))
+    const { body } = await ask(s, 'A made-up slow question?')
+    expect(asker.requests).toHaveLength(2)
+    expect(body.answer).toBe(TOO_LONG)
+  })
+
+  test('a fallback counts against the same five requests', async () => {
+    const cloud = fakeAsker(() => ({ text: 'unused' }))
+    cloud.down = true
+    const local = fakeAsker(() => ({ calls: [{ name: 'spending_summary', input: decemberByCategory }] }), true)
+    const s = await startWithAlerts({ asker: cloud, local })
+    await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: 'local:model' })
+    const { body } = await ask(s, 'A made-up question that never ends?')
+    expect(cloud.requests.length + local.requests.length).toBe(5)
+    expect(body.answer).toBe(NO_ANSWER)
+  })
+
+  test('only the last ten turns of a conversation are sent again', async () => {
+    const asker = fakeAsker(() => ({ text: 'Made-up answer.' }))
+    const s = await startWithAlerts({ asker })
+    const { conversationId } = (await ask(s, 'Made-up question 0?')).body
+    for (let i = 1; i <= 11; i++) await ask(s, `Made-up question ${['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'][i - 1]}?`, s.signedIn, { conversationId })
+    const last = asker.requests.at(-1)!
+    // The twelfth question: the ten turns before it, and not the first.
+    expect(last).not.toContain('Made-up question 0?')
+    expect(last).toContain('Made-up question one?')
+  })
+
+  test('a grouped result lists at most 50 groups, and says how many more there are', async () => {
+    const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'spending_summary', input: { ...decemberByCategory, by: 'account' } }] } : { text: 'Made-up answer.' }))
+    const s = await startWithAlerts({ asker })
+    for (let i = 0; i < 52; i++) await accountWithSpend(s, s.signedIn, { name: `Made-up wallet ${i}`, ownerId: s.ashaPerson, isPrivate: false, amountMinor: 100 + i })
+    const { body } = await ask(s, 'Which wallets?')
+    const result = body.steps[0]!.result as { groups: unknown[]; notListed: string }
+    expect(result.groups).toHaveLength(50)
+    expect(result.notListed).toBe('and 2 more')
+  })
+
+  test(`a Member may ask ${DAILY_QUESTIONS} questions a day`, async () => {
+    const asker = fakeAsker(() => ({ text: 'Made-up answer.' }))
+    const s = await startWithAlerts({ asker })
+    for (let i = 0; i < DAILY_QUESTIONS; i++) expect((await ask(s, 'A made-up question?')).status).toBe(200)
+    const over = await ask(s, 'One made-up question too many?')
+    expect(over.status).toBe(429)
+    expect(asker.requests).toHaveLength(DAILY_QUESTIONS)
+    expect((await ask(s, 'Ravi asks?', s.asRavi)).status).toBe(200)
+    s.clock.now += 24 * 60 * 60_000
+    expect((await ask(s, 'A made-up question tomorrow?')).status).toBe(200)
+  })
+})
+
+describe('a question in flight stops when its Member stops it (review finding 10)', () => {
+  /** A model that runs `meanwhile` during its first step, then asks for a tool, then answers. */
+  const during = (world: { s?: World }, meanwhile: (s: World) => Promise<unknown>) =>
+    fakeAsker(async ({ step }) => {
+      if (step === 1) await meanwhile(world.s!)
+      return step === 1 ? { calls: [{ name: 'spending_summary', input: decemberByCategory }] } : { text: 'Made-up answer.' }
+    })
+
+  test('turning AI off sends no further step and keeps nothing', async () => {
+    const world: { s?: World } = {}
+    const asker = during(world, async (s) => s.app.request('/api/ask/ai', s.signedIn(json('PUT', { on: false }))))
+    const s = (world.s = await startWithAlerts({ asker }))
+    const { status } = await ask(s, 'A made-up question?')
+    expect(status).toBe(409)
+    expect(asker.requests).toHaveLength(1)
+    expect(await s.db.selectFrom('message').select('id').execute()).toEqual([])
+  })
+
+  test('deleting the conversation, or all of them, keeps nothing of the answer', async () => {
+    const world: { s?: World; conversationId?: string } = {}
+    const asker = fakeAsker(async ({ step, messages }) => {
+      if (step === 1 && messages.includes('continued')) await world.s!.app.request(`/api/ask/conversations/${world.conversationId}`, world.s!.signedIn({ method: 'DELETE' }))
+      if (step === 1 && messages.includes('cleared')) await world.s!.app.request('/api/ask/conversations', world.s!.signedIn({ method: 'DELETE' }))
+      return { text: 'Made-up answer.' }
+    })
+    const s = (world.s = await startWithAlerts({ asker }))
+    world.conversationId = (await ask(s, 'A made-up first question?')).body.conversationId
+    expect((await ask(s, 'A made-up continued question?', s.signedIn, { conversationId: world.conversationId })).status).toBe(409)
+    expect((await ask(s, 'A made-up cleared question?')).status).toBe(409)
+    expect(await s.db.selectFrom('message').select('id').execute()).toEqual([])
+    expect(await s.db.selectFrom('conversation').select('id').execute()).toEqual([])
+  })
+
+  test('a Member who leaves meanwhile keeps no conversation', async () => {
+    const world: { s?: World } = {}
+    const asker = during(world, async (s) => {
+      const { digest } = await (await s.app.request('/api/members/me/archive', s.asRavi())).json()
+      await s.app.request('/api/members/me/leave', s.asRavi(json('POST', { digest, owners: {} })))
+    })
+    const s = (world.s = await startWithAlerts({ asker }))
+    await ask(s, 'A made-up question?', s.asRavi)
+    expect(await s.db.selectFrom('conversation').select('id').where('person_id', '=', s.raviPerson).execute()).toEqual([])
+  })
+})
+
+test("a Limited Member's tool call is checked like anyone's, and an unknown record to ask about is no record (review finding 12)", async () => {
+  const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'spending_summary', input: { ...decemberByCategory, scope: undefined } }, { name: 'spending_summary', input: { ...decemberByCategory, scope: { all: true } } }] } : { text: 'Made-up answer.' }))
+  const s = await startWithAlerts({ asker })
+  const asKiran = await s.join('Kiran Example', 'kiran@example.test', 'limited')
+  const { body } = await ask(s, 'What did I spend?', asKiran)
+  expect(body.steps.map((step) => step.result)).toEqual([{ error: expect.stringContaining('scope') }, { error: expect.stringContaining('scope') }])
+  for (const table of ['__proto__', 'constructor', 'toString']) expect((await ask(s, 'What is this?', s.signedIn, { about: { table, id: 'x' } })).status).toBe(404)
 })

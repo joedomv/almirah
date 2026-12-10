@@ -10,16 +10,21 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     title text not null,
     created_at integer not null
   )`.execute(db)
-  // A question and its answer, and the links shown with it (JSON); never the tool results (ASK-19). `withheld` (JSON) is the
-  // handles that stood for names in what the model was sent, so a later question in this conversation sends the same ones.
-  // `local`: the question may hold a secret, so this turn and every later one of its conversation go to a local model only.
+  // A question as the Member typed it, and the answer as the model wrote it, with stand-ins for names; never the tool
+  // results (ASK-19). JSON: `links` shown with it; `used`, every record the answer was worked out from, by table, checked
+  // again before it is shown or sent (review finding 3); `withheld`, the stand-ins and the records they stand for, so a
+  // later question in this conversation sends the same ones. `as_visible`: a result left something out (ASK-10), said by
+  // the server, never the model. `local`: the question may hold a secret, so this turn and every later one of its
+  // conversation go to a local model only (ASK-16).
   await sql`create table message (
     id text not null primary key,
     conversation_id text not null references conversation (id) on delete cascade,
     question text not null,
     answer text not null,
     links text not null,
+    used text not null,
     withheld text not null,
+    as_visible integer not null default 0 check (as_visible in (0, 1)),
     local integer not null default 0 check (local in (0, 1)),
     asked_at integer not null
   )`.execute(db)
