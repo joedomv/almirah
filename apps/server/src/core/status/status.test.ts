@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { SafeError } from '../safe-error.ts'
+import { STOPPED } from '../jobs/jobs.ts'
 import { startSignedIn } from '../../test-support.ts'
 import { releaseCheck } from './status.ts'
 import { statfs } from 'node:fs/promises'
@@ -101,4 +102,17 @@ test('the release check says "not checked" when GitHub cannot be reached or answ
   expect(await odd('0.1.0')).toEqual({ releaseChecked: false, newerRelease: null })
   const none = releaseCheck(async () => new Response('Not Found', { status: 404 }), () => 0)
   expect(await none('0.1.0')).toEqual({ releaseChecked: true, newerRelease: null })
+})
+
+test('a job whose last try the server stopped in says so, and a job Status does not know is "A background job" (OPS-32, OPS-35)', async () => {
+  const s = await startSignedIn()
+  // As the runner leaves them: one cut off by a stop in its fifth try, one failed by its own error.
+  await s.db.insertInto('job').values([
+    { id: 'j1', name: 'backup-check', payload: 'null', run_at: 0, attempts: 5, status: 'failed', error: STOPPED },
+    { id: 'j2', name: 'made-up-job', payload: 'null', run_at: 0, attempts: 5, status: 'failed', error: 'TypeError' },
+  ]).execute()
+  expect((await statusOf(s)).failedJobs).toEqual([
+    { job: 'Checking the backup targets', reason: 'The server stopped during its last try.', tries: 5 },
+    { job: 'A background job', reason: 'It failed on each of its 5 tries.', tries: 5 },
+  ])
 })

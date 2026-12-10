@@ -10,6 +10,8 @@ const TRIES = 5
 const LEASE = 10 * MINUTE
 /** With no progress for this long, the runner is not alive (OPS-34). */
 const STUCK_AFTER = 10 * MINUTE
+/** The error kept for a job whose last try was cut off by the server stopping. */
+export const STOPPED = 'The server stopped during this try.'
 
 export interface Jobs {
   /** Names the code that runs a job. A job whose name has no handler waits until one is defined. `P` is what `enqueue` was given for it, as JSON. */
@@ -78,7 +80,7 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
   const recoverExpired = async () => {
     const expired = await db.selectFrom('job').select(['id', 'attempts']).where('status', '=', 'running').where('lease_until', '<', now()).execute()
     for (const job of expired) {
-      const next = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() } : { status: 'failed' as const, error: 'The server stopped during this try.' }
+      const next = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() } : { status: 'failed' as const, error: STOPPED }
       await db.updateTable('job').set({ ...next, lease_until: null }).where('id', '=', job.id).where('status', '=', 'running').execute()
     }
   }

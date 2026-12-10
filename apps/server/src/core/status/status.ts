@@ -2,7 +2,7 @@ import { statfs } from 'node:fs/promises'
 import { Hono } from 'hono'
 import type { Core, SignedIn } from '../core.ts'
 import type { Database } from '../db/open.ts'
-import type { Jobs } from '../jobs/jobs.ts'
+import { STOPPED, type Jobs } from '../jobs/jobs.ts'
 import type { Backups } from '../backups/backups.ts'
 
 type StatusTables = Pick<Database, 'gmail_connection' | 'person' | 'backup_target'>
@@ -61,9 +61,6 @@ export function releaseCheck(fetch: (url: string, init?: RequestInit) => Promise
     return { releaseChecked: true, newerRelease: newer }
   }
 }
-
-/** What the runner stores when the server stopped during a job's last try (`jobs.ts`). */
-const STOPPED = 'The server stopped during this try.'
 
 /**
  * Manage → Status (OPS-30, OPS-35), a Full Member's (APP-15). It changes nothing. A failed job is shown by what it does
