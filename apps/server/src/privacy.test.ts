@@ -142,7 +142,7 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'DELETE /api/ask/conversations/:id': { body: {} },
   'DELETE /api/ask/conversations': { body: {} },
   // Each Member's own card (APP-25): skipping a step every Member has.
-  'PATCH /api/onboarding': { body: { skipped: ['pdf-passwords'] } },
+  'PATCH /api/onboarding': { body: { skip: 'pdf-passwords' } },
   // Status (OPS-35): the disk's free space changes by itself between the two servers' reads; nothing else may differ.
   'GET /api/status': { body: undefined, ignore: ['freeBytes'] },
 }

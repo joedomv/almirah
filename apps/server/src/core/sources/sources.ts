@@ -88,7 +88,12 @@ interface Fetch {
 }
 
 /** Whether a Member's history is still loading (APP-30): a fetch for chosen senders, the backfill, is still queued for them. */
-export const historyLoading = (jobs: Jobs) => async (personId: string) => (await jobs.queued('gmail-fetch')).some((job) => typeof job === 'object' && job !== null && 'personId' in job && job.personId === personId && 'senders' in job)
+/**
+ * Whether a Member's history is still loading on their current connection (APP-30): a fetch for chosen senders, a
+ * backfill, is queued for that connection. Only that Member's jobs are read (review finding 1).
+ */
+export const historyLoading = (jobs: Jobs) => async (personId: string, connectionId: string) =>
+  (await jobs.queuedFor('gmail-fetch', personId)).some((job) => typeof job === 'object' && job !== null && 'connectionId' in job && job.connectionId === connectionId && 'senders' in job)
 
 /** The connection a fetch started with is gone, or its Member has left: the work stops, and nothing is written. */
 class Gone extends SafeError {}
@@ -335,6 +340,11 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       await scoped.update('gmail_connection', connection.id, { status: 'rejected', rejected_at: now() })
       log('A Gmail connection was refused by Google; its Member is asked to reconnect.')
     }
+  },
+  // A backfill that failed for good (OPS-32): its connection's history is not all loaded, and the card says so (APP-30).
+  // Bookkeeping, like `handled`: written for the connection by id, read only through the Member's scope.
+  async (job) => {
+    if (job.senders) await db.updateTable('gmail_connection').set({ history_failed: 1 }).where('id', '=', job.connectionId).execute()
   })
 
   const originOf = (requestUrl: string) => publicUrl ?? new URL(requestUrl).origin

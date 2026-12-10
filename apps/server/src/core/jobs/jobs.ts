@@ -15,7 +15,8 @@ export const STOPPED = 'The server stopped during this try.'
 
 export interface Jobs {
   /** Names the code that runs a job. A job whose name has no handler waits until one is defined. `P` is what `enqueue` was given for it, as JSON. */
-  define<P = unknown>(name: string, handler: (payload: P) => Promise<void>): void
+  /** `gaveUp`, if given, runs once when a job of `name` fails for good (OPS-32), so its owner can record what it means. */
+  define<P = unknown>(name: string, handler: (payload: P) => Promise<void>, gaveUp?: (payload: P) => Promise<void>): void
   /** Queues a job. Given `within`, a transaction, the job exists only if that transaction commits. */
   enqueue(name: string, payload: unknown, within?: Kysely<Database>): Promise<void>
   /**
@@ -32,8 +33,8 @@ export interface Jobs {
    * payload's `personId` is one of `personIds`. Never the kept error: only whether the server stopped during the last try.
    */
   recentFailures(shown: { almirah: string[]; member: string[]; personIds: readonly string[] }, limit?: number): Promise<{ name: string; attempts: number; stopped: boolean }[]>
-  /** The payloads of the jobs of `name` still waiting or running, such as a Member's history still loading (APP-30). */
-  queued(name: string): Promise<unknown[]>
+  /** The payloads of one Person's jobs of `name` still waiting or running, such as their history still loading (APP-30). No other Person's is read. */
+  queuedFor(name: string, personId: string): Promise<unknown[]>
   /** The names of the jobs defined so far. */
   names(): string[]
   /** Starts the loop, ticking every `intervalMs`. */
@@ -60,6 +61,15 @@ export interface JobsOptions {
 export function createJobs({ db, now, monotonic = () => performance.now(), log }: JobsOptions): Jobs {
   // A payload is what the job's own code enqueued, read back from JSON: its handler names its type.
   const handlers = new Map<string, (payload: any) => Promise<void>>()
+  const gaveUps = new Map<string, (payload: any) => Promise<void>>()
+  /** A job failed for good: its owner's `gaveUp` runs; its own failure is only logged, never retried. */
+  const gaveUp = async (name: string, payload: string) => {
+    try {
+      await gaveUps.get(name)?.(JSON.parse(payload))
+    } catch (e) {
+      log(`After job ${name} failed for good, recording it failed: ${safeMessage(e)}`)
+    }
+  }
   let timer: ReturnType<typeof setInterval> | undefined
   let busy = false
   // When the runner last got through its own queries: what `alive` measures.
@@ -87,10 +97,11 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
 
   /** Jobs whose runner stopped mid-try: that try counts (OPS-32), so the fifth is the last. */
   const recoverExpired = async () => {
-    const expired = await db.selectFrom('job').select(['id', 'attempts']).where('status', '=', 'running').where('lease_until', '<', now()).execute()
+    const expired = await db.selectFrom('job').select(['id', 'attempts', 'name', 'payload']).where('status', '=', 'running').where('lease_until', '<', now()).execute()
     for (const job of expired) {
       const next = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() } : { status: 'failed' as const, error: STOPPED }
-      await db.updateTable('job').set({ ...next, lease_until: null }).where('id', '=', job.id).where('status', '=', 'running').execute()
+      const moved = await db.updateTable('job').set({ ...next, lease_until: null }).where('id', '=', job.id).where('status', '=', 'running').executeTakeFirst()
+      if (next.status === 'failed' && moved.numUpdatedRows === 1n) await gaveUp(job.name, job.payload)
     }
   }
 
@@ -131,6 +142,7 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
       // Waits of 1, 2, 4 and 8 minutes between tries.
       const retry = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() + MINUTE * 2 ** (job.attempts - 1) } : { status: 'failed' as const }
       await db.updateTable('job').set({ ...retry, error, lease_until: null }).where('id', '=', job.id).execute()
+      if (retry.status === 'failed') await gaveUp(job.name, job.payload)
     }
   }
 
@@ -151,7 +163,10 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
   }
 
   return {
-    define: (name, handler) => void handlers.set(name, handler),
+    define: (name, handler, failed) => {
+      handlers.set(name, handler)
+      if (failed) gaveUps.set(name, failed)
+    },
     enqueue,
     async every(name, ms) {
       await db
@@ -173,7 +188,8 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
         .execute()
       return rows.map((row) => ({ ...row, stopped: row.stopped === 1 }))
     },
-    queued: async (name) => (await db.selectFrom('job').select('payload').where('name', '=', name).where('status', '!=', 'failed').execute()).map((job): unknown => JSON.parse(job.payload)),
+    queuedFor: async (name, personId) =>
+      (await db.selectFrom('job').select('payload').where('name', '=', name).where('status', '!=', 'failed').where(sql<string>`json_extract(payload, '$.personId')`, '=', personId).execute()).map((job): unknown => JSON.parse(job.payload)),
     names: () => [...handlers.keys()],
     start(intervalMs = 5_000) {
       if (timer) return

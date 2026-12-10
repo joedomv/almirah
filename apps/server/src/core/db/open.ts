@@ -42,7 +42,7 @@ export interface Database {
   guardian: { id: string; person_id: string; guardian_id: string }
   job: { id: string; name: string; payload: string; run_at: number; attempts: Generated<number>; lease_until: number | null; status: Generated<'pending' | 'running' | 'failed'>; error: string | null }
   job_schedule: { id: string; every_ms: number; next_run_at: number }
-  gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null; discovery_after?: number | null; discovery_before?: number | null; discovery_page?: string | null; handled?: Generated<number> }
+  gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null; discovery_after?: number | null; discovery_before?: number | null; discovery_page?: string | null; handled?: Generated<number>; history_failed?: Generated<number> }
   /** A sender a Member answered Ignore (until null) or Ask later (CAP-28). */
   dismissed_sender: { id: string; person_id: string; private: Generated<number>; address: string; until: number | null }
   /** A Member's AI settings: whether discovery runs for them (CAP-28), and whether Ask may send anything (ASK-17). */

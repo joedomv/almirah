@@ -111,8 +111,7 @@ export async function settle(write: Writer<Tables>, account: Placed) {
 
 /**
  * APP-24, APP-29: "Confirm Accounts" on the Member's "Get started" card. Proposals are held for the Member alone, so the
- * count is only ever their own. Done when none waits and they own an Account. shortcut: a Member whose Accounts are all
- * the Almirah's skips the step; tracking who confirmed an Account would be needed to tell.
+ * count is only ever their own. Done whenever none waits for them; a new proposal makes it "to do" again.
  */
 export const confirmAccounts: Step<Tables> = {
   key: 'accounts',
@@ -121,7 +120,6 @@ export const confirmAccounts: Step<Tables> = {
   async state(scoped, viewer) {
     const waiting = (await scoped.selectFrom('account').select('id').where('proposed_for', '=', viewer.personId).execute()).length
     if (waiting) return { done: false, detail: `${waiting === 1 ? '1 Account is' : `${waiting} Accounts are`} waiting for you to name them and set Owner and Private.` }
-    const own = await scoped.selectFrom('account').select('id').where('owner_id', '=', viewer.personId).where('proposed_for', 'is', null).executeTakeFirst()
-    return own ? { done: true, detail: 'No Account is waiting for you.' } : { done: false, detail: 'Accounts are proposed from your alert emails once Gmail is connected.' }
+    return { done: true, detail: 'No Account is waiting for you.' }
   },
 }

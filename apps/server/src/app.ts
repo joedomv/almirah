@@ -23,7 +23,7 @@ import { historyLoading, sourcesRoutes, sourcesTables } from './core/sources/sou
 import { onboardingRoutes, onboardingTables, type Step } from './core/onboarding/onboarding.ts'
 import { discoveryTables } from './core/sources/discovery.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
-import { backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
+import { backupPasswordSet, backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
 import { dirname } from 'node:path'
 import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
@@ -123,7 +123,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
-    .route('/api/onboarding', onboardingRoutes({ core, backups: () => backups.state(), loadingHistory: historyLoading(jobs), areaSteps: steps }))
+    .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
     .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: noPricesYet, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
