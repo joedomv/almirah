@@ -1,7 +1,9 @@
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from '../db/id.ts'
-import { startSignedIn } from '../../test-support.ts'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { madeUpPdf, startSignedIn, untar } from '../../test-support.ts'
 
 type As = (init?: RequestInit) => RequestInit
 const send = (method: string, body: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -21,6 +23,12 @@ async function family() {
   const wallet = await account(asRavi, ids.ravi, 'Made-up shared wallet', false)
   const jar = await account(asRavi, ids.ravi, 'Made-up private jar', true)
   const archive = (as: As) => call(as, '/api/members/me/archive')
+  /** The archive file a Member saves, unpacked; with `digest`, only if their records still have it. */
+  const saved = async (as: As, digest?: string) => {
+    const res = await s.app.request(`/api/members/me/archive.tar${digest ? `?digest=${digest}` : ''}`, as())
+    return { status: res.status, headers: res.headers, files: res.ok ? untar(new Uint8Array(await res.arrayBuffer())) : {} }
+  }
+  const recordsIn = (files: Record<string, Buffer>): Record<string, any[]> => JSON.parse(files['records.json']!.toString('utf8'))
   const leave = (as: As, body: unknown) => call(as, '/api/members/me/leave', send('POST', body))
   const signIn = (password = 'made-up correct staple') =>
     s.app.request('http://almirah.example.test/api/auth/sign-in/email', {
@@ -29,15 +37,19 @@ async function family() {
     })
   const db: Kysely<any> = s.db // Finance's tables are not in the core's types
   const rows = async (table: string) => db.selectFrom(table).selectAll().execute()
-  return { ...s, asAsha: s.signedIn, asRavi, call, ids, account, wallet, jar, archive, leave, signIn, db, rows }
+  return { ...s, asAsha: s.signedIn, asRavi, call, ids, account, wallet, jar, archive, saved, recordsIn, leave, signIn, db, rows }
 }
 
 test('downloading the archive deletes nothing and keeps the Member signed in; it can be downloaded again (HH-28)', async () => {
   const f = await family()
   const first = await f.archive(f.asRavi)
   expect(first.status).toBe(200)
-  expect(first.body.archive.records.account.map((a: any) => a.id)).toEqual([f.jar])
-  expect(first.body.archive.records.balance_snapshot).toEqual([expect.objectContaining({ account_id: f.jar, amount_minor: 100 })])
+  const file = await f.saved(f.asRavi, first.body.digest)
+  expect(file.status).toBe(200)
+  expect(file.headers.get('content-type')).toBe('application/x-tar')
+  expect(file.headers.get('content-disposition')).toMatch(/^attachment; filename="almirah-private-records-\d{4}-\d\d-\d\d\.tar"$/)
+  expect(f.recordsIn(file.files).account!.map((a: any) => a.id)).toEqual([f.jar])
+  expect(f.recordsIn(file.files).balance_snapshot).toEqual([expect.objectContaining({ account_id: f.jar, amount_minor: 100 })])
   expect(first.body.digest).toMatch(/^[0-9a-f]{64}$/)
   // The Accounts others can see are not in it: they stay, and need a new Owner.
   expect(first.body.shared).toEqual([{ table: 'account', id: f.wallet, name: 'Made-up shared wallet' }])
@@ -131,4 +143,78 @@ test('two Full Members leaving at once leave one Full Member (HH-13)', async () 
   const statuses = (await Promise.all([f.leave(f.asAsha, { digest: a.body.digest, owners: {} }), f.leave(f.asRavi, { digest: r.body.digest, owners })])).map((x) => x.status)
   expect(statuses.sort()).toEqual([200, 409])
   expect(await f.db.selectFrom('member').select('id').where('role', '=', 'full').where('left_at', 'is', null).execute()).toHaveLength(1)
+})
+
+/** Uploads a file as `as`; returns the Document's id. */
+async function upload(f: Awaited<ReturnType<typeof family>>, as: As, bytes: Uint8Array, name: string, isPrivate: boolean): Promise<string> {
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(bytes)], name))
+  form.set('private', String(isPrivate))
+  return (await f.call(as, '/api/documents', { method: 'POST', body: form })).body.id
+}
+const fileOf = (f: Awaited<ReturnType<typeof family>>, hash: string) => join(f.dataDir, 'documents', hash.slice(0, 2), hash)
+
+test("the archive carries the Member's Private Documents, bytes and all, and shared ones are handed over (HH-27, HH-28)", async () => {
+  const f = await family()
+  const letter = await madeUpPdf('Made-up private letter')
+  const doc = await upload(f, f.asRavi, letter, 'letter.pdf', true)
+  const kept = await upload(f, f.asRavi, await madeUpPdf('Made-up shared statement'), 'statement.pdf', false)
+  const { body } = await f.archive(f.asRavi)
+  const { files } = await f.saved(f.asRavi, body.digest)
+  expect(f.recordsIn(files).document!.map((d: any) => d.id)).toEqual([doc])
+  const hash: string = f.recordsIn(files).document![0].hash
+  // Each Private Document is in it as itself, named by its hash: the records name each one's file.
+  expect(Object.keys(files).sort()).toEqual([`documents/${hash}.pdf`, 'records.json'])
+  expect(files[`documents/${hash}.pdf`]).toEqual(Buffer.from(letter))
+  expect(body.shared).toEqual(expect.arrayContaining([{ table: 'document', id: kept, name: 'statement.pdf' }]))
+
+  expect((await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha, [kept]: f.ids.asha } })).status).toBe(200)
+  expect((await f.rows('document')).map((d: any) => [d.id, d.owner_id])).toEqual([[kept, f.ids.asha]])
+  // The Private Document's file goes with it.
+  expect(existsSync(fileOf(f, hash))).toBe(false)
+})
+
+test("leaving keeps a file another Member's Document still names (HH-28, CAP-32)", async () => {
+  const f = await family()
+  const letter = await madeUpPdf('Made-up letter both keep')
+  await upload(f, f.asRavi, letter, 'letter.pdf', true)
+  await upload(f, f.asAsha, letter, 'letter.pdf', true)
+  const { body } = await f.archive(f.asRavi)
+  const hash: string = f.recordsIn((await f.saved(f.asRavi)).files).document![0].hash
+  expect((await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha } })).status).toBe(200)
+  expect(existsSync(fileOf(f, hash))).toBe(true)
+})
+
+test("a PDF handed to a new Owner is opened again with the new Owner's passwords: one the leaver's password opened waits for theirs, in Review (review finding 9)", async () => {
+  const f = await family()
+  const locked = await madeUpPdf('Made-up shared locked statement', { password: 'made-up-pass', cipher: 'AES-128' })
+  const plain = await madeUpPdf('Made-up shared plain statement')
+  const lockedId = await upload(f, f.asRavi, locked, 'locked.pdf', false)
+  const plainId = await upload(f, f.asRavi, plain, 'plain.pdf', false)
+  await f.call(f.asRavi, '/api/documents/passwords', send('POST', { password: 'made-up-pass' }))
+  const { body } = await f.archive(f.asRavi)
+  const left = await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha, [lockedId]: f.ids.asha, [plainId]: f.ids.asha } })
+  expect(left.status).toBe(200)
+  const states = Object.fromEntries((await f.call(f.asAsha, '/api/documents')).body.documents.map((d: any) => [d.name, d.state]))
+  expect(states).toEqual({ 'locked.pdf': 'locked', 'plain.pdf': 'open' })
+  // Each has a Capture of Asha's again, and the locked one asks her for its password.
+  expect((await f.rows('capture')).filter((c: any) => c.kind === 'document').map((c: any) => [c.document_id, c.person_id, c.status]).sort()).toEqual(
+    [[lockedId, f.ids.asha, 'review'], [plainId, f.ids.asha, 'new']].sort(),
+  )
+  expect((await f.call(f.asAsha, '/api/review')).body.items.map((i: any) => i.kind)).toEqual(['document.needs-password'])
+  expect((await f.call(f.asAsha, '/api/documents/passwords', send('POST', { password: 'made-up-pass' }))).body).toEqual({ opened: 1 })
+})
+
+test('the archive file is streamed, and only for the records as they stand: a stale digest gets 409 (HH-28, review finding 5)', async () => {
+  const f = await family()
+  await upload(f, f.asRavi, await madeUpPdf('Made-up first letter'), 'first.pdf', true)
+  await upload(f, f.asRavi, await madeUpPdf('Made-up second letter'), 'second.pdf', true)
+  const { digest } = (await f.archive(f.asRavi)).body
+  const res = await f.app.request(`/api/members/me/archive.tar?digest=${digest}`, f.asRavi())
+  expect(res.headers.get('x-archive-digest')).toBe(digest)
+  // A stream, not one finished body.
+  expect(res.body).toBeInstanceOf(ReadableStream)
+  expect(Object.keys(untar(new Uint8Array(await res.arrayBuffer()))).filter((name) => name.startsWith('documents/'))).toHaveLength(2)
+  await f.account(f.asRavi, f.ids.ravi, 'Made-up later jar', true)
+  expect((await f.saved(f.asRavi, digest)).status).toBe(409)
 })

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sql } from 'kysely'
 import { expect, test } from 'vitest'
-import { startSignedIn } from '../../test-support.ts'
+import { madeUpPdf, startSignedIn, untar } from '../../test-support.ts'
 import type { Db } from '../db/open.ts'
 import { ALMIRAH } from '../secrets/secrets.ts'
 import type { Viewer } from '../visibility/visibility.ts'
@@ -395,9 +395,11 @@ test('when a Member leaves, their Gmail connection and its token are deleted, ne
   const ravi = await viewerOf(s, RAVI)
   expect(await s.visibility.scoped<any>(ravi).selectFrom('capture').selectAll().execute()).toHaveLength(1)
 
-  const leaving: { digest: string; shared: { table: string }[]; archive: { records: Record<string, unknown[]> } } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
+  const leaving: { digest: string; shared: { table: string }[] } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
   expect(leaving.shared.map((record) => record.table)).not.toContain('gmail_connection')
-  expect(leaving.archive.records.capture).toHaveLength(1)
+  const saved = untar(new Uint8Array(await (await s.app.request('/api/members/me/archive.tar', asRavi())).arrayBuffer()))
+  const records: { capture: unknown[] } = JSON.parse(saved['records.json']!.toString('utf8'))
+  expect(records.capture).toHaveLength(1)
   expect((await s.app.request('/api/members/me/leave', asRavi(json('POST', { digest: leaving.digest, owners: {} })))).status).toBe(200)
 
   expect(await s.secrets.get('gmail-refresh-token', ravi.personId)).toBeUndefined()
@@ -624,4 +626,39 @@ test('a Gmail answer that is not JSON fails the fetch by its kind, without its t
   const failed = await s.jobs.failed()
   expect(failed.length).toBeGreaterThan(0)
   for (const job of failed) expect(job).toEqual({ name: 'gmail-fetch', attempts: 5, error: 'Gmail sent an answer that is not JSON (status 200).' })
+})
+
+test("a fetched message's attachments are kept as Documents, owned by the inbox's Person and Private; a locked PDF waits for its password (CAP-30, CAP-31)", async () => {
+  const s = await start()
+  await s.track('hdfcbank.bank.in')
+  await s.connect(s.signedIn, ASHA)
+  const statement = await madeUpPdf('Made-up March statement')
+  const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-128' })
+  const attachments = [
+    { name: 'statement.pdf', type: 'application/pdf', bytes: statement },
+    { name: 'locked.pdf', type: 'application/pdf', bytes: locked },
+    // Not a kind kept: left in the mail.
+    { name: 'invite.ics', type: 'text/calendar', bytes: new TextEncoder().encode('BEGIN:VCALENDAR') },
+  ]
+  s.deliver(ASHA, { from: 'statements@hdfcbank.bank.in', subject: 'Made-up statement', attachments })
+  await s.work()
+  const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'owner_id', 'private', 'state', 'source']).orderBy('name').execute()
+  const asha = (await viewerOf(s, ASHA)).personId
+  expect(documents).toEqual([
+    { name: 'locked.pdf', owner_id: asha, private: 1, state: 'locked', source: 'gmail' },
+    { name: 'statement.pdf', owner_id: asha, private: 1, state: 'open', source: 'gmail' },
+  ])
+  // The message itself is a Capture as before, beside one for each Document.
+  expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'new'], ['document', 'review'], ['unmatched', 'new']])
+})
+
+test('an attachment Gmail delivers inline, in the part itself, is kept like one fetched by its id (review finding 11)', async () => {
+  const s = await start()
+  await s.track('hdfcbank.bank.in')
+  await s.connect(s.signedIn, ASHA)
+  const statement = await madeUpPdf('Made-up inline statement')
+  s.deliver(ASHA, { from: 'statements@hdfcbank.bank.in', subject: 'Made-up statement', attachments: [{ name: 'inline.pdf', type: 'application/pdf', bytes: statement, inline: true }] })
+  await s.work()
+  const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'state']).execute()
+  expect(documents).toEqual([{ name: 'inline.pdf', state: 'open' }])
 })

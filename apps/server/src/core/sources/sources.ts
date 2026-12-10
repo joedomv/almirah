@@ -4,6 +4,7 @@ import { validator } from 'hono/validator'
 import type { Kysely } from 'kysely'
 import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
+import { MAX_FILE, Unfit, type Checked, type Documents, type DocumentTables } from '../documents/documents.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import { anyone } from '../people/roles.ts'
@@ -12,7 +13,7 @@ import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
 import { addressOf, type Captures } from './capturing.ts'
-import { consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
+import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -85,6 +86,8 @@ export interface SourcesOptions {
   visibility: Visibility
   secrets: Secrets
   jobs: Jobs
+  /** Where a message's attachments are kept (CAP-30). */
+  documents: Documents
   /** Google's endpoints are reached through this; tests pass a fake. */
   googleFetch: typeof fetch
   publicUrl?: string
@@ -97,7 +100,7 @@ export interface SourcesOptions {
  * Routes and jobs read and write records through a Viewer's scope: the fetch job acts as the Member whose inbox it reads.
  * The database is used directly only for the fetch job's own bookkeeping (`message_seen`) and to find active Members.
  */
-export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, googleFetch, publicUrl, log, now }: SourcesOptions) {
+export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now }: SourcesOptions) {
   // Consent started, by OAuth `state`: which Person is connecting, and where Google sends them back.
   const started = new Map<string, { personId: string; redirectUri: string; until: number }>()
   // Consent given on Google, waiting for its Member to confirm the account in the app (CAP-1). Held in memory only.
@@ -195,33 +198,54 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const html = textOf(message.payload, 'text/html')
     // The Capture keeps the body as it came: the text part, else the HTML one.
     const body = text ?? html
-    const outcome = body === undefined ? 'failed' : 'processed'
+    // CAP-30: each attachment becomes a Document of the inbox's Person. Downloaded first; then checked and recorded under
+    // the Person's lock, so a password they give meanwhile is not missed (review finding 10).
+    const attached: { bytes: Uint8Array; name: string; type: string }[] = []
+    for (const attachment of attachmentsOf(message.payload)) {
+      if (attachment.size > MAX_FILE) continue
+      const bytes = 'id' in attachment ? await box.attachment(id, attachment.id) : Buffer.from(attachment.data, 'base64url')
+      attached.push({ bytes, name: attachment.name, type: attachment.type })
+    }
     // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database.
     const reading = body === undefined ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })
-    await db.transaction().execute(async (trx) => {
-      const write = visibility.writerIn<SourcesTables>(viewer, trx)
-      const live = await write.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
-      if (!live || !(await activeMember(job.personId, trx))) throw new Gone('The Gmail connection is gone.')
-      await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
-      // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.
-      if (body === undefined || reading === 'ignored') return
-      const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
-      // A match is routed to its Area in this same transaction.
-      const captureId = newId()
-      // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
-      await write.insert('capture', {
-        id: captureId,
-        kind: reading?.rule.kind ?? UNMATCHED,
-        person_id: job.personId,
-        private: 1,
-        source: 'gmail',
-        raw_text: `${heading}\n\n${body}`,
-        fields: reading ? JSON.stringify(reading.fields) : null,
-        produced_by: reading ? `rule:${reading.rule.id}` : null,
+    const outcome = await documents.exclusive(job.personId, async () => {
+      const files: Checked[] = []
+      for (const file of attached) {
+        try {
+          files.push(await documents.check(file.bytes, file.name, file.type, job.personId))
+        } catch (e) {
+          if (!(e instanceof Unfit)) throw e
+        }
+      }
+      const outcome = body === undefined && !files.length ? 'failed' : 'processed'
+      await db.transaction().execute(async (trx) => {
+        const write = visibility.writerIn<SourcesTables>(viewer, trx)
+        const live = await write.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
+        if (!live || !(await activeMember(job.personId, trx))) throw new Gone('The Gmail connection is gone.')
+        await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
+        // Private, like the message's Capture, until its Owner shares it.
+        for (const file of files) await documents.record(visibility.writerIn<DocumentTables>(viewer, trx), file, { ownerId: job.personId, isPrivate: true, source: 'gmail' }, now())
+        // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.
+        if (body === undefined || reading === 'ignored') return
+        const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
+        // A match is routed to its Area in this same transaction.
+        const captureId = newId()
+        // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
+        await write.insert('capture', {
+          id: captureId,
+          kind: reading?.rule.kind ?? UNMATCHED,
+          person_id: job.personId,
+          private: 1,
+          source: 'gmail',
+          raw_text: `${heading}\n\n${body}`,
+          fields: reading ? JSON.stringify(reading.fields) : null,
+          produced_by: reading ? `rule:${reading.rule.id}` : null,
+        })
+        if (!reading) return
+        const status = await reading.area.route({ id: captureId, kind: reading.rule.kind, personId: job.personId, fields: reading.fields }, visibility.writerIn(viewer, trx))
+        await write.update('capture', captureId, { status })
       })
-      if (!reading) return
-      const status = await reading.area.route({ id: captureId, kind: reading.rule.kind, personId: job.personId, fields: reading.fields }, visibility.writerIn(viewer, trx))
-      await write.update('capture', captureId, { status })
+      return outcome
     })
     // CAP-13, after the commit: a label that fails to stick only means the message is found, and dropped, again.
     await box.label(id, labels[outcome])

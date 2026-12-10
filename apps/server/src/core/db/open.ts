@@ -56,9 +56,12 @@ export interface Database {
     fields: string | null
     produced_by: string | null
     status: Generated<'new' | 'merged' | 'review' | 'ignored'>
+    /** The Document it came from, if any. */
+    document_id?: string | null
   }
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
+  document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }
 }
 
 export type Db = Kysely<Database>

@@ -1,5 +1,6 @@
 import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
+import { DocumentReview } from '../core/manage/Documents'
 import { GmailNotice } from '../core/manage/Sources'
 import { Review } from '../core/review/Review'
 import { useMe } from '../core/shell/session'
@@ -12,7 +13,7 @@ export default function Notifications() {
     <Screen title="Notifications">
       <GmailNotice personId={member.personId} />
       <ProposedAccounts />
-      <Review views={{ finance: FinanceReview }} />
+      <Review views={{ finance: FinanceReview, document: DocumentReview }} />
     </Screen>
   )
 }

@@ -10,6 +10,8 @@ interface Message {
   internalDate: string
   payload: { headers: { name: string; value: string }[] } & Record<string, unknown>
   from: string
+  /** Attachment bytes, base64url, by attachment id. */
+  attachments: Map<string, string>
 }
 
 interface Mailbox {
@@ -31,6 +33,11 @@ export interface Delivery {
   labels?: string[]
   /** Epoch milliseconds. */
   date: number
+  /**
+   * Files attached, each fetched apart from the message (users.messages.attachments.get); with `inline`, its bytes are in
+   * the part itself (`body.data`), as Gmail may send a small one (MessagePartBody).
+   */
+  attachments?: { name: string; type: string; bytes: Uint8Array; inline?: boolean }[]
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -153,6 +160,12 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       // Like the real API, an empty result has no `messages` field.
       return json({ ...(page.length ? { messages: page } : {}), ...(more ? { nextPageToken: String(from + max) } : {}), resultSizeEstimate: found.length })
     }
+    const [, of, attachmentId] = /^messages\/([^/]+)\/attachments\/([^/]+)$/.exec(path) ?? []
+    if (of && attachmentId && request.method === 'GET') {
+      const data = box.messages.find((m) => m.id === of)?.attachments.get(attachmentId)
+      if (data === undefined) return json({ error: { code: 404, message: 'Requested entity was not found.' } }, 404)
+      return json({ size: Buffer.from(data, 'base64url').length, data })
+    }
     const [, id, action] = /^messages\/([^/]+)(\/modify)?$/.exec(path) ?? []
     const message = box.messages.find((m) => m.id === id)
     if (id && !message) return json({ error: { code: 404, message: 'Requested entity was not found.' } }, 404)
@@ -223,17 +236,24 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
         { name: 'Date', value: new Date(delivery.date).toUTCString() },
         { name: 'Message-ID', value: delivery.messageId ?? `<${id}@mail.example.test>` },
       ]
-      const parts = [
+      const parts: object[] = [
         ...(delivery.text === undefined ? [] : [{ partId: '0', mimeType: 'text/plain', filename: '', headers: [], body: { size: delivery.text.length, data: base64url(delivery.text) } }]),
         ...(delivery.html === undefined ? [] : [{ partId: '1', mimeType: 'text/html', filename: '', headers: [], body: { size: delivery.html.length, data: base64url(delivery.html) } }]),
       ]
+      // Like Gmail, an attachment's part names it and gives an id to fetch it by, never its bytes.
+      const attachments = new Map((delivery.attachments ?? []).map((file, i) => [`made-up-attachment-${i}`, Buffer.from(file.bytes).toString('base64url')]))
+      for (const [i, file] of (delivery.attachments ?? []).entries()) {
+        const body = file.inline ? { size: file.bytes.length, data: Buffer.from(file.bytes).toString('base64url') } : { size: file.bytes.length, attachmentId: `made-up-attachment-${i}` }
+        parts.push({ partId: String(2 + i), mimeType: file.type, filename: file.name, headers: [], body })
+      }
       box.messages.push({
         id,
         threadId: id,
         labelIds: ['INBOX', ...(delivery.labels ?? []).map((name) => labelId(box, name))],
         internalDate: String(delivery.date),
-        payload: { partId: '', mimeType: 'multipart/alternative', filename: '', headers, body: { size: 0 }, parts },
+        payload: { partId: '', mimeType: attachments.size ? 'multipart/mixed' : 'multipart/alternative', filename: '', headers, body: { size: 0 }, parts },
         from: delivery.from,
+        attachments,
       })
       return id
     },

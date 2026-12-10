@@ -20,9 +20,11 @@
     "better-sqlite3": "^13.2.0",
     "hono": "^5.0.0",
     "kysely": "^0.29.9",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "unpdf": "^3.0.0"
   },
   "devDependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/qrcode": "^1.5.6"
   }

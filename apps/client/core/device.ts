@@ -28,13 +28,58 @@ export const openedInvite = (): string | null =>
 /** After joining: drops the invite from the address bar, so the app opens at Home and a reload does not offer it again. */
 export const leaveInvite = (): void => window.history.replaceState(null, '', '/')
 
-/** Saves a file the Member keeps, such as the archive of their Private records (HH-28): a download. True when saved. */
-export const saveFile = async (name: string, text: string): Promise<boolean> => {
+/**
+ * Saves a file from the server that the Member keeps, such as the archive of their Private records (HH-28): the browser
+ * downloads it itself, same origin, with the session cookie, and never holds it in the page. True when started.
+ */
+export const saveDownload = async (url: string, name: string, _headers: Record<string, string>): Promise<boolean> => {
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  link.href = url
   link.download = name
   link.click()
-  URL.revokeObjectURL(link.href)
   // shortcut: a browser does not say whether the download was kept; the iOS app does (device.native.ts).
   return true
+}
+
+/** The kinds of file a Document can be (CAP-29). */
+const KEPT = 'application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg'
+
+type Chosen = { name: string; addTo(form: FormData): void }
+const chosen = (file: File): Chosen => ({ name: file.name, addTo: (form) => form.append('file', file, file.name) })
+
+/** Opens the browser's file chooser; the chosen file, or null when none is. */
+export const pickFile = (): Promise<Chosen | null> =>
+  new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = KEPT
+    input.addEventListener('change', () => {
+      const file = input.files?.[0]
+      resolve(file ? chosen(file) : null)
+    })
+    input.addEventListener('cancel', () => resolve(null))
+    input.click()
+  })
+
+/** Takes each file dropped anywhere on the page (CAP-29) until the returned function is called. */
+export const onDroppedFile = (take: (file: Chosen) => void): (() => void) => {
+  const over = (event: DragEvent) => event.preventDefault()
+  const drop = (event: DragEvent) => {
+    event.preventDefault()
+    const file = event.dataTransfer?.files[0]
+    if (file) take(chosen(file))
+  }
+  window.addEventListener('dragover', over)
+  window.addEventListener('drop', drop)
+  return () => {
+    window.removeEventListener('dragover', over)
+    window.removeEventListener('drop', drop)
+  }
+}
+
+/** Downloads a file from the server: same origin, so the session cookie goes with it. */
+export const downloadFile: ((url: string) => void) | null = (url) => {
+  const link = document.createElement('a')
+  link.href = url
+  link.click()
 }

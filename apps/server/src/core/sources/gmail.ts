@@ -58,7 +58,8 @@ export interface Message {
 export interface MessagePart {
   mimeType?: string
   headers?: { name: string; value: string }[]
-  body?: { data?: string }
+  filename?: string
+  body?: { data?: string; attachmentId?: string; size?: number }
   parts?: MessagePart[]
 }
 
@@ -104,6 +105,9 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
     /** A message's labels and its From and Message-ID headers, without its body. */
     metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`),
     message: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=full`),
+    /** An attachment's bytes, by the id its part gives. */
+    attachment: async (id: string, attachmentId: string) =>
+      Buffer.from((await call<{ data?: string }>(`messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`)).data ?? '', 'base64url'),
     label: (id: string, labelId: string) => call<unknown>(`messages/${encodeURIComponent(id)}/modify`, { method: 'POST', body: { addLabelIds: [labelId] } }),
   }
 }
@@ -120,4 +124,15 @@ export function textOf(part: MessagePart | undefined, mimeType: string): string 
     if (found !== undefined) return found
   }
   return undefined
+}
+
+/**
+ * Every attached file of a message, depth first: its name, its declared type, its size, and either the id to fetch it by
+ * or its bytes, base64url, when Gmail sends them in the part itself (MessagePartBody; review finding 11).
+ */
+export function attachmentsOf(part: MessagePart | undefined): ({ name: string; type: string; size: number } & ({ id: string } | { data: string }))[] {
+  if (!part) return []
+  const file = { name: part.filename ?? '', type: part.mimeType ?? '', size: part.body?.size ?? 0 }
+  const own = !part.filename ? [] : part.body?.attachmentId ? [{ ...file, id: part.body.attachmentId }] : part.body?.data !== undefined ? [{ ...file, data: part.body.data }] : []
+  return [...own, ...(part.parts ?? []).flatMap(attachmentsOf)]
 }

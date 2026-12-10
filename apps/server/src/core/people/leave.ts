@@ -4,8 +4,13 @@ import { validator } from 'hono/validator'
 import type { Kysely } from 'kysely'
 import type { Core, SignedIn } from '../core.ts'
 import type { Db } from '../db/open.ts'
+import type { Documents, State } from '../documents/documents.ts'
 import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
 import { Refusal, stopBeingFull } from './routes.ts'
+import { TAR_END, tarHeader, tarPadding } from './tar.ts'
+
+/** A Document's file name extension in the archive, by its type. */
+const extensionOf = (type: string) => ({ 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' })[type] ?? 'bin'
 
 // The tables are known only from the declarations, at run time.
 type Any = any
@@ -59,7 +64,10 @@ const digestOf = (records: Record<string, Row[]>) => createHash('sha256').update
  * then, in one transaction, the records are handed over and deleted and the login ends.
  * It holds the database because ending a login is sign-in code (HH-23): the records themselves go through the Viewer's Writer.
  */
-export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visibility: Visibility }) {
+export function leaveRoutes({ core, db, visibility, documents }: { core: Core; db: Db; visibility: Visibility; documents: Documents }) {
+  /** The hashes of the Private Documents among a Member's records. */
+  const hashesIn = (records: Record<string, Row[]>) => [...new Set((records.document ?? []).map((row) => String(row.hash)))]
+
   return new Hono<SignedIn<Any>>()
     .get('/me/archive', core.signedIn<Any>(), async (c) => {
       const { scoped, viewer } = c.var
@@ -74,8 +82,47 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
         .where('member.left_at', 'is', null)
         .orderBy('person.name')
         .execute()
-      // shortcut: the archive is JSON only; Documents join it when they exist (#47).
-      return c.json({ archive: { records }, digest: digestOf(records), shared, newOwners }, 200)
+      return c.json({ digest: digestOf(records), shared, newOwners }, 200)
+    })
+    // The archive a Member saves before leaving (HH-28): a tar file of `records.json` and each Private Document's file, named
+    // by its hash. Streamed one Document at a time, so no more than one file is ever held (review finding 5). With
+    // `digest`, sent only while the records still have it, so the file saved is the one leaving confirms. The digest covers
+    // the files too: each record names its file by content hash.
+    .get('/me/archive.tar', core.signedIn<Any>(), async (c) => {
+      const { scoped, viewer } = c.var
+      const records = await privateRecordsOf(core.declared(), scoped, viewer.personId)
+      const digest = digestOf(records)
+      const asked = c.req.query('digest')
+      if (asked !== undefined && asked !== digest) return c.json({ error: 'Your Private records have changed. Save them again.' }, 409)
+      const files = [...new Map((records.document ?? []).map((row) => [String(row.hash), `documents/${String(row.hash)}.${extensionOf(String(row.type))}`])).entries()]
+      const json = Buffer.from(JSON.stringify(records, null, 2))
+      let next = -1
+      const body = new ReadableStream<Uint8Array>({
+        async pull(stream) {
+          if (next === -1) {
+            stream.enqueue(tarHeader('records.json', json.length))
+            stream.enqueue(json)
+            stream.enqueue(tarPadding(json.length))
+          } else if (next < files.length) {
+            const [hash, name] = files[next]!
+            const bytes = await documents.bytes(hash)
+            stream.enqueue(tarHeader(name, bytes.length))
+            stream.enqueue(bytes)
+            stream.enqueue(tarPadding(bytes.length))
+          } else {
+            stream.enqueue(TAR_END)
+            stream.close()
+          }
+          next++
+        },
+      })
+      const day = new Date(core.now()).toISOString().slice(0, 10)
+      return c.body(body, 200, {
+        'content-type': 'application/x-tar',
+        'content-disposition': `attachment; filename="almirah-private-records-${day}.tar"`,
+        'x-archive-digest': digest,
+        'cache-control': 'private, no-store',
+      })
     })
     .post(
       '/me/leave',
@@ -96,12 +143,18 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
         const { viewer } = c.var
         const { digest, owners } = c.req.valid('json')
         const leftAt = new Date(core.now()).toISOString()
+        let deleted: string[] = []
+        // Each shared PDF's state for its new Owner, worked out before the transaction: opening a PDF takes a child process (review finding 9).
+        const pdfs = await c.var.scoped.selectFrom('document').select(['id', 'hash', 'owner_id']).where('owner_id', '=', viewer.personId).where('private', '=', 0).where('type', '=', 'application/pdf').execute()
+        const states = new Map<string, State>()
+        for (const pdf of pdfs) if (owners[pdf.id] !== undefined) states.set(pdf.id, await documents.stateFor(pdf.hash, owners[pdf.id] ?? null))
         try {
           await db.transaction().execute(async (trx) => {
             const write = visibility.writerIn<Any>(viewer, trx)
             const member = await trx.selectFrom('member').select(['id', 'role']).where('personId', '=', viewer.personId).where('left_at', 'is', null).executeTakeFirstOrThrow()
             if (member.role === 'full') await stopBeingFull(write, viewer.personId)
             const records = await privateRecordsOf(core.declared(), write, viewer.personId)
+            deleted = hashesIn(records)
             if (digestOf(records) !== digest) throw new Refusal(409, 'Your Private records have changed since you saved them. Save them again, then leave.')
             for (const record of await sharedRecordsOf(core.declared(), write, viewer.personId)) {
               const owner = owners[record.id]
@@ -111,6 +164,12 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
               const declaration = core.declared()[record.table]
               const untyped: Kysely<Any> = trx
               if (declaration && ownedBy(declaration)) await untyped.updateTable(record.table).set({ [declaration.owner]: owner }).where('id', '=', record.id).execute()
+              if (record.table === 'document') {
+                const document = await trx.selectFrom('document').select(['id', 'name', 'source', 'type']).where('id', '=', record.id).executeTakeFirstOrThrow()
+                const state = document.type === 'application/pdf' ? states.get(record.id) : 'open'
+                if (!state) throw new Refusal(409, 'Your Documents changed while you were leaving. Try again.')
+                await documents.handOver(trx, document, owner, state)
+              }
             }
             // Records never handed to anyone else go with their Owner, such as a Gmail connection.
             for (const [table, declaration] of Object.entries(core.declared())) {
@@ -129,6 +188,13 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
         } catch (e) {
           if (e instanceof Refusal) return c.json({ error: e.message }, e.status)
           throw e
+        }
+        // After the commit: a deleted Document's file goes too, unless another Document still names it (CAP-32).
+        // In a transaction, as an upload's record is, so a Document recorded meanwhile either names the file first or writes it again.
+        for (const hash of deleted) {
+          await db.transaction().execute(async (trx) => {
+            if (!(await trx.selectFrom('document').select('id').where('hash', '=', hash).executeTakeFirst())) documents.drop(hash)
+          })
         }
         return c.json({ leftAt }, 200)
       },

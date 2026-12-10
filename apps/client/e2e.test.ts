@@ -1,4 +1,4 @@
-import { createFakeGoogle, hdfcUpiDebit, iciciCardPayment, startSignedIn } from '@almirah/server/test-support'
+import { createFakeGoogle, hdfcUpiDebit, iciciCardPayment, madeUpPdf, startSignedIn } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 
 // The end-to-end test: the web app as it is built and shipped, driven in jsdom against a real server on a throwaway database.
 // It catches what screen tests with a made-up server cannot, such as a request the real server would refuse.
@@ -54,7 +54,8 @@ function browser() {
           }
           return res
         }
-        Object.assign(window, { fetch: viaNode, Request, Response, Headers, open: (url: string) => void opened.push(url) })
+        // Node's forms and files too, so an upload reaches Node's fetch as a real multipart body.
+        Object.assign(window, { fetch: viaNode, Request, Response, Headers, FormData, File, Blob, open: (url: string) => void opened.push(url) })
       },
     })
     const page = within(dom.window.document.body)
@@ -67,6 +68,12 @@ function browser() {
       type: async (label: string, value: string) => fireEvent.change(await page.findByLabelText(label, {}, find), { target: { value } }),
       press: async (role: string, name: string) => fireEvent.click(await page.findByRole(role, { name }, find)),
       labelled: async (label: string) => (await page.findByLabelText(label, {}, find)).textContent ?? '',
+      /** Drops a file on the page, as dragging one from the desktop does. */
+      drop: (bytes: Uint8Array, name: string) => {
+        const event = new dom.window.Event('drop', { cancelable: true })
+        Object.defineProperty(event, 'dataTransfer', { value: { files: [new File([new Uint8Array(bytes)], name, { type: 'application/pdf' })] } })
+        dom.window.dispatchEvent(event)
+      },
       page,
     }
   }
@@ -366,3 +373,22 @@ test('a Dependent gets a login as a Limited Member: she sees only her own things
   const ashasAccounts = await asha.open('/manage/accounts')
   await ashasAccounts.see(/Made-up pocket money\./)
 }, 120_000)
+
+test('a Member drops a locked PDF, is asked for its password, gives it, and sees the Document open (CAP-29, CAP-31)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const documents = await asha.open('/manage/documents')
+  await documents.heading('Documents')
+  documents.drop(await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-128' }), 'made-up-locked.pdf')
+  await documents.see(/Locked: give its password below/)
+
+  await documents.type('Password for your locked PDFs', 'made-up-wrong')
+  await documents.press('button', 'Open locked PDFs')
+  await documents.see('Not done: That password opens none of your locked PDFs.')
+  await documents.type('Password for your locked PDFs', 'made-up-pass')
+  await documents.press('button', 'Open locked PDFs')
+  await vi.waitFor(() => expect(documents.text()).not.toContain('Locked'), { timeout: 20_000 })
+  const document = await documents.page.findByRole('group', { name: 'made-up-locked.pdf' })
+  expect(document.textContent).toContain('Uploaded')
+  await documents.see('Download made-up-locked.pdf')
+})

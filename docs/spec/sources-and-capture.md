@@ -66,10 +66,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 ### Uploads and Documents
 
-- **CAP-29** A Member can upload a file from the web (drag and drop) or the iOS app (file picker).
-- **CAP-30** An attachment on a fetched message, or an uploaded file, is stored as a Document: named by its content hash, with an Owner and a Private flag.
-- **CAP-31** When a PDF needs a password, the Almirah tries the passwords stored for that Person. If none works, it raises a Review item asking for one, and stores the answer as a secret.
-- **CAP-32** Uploading the same file twice creates one Document.
+- **CAP-29** A Member can upload a file from the web (drag and drop) or the iOS app (file picker). It is theirs, Private if they say so. Only PDF, PNG and JPEG files of up to 25 MB are kept, and only when their first bytes match what their name and type claim and the file is whole (a PNG's first and last chunks, a JPEG's start and end markers; a PDF by opening it); the name is kept for display and never used as a path.
+- **CAP-30** An attachment on a fetched message, or an uploaded file, is stored as a Document: named by its content hash, with an Owner and a Private flag. An attachment belongs to the inbox's Person and is Private; attachments of other kinds are left in the mail. An attachment is taken whether Gmail sends its bytes in the message or by an attachment id. Each new Document gets a Capture of kind `document` that points to it. A Document's file is served only after its record is read as the Viewer, as a download that is never rendered from the Almirah's own origin. A PDF is never parsed in the server's own process: opening it, trying a password and reading its text each run in a child process limited to 512 MB of memory and 30 seconds, killed past either, at most two at a time. A PDF that is killed or cannot be read is still kept, marked not readable, and a `document.unreadable` Review item tells its Owner.
+- **CAP-31** When a PDF needs a password, the Almirah tries the passwords stored for its Owner, loading the document only, never reading its text. If none works, the Document is locked and a `document.needs-password` Review item asks its Owner alone for one; they give it in Manage → Documents, which answers the item. A password is stored, as a secret of the Person (`pdf-password:<id>`), only when it opens one of their locked PDFs, and it then opens every one it fits. It is never shown again.
+- **CAP-32** Uploading the same file twice creates one Document. Another Owner's copy is their own Document, and the file is still kept once.
 
 ## Data
 
@@ -81,8 +81,9 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 | `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model |
 | `message_seen` | Person, Message-ID header, outcome (processed, failed) |
 | `capture` | kind, Person, Private (on until something routes it), Source, raw text (From, To, Subject and Date lines, then the body), extracted fields, produced by, status (new, merged, review, ignored), Document if any |
-| `document` | content hash, file type, Owner, Private, Source |
-| `pdf_password` | Person, encrypted password, hint |
+| `document` | content hash, file type, name (for display), Owner, Private, Source (upload, gmail), locked, when added |
+
+PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hints are not kept in v1.
 
 ## API
 
@@ -97,7 +98,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 | `GET /api/sources/senders` | Lists Tracked senders with their subjects and verdicts |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
 | `PATCH /api/sources/verdicts/:id` | A Member overrides a verdict |
-| `POST /api/documents` | Uploads a file |
+| `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims |
+| `GET /api/documents` | Lists the Documents visible to the Viewer |
+| `GET /api/documents/:id/file` | A Document's file, as a download (404 for a Document the Viewer cannot see) |
+| `POST /api/documents/passwords` | Gives a password for the Viewer's locked PDFs: `{ opened }`, or 422 when it opens none, and then nothing is stored. A body over 4 KB is refused (413) before it is read; after five wrong passwords in 15 minutes, or while one of theirs is being checked, the Person gets 429. A Person's password checks and uploads are worked on one at a time |
 | `GET /api/review?area=…` | Lists Review items visible to the Viewer |
 
 ## Screens

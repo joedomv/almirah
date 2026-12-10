@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { sql } from 'kysely'
 import * as finance from './areas/finance/register.ts'
 import { createCore } from './core/core.ts'
+import { createDocuments, documentsRoutes, documentTables } from './core/documents/documents.ts'
 import { migrations as coreMigrations } from './core/db/migrations/index.ts'
 import type { Db } from './core/db/open.ts'
 import { createJobs, type Jobs } from './core/jobs/jobs.ts'
@@ -29,6 +30,8 @@ export interface AppOptions {
   /** Left out, the app makes its own. Tests pass one in to read the declarations. */
   visibility?: Visibility
   secrets: Secrets
+  /** Where Documents' files are kept, by content hash (ADR 0001): `DATA_DIR/documents`. */
+  documentsDir: string
   /** The folder holding the web app's built files. Left out, only the API is served. */
   clientDir?: string
   /** PUBLIC_URL from `.env`: the address Members reach the server on. Links and QR codes are built from it, else from each request (OPS-6). */
@@ -44,16 +47,18 @@ export interface AppOptions {
   googleFetch?: typeof fetch
 }
 
-export async function createApp({ db, secrets, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, jobs = createJobs({ db, now, log }), googleFetch = fetch }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, jobs = createJobs({ db, now, log }), googleFetch = fetch }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
   const capturing = createCapturing()
-  const core = createCore({ db, auth, visibility, now, capturing })
+  const documents = createDocuments({ dir: documentsDir, secrets })
+  const core = createCore({ db, auth, visibility, now, capturing, documents })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(reviewTables)
+  core.declare(documentTables)
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
@@ -79,9 +84,10 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/invites', invitesRoutes({ db, auth, publicUrl, now }))
     .route('/api/people', peopleRoutes(core))
     .route('/api/members', membersRoutes(core))
-    .route('/api/members', leaveRoutes({ core, db, visibility }))
+    .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
-    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
+    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now }))
+    .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
 

@@ -1,10 +1,11 @@
 import type { MiddlewareHandler } from 'hono'
 import type { Db } from './db/open.ts'
+import type { DocumentFile, Documents, DocumentTables } from './documents/documents.ts'
 import type { Auth } from './people/auth.ts'
 import { declaresRole, FULL_MEMBERS_ONLY } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
 import { createCapturing, type Captures, type Capturing } from './sources/capturing.ts'
-import type { Declaration, Scoped, Viewer, Visibility } from './visibility/visibility.ts'
+import type { Declaration, Scoped, Viewer, Visibility, Writer } from './visibility/visibility.ts'
 
 /** What a route behind `core.signedIn()` finds on `c.var`. */
 export interface SignedIn<DB> {
@@ -30,12 +31,23 @@ export interface Core {
   homeCurrency(): Promise<string>
   /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
   captures<F, DB>(area: Capturing<F, DB>): void
+  /**
+   * A Document's file, its state, and for an open PDF its text (CAP-31, #48, #56). `read` must be a reader the visibility
+   * layer issued (`c.var.scoped`, a `Writer` from `scoped(viewer)` or `writerIn`): anything else, the database included,
+   * throws. Undefined for a Document that Viewer cannot see. No password is ever returned.
+   */
+  document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string): Promise<DocumentFile | undefined>
 }
 
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing() }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents }): Core {
   return {
     captures: capturing.add,
+    document: async (read, id) => {
+      if (!visibility.issued(read)) throw new Error('core.document reads only through a reader from scoped(viewer), so a Document is seen only as its Viewer may see it (HH-23).')
+      if (!documents) throw new Error('This core was made without Documents.')
+      return documents.read(read, id)
+    },
     declare: visibility.declare,
     declared: visibility.declared,
     now,
@@ -55,4 +67,5 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
 }
 
 export type { Capturing, NewCapture, Rule } from './sources/capturing.ts'
+export type { DocumentFile, DocumentTables } from './documents/documents.ts'
 export { settled, type ReviewTables } from './review/review.ts'

@@ -41,7 +41,7 @@ export async function startFresh({ now, clientDir, publicUrl, googleFetch }: { n
   const time = now ?? (() => clock.now)
   // Never started: a test runs what is due with `jobs.tick()`.
   const jobs = createJobs({ db, now: time, log: () => {} })
-  const app = await createApp({ db, secrets, visibility, jobs, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
   return { app, db, secrets, visibility, jobs, dataDir, clock }
 }
 
@@ -77,6 +77,9 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
     })
   return { ...fresh, signedIn, join: join_, listen }
 }
+
+/** A one-page PDF with made-up text, locked when asked (CAP-31). */
+export { madeUpPdf } from './core/documents/made-up-pdf.ts'
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
 export { createFakeGoogle }
@@ -123,3 +126,19 @@ export async function startWithAlerts() {
   return { ...s, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
 }
 
+
+/** For tests: the files in a tar archive, by name. Reads ustar headers only, which is all the leaving archive writes. */
+export function untar(tar: Uint8Array): Record<string, Buffer> {
+  const bytes = Buffer.from(tar)
+  const files: Record<string, Buffer> = {}
+  for (let at = 0; at + 512 <= bytes.length; ) {
+    const header = bytes.subarray(at, at + 512)
+    if (header.every((byte) => byte === 0)) break
+    const field = (from: number, length: number) => header.subarray(from, from + length).toString('latin1').replace(/\0.*$/s, '')
+    const size = parseInt(field(124, 12).trim(), 8)
+    const name = [field(345, 155), field(0, 100)].filter(Boolean).join('/')
+    files[name] = bytes.subarray(at + 512, at + 512 + size)
+    at += 512 + Math.ceil(size / 512) * 512
+  }
+  return files
+}
