@@ -2,13 +2,15 @@ import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { absorb, candidates, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
 import type { AlertFields } from './parsers/alert.ts'
+import { rememberPartial } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
 
 /**
  * The Accounts a Review decision may put an alert in: those its institution and identifier name among the inbox's Member's
- * own and the Almirah's, confirmed (TXN-8); with no identifier, any of those (TXN-9).
+ * own and the Almirah's, confirmed (TXN-8); with a partial identifier, any of those at its institution (TXN-3); with no
+ * identifier, any of those (TXN-9).
  */
 const eligible = (write: Writer<Tables>, personId: string | null, fields: AlertFields) => {
   const { identifier } = fields
@@ -17,10 +19,9 @@ const eligible = (write: Writer<Tables>, personId: string | null, fields: AlertF
     .select(['account.id', 'account.name', 'account.owner_id'])
     .where('account.proposed_for', 'is', null)
     .where((eb) => eb.or([eb('account.owner_id', '=', personId), eb('account.owner_id', 'is', null)]))
-    .$if(identifier !== null, (query) =>
-      query
-        .where('account.institution', '=', fields.institution)
-        .where('account.id', 'in', write.selectFrom('account_identifier').select('account_id').where('type', '=', identifier!.type).where('value', '=', identifier!.value)),
+    .$if(identifier !== null, (query) => query.where('account.institution', '=', fields.institution))
+    .$if(identifier !== null && !identifier.partial, (query) =>
+      query.where('account.id', 'in', write.selectFrom('account_identifier').select('account_id').where('type', '=', identifier!.type).where('value', '=', identifier!.value)),
     )
     .orderBy('account.id')
 }
@@ -84,6 +85,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
     if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
     const account = await eligible(write, item.person_id, item.fields).where('account.id', '=', decision.accountId).executeTakeFirst()
     if (!account) return { refused: 400, error: 'That is not an Account this alert can go to.' }
+    await rememberPartial(write, account.id, item.fields)
     const status = await place(write, readable, account)
     await settled(write, item, status)
     return { ok: status }

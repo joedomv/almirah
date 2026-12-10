@@ -3,6 +3,11 @@ import type { AccountKind, IdentifierType } from '../schema/tables.ts'
 export interface Identifier {
   type: IdentifierType
   value: string
+  /**
+   * The alert shows only these last digits, fewer than an identifier has (ICICI's `XX123`): they may end any of several
+   * identifiers, so a Member picks the Account, and the digits are remembered on it (TXN-3, TXN-9).
+   */
+  partial?: true
 }
 
 /** What Finance reads from an alert: the fields of a Capture of a `finance.alert.*` kind (CAP-17). */
@@ -41,9 +46,20 @@ export function minorUnits(amount: string): number | null {
 /** A day written day first with a two-digit year, as Indian banks do: `05-12-26` is 2026-12-05. Null for a day that does not exist. */
 export function dayFirst(date: string): string | null {
   const match = /^(\d{2})[-/](\d{2})[-/](\d{2})$/.exec(date)
-  if (!match) return null
-  const [, day, month, year] = match.map(Number)
-  const at = new Date(Date.UTC(2000 + year!, month! - 1, day))
-  if (at.getUTCMonth() !== month! - 1 || at.getUTCDate() !== day) return null
+  return match ? dated(match[1]!, match[2]!, match[3]!) : null
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/**
+ * A day from the parts an alert writes it in, in whatever order: the month as digits or a short name (`Dec`), the year as
+ * two digits or four. Null for a day that does not exist.
+ */
+export function dated(day: string, month: string, year: string): string | null {
+  if (!/^\d{1,2}$/.test(day) || !/^\d{2}(\d{2})?$/.test(year)) return null
+  const m = /^\d{1,2}$/.test(month) ? Number(month) : MONTHS.indexOf(month.toLowerCase()) + 1
+  const [d, y] = [Number(day), Number(year.length === 2 ? `20${year}` : year)]
+  const at = new Date(Date.UTC(y, m - 1, d))
+  if (m < 1 || at.getUTCMonth() !== m - 1 || at.getUTCDate() !== d) return null
   return at.toISOString().slice(0, 10)
 }

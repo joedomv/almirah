@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dayFirst, minorUnits } from './alert.ts'
+import { dated, dayFirst, minorUnits } from './alert.ts'
 
 test('an amount in Indian or Western grouping, or none, becomes whole minor units, built from its digits (TXN-29)', () => {
   expect(minorUnits('1,23,456.78')).toBe(12_345_678)
@@ -20,4 +20,12 @@ test('a day written day first with a two-digit year is read as that day, and a d
   expect(dayFirst('05-12-26')).toBe('2026-12-05')
   expect(dayFirst('29-02-28')).toBe('2028-02-29')
   for (const date of ['31-02-26', '29-02-26', '00-01-26', '01-13-26', '1-1-26', '05/12/26x']) expect(dayFirst(date), date).toBeNull()
+})
+
+test('a day from its parts, the month as digits or a short name, the year as two digits or four, is read as that day; one that does not exist is refused', () => {
+  expect(dated('03', 'Dec', '2026')).toBe('2026-12-03')
+  expect(dated('4', 'dec', '2026')).toBe('2026-12-04')
+  expect(dated('30', 'Sep', '26')).toBe('2026-09-30')
+  expect(dated('29', '11', '2026')).toBe('2026-11-29')
+  for (const [day, month, year] of [['31', 'Nov', '2026'], ['29', 'Feb', '2026'], ['01', 'Sept', '2026'], ['01', 'Abc', '2026'], ['01', '13', '2026'], ['00', '01', '2026'], ['01', '01', '226']]) expect(dated(day!, month!, year!), `${day} ${month} ${year}`).toBeNull()
 })

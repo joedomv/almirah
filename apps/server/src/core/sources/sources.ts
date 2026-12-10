@@ -225,7 +225,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
         // Private, like the message's Capture, until its Owner shares it.
         for (const file of files) await documents.record(visibility.writerIn<DocumentTables>(viewer, trx), file, { ownerId: job.personId, isPrivate: true, source: 'gmail' }, now())
-        if (body === undefined) return
+        // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.
+        if (body === undefined || reading === 'ignored') return
         const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
         // A match is routed to its Area in this same transaction.
         const captureId = newId()

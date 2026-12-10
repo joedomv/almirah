@@ -151,7 +151,7 @@ One raw item from a Source, such as an alert email, a statement row or a CAS lin
 _Avoid_: Observation (a FHIR lab measurement in Health), import, raw transaction, event
 
 **Kind**:
-What a Capture is, named by its Area and type, such as `finance.alert.hdfc.upi-debit`. The kind decides which handler receives it.
+What a Capture is, named by its Area and type, such as `finance.alert.hdfc.upi-debit`. The kind decides which handler receives it. An upcoming kind, such as `finance.upcoming.icici.si`, is a payment that is due and not yet made: its Capture waits for its Bill and never becomes a Transaction.
 _Avoid_: Type, template, format
 
 **Rule**:
