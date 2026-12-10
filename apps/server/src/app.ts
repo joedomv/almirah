@@ -59,7 +59,7 @@ export interface AppOptions {
   models?: Models
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), timeZone, now, log }), litestream }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }), litestream }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).

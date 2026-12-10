@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -140,7 +140,7 @@ test('a target that hangs delays neither the job runner nor another target, is s
   const s = await backingUp()
   const asRavi = await s.join()
   await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up hanging drive', config: 'type = local\nhang = yes', folder: mkdtempSync(join(tmpdir(), 'almirah-remote-')) })))
-  const backups = createBackups({ db: s.db, secrets: s.secrets, dataDir: s.dataDir, masterKey: s.masterKey, rclone: await hangingRclone(), timeoutMs: 1_500, now: () => s.clock.now, log: () => {} })
+  const backups = createBackups({ db: s.db, secrets: s.secrets, dataDir: s.dataDir, keysDir: s.keysDir, masterKey: s.masterKey, rclone: await hangingRclone(), timeoutMs: 1_500, now: () => s.clock.now, log: () => {} })
   const states = async () => {
     const body: { targets: { name: string; lastSnapshotAt: number | null; failing: boolean }[] } = await (await s.app.request('/api/backups/targets', asRavi())).json()
     return body.targets
@@ -170,3 +170,20 @@ test('two Full Members setting the backup password at once: one sets it, the oth
   const kept = await s.secrets.get('backup-password', ALMIRAH)
   expect(kept).toBe(answers[0]!.status === 204 ? 'made-up words of Asha' : 'made-up words of Ravi')
 })
+
+test('a target configuration that tries to run a command is refused, and one stored before this check is never used (review finding 1, OPS-14)', async () => {
+  const s = await backingUp()
+  const marker = join(mkdtempSync(join(tmpdir(), 'almirah-pwned-')), 'ran')
+  const hostile = `type = webdav\nurl = https://made-up.example.test\nbearer_token_command = touch ${marker}`
+  const refused = await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up hostile', folder: 'almirah', config: hostile })))
+  expect(refused.status).toBe(400)
+  expect(await refused.json()).toEqual({ error: expect.stringContaining('cannot be used') })
+
+  // Kept before this check existed: the backup refuses to hand it to rclone.
+  const [target] = await s.db.selectFrom('backup_target').select('id').execute()
+  await s.secrets.set(`backup-target:${target!.id}`, ALMIRAH, hostile)
+  await s.after(60)
+  await s.backups.idle()
+  expect(existsSync(marker)).toBe(false)
+  expect(await s.targets()).toEqual([expect.objectContaining({ failingSince: expect.any(Number) })])
+}, 30_000)

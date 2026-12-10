@@ -11,7 +11,7 @@ import type { Jobs } from '../jobs/jobs.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Visibility } from '../visibility/visibility.ts'
-import { createRclone, inSafe, parseConfig } from './rclone.ts'
+import { checkTarget, createRclone, inSafe } from './rclone.ts'
 
 /** The backup password's secret (OPS-15, OPS-16), owned by the Almirah. */
 export const PASSWORD = 'backup-password'
@@ -68,6 +68,8 @@ export interface BackupsOptions {
   secrets: Secrets
   /** `DATA_DIR`: Documents are in `documents/`, and snapshots are written to `backup-staging/` before they are sent. */
   dataDir: string
+  /** `KEYS_DIR`: like `dataDir`, never a local target's folder. */
+  keysDir: string
   /** Sent inside every encrypted snapshot (OPS-18), so a restore needs only the backup password (ADR 0007). */
   masterKey?: Buffer
   /** The rclone binary (`RCLONE`, else `rclone`). */
@@ -85,7 +87,7 @@ export interface BackupsOptions {
  * beside the job runner, never inside a job: a job only starts it, so a target that hangs holds up neither the runner nor
  * any other target. Each target does one piece of work at a time, and each rclone run is killed after `timeoutMs`.
  */
-export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = 'rclone', timeoutMs = 30 * MINUTE, timeZone = 'Asia/Kolkata', now, log }: BackupsOptions) {
+export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: bin = 'rclone', timeoutMs = 30 * MINUTE, timeZone = 'Asia/Kolkata', now, log }: BackupsOptions) {
   const rclone = createRclone({ bin, timeoutMs })
   const documentsDir = join(dataDir, 'documents')
   const staging = join(dataDir, 'backup-staging')
@@ -104,9 +106,11 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
   /** The rclone environment of a target, or undefined while the backup password is not set. */
   const envOf = async (target: Target) => {
     const [password, config] = await Promise.all([secrets.get(PASSWORD, ALMIRAH), secrets.get(`${CONFIG}${target.id}`, ALMIRAH)])
-    const parsed = config === undefined ? undefined : parseConfig(config)
-    if (!password || !parsed) return undefined
-    return rclone.target(parsed, target.folder, password)
+    if (!password || config === undefined) return undefined
+    // Checked again at each use: a configuration kept before a check existed is never handed to rclone.
+    const checked = checkTarget(config, target.folder, { dataDir, keysDir })
+    if ('error' in checked) throw new SafeError(`This target's configuration is refused: ${checked.error}`)
+    return rclone.target(checked.config, target.folder, password)
   }
 
   /**
@@ -192,6 +196,8 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
 
   return {
     fetch,
+    /** A pasted target, checked as `checkTarget` does, for this server's data and keys folders. */
+    checkTarget: (config: string, folder: string) => checkTarget(config, folder, { dataDir, keysDir }),
     /** Server bookkeeping, never an answer: whether a Source may be connected yet (APP-26). */
     async state(): Promise<BackupState> {
       const target = await db.selectFrom('backup_target').select('id').executeTakeFirst()
@@ -328,7 +334,8 @@ export function backupsRoutes({ core, db, visibility, secrets, backups }: { core
           const config = typeof sent.config === 'string' && sent.config.length <= 16_384 ? sent.config : ''
           if (!name || name.length > 100) return c.json({ error: 'Name the target, in up to 100 characters.' }, 400)
           if (!folder || folder.length > 500) return c.json({ error: 'Say which folder on the target to keep backups in.' }, 400)
-          if (!parseConfig(config)) return c.json({ error: 'Paste the remote as `rclone config` shows it: "key = value" lines, with its type, which cannot be crypt.' }, 400)
+          const checked = backups.checkTarget(config, folder)
+          if ('error' in checked) return c.json({ error: checked.error }, 400)
           return { name, folder, config }
         }),
         async (c) => {

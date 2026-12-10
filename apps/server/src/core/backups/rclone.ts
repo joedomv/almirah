@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { MAX_FILE } from '../documents/documents.ts'
 import { SafeError } from '../safe-error.ts'
 
@@ -15,21 +17,54 @@ export interface RcloneOptions {
   maxBytes?: number
 }
 
+/** The backends a target may be (review finding 1). Wrappers (crypt, alias, union…) and everything else are refused. */
+const BACKENDS = ['drive', 's3', 'b2', 'dropbox', 'onedrive', 'webdav', 'local']
+/** Options rclone would run as a command or read as a local file, and reading the server's own credentials. */
+const UNSAFE = /(_command|_cmd|_file|_path)$|^(ssh|env_auth)$/
+
+/** A path with every link in the part that exists resolved, so a link cannot lead a folder into the data. */
+function real(path: string) {
+  let existing = resolve(path)
+  const rest: string[] = []
+  while (!existsSync(existing) && dirname(existing) !== existing) {
+    rest.unshift(basename(existing))
+    existing = dirname(existing)
+  }
+  return join(realpathSync(existing), ...rest)
+}
+const overlaps = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
+
 /**
- * A target's rclone configuration, as `rclone config` writes one remote: `key = value` lines, a `[name]` header and
- * comments allowed. Undefined when it is not one. It is a secret (it holds tokens), so the error never quotes it.
+ * Checks a target as a Full Member pastes it: one remote's lines as `rclone config` writes them, and the folder on it.
+ * Only the backends in `BACKENDS`, no option that runs a command or reads a local file, one section, no control
+ * characters; a local folder must be absolute and apart from `dataDir` and `keysDir`. Refusals never quote the
+ * configuration, which holds tokens.
  */
-export function parseConfig(text: string): Record<string, string> | undefined {
+export function checkTarget(text: string, folder: string, { dataDir, keysDir }: { dataDir: string; keysDir: string }): { config: Record<string, string> } | { error: string } {
+  // Each line becomes one environment variable: a control character could hide a second one, or a second section.
+  if (/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/.test(text) || /[\u0000-\u001f\u007f]/.test(folder)) return { error: 'The target cannot hold control characters.' }
   const config: Record<string, string> = {}
+  let sections = 0
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
-    if (!line || line.startsWith('#') || line.startsWith(';') || /^\[[^\]]+\]$/.test(line)) continue
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue
+    if (/^\[[^\]]+\]$/.test(line)) {
+      if (++sections > 1) return { error: 'Paste one remote only: one [section].' }
+      continue
+    }
     const pair = /^([a-z0-9_]+)\s*=\s*(.*)$/i.exec(line)
-    if (!pair) return undefined
-    config[pair[1]!.toLowerCase()] = pair[2]!
+    if (!pair) return { error: 'Each line of the remote must be "key = value", as rclone config writes it.' }
+    const key = pair[1]!.toLowerCase()
+    if (UNSAFE.test(key)) return { error: `The option "${key}" cannot be used: paste credentials as rclone config writes them, not as a command or a file to read.` }
+    config[key] = pair[2]!
   }
-  // The crypt layer is ours: a target that is itself crypt would hide what the backup password protects.
-  return config.type && config.type !== 'crypt' ? config : undefined
+  if (!BACKENDS.includes(config.type ?? '')) return { error: `Only these kinds of target can be added: ${BACKENDS.join(', ')}.` }
+  if (config.type === 'local') {
+    if (!isAbsolute(folder)) return { error: 'A local target\'s folder must be a full path, such as /mnt/usb-disk/almirah.' }
+    const where = real(folder)
+    if ([dataDir, keysDir].some((dir) => overlaps(where, real(dir)))) return { error: 'A local target\'s folder must be apart from the Almirah\'s data and keys folders.' }
+  }
+  return { config }
 }
 
 /**

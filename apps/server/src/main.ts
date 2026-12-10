@@ -13,7 +13,8 @@ import { createModels } from './core/ai/models.ts'
 try {
   const dataDir = process.env.DATA_DIR ?? 'data'
   // Before the database opens: only then does a missing database still mean a first start (OPS-13).
-  const masterKey = loadMasterKey({ keysDir: process.env.KEYS_DIR ?? 'keys', dataDir })
+  const keysDir = process.env.KEYS_DIR ?? 'keys'
+  const masterKey = loadMasterKey({ keysDir, dataDir })
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey })
   const port = Number(process.env.PORT ?? 8080)
@@ -23,7 +24,7 @@ try {
   const models = createModels({ db, secrets, ollamaUrl: process.env.OLLAMA_URL || undefined })
   const timeZone = process.env.TZ || undefined
   // rclone is in the image (ADR 0001); RCLONE names another binary.
-  const backups = createBackups({ db, secrets, dataDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log })
+  const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log })
   const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, litestream: process.env.LITESTREAM === 'on', clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
   serve({ fetch: app.fetch, port })
   jobs.start()
