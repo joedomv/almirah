@@ -1,6 +1,7 @@
 import { expoClient } from '@better-auth/expo/client'
 import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
+import * as DocumentPicker from 'expo-document-picker'
 import * as SecureStore from 'expo-secure-store'
 import { Share } from 'react-native'
 import type { ServerLink } from './sign-in/serverLink'
@@ -47,3 +48,20 @@ export const leaveInvite = (): void => {}
 
 /** Saves a file the Member keeps, such as the archive of their Private records (HH-28): the share sheet, to Files or elsewhere. Dismissing it is not a save. */
 export const saveFile = async (name: string, text: string): Promise<boolean> => (await Share.share({ title: name, message: text })).action === Share.sharedAction
+
+/** The Files picker, for a PDF, PNG or JPEG (CAP-29); the chosen file's address, or null when none is. */
+export const pickFile = async (): Promise<{ name: string; addTo(form: FormData): void } | null> => {
+  const picked = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/png', 'image/jpeg'], copyToCacheDirectory: true })
+  const asset = picked.canceled ? undefined : picked.assets[0]
+  if (!asset) return null
+  const part = { uri: asset.uri, name: asset.name, type: asset.mimeType ?? 'application/octet-stream' }
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- React Native's FormData takes a file's address; the DOM types it is checked against say Blob
+  return { name: asset.name, addTo: (form) => form.append('file', part as unknown as Blob, asset.name) }
+}
+
+/** Nothing is dropped in the iOS app. */
+export const onDroppedFile = (_take: unknown): (() => void) => () => {}
+
+// shortcut: the iOS app cannot download a Document's file yet; it needs the Keychain session on a file download
+// (expo-file-system). Add it with pinned Documents (APP-21).
+export const downloadFile: ((url: string) => void) | null = null

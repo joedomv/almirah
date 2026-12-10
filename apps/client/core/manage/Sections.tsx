@@ -4,12 +4,13 @@ import type { Me } from '../api'
 import { useMe } from '../shell/session'
 import { Body } from '../ui'
 
-// APP-15. Sections not built yet (Documents, Categories, Areas, Backups, Status) join this list as they arrive.
+// APP-15. Sections not built yet (Categories, Areas, Backups, Status) join this list as they arrive.
 const sections = [
   { href: '/manage/people', label: 'People', limited: false },
   { href: '/manage/accounts', label: 'Accounts', limited: true },
   // A Limited Member connects their own Gmail here; the guide and the Tracked senders are a Full Member's.
   { href: '/manage/sources', label: 'Sources', limited: true },
+  { href: '/manage/documents', label: 'Documents', limited: true },
   { href: '/manage/devices', label: 'Devices and sign-in', limited: true },
   { href: '/manage/ai-models', label: 'AI models', limited: false },
 ] as const

@@ -38,3 +38,46 @@ export const saveFile = async (name: string, text: string): Promise<boolean> => 
   // shortcut: a browser does not say whether the download was kept; the iOS app does (device.native.ts).
   return true
 }
+
+/** The kinds of file a Document can be (CAP-29). */
+const KEPT = 'application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg'
+
+type Chosen = { name: string; addTo(form: FormData): void }
+const chosen = (file: File): Chosen => ({ name: file.name, addTo: (form) => form.append('file', file, file.name) })
+
+/** Opens the browser's file chooser; the chosen file, or null when none is. */
+export const pickFile = (): Promise<Chosen | null> =>
+  new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = KEPT
+    input.addEventListener('change', () => {
+      const file = input.files?.[0]
+      resolve(file ? chosen(file) : null)
+    })
+    input.addEventListener('cancel', () => resolve(null))
+    input.click()
+  })
+
+/** Takes each file dropped anywhere on the page (CAP-29) until the returned function is called. */
+export const onDroppedFile = (take: (file: Chosen) => void): (() => void) => {
+  const over = (event: DragEvent) => event.preventDefault()
+  const drop = (event: DragEvent) => {
+    event.preventDefault()
+    const file = event.dataTransfer?.files[0]
+    if (file) take(chosen(file))
+  }
+  window.addEventListener('dragover', over)
+  window.addEventListener('drop', drop)
+  return () => {
+    window.removeEventListener('dragover', over)
+    window.removeEventListener('drop', drop)
+  }
+}
+
+/** Downloads a file from the server: same origin, so the session cookie goes with it. */
+export const downloadFile: ((url: string) => void) | null = (url) => {
+  const link = document.createElement('a')
+  link.href = url
+  link.click()
+}

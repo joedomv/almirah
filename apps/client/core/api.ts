@@ -1,21 +1,21 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveFile, saveServer, session } from './device'
+import { auth, changesServer, downloadFile, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, savedServer, saveFile, saveServer, session } from './device'
 import type { ServerLink } from './sign-in/serverLink'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
 let server = ''
 
-export const api = () =>
-  hc<AppType>(server || '/', {
-    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const { headers, credentials } = await session(server)
-      // Hono hands over a Headers object, which a spread would empty: the content type would be lost.
-      const merged = new Headers(init?.headers)
-      for (const [name, value] of Object.entries(headers)) merged.set(name, value)
-      return fetch(input, { ...init, credentials, headers: merged })
-    },
-  })
+/** `fetch`, with this device's session. */
+const withSession = async (input: RequestInfo | URL, init?: RequestInit) => {
+  const { headers, credentials } = await session(server)
+  // Hono hands over a Headers object, which a spread would empty: the content type would be lost.
+  const merged = new Headers(init?.headers)
+  for (const [name, value] of Object.entries(headers)) merged.set(name, value)
+  return fetch(input, { ...init, credentials, headers: merged })
+}
+
+export const api = () => hc<AppType>(server || '/', { fetch: withSession })
 
 // The shapes the screens send and get. They live here, with the calls: a screen depends on the API, never the reverse.
 
@@ -172,6 +172,51 @@ export const safety: Safety = {
     const res = await api().api.members.me.leave.$post({ json: { digest, owners } })
     return res.ok ? null : ((await refusal(res)) ?? 'Leaving failed. Try again.')
   },
+}
+
+/** One Document, as `GET /api/documents` lists it (CAP-30). */
+export type DocumentItem = InferResponseType<ReturnType<typeof api>['api']['documents']['$get'], 200>['documents'][number]
+
+/** A file the Member picked or dropped. `addTo` puts it in a form as `file`: a File on the web, a file's address in the iOS app. */
+export interface Picked {
+  name: string
+  addTo(form: FormData): void
+}
+
+/** What Manage → Documents asks the server and the device (CAP-29, CAP-31). Each change answers a problem in words, or null. */
+export interface DocumentCalls {
+  list(): Promise<{ documents: DocumentItem[]; asVisibleToYou: boolean }>
+  pick(): Promise<Picked | null>
+  /** Calls `take` with each file dropped on the screen until the returned function is called. */
+  onDrop(take: (file: Picked) => void): () => void
+  upload(file: Picked, isPrivate: boolean): Promise<string | null>
+  givePassword(password: string): Promise<string | null>
+  /** Saves a Document's file; null where the device cannot yet. */
+  download: ((document: DocumentItem) => void) | null
+}
+
+const download = downloadFile
+export const documentCalls: DocumentCalls = {
+  list: async () => {
+    const res = await api().api.documents.$get()
+    if (!res.ok) throw new Error()
+    return res.json()
+  },
+  pick: pickFile,
+  onDrop: onDroppedFile,
+  // Sent as a form by hand: the iOS app's file part is an address, which Hono's client cannot type.
+  upload: async (file, isPrivate) => {
+    const form = new FormData()
+    file.addTo(form)
+    form.append('private', String(isPrivate))
+    const res = await withSession(`${server}/api/documents`, { method: 'POST', body: form })
+    return res.ok ? null : ((await refusal(res)) ?? 'The file could not be uploaded. Try again.')
+  },
+  givePassword: async (password) => {
+    const res = await api().api.documents.passwords.$post({ json: { password } })
+    return res.ok ? null : ((await refusal(res)) ?? 'The password could not be tried. Try again.')
+  },
+  download: download && ((document) => download(`${server}/api/documents/${document.id}/file`)),
 }
 
 /** First run from the app (HH-6): creates the Almirah and the first Member, then signs in. */

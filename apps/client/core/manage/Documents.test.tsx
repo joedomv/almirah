@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { DocumentCalls, DocumentItem, Picked } from '../api'
+import { Documents } from './Documents'
+
+afterEach(cleanup)
+
+const statement: DocumentItem = { id: 'd1', name: 'made-up-statement.pdf', type: 'application/pdf', ownerId: 'p1', private: false, locked: false, source: 'upload', addedAt: 0 }
+const locked: DocumentItem = { id: 'd2', name: 'made-up-locked.pdf', type: 'application/pdf', ownerId: 'p1', private: true, locked: true, source: 'gmail', addedAt: 0 }
+const picked: Picked = { name: 'made-up-new.pdf', addTo: vi.fn() }
+
+/** Stand-ins for the server calls. Each test overrides what it cares about. */
+const calls = (over: Partial<DocumentCalls> = {}): DocumentCalls => ({
+  list: vi.fn().mockResolvedValue({ documents: [statement, locked], asVisibleToYou: false }),
+  pick: vi.fn().mockResolvedValue(picked),
+  onDrop: vi.fn().mockReturnValue(() => {}),
+  upload: vi.fn().mockResolvedValue(null),
+  givePassword: vi.fn().mockResolvedValue(null),
+  download: null,
+  ...over,
+})
+
+test('each Document says in words whether it is Private and whether it is locked, never by colour alone (APP-23)', async () => {
+  render(<Documents calls={calls()} />)
+  const open = await screen.findByRole('group', { name: 'made-up-statement.pdf' })
+  expect(within(open).queryByRole('img', { name: 'Private' })).toBeNull()
+  expect(open.textContent).not.toContain('Locked')
+  const shut = screen.getByRole('group', { name: 'made-up-locked.pdf' })
+  expect(within(shut).getByRole('img', { name: 'Private' })).toBeTruthy()
+  expect(shut.textContent).toContain('Locked: give its password below')
+  expect(shut.textContent).toContain('From Gmail')
+})
+
+test('a Member chooses a file and uploads it, Private when they say so, and the list shows it (CAP-29)', async () => {
+  const c = calls()
+  render(<Documents calls={c} />)
+  await screen.findByRole('group', { name: 'made-up-statement.pdf' })
+  vi.mocked(c.list).mockResolvedValue({ documents: [{ ...statement, id: 'd3', name: 'made-up-new.pdf', private: true }], asVisibleToYou: false })
+  fireEvent.click(screen.getByRole('switch', { name: 'Private' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Choose a file to upload' }))
+  await screen.findByRole('group', { name: 'made-up-new.pdf' })
+  expect(c.upload).toHaveBeenCalledWith(picked, true)
+})
+
+test('a file dropped on the screen is uploaded (CAP-29)', async () => {
+  const c = calls()
+  render(<Documents calls={c} />)
+  await screen.findByRole('group', { name: 'made-up-statement.pdf' })
+  const dropped = vi.mocked(c.onDrop).mock.calls[0]![0]
+  dropped(picked)
+  await vi.waitFor(() => expect(c.upload).toHaveBeenCalledWith(picked, false))
+})
+
+test('an upload that is refused is said in words', async () => {
+  render(<Documents calls={calls({ upload: vi.fn().mockResolvedValue('Only PDF, PNG and JPEG files can be kept.') })} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose a file to upload' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: Only PDF, PNG and JPEG files can be kept.')
+})
+
+test('a locked PDF asks for its password; a wrong one is said in words, a right one opens it (CAP-31)', async () => {
+  const c = calls({ givePassword: vi.fn().mockResolvedValueOnce('That password opens none of your locked PDFs.').mockResolvedValueOnce(null) })
+  render(<Documents calls={c} />)
+  await screen.findByRole('group', { name: 'made-up-locked.pdf' })
+  fireEvent.change(screen.getByLabelText('Password for your locked PDFs'), { target: { value: 'made-up-wrong' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Open locked PDFs' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not done: That password opens none of your locked PDFs.')
+  vi.mocked(c.list).mockResolvedValue({ documents: [statement, { ...locked, locked: false }], asVisibleToYou: false })
+  fireEvent.change(screen.getByLabelText('Password for your locked PDFs'), { target: { value: 'made-up-pass' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Open locked PDFs' }))
+  await vi.waitFor(() => expect(within(screen.getByRole('group', { name: 'made-up-locked.pdf' })).queryByText(/Locked/)).toBeNull())
+  expect(c.givePassword).toHaveBeenLastCalledWith('made-up-pass')
+  // Nothing is locked any more, so nothing asks.
+  expect(screen.queryByLabelText('Password for your locked PDFs')).toBeNull()
+})
