@@ -6,8 +6,7 @@ import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import { viewerOf } from '../people/viewer.ts'
 import type { Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, bodyOf, isFrom, type Captures } from './capturing.ts'
-import { UNMATCHED } from './sources.ts'
+import { addressOf, bodyOf, isFrom, UNMATCHED, type Captures } from './capturing.ts'
 
 // The hourly job for mail no rule read (CAP-21 to CAP-25, ADR 0013).
 

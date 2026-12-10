@@ -66,6 +66,9 @@ export interface Message {
   html?: string
 }
 
+/** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */
+export const UNMATCHED = 'unmatched'
+
 /** The most of a body the rules read. Alerts are short; this bounds the work a long or hostile mail can cause. */
 export const MAX_BODY = 20_000
 

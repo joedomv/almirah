@@ -12,7 +12,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, isFrom, type Captures } from './capturing.ts'
+import { addressOf, isFrom, UNMATCHED, type Captures } from './capturing.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
 
@@ -30,8 +30,6 @@ const BATCH = 50
 const WAIT = 10 * MINUTE
 /** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
 const NEEDS_RULE = 5
-/** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */
-export const UNMATCHED = 'unmatched'
 
 type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict'>
 
