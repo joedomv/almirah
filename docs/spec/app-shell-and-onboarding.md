@@ -80,7 +80,8 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 | Table | Holds | Visibility |
 |---|---|---|
 | `onboarding` | Member, each step's state, dismissed or not | visible to that Member |
-| `notification_item` | Area, kind, the record it is about, for which Member, state | to its Member, and only if they can see the record |
+| `notification_item` | Area, kind, the record it is about, for which Member, state ("Needs you" items; not built yet) | to its Member, and only if they can see the record |
+| `review_item` | kind (starting with the Area's name, such as `finance.duplicate`), the Capture it is about, the Member it is meant for. Deleted when decided or dismissed | held for its Member, and only while they can see its Capture (built in #43) |
 | `pinned_document` | Member, Document | visible to that Member |
 
 ## API
@@ -88,7 +89,9 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 | Endpoint | Does |
 |---|---|
 | `GET /api/home?scope=…` | The cards for a scope |
-| `GET /api/notifications`, `PATCH /:id` | Items, and marking one done or dismissed |
+| `GET /api/notifications`, `PATCH /:id` | "Needs you" items, and marking one done or dismissed |
+| `GET /api/review` | The Viewer's own Review items (`id`, `kind`), for Notifications and the badge on the bar |
+| `DELETE /api/review/:id` | Dismisses an item: its Capture is kept with status `ignored`. The Area's own route decides it (APP-14) |
 | `GET /api/onboarding`, `PATCH` | The checklist |
 | `PUT /api/documents/:id/pin`, `DELETE` | Pin and unpin |
 | `GET /api/sync` | What changed since a given time, for the offline copy |

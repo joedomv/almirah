@@ -44,6 +44,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 - **TXN-10** A transaction Capture joins an existing Transaction when all of these hold: same Account; same amount; same direction; dates within three days; and matching references when both carry one. Otherwise it creates a new Transaction.
 - **TXN-11** Merging applies to Captures from the same Source as well as different ones, so two emails about one payment make one Transaction.
 - **TXN-12** When more than one Transaction qualifies, the Capture goes to Review as a suspected duplicate.
+  (Built as, #43: a Review item for the Member whose inbox the Capture came from, who alone decides it, as for TXN-8 and TXN-9. A Transaction's reference is the one its first Capture carried. A later Capture that names a card's holder sets the Spender, unless a Member has set it.)
 - **TXN-13** A Transaction made only from alerts is **provisional**. A statement row that merges into it makes it **confirmed**, and the statement's amount and date replace the alert's.
 - **TXN-14** Fields a Member has set (Payee, Category, Spender, notes, Transfer link) are never changed by a later Capture.
 - **TXN-15** Every Capture stays linked to its Transaction. A Member can undo a merge, which splits the chosen Capture into its own Transaction.
@@ -97,9 +98,10 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 |---|---|
 | `GET /api/finance/accounts`, `POST`, `PATCH /:id` | List, add, edit Accounts |
 | `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts: the Viewer's own. Confirm takes `{ name, ownerId, private }` (and optionally `kind`, `institution`, `inTotals`), or `{ accountId }` to attach the identifier to an Account they have |
-| `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope. (Built so far: `?accountId=`, required.) |
-| `PATCH /api/finance/transactions/:id` | A Member's edits |
-| `POST /api/finance/transactions/:id/unmerge` | Undo a merge |
+| `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope. (Built so far: `?accountId=`, required.) Each Transaction lists its Captures' ids, oldest first |
+| `PATCH /api/finance/transactions/:id` | A Member's edits, each recorded as set by them (TXN-14). (Built so far: `spenderId`, `notes`.) |
+| `POST /api/finance/transactions/:id/unmerge` | Undo a merge: `{ captureId }` leaves for a new Transaction made from its own fields |
+| `GET /api/finance/review/:id`, `POST` | A Finance Review item of the Viewer's: the alert as read, the Accounts it may go to, and the Transactions a suspected duplicate may be. The decision is `{ accountId, transactionId? }`: left out, TXN-10 decides; `null`, a payment of its own |
 | `POST /api/finance/transfers`, `DELETE /:id` | Link and unlink a Transfer |
 | `POST /api/finance/accounts/:id/snapshots` | Add a Balance snapshot by hand |
 | `GET /api/finance/spending` | Totals by Category, Payee, Spender or Account |
