@@ -26,17 +26,21 @@ export interface Core {
    */
   signedIn<DB>(needs?: 'member' | 'full'): MiddlewareHandler<SignedIn<DB>>
   now(): number
+  /** The Almirah's Home currency, which every total is shown in (TXN-30), whoever the Viewer is. */
+  homeCurrency(): Promise<string>
   /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
   captures<F, DB>(area: Capturing<F, DB>): void
 }
 
-/** `db` only builds each request's Viewer (`viewerOf`): nothing handed out leads to it. */
+/** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
 export function createCore({ db, auth, visibility, now, capturing = createCapturing() }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures }): Core {
   return {
     captures: capturing.add,
     declare: visibility.declare,
     declared: visibility.declared,
     now,
+    // Set once at setup and never secret: a Limited Member, who cannot read the Almirah's record, gets totals in it too.
+    homeCurrency: async () => (await db.selectFrom('almirah').select('home_currency').executeTakeFirstOrThrow()).home_currency,
     signedIn: <DB>(needs: 'member' | 'full' = 'member'): MiddlewareHandler<SignedIn<DB>> =>
       declaresRole(async (c, next) => {
         const session = await auth.api.getSession({ headers: c.req.raw.headers })

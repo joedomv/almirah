@@ -50,3 +50,26 @@ test('a card bill payment seen in the savings Account and on the card is one Tra
   expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: credit!.id })
   expect(credit!.transfer).toEqual({ id: debit!.transfer!.id, otherId: debit!.id })
 })
+
+interface Spending {
+  currency: string
+  totalMinor: number
+  groups: { id: string | null; name: string; amountMinor: number }[]
+  unconverted: { currency: string; amountMinor: number }[]
+  asVisibleToYou: boolean
+}
+
+const spending = (s: World, query: string, as = s.signedIn) => s.get<Spending>(`/api/finance/spending?${query}`, as)
+
+test('spending for a period is its debits, by Account; a card bill payment leaves it unchanged (TXN-31, acceptance 5)', async () => {
+  const s = await startWithAlerts()
+  const { savings } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  const november = 'from=2026-11-01&to=2026-11-30'
+  const before = await spending(s, november)
+  expect(before).toEqual({ currency: 'INR', totalMinor: 45_000, groups: [{ id: savings, name: 'Made-up savings', amountMinor: 45_000 }], unconverted: [], asVisibleToYou: false })
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+  expect(await spending(s, november)).toEqual(before)
+  // The ₹200 of 5 December is December's.
+  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+})

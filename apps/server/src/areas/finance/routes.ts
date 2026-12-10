@@ -8,6 +8,7 @@ import { attach, memberSet, split } from './merging.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
+import { groupings, spendingOf, type Period } from './spending.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -122,6 +123,22 @@ function checkedTransactionEdit(body: unknown): string | TransactionEdit {
     edit[key] = key === 'notes' ? value?.trim() || null : value
   }
   return edit
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * A spending period from a query: `from` and `to` days (this month, by the server's clock in UTC, when left out), `by` a
+ * grouping (Account when left out), and `persons`, a scope of Person ids joined by commas.
+ */
+function checkedPeriod(query: Record<string, string | string[]>, now: number): string | Period {
+  const today = new Date(now).toISOString().slice(0, 10)
+  const { from = `${today.slice(0, 8)}01`, to = today, by = 'account', persons } = query
+  if (typeof from !== 'string' || typeof to !== 'string' || !DAY.test(from) || !DAY.test(to)) return 'Give from and to as days, such as 2026-11-01.'
+  if (persons !== undefined && typeof persons !== 'string') return 'Give persons once, as Person ids joined by commas.'
+  const grouping = groupings.find((known) => known === by)
+  if (!grouping) return `by must be one of: ${groupings.join(', ')}.`
+  return { from, to, by: grouping, ...(persons !== undefined && { persons: persons.split(',').filter(Boolean) }) }
 }
 
 /** The columns an input sets. */
@@ -397,6 +414,15 @@ export function routes(core: Core) {
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ status: result.ok.ok }, 200)
       },
+    )
+    // TXN-31: spending for a period, by Account or Spender, for a scope of Persons or the whole Almirah, as the Viewer sees it.
+    .get(
+      '/spending',
+      validator('query', (query, c) => {
+        const period = checkedPeriod(query, core.now())
+        return typeof period === 'string' ? c.json({ error: period }, 400) : period
+      }),
+      async (c) => c.json(await spendingOf(c.var.scoped, c.req.valid('query'), await core.homeCurrency()), 200),
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.

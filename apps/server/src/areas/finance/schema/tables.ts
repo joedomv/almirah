@@ -55,7 +55,7 @@ export interface FinanceTables {
 }
 
 // Finance's tables, the People it names, and the Captures and Review items it reads and raises.
-export type Tables = FinanceTables & ReviewTables & { person: { id: string } }
+export type Tables = FinanceTables & ReviewTables & { person: { id: string; name: string } }
 
 /** How Finance's tables are seen (ADR 0003): visibility lives on the Account, and everything else inherits it. */
 export const tables: Record<keyof FinanceTables, Declaration> = {

@@ -1,0 +1,83 @@
+import type { Scoped } from '../../core/visibility/visibility.ts'
+import type { Tables } from './schema/tables.ts'
+
+// The spending total (TXN-29 to TXN-31).
+
+/** Home-currency units for one unit of `currency` on `date`, or null when no rate is known for that day. */
+export type Rates = (currency: string, date: string) => number | null
+
+// shortcut: no exchange rates exist until #57, so a foreign amount is listed as not converted; give `spendingOf` the real rates then.
+export const noRates: Rates = () => null
+
+/** What a total can be grouped by (TXN-31). Category and Payee join these with their tables (#50). */
+export const groupings = ['account', 'spender'] as const
+export type Grouping = (typeof groupings)[number]
+
+/** One debit, or one refund (negative), that counts towards spending. */
+export interface Spent {
+  amountMinor: number
+  currency: string
+  date: string
+  group: { id: string | null; name: string }
+}
+
+/**
+ * TXN-30: spending in the Home currency, each foreign amount converted at its own date's rate, by group. An amount with no
+ * rate for its date is listed by currency in `unconverted`, never guessed at.
+ */
+export function totalled(spent: readonly Spent[], home: string, rateOn: Rates) {
+  const groups = new Map<string | null, { id: string | null; name: string; amountMinor: number }>()
+  const unconverted = new Map<string, number>()
+  for (const { amountMinor, currency, date, group } of spent) {
+    // Minor units of INR and USD are both hundredths (TXN-29), so a rate between whole units converts minor units too.
+    const rate = currency === home ? 1 : rateOn(currency, date)
+    if (rate === null) {
+      unconverted.set(currency, (unconverted.get(currency) ?? 0) + amountMinor)
+      continue
+    }
+    const total = groups.get(group.id) ?? { ...group, amountMinor: 0 }
+    total.amountMinor += Math.round(amountMinor * rate)
+    groups.set(group.id, total)
+  }
+  const sorted = [...groups.values()].sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name))
+  return {
+    currency: home,
+    totalMinor: sorted.reduce((sum, group) => sum + group.amountMinor, 0),
+    groups: sorted,
+    unconverted: [...unconverted].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
+  }
+}
+
+export interface Period {
+  from: string
+  to: string
+  by: Grouping
+  /** A scope of Persons: only what they spent (TXN-31). Left out: the whole Almirah, as visible to the Viewer. */
+  persons?: readonly string[]
+}
+
+/**
+ * TXN-31: the debits in a period on the Accounts the Viewer sees and counts in totals, leaving out every Transfer they see
+ * both sides of (TXN-18). A Transfer whose other side they cannot see is, to them, spending, so nothing about that side shows.
+ */
+export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+  const rows = await scoped
+    .selectFrom('transaction')
+    .innerJoin('account', 'account.id', 'transaction.account_id')
+    .leftJoin('person', 'person.id', 'transaction.spender_id')
+    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'person.name as spender_name'])
+    .where('account.proposed_for', 'is', null)
+    .where('account.in_totals', '=', 1)
+    .where('transaction.direction', '=', 'debit')
+    .where('transaction.on_date', '>=', from)
+    .where('transaction.on_date', '<=', to)
+    .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
+    .$if(persons !== undefined, (query) => query.where('transaction.spender_id', 'in', persons!.length ? persons! : ['']))
+    .execute()
+  const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {
+    account: (row) => ({ id: row.account_id, name: row.account_name }),
+    spender: (row) => ({ id: row.spender_id, name: row.spender_name ?? 'No Spender' }),
+  }
+  const spent = rows.map((row) => ({ amountMinor: row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
+  return { ...totalled(spent, home, rateOn), asVisibleToYou: await scoped.hidesAny('account') }
+}
