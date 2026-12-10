@@ -1,18 +1,21 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
 import { auth, changesServer, downloadFile, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
+import { dropCopy, throughCopy } from './copy'
 import type { ServerLink } from './sign-in/serverLink'
+
+export { contactsRegained, dropCopy, offline, onOffline } from './copy'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
 let server = ''
 
-/** `fetch`, with this device's session. */
+/** `fetch`, with this device's session, through the offline copy (APP-19). */
 const withSession = async (input: RequestInfo | URL, init?: RequestInit) => {
   const { headers, credentials } = await session(server)
   // Hono hands over a Headers object, which a spread would empty: the content type would be lost.
   const merged = new Headers(init?.headers)
   for (const [name, value] of Object.entries(headers)) merged.set(name, value)
-  return fetch(input, { ...init, credentials, headers: merged })
+  return throughCopy(server, input, init, () => fetch(input, { ...init, credentials, headers: merged }))
 }
 
 export const api = () => hc<AppType>(server || '/', { fetch: withSession })

@@ -41,6 +41,19 @@ export const saveDownload = async (url: string, name: string, _headers: Record<s
   return true
 }
 
+/**
+ * The offline copy (APP-19, ADR 0007) lives in this page's memory only, never in the browser's storage: the web app
+ * cannot open without its server anyway, and a copy kept on disk would outlive the tab on a shared computer.
+ */
+let copy: string | null = null
+export const loadCopy = async (): Promise<string | null> => copy
+export const saveCopy = async (text: string): Promise<void> => {
+  copy = text
+}
+export const eraseCopy = async (): Promise<void> => {
+  copy = null
+}
+
 /** The kinds of file a Document can be (CAP-29). */
 const KEPT = 'application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg'
 
