@@ -1,0 +1,114 @@
+import type { Scoped } from '../../core/visibility/visibility.ts'
+import type { Tables } from './schema/tables.ts'
+
+// The spending total (TXN-29 to TXN-31).
+
+/**
+ * Home-currency units for one unit of `currency` on `date`, as an exact decimal (`'83.5'`), or null when no rate is known for
+ * that day. A decimal string, so a rate is never rounded by floating point on its way in.
+ */
+export type Rates = (currency: string, date: string) => string | null
+
+// shortcut: no exchange rates exist until #57, so a foreign amount is listed as not converted; give `spendingOf` the real rates then.
+export const noRates: Rates = () => null
+
+/** What a total can be grouped by (TXN-31). Category and Payee join these with their tables (#50). */
+export const groupings = ['account', 'spender'] as const
+export type Grouping = (typeof groupings)[number]
+
+/** One debit, or one refund (negative), that counts towards spending. */
+export interface Spent {
+  amountMinor: number
+  currency: string
+  date: string
+  group: { id: string | null; name: string }
+}
+
+/**
+ * TXN-30: spending in the Home currency, each foreign amount converted at its own date's rate, by group. An amount with no
+ * rate for its date is listed by currency in `unconverted`, never guessed at.
+ */
+/**
+ * An amount in minor units times a decimal rate, in whole minor units, exactly: halves round away from zero, so a purchase
+ * and its full refund convert to amounts that cancel (TXN-30).
+ */
+export function converted(amountMinor: number, rate: string): number {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(rate)
+  if (!match) throw new Error(`Not a rate: ${rate}`)
+  const decimals = match[2] ?? ''
+  const scale = 10n ** BigInt(decimals.length)
+  const product = BigInt(amountMinor) * BigInt(match[1]! + decimals)
+  const magnitude = (2n * (product < 0n ? -product : product) + scale) / (2n * scale)
+  return Number(product < 0n ? -magnitude : magnitude)
+}
+
+export function totalled(spent: readonly Spent[], home: string, rateOn: Rates) {
+  const groups = new Map<string | null, { id: string | null; name: string; amountMinor: number }>()
+  const unconverted = new Map<string, number>()
+  for (const { amountMinor, currency, date, group } of spent) {
+    // Minor units of INR and USD are both hundredths (TXN-29), so a rate between whole units converts minor units too.
+    const rate = currency === home ? '1' : rateOn(currency, date)
+    if (rate === null) {
+      unconverted.set(currency, (unconverted.get(currency) ?? 0) + amountMinor)
+      continue
+    }
+    const total = groups.get(group.id) ?? { ...group, amountMinor: 0 }
+    total.amountMinor += converted(amountMinor, rate)
+    groups.set(group.id, total)
+  }
+  const sorted = [...groups.values()].sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name))
+  return {
+    currency: home,
+    totalMinor: sorted.reduce((sum, group) => sum + group.amountMinor, 0),
+    groups: sorted,
+    unconverted: [...unconverted].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
+  }
+}
+
+export interface Period {
+  /** The month, `YYYY-MM`, and its first and last days. */
+  month: string
+  from: string
+  to: string
+  by: Grouping
+  /** A scope of Persons, their ids joined by commas: only what they spent (TXN-31). Left out: the whole Almirah, as visible to the Viewer. */
+  persons?: string
+}
+
+/**
+ * TXN-31: the debits minus refunds in a period on the Accounts the Viewer sees and counts in totals, leaving out every Transfer they see
+ * both sides of (TXN-18). A Transfer whose other side they cannot see is, to them, spending, so nothing about that side shows.
+ */
+export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+  // An empty scope is nobody's spending; '' matches no Person.
+  const scope = persons?.split(',').filter(Boolean) ?? []
+  const rows = await scoped
+    .selectFrom('transaction')
+    .innerJoin('account', 'account.id', 'transaction.account_id')
+    // A refund is of a purchase on its own Account, so the purchase is seen when the refund is.
+    .leftJoin('transaction as purchase', 'purchase.id', 'transaction.refund_of')
+    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id'])
+    .where('account.proposed_for', 'is', null)
+    .where('account.in_totals', '=', 1)
+    // Debits, and refunds of them (TXN-22).
+    .where((eb) => eb.or([eb('transaction.direction', '=', 'debit'), eb('transaction.refund_of', 'is not', null)]))
+    .where('transaction.on_date', '>=', from)
+    .where('transaction.on_date', '<=', to)
+    .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
+    .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
+    .execute()
+  const names = new Map((await scoped.selectFrom('person').select(['id', 'name']).execute()).map((person) => [person.id, person.name]))
+  // A refund counts against whoever spent what it gives back, in its own period (TXN-22, TXN-31).
+  const spenderOf = (row: (typeof rows)[number]) => (row.direction === 'credit' ? row.purchase_spender_id : row.spender_id)
+  const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {
+    account: (row) => ({ id: row.account_id, name: row.account_name }),
+    spender: (row) => {
+      const id = spenderOf(row)
+      return { id, name: (id && names.get(id)) ?? 'No Spender' }
+    },
+  }
+  const spent = rows
+    .filter((row) => persons === undefined || scope.includes(spenderOf(row) ?? ''))
+    .map((row) => ({ amountMinor: row.direction === 'debit' ? row.amount_minor : -row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
+  return { ...totalled(spent, home, rateOn), asVisibleToYou: await scoped.hidesAny('account') }
+}

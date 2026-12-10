@@ -511,3 +511,15 @@ test("a Limited Member's mail never changes what a Full Member is shown: no subj
   expect(model.prompts.filter((p) => p.includes('pocket money'))).toHaveLength(1)
   expect({ asha: await sendersFor(s), ravi: await sendersFor(s, s.asRavi) }).toEqual(before)
 })
+
+test("a model's reading is placed through the same step as a rule's, so a credit back from the same payee is found to be a refund (TXN-22, #44)", async () => {
+  const model = fakeModel({ extraction: { amount: '200.00', last4: '9914', date: '2026-12-06', direction: 'credit', description: 'RAVI KUMAR' } })
+  const s = await startWithAlerts({ model })
+  // A UPI payment of Rs. 200.00 to RAVI KUMAR from account 9914, read by its rule.
+  await s.arrives()
+  await s.arrives(movement('Dear Customer, Rs. 200.00 has been credited to your account XX9914 by RAVI KUMAR on 06-12-2026.'))
+  await s.hourly()
+  const transactions = await s.seen(s.ashaPerson, 'transaction')
+  const purchase = transactions.find((t) => t.direction === 'debit')
+  expect(transactions.find((t) => t.direction === 'credit')).toMatchObject({ refund_of: purchase.id })
+})

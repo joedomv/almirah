@@ -11,6 +11,7 @@ import { createJobs } from './core/jobs/jobs.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 import { createVisibility } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
+import { iciciCardPayment } from './areas/finance/parsers/icici-card-payment.ts'
 import { viewerOf } from './core/people/viewer.ts'
 import { ALMIRAH } from './core/secrets/secrets.ts'
 import { addressOf, type Message } from './core/sources/capturing.ts'
@@ -91,7 +92,7 @@ export { madeUpPdf } from './core/documents/made-up-pdf.ts'
 export { createFakeGoogle }
 
 /** A parsing rule with its made-up fixtures, for tests that deliver a real wording as mail (CAP-20). */
-export { hdfcUpiDebit }
+export { hdfcUpiDebit, iciciCardPayment }
 
 /** A JSON request's init, for `app.request`. */
 export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

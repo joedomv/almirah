@@ -1,4 +1,4 @@
-import { createFakeGoogle, fakeModel, hdfcUpiDebit, jsonInit, madeUpPdf, startSignedIn } from '@almirah/server/test-support'
+import { createFakeGoogle, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpPdf, startSignedIn } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -149,7 +149,9 @@ test('two Members: one adds a Private Account, and the other\'s Home total leave
   // Ravi's Home counts only what he can see, and says so (APP-10).
   const ravisHome = await ravi.open('/')
   await ravisHome.see('INR 1,000.00')
-  await ravisHome.see('As visible to you')
+  // Net worth and this month's spending each leave out her Private Account.
+  await ravisHome.see(/^Spent this month: /)
+  expect(await ravisHome.page.findAllByText('As visible to you')).toHaveLength(2)
   expect(ravisHome.text()).not.toContain('6,000')
 
   // And the Private Account is nowhere in his list.
@@ -280,6 +282,66 @@ test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirm
   const chosen = await ravi.open(link.getAttribute('href') ?? '')
   await chosen.see(/Paid INR 350\.00/)
   expect(await chosen.list('Transactions')).toHaveLength(2)
+}, 120_000)
+
+test('a card bill payment, seen in a savings Account and on the card, is one Transfer, and November spending is unchanged by it (TXN-18, TXN-31, acceptance 5)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  await server.app.request('/api/sources/senders', server.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address: 'icici.bank.in', area: 'finance' }) }))
+  /** Mail arrives in Asha's Gmail, and the regular fetch takes it (CAP-9). */
+  const delivered = async (from: string, subject: string, text: string) => {
+    google.deliver('asha@example.test', { from, subject, text, date: Date.now() - 60_000 })
+    server.clock.now += 5 * 60_000
+    for (let i = 0; i < 3; i++) await server.jobs.tick()
+  }
+  /** She confirms the Account it proposed as the family's. */
+  const confirmed = async (proposed: string, name: string) => {
+    const notices = await asha.open('/notifications')
+    await notices.press('radio', 'A new Account')
+    await notices.type(`Name for ${proposed}`, name)
+    await notices.press('radio', 'The Example Family')
+    await notices.press('button', `Confirm ${proposed}`)
+    await notices.see('Nothing is waiting for you.')
+  }
+  /** The Household's spending in November 2026, from the Spending screen: it opens on the server's month, and goes back to November. */
+  const november = async () => {
+    const page = await asha.open('/spending')
+    const find = { timeout: 20_000 }
+    const spent = /^Spent in \d{4}-\d{2}:/
+    let heading = await page.page.findByRole('heading', { name: spent }, find)
+    while ((heading.textContent ?? '').slice(9, 16) > '2026-11') {
+      const was = (heading.textContent ?? '').slice(9, 16)
+      await page.press('button', 'Previous month')
+      // The answer for the month now chosen, never the one before it (finding 12).
+      heading = await page.page.findByRole('heading', { name: (name) => spent.test(name) && !name.startsWith(`Spent in ${was}`) }, find)
+    }
+    return heading.textContent
+  }
+
+  // A purchase from HDFC account ending 9918 in November, so November's spending is not nothing.
+  const upi = hdfcUpiDebit.fixtures[0]!
+  const fromHdfc = (amount: string, date: string, to: string, reference: string) =>
+    upi.text!.replace('ending 9914', 'ending 9918').replace('Rs.200.00', `Rs.${amount}`).replace('on 05-12-26', `on ${date}`).replace('(RAVI KUMAR)', `(${to})`).replace('no.: 100000000001', `no.: ${reference}`)
+  await delivered('alerts@hdfcbank.bank.in', upi.subject, fromHdfc('450.00', '10-11-26', 'MADE-UP STORE', '100000000030'))
+  await confirmed('HDFC Bank ending 9918', 'Made-up HDFC current')
+  // The card's alert: ₹28,750.40 received on ICICI card ending 5521 on 22 November.
+  const card = iciciCardPayment.fixtures[0]!
+  await delivered('credit_cards@icici.bank.in', card.subject, card.text!)
+  await confirmed('ICICI Bank ending 5521', 'Made-up ICICI card')
+  const before = await november()
+  expect(before).toBe('Spent in 2026-11: INR 450.00')
+  // The savings account's alert of the same payment, a day before.
+  await delivered('alerts@hdfcbank.bank.in', upi.subject, fromHdfc('28,750.40', '21-11-26', 'ICICI CARD PAYMENT', '100000000031'))
+
+  // One Transfer: each side says so on its Account screen.
+  const accounts = await asha.open('/manage/accounts')
+  for (const [name, side] of [['Made-up HDFC current', 'Transfer to another of your Accounts'], ['Made-up ICICI card', 'Transfer from another of your Accounts']]) {
+    const link = await accounts.page.findByRole('link', { name: `Transactions of ${name}` }, { timeout: 20_000 })
+    const account = await asha.open(link.getAttribute('href') ?? '')
+    await account.heading(name)
+    expect(await account.list('Transactions')).toEqual(expect.arrayContaining([expect.stringContaining(`${side}, so not spending.`)]))
+  }
+  expect(await november()).toBe(before)
 }, 120_000)
 
 test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {

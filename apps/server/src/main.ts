@@ -20,7 +20,7 @@ try {
   const jobs = createJobs({ db, now: Date.now, log: console.log })
   // OLLAMA_URL: a local model's OpenAI-compatible address, such as http://host.docker.internal:11434/v1 (ASK-20).
   const models = createModels({ db, secrets, ollamaUrl: process.env.OLLAMA_URL || undefined })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone: process.env.TZ || undefined })
   serve({ fetch: app.fetch, port })
   jobs.start()
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)

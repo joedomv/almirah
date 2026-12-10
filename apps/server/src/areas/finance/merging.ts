@@ -1,16 +1,19 @@
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import type { AlertFields } from './parsers/alert.ts'
+import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { refund } from './refunds.ts'
+import { pair, reopened, transferOf } from './transfers.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
 
 /**
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
- * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); or only to look at an alert whose amount
+ * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
+ * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -62,10 +65,6 @@ export async function raise(write: Writer<Tables>, capture: { id: string; person
   return 'review' as const
 }
 
-const DAY = 24 * 60 * 60_000
-/** A `YYYY-MM-DD` day moved by some days, counted in UTC so the device's time zone never matters. */
-const shifted = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10)
-
 /** What a Capture or a Transaction is matched on (TXN-10). */
 type Matched = Pick<AlertFields, 'direction' | 'reference'> & { amountMinor: number; date: string }
 
@@ -78,7 +77,7 @@ export async function candidates(write: Writer<Tables>, accountId: string, { amo
   const ours = sameReference(reference)
   const all = await write
     .selectFrom('transaction')
-    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'member_set'])
+    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set'])
     .where('account_id', '=', accountId)
     .where('amount_minor', '=', amountMinor)
     .where('direction', '=', direction)
@@ -100,8 +99,9 @@ export async function place(write: Writer<Tables>, capture: Readable, account: P
   const { all, strong } = await candidates(write, account.id, capture.fields)
   if (strong.length === 1) return join(write, capture, account, strong[0]!.id)
   if (all.length > 0) return raise(write, capture, 'finance.duplicate', account)
-  await link(write, capture.id, await made(write, capture, account))
-  return 'merged'
+  const id = await made(write, capture, account)
+  await link(write, capture.id, id)
+  return classify(write, id, capture)
 }
 
 /**
@@ -116,7 +116,35 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
   const changes = { ...(transaction.reference === null && reference !== null && { reference }), ...(holder !== null && !memberSet.includes('spender_id') && { spender_id: holder }) }
   if (Object.keys(changes).length) await write.update('transaction', transactionId, changes)
   await link(write, capture.id, transactionId)
-  return 'merged' as const
+  // This Capture's Member may see an Account the Transaction's first Member could not: they may pair it (TXN-18).
+  return classify(write, transactionId, capture)
+}
+
+/**
+ * What a Transaction is, once a Capture is placed on it or it changed (placed, split, merged, its Account confirmed): one
+ * side of a Transfer (TXN-18), else perhaps a refund (TXN-22). When the evidence cannot settle it, the Capture it was placed
+ * from (or its first) waits in Review, once. Returns the status for that Capture.
+ */
+export async function classify(write: Writer<Tables>, transactionId: string, capture?: { id: string; personId: string | null }): Promise<'merged' | 'review'> {
+  const about = capture ?? (await capturesBehind(write, transactionId))[0]
+  const paired = await pair(write, transactionId)
+  if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
+  // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
+  if (paired === 'none' && (await refund(write, transactionId)) === 'review') return about ? ask(write, about, 'finance.refund') : 'merged'
+  return 'merged'
+}
+
+/** TXN-18: Transactions whose evidence changed: the pairs the rule made on them go, and they and their old other sides are classified again. */
+async function reclassify(write: Writer<Tables>, transactionIds: readonly string[]) {
+  const again = new Set(transactionIds)
+  for (const id of transactionIds) for (const side of await reopened(write, id)) again.add(side)
+  for (const id of again) await classify(write, id)
+}
+
+/** A Review item about a Capture, unless one of that kind waits for it already. */
+async function ask(write: Writer<Tables>, capture: { id: string; personId: string | null }, kind: ReviewKind) {
+  if (await write.selectFrom('review_item').select('id').where('capture_id', '=', capture.id).where('kind', '=', kind).executeTakeFirst()) return 'review' as const
+  return raise(write, capture, kind)
 }
 
 export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })
@@ -203,6 +231,8 @@ export async function split(write: Writer<Tables>, transactionId: string, captur
   const id = await made(write, { id: captureId, personId: leaving.personId, fields: leaving.fields }, account)
   await write.update('transaction_capture', leaving.link, { transaction_id: id })
   await rederive(write, transactionId, account)
+  // Its amount or date may have changed: a pair the rule made on it is worked out again, with the new one (TXN-18).
+  await reclassify(write, [transactionId, id])
   return { id }
 }
 
@@ -217,10 +247,11 @@ export async function respend(write: Writer<Tables>, transactionId: string, acco
 }
 
 /** A Transaction as merging two of them needs it. */
-type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes'> & { member_set: string }
+type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes' | 'refund_of'> & { member_set: string }
 
-// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50.
-const EDITABLE = ['spender_id', 'notes'] as const
+// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50. A Transfer
+// link lives in its own record: the one Transaction absorbed hands its Transfer on when the other has none.
+const EDITABLE = ['spender_id', 'notes', 'refund_of'] as const
 
 /** Two Transactions disagree when a Member set the same field on both, to different values (TXN-14). */
 export function disagree(one: Whole, other: Whole) {
@@ -240,9 +271,16 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
     ...(into.reference === null && { reference: from.reference }),
     ...(taken.includes('spender_id') && { spender_id: from.spender_id }),
     ...(taken.includes('notes') && { notes: from.notes }),
+    ...(taken.includes('refund_of') && { refund_of: from.refund_of }),
     member_set: JSON.stringify([...mine, ...taken]),
   })
+  const moving = await transferOf(write, from.id)
+  if (moving && !(await transferOf(write, into.id))) await write.update('transfer', moving.id, moving.debit_id === from.id ? { debit_id: into.id } : { credit_id: into.id })
+  // A refund of `from` refunds the one payment both now are (TXN-22).
+  for (const { id } of await write.selectFrom('transaction').select('id').where('refund_of', '=', from.id).execute()) await write.update('transaction', id, { refund_of: into.id })
   await write.delete('transaction', from.id)
+  // What the rule paired `into` on may no longer hold for the one payment (TXN-18).
+  await reclassify(write, [into.id])
 }
 
 /**
@@ -253,7 +291,7 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
  */
 export async function attach(write: Writer<Tables>, from: string, target: Placed) {
   const moved: string[] = []
-  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
+  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
     const { all, strong } = await candidates(write, target.id, { amountMinor: t.amount_minor, direction: t.direction, date: t.on_date, reference: t.reference }, moved)
     const only = strong.length === 1 ? strong[0]! : undefined
     if (only && !disagree(t, only)) {
@@ -265,6 +303,7 @@ export async function attach(write: Writer<Tables>, from: string, target: Placed
     moved.push(t.id)
     const [first] = await capturesBehind(write, t.id)
     if (all.length > 0 && first) await raise(write, first, 'finance.duplicate', target)
+    else await classify(write, t.id)
   }
   for (const waiting of await write.selectFrom('capture_account').select(['id', 'capture_id']).where('account_id', '=', from).execute()) {
     await write.update('capture_account', waiting.id, { account_id: target.id })

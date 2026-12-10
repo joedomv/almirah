@@ -11,7 +11,7 @@ import * as m0010 from './0010_jobs.ts'
 import * as m0011 from './0011_sources.ts'
 import * as m0014 from './0014_review.ts'
 import * as m0016 from './0016_documents.ts'
-import * as m0017 from './0017_hourly_job.ts'
+import * as m0019 from './0019_hourly_job.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -26,8 +26,8 @@ export const migrations: Record<string, Migration> = {
   '0009_roles_and_guardians': m0009,
   '0010_jobs': m0010,
   '0011_sources': m0011,
-  // 0012, 0013 and 0015 are Finance's.
+  // 0012, 0013, 0015, 0017 and 0018 are Finance's.
   '0014_review': m0014,
   '0016_documents': m0016,
-  '0017_hourly_job': m0017,
+  '0019_hourly_job': m0019,
 }

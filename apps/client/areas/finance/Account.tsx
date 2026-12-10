@@ -8,7 +8,7 @@ import { identifierText } from './ProposedAccounts'
 interface Loaded {
   account: { name: string; private: boolean; currency: string; balanceMinor: number | null; identifiers: { type: string; value: string }[] } | undefined
   people: { id: string; name: string }[]
-  transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[] }[]
+  transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[]; transfer: { id: string; otherId: string | null; toAccountId: string } | null; refundOf: string | null }[]
 }
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -44,6 +44,15 @@ export function Account({ id }: { id: string }) {
       return null
     })
 
+  // TXN-20: the Member unlinks a Transfer; both sides count as they are again.
+  const unlink = (transferId: string) =>
+    submit(async () => {
+      const res = await api().api.finance.transfers[':id'].$delete({ param: { id: transferId } })
+      if (!res.ok) return (await refusal(res)) ?? 'The Transfer could not be unlinked. Try again.'
+      setVersion((was) => was + 1)
+      return null
+    })
+
   return (
     <Screen title={account?.name ?? 'Account'}>
       {account && (
@@ -64,7 +73,10 @@ export function Account({ id }: { id: string }) {
               {t.date}. {t.description ?? 'No description'}. {t.direction === 'debit' ? 'Paid' : 'Received'} {money(t.amountMinor, t.currency)}. Spender: {spender(t.spenderId)}.{' '}
               {t.status === 'provisional' ? 'Provisional, from an alert.' : 'Confirmed by a statement.'}
               {t.captures.length > 1 ? ` Merged from ${t.captures.length} alerts.` : ''}
+              {t.transfer ? ` Transfer ${t.direction === 'debit' ? 'to' : 'from'} another of your Accounts, so not spending.` : ''}
+              {t.refundOf ? ' Refund of an earlier payment, so it reduces spending.' : ''}
             </Body>
+            {t.transfer && <Button label={`Unlink the Transfer of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => unlink(t.transfer!.id)} disabled={busy} />}
             {t.captures.slice(1).map((captureId, at) => (
               <Button key={captureId} label={`Undo merge: make alert ${at + 2} of ${t.date}, ${money(t.amountMinor, t.currency)}, its own Transaction`} onPress={() => unmerge(t.id, captureId)} disabled={busy} />
             ))}

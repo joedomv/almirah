@@ -2,7 +2,7 @@ import type { Capturing, NewCapture } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { extraction } from './extraction.ts'
-import { place, raise, respend, type Placed } from './merging.ts'
+import { classify, place, raise, respend, type Placed } from './merging.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
 import type { Tables } from './schema/tables.ts'
@@ -88,8 +88,11 @@ export const proposal = (write: Writer<Tables>, id: string) => write.selectFrom(
 
 /**
  * Once a proposed Account is confirmed: each Transaction's Spender follows its new Owner (TXN-17), unless a Member set it
- * (TXN-14). The Captures behind them follow the Account by its declaration.
+ * (TXN-14), and each is paired as a Transfer if it can be (TXN-18). The Captures behind them follow the Account by its declaration.
  */
 export async function settle(write: Writer<Tables>, account: Placed) {
-  for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', account.id).execute()) await respend(write, id, account)
+  for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', account.id).orderBy('id').execute()) {
+    await respend(write, id, account)
+    await classify(write, id)
+  }
 }

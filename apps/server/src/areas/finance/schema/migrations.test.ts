@@ -70,3 +70,25 @@ test('upgrading from #41, every Finance Capture waiting in Review gets its Revie
     { capture_id: 'c-unread', person_id: 'p1', kind: 'finance.unreadable' },
   ])
 })
+
+test("upgrading from #44's first build, a credit made from no alert for a Transfer goes, and its Transfer names the Account it went into (TXN-18, TXN-19)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
+  const old = await openDatabase({ dataDir, version: '1.0.0', migrations: Object.fromEntries(Object.entries(migrations).filter(([name]) => name < '0018')) })
+  await sql`insert into person (id, name) values ('p1', 'Asha Example')`.execute(old)
+  await sql`insert into account (id, name, kind, currency, owner_id) values ('savings', 'Made-up savings', 'savings', 'INR', 'p1'), ('funds', 'Made-up funds', 'investment', 'INR', 'p1'), ('card', 'Made-up card', 'credit_card', 'INR', 'p1')`.execute(old)
+  for (const [id, account, direction, captured] of [['sip', 'savings', 'debit', true], ['made', 'funds', 'credit', false], ['bill', 'savings', 'debit', true], ['paid', 'card', 'credit', true]] as const) {
+    await sql`insert into "transaction" (id, account_id, on_date, amount_minor, currency, direction) values (${id}, ${account}, '2026-12-06', 5000000, 'INR', ${direction})`.execute(old)
+    if (!captured) continue
+    await sql`insert into capture (id, kind, person_id, private, source, raw_text, fields, status) values (${`c-${id}`}, 'finance.alert.made-up', 'p1', 0, 'gmail', 'Made-up', ${alertFields({})}, 'merged')`.execute(old)
+    await sql`insert into transaction_capture (id, transaction_id, capture_id) values (${`l-${id}`}, ${id}, ${`c-${id}`})`.execute(old)
+  }
+  await sql`insert into transfer (id, debit_id, credit_id, linked_by) values ('to-funds', 'sip', 'made', 'rule'), ('to-card', 'bill', 'paid', 'rule')`.execute(old)
+  await old.destroy()
+
+  const db = await openDatabase({ dataDir, version: '1.1.0', migrations })
+  expect((await sql`select id, debit_id, credit_id, to_account_id, linked_by from transfer order by id`.execute(db)).rows).toEqual([
+    { id: 'to-card', debit_id: 'bill', credit_id: 'paid', to_account_id: 'card', linked_by: 'rule' },
+    { id: 'to-funds', debit_id: 'sip', credit_id: null, to_account_id: 'funds', linked_by: 'rule' },
+  ])
+  expect((await sql<{ id: string }>`select id from "transaction" order by id`.execute(db)).rows.map((row) => row.id)).toEqual(['bill', 'paid', 'sip'])
+})

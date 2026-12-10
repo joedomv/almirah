@@ -3,11 +3,13 @@ import type { ExpressionBuilder } from 'kysely'
 import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
-import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { attach, memberSet, split } from './merging.ts'
+import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { attach, classify, memberSet, split } from './merging.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
+import { groupings, spendingOf, type Grouping } from './spending.ts'
+import { linkByMember, unlink, type Linker } from './transfers.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -105,17 +107,19 @@ function checkedDecision(body: unknown): string | Decision {
   return 'Send accountId, or transactionId: a Transaction, or null for a payment of its own.'
 }
 
-/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50, Transfer links with #44. */
+/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50; a Transfer is linked at /transfers. */
 interface TransactionEdit {
   spenderId?: string | null
   notes?: string | null
+  /** The purchase a credit refunds, on the same Account; null when it refunds nothing (TXN-22). */
+  refundOf?: string | null
 }
 
 function checkedTransactionEdit(body: unknown): string | TransactionEdit {
   const sent = fieldsOf(body)
   if (!sent) return 'Send the changes as a JSON object.'
   const edit: TransactionEdit = {}
-  for (const key of ['spenderId', 'notes'] as const) {
+  for (const key of ['spenderId', 'notes', 'refundOf'] as const) {
     const value = sent[key]
     if (value === undefined) continue
     if (value !== null && typeof value !== 'string') return `${key} must be text, or null.`
@@ -123,6 +127,33 @@ function checkedTransactionEdit(body: unknown): string | TransactionEdit {
   }
   return edit
 }
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
+
+/**
+ * A spending period from a query: a `month` (this month in the Almirah's time zone when left out, OPS-6), `by` a grouping
+ * (Account when left out), and `persons`, a scope of Person ids joined by commas.
+ */
+function checkedPeriod(query: Record<string, string | string[]>): string | { month?: string; by: Grouping; persons?: string } {
+  const { month, by = 'account', persons } = query
+  if (month !== undefined && (typeof month !== 'string' || !MONTH.test(month))) return 'Give month as a year and a month, such as 2026-11.'
+  if (persons !== undefined && typeof persons !== 'string') return 'Give persons once, as Person ids joined by commas.'
+  const grouping = groupings.find((known) => known === by)
+  if (!grouping) return `by must be one of: ${groupings.join(', ')}.`
+  return { by: grouping, ...(month !== undefined && { month }), ...(persons !== undefined && { persons }) }
+}
+
+/** A month, `YYYY-MM`, and its first and last days. */
+const monthOf = (month: string) => ({ month, from: `${month}-01`, to: new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10) })
+
+/** TXN-22: a credit may refund a debit on its own Account, so a refund never names a Transaction on an Account someone cannot see. */
+async function refundable(write: Writer<Tables>, creditId: string, debitId: string) {
+  const [credit, debit] = await Promise.all([creditId, debitId].map((id) => write.selectFrom('transaction').select(['account_id', 'direction']).where('id', '=', id).executeTakeFirst()))
+  return credit?.direction === 'credit' && debit?.direction === 'debit' && credit.account_id === debit.account_id
+}
+
+/** TXN-20: who is linking a Transfer, and whether they see every Account, as `linkByMember` decides it. */
+const linkerOf = async (scoped: Scoped<Tables>, viewer: Viewer): Promise<Linker> => ({ viewer, seesAll: !(await scoped.hidesAny('account')) })
 
 /** The columns an input sets. */
 const columns = (input: AccountEdit) => ({
@@ -310,6 +341,15 @@ export function routes(core: Core) {
         const links = rows.length
           ? await c.var.scoped.selectFrom('transaction_capture').select(['transaction_id', 'capture_id']).where('transaction_id', 'in', rows.map((row) => row.id)).orderBy('id').execute()
           : []
+        // TXN-18: the Transfer each is a side of, seen only when both sides are.
+        const ids = rows.map((row) => row.id)
+        const transfers = ids.length
+          ? await c.var.scoped.selectFrom('transfer').select(['id', 'debit_id', 'credit_id', 'to_account_id']).where((eb) => eb.or([eb('debit_id', 'in', ids), eb('credit_id', 'in', ids)])).execute()
+          : []
+        const transferOf = (id: string) => {
+          const found = transfers.find((t) => t.debit_id === id || t.credit_id === id)
+          return found ? { id: found.id, otherId: found.debit_id === id ? found.credit_id : found.debit_id, toAccountId: found.to_account_id } : null
+        }
         const transactions = rows.map((row) => ({
           id: row.id,
           accountId: row.account_id,
@@ -325,6 +365,8 @@ export function routes(core: Core) {
           originalAmountMinor: row.original_amount_minor,
           originalCurrency: row.original_currency,
           captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
+          transfer: transferOf(row.id),
+          refundOf: row.refund_of,
         }))
         return c.json({ transactions }, 200)
       },
@@ -342,17 +384,52 @@ export function routes(core: Core) {
         if (typeof edit.spenderId === 'string' && !(await scoped.selectFrom('person').select('id').where('id', '=', edit.spenderId).executeTakeFirst())) {
           return c.json({ error: 'The Spender must be a Person of this Almirah.' }, 400)
         }
-        const changes = { ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }), ...(edit.notes !== undefined && { notes: edit.notes }) }
+        const changes = {
+          ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }),
+          ...(edit.notes !== undefined && { notes: edit.notes }),
+          ...(edit.refundOf !== undefined && { refund_of: edit.refundOf }),
+        }
         const result = await written(scoped, {}, () =>
           scoped.transaction(async (write) => {
+            if (typeof edit.refundOf === 'string' && !(await refundable(write, c.req.param('id'), edit.refundOf))) return 'not refundable' as const
             const set = new Set([...(await memberSet(write, c.req.param('id'))), ...Object.keys(changes)])
             return write.update('transaction', c.req.param('id'), { ...changes, member_set: JSON.stringify([...set]) })
           }),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
+        if (result.ok === 'not refundable') return c.json({ error: 'A refund is a credit, linked to a debit on the same Account.' }, 400)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
       },
     )
+    // TXN-20: a Member links a debit and a credit as a Transfer.
+    .post(
+      '/transfers',
+      validator('json', (body: unknown, c) => {
+        const { debitId, creditId } = fieldsOf(body) ?? {}
+        return typeof debitId === 'string' && typeof creditId === 'string' ? { debitId, creditId } : c.json({ error: 'Send debitId and creditId, the two Transactions.' }, 400)
+      }),
+      async (c) => {
+        const { debitId, creditId } = c.req.valid('json')
+        const linker = await linkerOf(c.var.scoped, c.var.viewer)
+        const result = await written(c.var.scoped, {}, () =>
+          c.var.scoped.transaction(async (write) => {
+            const linked = await linkByMember(write, linker, debitId, { creditId })
+            // What a pair the rule had made leaves is classified again (TXN-18).
+            if (!('refused' in linked)) for (const id of linked.freed) await classify(write, id)
+            return linked
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
+        return c.json({ id: result.ok.id }, 201)
+      },
+    )
+    // TXN-20: a Member unlinks a Transfer.
+    .delete('/transfers/:id', async (c) => {
+      const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => unlink(write, c.req.param('id'))))
+      if ('error' in result) return c.json({ error: result.error }, result.status)
+      return result.ok ? c.body(null, 204) : c.json({ error: 'There is no Transfer with that id.' }, 404)
+    })
     // TXN-15: undoes a merge, splitting the chosen Capture into a Transaction of its own.
     .post(
       '/transactions/:id/unmerge',
@@ -382,18 +459,36 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const decision = c.req.valid('json')
-        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision)))
+        const linker = await linkerOf(c.var.scoped, c.var.viewer)
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision, linker)))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ status: result.ok.ok }, 200)
       },
     )
+    // TXN-31: spending for a period, by Account or Spender, for a scope of Persons or the whole Almirah, as the Viewer sees it.
+    .get(
+      '/spending',
+      validator('query', (query, c) => {
+        const period = checkedPeriod(query)
+        return typeof period === 'string' ? c.json({ error: period }, 400) : period
+      }),
+      async (c) => {
+        const { month = core.today().slice(0, 7), ...rest } = c.req.valid('query')
+        const period = { ...rest, ...monthOf(month) }
+        return c.json({ ...(await spendingOf(c.var.scoped, period, await core.homeCurrency())), month: period.month, from: period.from, to: period.to }, 200)
+      },
+    )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.
-    .get('/net-worth', async (c) => {
+    // APP-8: `persons`, a scope of Person ids joined by commas, counts only their Accounts. Left out: the whole Almirah.
+    .get('/net-worth', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
+      const { persons } = c.req.valid('query')
+      const scope = persons?.split(',').filter(Boolean)
       const totals = new Map<string, number>()
       for (const account of await accounts(c.var.scoped)) {
         if (!account.inTotals || account.balanceMinor === null) continue
+        if (scope && !scope.includes(account.ownerId ?? '')) continue
         const signed = debts.includes(account.kind) ? -account.balanceMinor : account.balanceMinor
         totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
       }
