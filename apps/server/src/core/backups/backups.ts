@@ -262,9 +262,11 @@ export type Backups = ReturnType<typeof createBackups>
  * nightly when Litestream streams the database, hourly when it does not (OPS-20).
  */
 export async function scheduleBackups(jobs: Jobs, backups: Backups, { litestream = false } = {}) {
-  jobs.define('backup-documents', async () => void (await backups.copyDocuments()))
-  jobs.define('backup-snapshot', async () => void (await backups.snapshot()))
-  jobs.define('backup-check', async () => void (await backups.check()))
+  // Each resolves once its work is queued on every target, not once it is done.
+  const queued = () => undefined
+  jobs.define('backup-documents', () => backups.copyDocuments().then(queued))
+  jobs.define('backup-snapshot', () => backups.snapshot().then(queued))
+  jobs.define('backup-check', () => backups.check().then(queued))
   await jobs.every('backup-documents', 5 * MINUTE)
   await jobs.every('backup-snapshot', litestream ? DAY : HOUR)
   await jobs.every('backup-check', 7 * DAY)
@@ -352,7 +354,8 @@ export function backupsRoutes({ core, db, visibility, secrets, backups }: { core
       // "Back up now": a snapshot, with any new Documents, to every target. It runs in the background.
       .post('/run', async (c) => {
         if ((await backups.state()) !== 'ready') return c.json({ error: 'Add a backup target first.' }, 409)
-        await backups.snapshot()
+        // Queued, not waited for.
+        await backups.snapshot().then(() => undefined)
         return c.body(null, 202)
       })
   )

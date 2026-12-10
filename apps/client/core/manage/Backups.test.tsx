@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { BackupCalls, BackupStatus, BackupTarget } from '../api'
+import { BackupNotice, Backups } from './Backups'
+
+vi.mock('expo-router', () => ({
+  Link: ({ href, children, accessibilityLabel }: { href: string; children: React.ReactNode; accessibilityLabel: string }) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
+afterEach(cleanup)
+
+const disk: BackupTarget = { id: 't1', name: 'Made-up USB disk', folder: '/made-up/almirah', lastSnapshotAt: Date.parse('2026-12-06T21:30:00Z'), lastCopyAt: null, failingSince: null, failing: false, checkedAt: null, missing: null }
+const drive: BackupTarget = { ...disk, id: 't2', name: 'Made-up drive', lastSnapshotAt: null, failingSince: Date.parse('2026-12-04T10:00:00Z'), failing: true, checkedAt: Date.parse('2026-12-05T10:00:00Z'), missing: 2 }
+
+/** Stand-ins for the server calls. Each test overrides what it cares about. */
+const calls = (status: BackupStatus, over: Partial<BackupCalls> = {}): BackupCalls => ({
+  load: vi.fn().mockResolvedValue(status),
+  later: vi.fn().mockResolvedValue(null),
+  setPassword: vi.fn().mockResolvedValue(null),
+  addTarget: vi.fn().mockResolvedValue(null),
+  removeTarget: vi.fn().mockResolvedValue(null),
+  runNow: vi.fn().mockResolvedValue(null),
+  ...over,
+})
+
+test('the backup password is set once, only after the Member says they saved it, and is never shown again (OPS-16)', async () => {
+  const c = calls({ state: 'none', passwordSet: false, targets: [] })
+  render(<Backups calls={c} />)
+  const field = await screen.findByLabelText('Backup password')
+  fireEvent.change(field, { target: { value: 'made-up backup words' } })
+  const save = screen.getByRole('button', { name: 'Set the backup password' })
+  expect(save.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(screen.getByRole('switch', { name: 'I have saved this password somewhere safe, such as a password manager' }))
+  vi.mocked(c.load).mockResolvedValue({ state: 'none', passwordSet: true, targets: [] })
+  fireEvent.click(save)
+  await screen.findByText(/The backup password is set\. It is never shown again/)
+  expect(c.setPassword).toHaveBeenCalledWith('made-up backup words')
+  expect(screen.queryByLabelText('Backup password')).toBeNull()
+})
+
+test('a target is added from its rclone configuration only once the password is set (OPS-14, OPS-15)', async () => {
+  const c = calls({ state: 'none', passwordSet: false, targets: [] })
+  const { unmount } = render(<Backups calls={c} />)
+  expect((await screen.findByRole('button', { name: 'Add the target' })).getAttribute('aria-disabled')).toBe('true')
+  unmount()
+
+  const ready = calls({ state: 'none', passwordSet: true, targets: [] })
+  render(<Backups calls={ready} />)
+  fireEvent.change(await screen.findByLabelText('Name of the target'), { target: { value: 'Made-up USB disk' } })
+  fireEvent.change(screen.getByLabelText('Folder on the target'), { target: { value: '/made-up/almirah' } })
+  fireEvent.change(screen.getByLabelText('The remote, as rclone config shows it'), { target: { value: 'type = local' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add the target' }))
+  await vi.waitFor(() => expect(ready.addTarget).toHaveBeenCalledWith({ name: 'Made-up USB disk', folder: '/made-up/almirah', config: 'type = local' }))
+})
+
+test('each target says in words how it is doing, never by colour alone, and can be removed (APP-23, OPS-23, OPS-35)', async () => {
+  const c = calls({ state: 'ready', passwordSet: true, targets: [disk, drive] })
+  render(<Backups calls={c} />)
+  const working = await screen.findByRole('group', { name: 'Made-up USB disk' })
+  expect(working.textContent).toContain('Working')
+  expect(working.textContent).toContain('No Document copied yet')
+  const failing = screen.getByRole('group', { name: 'Made-up drive' })
+  expect(failing.textContent).toContain('Failing for over a day')
+  expect(failing.textContent).toContain('No snapshot yet')
+  expect(failing.textContent).toContain('2 Documents missing from it')
+  fireEvent.click(screen.getByRole('button', { name: 'Back up now' }))
+  await vi.waitFor(() => expect(c.runNow).toHaveBeenCalled())
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Back up now' }).getAttribute('aria-disabled')).not.toBe('true'))
+  fireEvent.click(within(failing).getByRole('button', { name: 'Remove Made-up drive' }))
+  await vi.waitFor(() => expect(c.removeTarget).toHaveBeenCalledWith('t2'))
+})
+
+test('"later" is offered until backups are set up (APP-26)', async () => {
+  const c = calls({ state: 'none', passwordSet: false, targets: [] })
+  render(<Backups calls={c} />)
+  vi.mocked(c.load).mockResolvedValue({ state: 'later', passwordSet: false, targets: [] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Set up backups later' }))
+  await screen.findByText(/You chose to set up backups later/)
+  expect(c.later).toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: 'Set up backups later' })).toBeNull()
+})
+
+test('Home warns while backups are not set up, and tells of a target failing for a day; with all well it says nothing (APP-26, OPS-23)', async () => {
+  const { unmount } = render(<BackupNotice load={async () => ({ state: 'later', passwordSet: false, targets: [] })} />)
+  expect((await screen.findByRole('link', { name: 'Set up backups' })).getAttribute('href')).toBe('/manage/backups')
+  expect(screen.getByText(/Backups are not set up/)).toBeTruthy()
+  unmount()
+
+  const second = render(<BackupNotice load={async () => ({ state: 'ready', passwordSet: true, targets: [disk, drive] })} />)
+  await screen.findByText(/Backing up to Made-up drive has failed for over a day/)
+  expect(screen.getByText(/2 Documents are missing from Made-up drive/)).toBeTruthy()
+  second.unmount()
+
+  const { container } = render(<BackupNotice load={async () => ({ state: 'ready', passwordSet: true, targets: [disk] })} />)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(container.textContent).toBe('')
+})

@@ -2,6 +2,8 @@ import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
 import { DocumentReview } from '../core/manage/Documents'
 import { GmailNotice } from '../core/manage/Sources'
+import { backupCalls } from '../core/api'
+import { BackupNotice } from '../core/manage/Backups'
 import { Review } from '../core/review/Review'
 import { useMe } from '../core/shell/session'
 import { Screen } from '../core/ui'
@@ -11,6 +13,8 @@ export default function Notifications() {
   const { member } = useMe()
   return (
     <Screen title="Notifications">
+      {/* OPS-22, OPS-23: a target failing for a day, or Documents missing from one, is every Full Member's to know. */}
+      {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
       <GmailNotice personId={member.personId} />
       <ProposedAccounts />
       <Review views={{ finance: FinanceReview, document: DocumentReview }} />

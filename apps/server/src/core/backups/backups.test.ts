@@ -14,7 +14,10 @@ async function unchosen() {
   await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
   // Test servers start with "later" chosen, so that other tests can connect Gmail; this one starts before the choice.
   await s.db.updateTable('almirah').set({ backups_later: 0 }).execute()
-  const state = async () => ((await (await s.app.request('/api/backups/targets', s.signedIn())).json()) as { state: string }).state
+  const state = async () => {
+    const body: { state: string } = await (await s.app.request('/api/backups/targets', s.signedIn())).json()
+    return body.state
+  }
   return { ...s, state }
 }
 
@@ -58,7 +61,10 @@ async function backingUp() {
     await s.jobs.tick()
     await s.backups.idle()
   }
-  const targets = async () => ((await (await s.app.request('/api/backups/targets', s.signedIn())).json()) as { targets: { lastCopyAt: number | null; missing: number | null; checkedAt: number | null; failing: boolean; failingSince: number | null }[] }).targets
+  const targets = async () => {
+    const body: { targets: { lastCopyAt: number | null; missing: number | null; checkedAt: number | null; failing: boolean; failingSince: number | null }[] } = await (await s.app.request('/api/backups/targets', s.signedIn())).json()
+    return body.targets
+  }
   return { ...s, clock, remote, pdf, id, file, after, targets }
 }
 
@@ -135,7 +141,10 @@ test('a target that hangs delays neither the job runner nor another target, is s
   const asRavi = await s.join()
   await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up hanging drive', config: 'type = local\nhang = yes', folder: mkdtempSync(join(tmpdir(), 'almirah-remote-')) })))
   const backups = createBackups({ db: s.db, secrets: s.secrets, dataDir: s.dataDir, masterKey: s.masterKey, rclone: await hangingRclone(), timeoutMs: 1_500, now: () => s.clock.now, log: () => {} })
-  const states = async () => ((await (await s.app.request('/api/backups/targets', asRavi())).json()) as { targets: { name: string; lastSnapshotAt: number | null; failing: boolean }[] }).targets
+  const states = async () => {
+    const body: { targets: { name: string; lastSnapshotAt: number | null; failing: boolean }[] } = await (await s.app.request('/api/backups/targets', asRavi())).json()
+    return body.targets
+  }
 
   const started = Date.now()
   const [disk, hanging] = await backups.snapshot()
