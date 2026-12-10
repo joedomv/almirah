@@ -24,7 +24,7 @@ const DAY = 24 * HOUR
 /** How many damaged files the weekly check tries to repair from each target in one pass (OPS-22): the rest wait a week, or their next read. */
 const REPAIRS_PER_CHECK = 20
 /** The kinds of backup work, each with its own failure record (OPS-23). */
-type Work = 'copy' | 'snapshot' | 'check'
+type Work = 'copy' | 'snapshot' | 'prune' | 'check'
 
 export type BackupTables = Pick<Database, 'backup_target' | 'almirah'>
 
@@ -188,7 +188,7 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
   /** OPS-17: every Document's file not yet on a target, sent in one rclone run. Damaged files are never sent. */
   const copyDocuments = async (target: Target, env: Record<string, string>) => {
     const hashes = (await db.selectFrom('document').select('hash').distinct().execute()).map((row) => row.hash)
-    return (await send(target, env, hashes)).sent ? { last_copy_at: now() } : undefined
+    return (await send(target, env, hashes)).sent ? {} : undefined
   }
 
   /** Sends those of `hashes` the target lacks and whose file on disk is whole. Returns how many it sent, and the hashes it could not. */
@@ -201,6 +201,8 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
     await rclone.run(['copy', '--files-from-raw', '-', documentsDir, inSafe('documents')], env, whole.map(documentPath).join('\n'))
     const at = now()
     for (const hash of whole) await db.insertInto('document_copy').values({ id: newId(), target_id: target.id, hash, copied_at: at }).onConflict((c) => c.doNothing()).execute()
+    // Whichever work sent them, a copy job or a Snapshot (OPS-35).
+    await db.updateTable('backup_target').set({ last_copy_at: at }).where('id', '=', target.id).execute()
     return { sent: whole.length, lacking }
   }
 
@@ -267,14 +269,19 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
         await rclone.run(['copyto', file, inSafe(`snapshots/${name}/almirah.db`)], env)
         // Last: only a Snapshot with its marker is restored from or counted for keeping (review finding 5).
         await rclone.run(['rcat', inSafe(`snapshots/${name}/${COMPLETE}`)], env, name)
+        // Restorable from here on: recorded now, whatever the pruning below does (OPS-35).
+        return { last_snapshot_at: now() }
+      })
+      Promise.allSettled(started).then(() => rmSync(file, { force: true })).catch(() => {})
+      // OPS-19, queued behind the Snapshot on each target, with a failure of its own.
+      const pruning = await forEachTarget('prune', async (_target, env) => {
         const { complete, all } = await snapshotsOn(rclone.run, env)
         const keep = snapshotsToKeep(complete)
         // An unfinished one is from a run that stopped: this target runs one piece of work at a time.
         for (const old of all) if (!keep.has(old)) await rclone.run(['purge', inSafe(`snapshots/${old}`)], env)
-        return { last_snapshot_at: now() }
+        return {}
       })
-      Promise.allSettled(started).then(() => rmSync(file, { force: true })).catch(() => {})
-      return started
+      return [...started, ...pruning]
     },
 
     /**
@@ -303,8 +310,8 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
     },
 
     /** Since when any of a target's work has been failing, and whether for a day (OPS-23). */
-    failing(target: Pick<Database['backup_target'], 'copy_failing_since' | 'snapshot_failing_since' | 'check_failing_since'>) {
-      const since = [target.copy_failing_since, target.snapshot_failing_since, target.check_failing_since].filter((at) => at !== null)
+    failing(target: Pick<Database['backup_target'], 'copy_failing_since' | 'snapshot_failing_since' | 'prune_failing_since' | 'check_failing_since'>) {
+      const since = [target.copy_failing_since, target.snapshot_failing_since, target.prune_failing_since, target.check_failing_since].filter((at) => at !== null)
       const failingSince = since.length ? Math.min(...since) : null
       return { failingSince, failing: failingSince !== null && now() - failingSince >= DAY }
     },
