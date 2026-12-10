@@ -66,6 +66,7 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
   const [gmail, setGmail] = useState<{ connections: Connection[]; pending: string | null; clientSet: boolean; redirectUri: string }>()
   const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
   const [discovery, setDiscovery] = useState<boolean>()
+  const [found, setFound] = useState<{ name: string; address: string; count: number; earliest: number }[]>()
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [address, setAddress] = useState('')
@@ -73,22 +74,27 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
   const { busy, problem, setProblem, submit } = useSubmit()
   const newest = useNewest()
 
-  const load = useCallback(
-    () =>
-      newest(
-        Promise.all([api().api.sources.gmail.$get(), api().api.sources.senders.$get(), api().api.sources.discovery.$get()]).then(async ([g, s, d]) => {
-          if (!g.ok || !s.ok || !d.ok) throw new Error()
-          return [await g.json(), await s.json(), await d.json()] as const
-        }),
-        ([g, s, d]) => {
-          setGmail(g)
-          setSenders(s)
-          setDiscovery(d.on)
-        },
-        () => setProblem('Sources could not be loaded.'),
-      ),
-    [newest, setProblem],
-  )
+  const load = useCallback(() => {
+    // APP-28: asked of Gmail apart from the rest, so a slow or failed search never holds up the screen.
+    if (full) {
+      api()
+        .api.sources.gmail.found.$get()
+        .then(async (res) => setFound(res.status === 200 ? (await res.json()).found : undefined))
+        .catch(() => setFound(undefined))
+    }
+    newest(
+      Promise.all([api().api.sources.gmail.$get(), api().api.sources.senders.$get(), api().api.sources.discovery.$get()]).then(async ([g, s, d]) => {
+        if (!g.ok || !s.ok || !d.ok) throw new Error()
+        return [await g.json(), await s.json(), await d.json()] as const
+      }),
+      ([g, s, d]) => {
+        setGmail(g)
+        setSenders(s)
+        setDiscovery(d.on)
+      },
+      () => setProblem('Sources could not be loaded.'),
+    )
+  }, [full, newest, setProblem])
   useEffect(load, [load])
 
   // Runs one change, then reloads. Its problem, if any, is said in words.
@@ -244,6 +250,19 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
           </View>
         ))}
       </View>
+      {found?.length ? (
+        <>
+          <Body>Found in your Gmail: confirm the senders to Track, and their mail is fetched from every connected Gmail.</Body>
+          <View role="list" aria-label="Found in your Gmail" style={{ gap: 4 }}>
+            {found.map((f) => (
+              <View role="listitem" key={f.address}>
+                {/* The day in the device's own zone, as YYYY-MM-DD. */}
+                <Body>{`${f.name} (${f.address}): ${f.count === 1 ? '1 email' : `${f.count} emails`}, the earliest from ${new Date(f.earliest).toLocaleDateString('en-CA')}.`}</Body>
+              </View>
+            ))}
+          </View>
+        </>
+      ) : null}
       {senders?.builtIn.map((b) => <Button key={b.address} label={`Track ${b.name} (${b.address})`} onPress={() => track({ address: b.address, area: b.area })} disabled={busy} />)}
       <Field label="Sender address or domain" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} inputMode="email" />
       <Field label="Months of mail to fetch" value={months} onChangeText={setMonths} inputMode="numeric" />

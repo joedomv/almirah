@@ -19,7 +19,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true, found = [] as (typeof hdfc & { count: number; earliest: number })[] } = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -29,6 +29,7 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
     if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
+    if (request.method === 'GET' && path === '/api/sources/gmail/found') return Response.json({ found: found.filter((f) => builtIn.some((b) => b.address === f.address)) })
     if (path === '/api/sources/gmail/connect') return Response.json({ url: consent })
     if (path === '/api/sources/discovery') {
       if (request.method === 'PUT') discovery = JSON.parse(body).on
@@ -260,4 +261,14 @@ test('a Member who may not Track is offered Ignore and Ask later only (review fi
   render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={() => {}} />)
   await screen.findByRole('button', { name: 'Ignore statements@samplecard.example' })
   expect(screen.queryByRole('button', { name: 'Track statements@samplecard.example' })).toBeNull()
+})
+
+test("the built-in senders found in the Member's own Gmail are listed with a count and the earliest date, until Tracked (APP-28)", async () => {
+  server({ found: [{ ...hdfc, count: 3, earliest: Date.parse('2025-01-15T12:00:00Z') }] })
+  render(<Sources personId="p1" full open={() => {}} />)
+  const list = await screen.findByRole('list', { name: 'Found in your Gmail' })
+  expect(within(list).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['HDFC Bank (hdfcbank.net): 3 emails, the earliest from 2025-01-15.'])
+  fireEvent.click(screen.getByRole('button', { name: 'Track HDFC Bank (hdfcbank.net)' }))
+  await screen.findByText('hdfcbank.net, finance, built in, added by Asha Example')
+  await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Found in your Gmail' })).toBeNull())
 })
