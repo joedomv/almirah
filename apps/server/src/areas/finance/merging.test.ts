@@ -44,15 +44,52 @@ test('two alerts for one payment, from two Members\' inboxes, make one Transacti
 })
 
 test.each([
-  ['the same alert again, three days later', { date: '08-12-26' }, 1],
-  ['a different reference', { reference: '100000000099' }, 2],
-  ['another amount', { amount: '201.00' }, 2],
-  ['four days later', { date: '09-12-26' }, 2],
-])('a second alert with %s: TXN-10 decides whether it joins (%#)', async (_what, change, expected) => {
+  ['the same alert again, three days later', { date: '08-12-26' }, [2]],
+  ['the same alert again, three days earlier', { date: '02-12-26' }, [2]],
+  ['a different reference', { reference: '100000000099' }, [1, 1]],
+  ['another amount', { amount: '201.00' }, [1, 1]],
+  ['four days later', { date: '09-12-26' }, [1, 1]],
+])('a second alert with %s: TXN-10 decides whether it joins, and every Capture stays linked (%#)', async (_what, change, captures) => {
   const s = await startWithAlerts()
   const account = await shared(s)
   await s.arrives(changed(change))
-  expect(await transactionsOf(s, account)).toHaveLength(expected)
+  expect((await transactionsOf(s, account)).map((t) => t.captures.length)).toEqual(captures)
+})
+
+test('a credit never joins a debit of the same amount, nor a payment on another Account (TXN-10)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  const other = await add(s, 'Made-up other', s.ashaPerson, 'HDFC Bank')
+  await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('account_identifier', { id: 'made-up-9915', account_id: other, type: 'account', value: '9915' })
+  await captured(s, { direction: 'credit' })
+  await captured(s, { identifier: { type: 'account', value: '9915' } })
+  expect((await transactionsOf(s, account)).map((t) => t.captures.length)).toEqual([1, 1])
+  expect((await transactionsOf(s, other)).map((t) => t.captures.length)).toEqual([1])
+})
+
+test.each(['UTC', 'America/Los_Angeles', 'Asia/Kolkata', 'Pacific/Kiritimati'])('the three days count across a month and a year end, whatever time zone the server runs in (%s) (TXN-10)', async (zone) => {
+  const was = process.env.TZ
+  process.env.TZ = zone
+  try {
+    const s = await startWithAlerts()
+    const account = await shared(s)
+    for (const [date, reference] of [['2026-12-30', '100000000061'], ['2027-01-02', '100000000061'], ['2027-01-28', '100000000062'], ['2027-01-31', '100000000062'], ['2027-02-03', '100000000062']]) {
+      await captured(s, { amountMinor: 88_800, date, reference })
+    }
+    // Three days apart join; the last is three days after the one before it, but the Transaction it would join is dated the 28th.
+    const counts = (await transactionsOf(s, account)).filter((t) => t.amountMinor === 88_800).map((t) => [t.date, t.captures.length])
+    expect(counts).toEqual(expect.arrayContaining([['2026-12-30', 2], ['2027-01-28', 2], ['2027-02-03', 1]]))
+  } finally {
+    process.env.TZ = was
+  }
+})
+
+test('two copies of one alert routed at the same moment make one Transaction (TXN-11)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  // shortcut: SQLite has one connection, so these two write transactions run one after the other; this checks the rule, not an interleaving.
+  await Promise.all([captured(s, { amountMinor: 44_400, reference: '100000000071' }), captured(s, { amountMinor: 44_400, reference: '100000000071' })])
+  expect((await transactionsOf(s, account)).filter((t) => t.amountMinor === 44_400).map((t) => t.captures.length)).toEqual([2])
 })
 
 /** A Capture that arrived in Asha's inbox with these fields, routed as the fetch job routes one (CAP-16). */
@@ -178,6 +215,25 @@ test('undoing a merge splits the chosen Capture into a Transaction of its own; e
   expect(after.map((t) => [t.amountMinor, t.date])).toEqual([[20_000, '2026-12-05'], [20_000, '2026-12-05']])
   // A Transaction's last Capture cannot be split from it.
   expect((await unmerge(merged!.id, { captureId: merged!.captures[0] })).status).toBe(400)
+  // Both now carry the alert's reference, so a third copy cannot be told to be either: it waits in Review.
+  await s.arrives()
+  expect((await s.get<Items>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.duplicate'])
+})
+
+test('merged Captures follow their Account when it is made Private, and come back when it is open again (TXN-8)', async () => {
+  const s = await startWithAlerts()
+  const { proposed }: { proposed: { id: string }[] } = await (async () => {
+    await s.arrives()
+    return s.get('/api/finance/accounts/proposed')
+  })()
+  const account = proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${account}/confirm`, s.signedIn(json('POST', { name: 'Made-up own savings', ownerId: s.ashaPerson, private: false })))
+  await s.arrives()
+  expect(await s.seen(s.raviPerson, 'capture')).toHaveLength(2)
+  await s.app.request(`/api/finance/accounts/${account}`, s.signedIn(json('PATCH', { private: true })))
+  expect(await s.seen(s.raviPerson, 'capture')).toEqual([])
+  await s.app.request(`/api/finance/accounts/${account}`, s.signedIn(json('PATCH', { private: false })))
+  expect(await s.seen(s.raviPerson, 'capture')).toHaveLength(2)
 })
 
 /** The references of the Captures behind each Transaction on an Account, as Asha sees them. */
