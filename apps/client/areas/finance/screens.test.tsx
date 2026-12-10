@@ -29,7 +29,7 @@ function server({ accounts = [] as (typeof account | object)[], asVisibleToYou =
     if (request.method !== 'GET' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method !== 'GET' && refuse) return Response.json({ error: refuse }, { status: 403 })
     if (path === '/api/people') return Response.json({ people: [asha, ravi] })
-    if (path === '/api/finance/net-worth') return Response.json({ totals, asVisibleToYou })
+    if (path === '/api/finance/net-worth') return Response.json({ totals, asVisibleToYou, hasAccounts: accounts.length > 0 })
     if (path === '/api/finance/spending') return Response.json({ currency: 'INR', totalMinor: 65_000, groups: [], unconverted: [], asVisibleToYou })
     if (request.method === 'POST') {
       const sent = JSON.parse(body)
@@ -232,8 +232,7 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     asked.push(`${url.pathname}${url.search}`)
-    if (url.pathname === '/api/finance/accounts') return Response.json({ accounts: [account], asVisibleToYou: false })
-    if (url.pathname === '/api/finance/net-worth') return Response.json({ totals: [{ currency: 'INR', amountMinor: 2_000 }], asVisibleToYou: false })
+    if (url.pathname === '/api/finance/net-worth') return Response.json({ totals: [{ currency: 'INR', amountMinor: 2_000 }], asVisibleToYou: false, hasAccounts: true })
     // A Bill with one Cycle overdue and the next due, and one paid; a suggestion with one due, which is no Bill yet: one Bill due (review finding 15).
     const cycles = [{ status: 'paid' }, { status: 'overdue' }, { status: 'due' }]
     if (url.pathname === '/api/finance/bills') return Response.json({ today: '2026-12-10', bills: [{ status: 'confirmed', cycles }, { status: 'suggested', cycles: [{ status: 'due' }] }] })
@@ -243,7 +242,8 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
   expect(await screen.findByText('Spent this month: INR 450.00')).toBeTruthy()
   expect(await screen.findByText('1 Bill due')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Bills' }).getAttribute('href')).toBe('/bills')
-  expect(asked.sort()).toEqual(['/api/finance/accounts', '/api/finance/bills?persons=p2', '/api/finance/net-worth?persons=p2', '/api/finance/spending?by=account&persons=p2'])
+  // One request for each figure; no Accounts list just to know whether there are any (#55 review finding 12).
+  expect(asked.sort()).toEqual(['/api/finance/bills?persons=p2', '/api/finance/net-worth?persons=p2', '/api/finance/spending?by=account&persons=p2'])
 })
 
 test('before any data exists, the card says "Connect Gmail to begin" and shows no figures (APP-31, acceptance 8)', async () => {

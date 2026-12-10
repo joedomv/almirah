@@ -101,11 +101,21 @@ test('net worth counts only what the Viewer can see, with loans and card balance
   expect((await asha.call('/api/finance/net-worth')).body).toEqual({
     totals: [{ currency: 'INR', amountMinor: 63_000_00 }, { currency: 'USD', amountMinor: 500_00 }],
     asVisibleToYou: false,
+    hasAccounts: true,
   })
   expect((await ravi.call('/api/finance/net-worth')).body).toEqual({
     totals: [{ currency: 'INR', amountMinor: 58_000_00 }, { currency: 'USD', amountMinor: 500_00 }],
     asVisibleToYou: true,
+    hasAccounts: true,
   })
+})
+
+test('net worth says whether the Viewer sees any Account at all, whatever the scope, so Home needs no Accounts list (APP-31, #55 review finding 12)', async () => {
+  const { asha, ravi } = await start()
+  expect((await asha.call('/api/finance/net-worth')).body).toEqual({ totals: [], asVisibleToYou: false, hasAccounts: false })
+  await asha.add({ ...savings, ownerId: asha.personId, balanceMinor: 100_00 })
+  // Ravi's scope holds none of them; the Almirah still has an Account.
+  expect((await asha.call(`/api/finance/net-worth?persons=${ravi.personId}`)).body).toEqual({ totals: [], asVisibleToYou: false, hasAccounts: true })
 })
 
 test('the newest Balance snapshot is the balance', async () => {

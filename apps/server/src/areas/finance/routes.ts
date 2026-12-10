@@ -213,16 +213,12 @@ const capturesOf = (eb: ExpressionBuilder<Tables, 'account'>, fromDocuments: boo
       ]),
     )
 
+/** The newest Balance snapshot of the Account in the outer query; the caller picks its column. */
+const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
+  eb.selectFrom('balance_snapshot').whereRef('balance_snapshot.account_id', '=', 'account.id').orderBy('balance_snapshot.on_date', 'desc').orderBy('balance_snapshot.id', 'desc').limit(1)
+
 /** The Accounts the Viewer can see, each with its newest Balance snapshot and its last alert email (APP-32). */
 async function accounts(scoped: Scoped<Tables>, today: string) {
-  // The newest snapshot of the Account in the outer query; the caller picks its column.
-  const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
-    eb
-      .selectFrom('balance_snapshot')
-      .whereRef('balance_snapshot.account_id', '=', 'account.id')
-      .orderBy('balance_snapshot.on_date', 'desc')
-      .orderBy('balance_snapshot.id', 'desc')
-      .limit(1)
   const rows = await scoped
     .selectFrom('account')
     .selectAll('account')
@@ -593,15 +589,27 @@ export function routes(core: Core) {
     .get('/net-worth', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
       const { persons } = c.req.valid('query')
       const scope = persons?.split(',').filter(Boolean)
+      // Only what a total needs: no identifiers or alert lookups, which the Accounts list alone shows (#55 review finding 12).
+      const rows = await c.var.scoped
+        .selectFrom('account')
+        .select(['account.kind', 'account.currency', 'account.owner_id', 'account.in_totals'])
+        .select((eb) => newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'))
+        .where('account.proposed_for', 'is', null)
+        .execute()
       const totals = new Map<string, number>()
-      for (const account of await accounts(c.var.scoped, core.today())) {
-        if (!account.inTotals || account.balanceMinor === null) continue
-        if (scope && !scope.includes(account.ownerId ?? '')) continue
-        const signed = debts.includes(account.kind) ? -account.balanceMinor : account.balanceMinor
+      for (const account of rows) {
+        if (!account.in_totals || account.balance_minor === null) continue
+        if (scope && !scope.includes(account.owner_id ?? '')) continue
+        const signed = debts.includes(account.kind) ? -account.balance_minor : account.balance_minor
         totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
       }
       return c.json(
-        { totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })), asVisibleToYou: await c.var.scoped.hidesAny('account') },
+        {
+          totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
+          asVisibleToYou: await c.var.scoped.hidesAny('account'),
+          // APP-31: whether the Viewer sees any Account at all, whatever the scope, so Home says how to begin until one exists.
+          hasAccounts: rows.length > 0,
+        },
         200,
       )
     })

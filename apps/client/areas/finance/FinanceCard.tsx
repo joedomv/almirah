@@ -9,6 +9,7 @@ import { money } from './money'
 interface NetWorth {
   totals: { currency: string; amountMinor: number }[]
   asVisibleToYou: boolean
+  hasAccounts: boolean
 }
 
 /**
@@ -22,17 +23,9 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
   const newestWorth = useNewest()
   const newestSpent = useNewest()
   const due = useBillsDue(personId)
-  // APP-31: until the Viewer sees any Account, the card says how to begin, and shows no figures at all.
-  const [anyAccount, setAnyAccount] = useState<boolean>()
-  useEffect(() => {
-    api()
-      .api.finance.accounts.$get()
-      .then(async (res) => {
-        if (!res.ok) throw new Error()
-        setAnyAccount((await res.json()).accounts.length > 0)
-      })
-      .catch(() => setProblem('Accounts could not be loaded.'))
-  }, [])
+  // APP-31: until the Viewer sees any Account, the card says how to begin, and shows no figures at all. Net worth says
+  // whether there is one, whatever the scope (#55 review finding 12).
+  const anyAccount = worth?.hasAccounts
   useEffect(() => {
     // Another scope: the last one's figures go at once, and only this one's are shown (APP-8).
     setSpent(undefined)
