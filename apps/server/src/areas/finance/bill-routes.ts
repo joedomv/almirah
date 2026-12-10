@@ -121,6 +121,7 @@ async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]
     .selectFrom('bill')
     .innerJoin('account', 'account.id', 'bill.account_id')
     .selectAll('bill')
+    .select('account.currency')
     .where('bill.status', '!=', 'dismissed')
     .$if(persons !== undefined, (query) => query.where('account.owner_id', 'in', persons!.length ? persons! : ['']))
     .orderBy('bill.id')
@@ -141,6 +142,7 @@ async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]
     kind: row.kind,
     name: row.name,
     accountId: row.account_id,
+    currency: row.currency,
     payeeId: row.payee_id,
     instruction: row.instruction,
     every: row.every,
@@ -172,7 +174,8 @@ export function billRoutes(core: Core) {
     // APP-8: `persons`, Person ids joined by commas, for Home's scope. Left out: every Bill the Viewer sees.
     .get('/bills', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
       const { persons } = c.req.valid('query')
-      return c.json({ bills: await billsOf(c.var.scoped, core.today(), persons?.split(',').filter(Boolean)) }, 200)
+      // `today`: the Almirah's, which the statuses are worked out from (OPS-6); the iOS app schedules its reminders from it (CAT-27).
+      return c.json({ today: core.today(), bills: await billsOf(c.var.scoped, core.today(), persons?.split(',').filter(Boolean)) }, 200)
     })
     // CAT-21: a Bill added by hand is confirmed, with its first Cycle.
     .post(
