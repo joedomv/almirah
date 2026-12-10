@@ -521,5 +521,5 @@ test("a model's reading is placed through the same step as a rule's, so a credit
   await s.hourly()
   const transactions = await s.seen(s.ashaPerson, 'transaction')
   const purchase = transactions.find((t) => t.direction === 'debit')
-  expect(transactions.find((t) => t.direction === 'credit')).toMatchObject({ refund_of: purchase.id })
+  expect(transactions.find((t) => t.direction === 'credit')).toMatchObject({ refund_of: purchase!.id })
 })
