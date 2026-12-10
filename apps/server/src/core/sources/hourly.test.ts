@@ -463,7 +463,10 @@ test('a Capture whose claim another run took over, after this run outlived it, i
   await withAccounts(s, '9914')
   await s.arrives(unknownWording)
   const [capture] = (await s.seen(s.ashaPerson, 'capture')).filter((c) => c.kind === 'unmatched')
-  model.during = () => s.db.updateTable('capture').set({ claim: 'made-up-other-run' }).where('id', '=', capture.id).execute()
+  // While the body is being read: this run holds the claim by then.
+  model.during = async () => {
+    if (!asksForVerdict(model.prompts.at(-1)!)) await s.db.updateTable('capture').set({ claim: 'made-up-other-run' }).where('id', '=', capture.id).execute()
+  }
   await s.hourly()
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
   expect((await s.seen(s.ashaPerson, 'capture')).find((c) => c.id === capture.id)).toMatchObject({ kind: 'unmatched', status: 'new' })
