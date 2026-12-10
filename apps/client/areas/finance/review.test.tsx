@@ -68,7 +68,6 @@ test('the Member picks the Account, and the item leaves the list; or dismisses o
   await settled()
   const [first] = screen.getAllByRole('listitem')
   const item = within(first!)
-  await settled()
   fireEvent.click(item.getByRole('radio', { name: 'Made-up HDFC savings' }))
   fireEvent.click(item.getByRole('button', { name: 'Put it in this Account' }))
   await settled()
@@ -110,7 +109,6 @@ test('the count on the bar follows a decision at once, without a move to another
   )
   await settled()
   screen.getByRole('link', { name: 'Notifications, 2 waiting' })
-  await settled()
   fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!)
   await settled()
   expect(screen.getByRole('link', { name: 'Notifications, 1 waiting' })).toBeTruthy()
@@ -206,8 +204,8 @@ test('a side of a Transfer and a refund say so in words, and a Transfer can be u
   expect(screen.getByText(/Refund of an earlier payment, so it reduces spending\./)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Unlink the Transfer of 2026-11-21, INR 28,750.40' }))
   await settled()
-  expect(screen.queryByText(/Transfer to another of your Accounts/)).toBeNull()
   expect(calls).toEqual(['DELETE /api/finance/transfers/x1'])
+  expect(screen.queryByText(/Transfer to another of your Accounts/)).toBeNull()
 })
 
 test('a credit that may be a refund: the Member picks the purchase it refunds, or says it refunds none (TXN-22, finding 9)', async () => {

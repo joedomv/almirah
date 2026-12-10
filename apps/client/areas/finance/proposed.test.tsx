@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { fakeFetch, settled } from '../../test-support'
 import { SessionProvider } from '../../core/shell/session'
@@ -103,7 +103,6 @@ test('the Account screen shows its identifiers and its Transactions, each state 
   await settled()
   expect(screen.getByRole('heading', { name: 'Made-up joint savings' })).toBeTruthy()
   expect(screen.getByText('Account ending 9914')).toBeTruthy()
-  await settled()
   const rows = within(screen.getByRole('list', { name: 'Transactions' })).getAllByRole('listitem')
   expect(rows.map((row) => row.textContent)).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert. No Category.Ask about this'])
   // ASK-2: "Ask about this" on the Account and on each Transaction.
@@ -140,15 +139,22 @@ test("when the Account changes, the previous one's late answer never replaces it
     if (url.pathname === '/api/finance/accounts') return Response.json({ accounts, asVisibleToYou: false })
     return Response.json({ transactions: [{ ...paid, accountId: url.searchParams.get('accountId'), description: `FOR ${url.searchParams.get('accountId')}` }] })
   })
-  // Requests for the first Account reach the server only when released, so settled() waits for the second's alone.
+  // The first Account's Transactions reach the server only when released, so settled() waits for the rest alone.
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
+  let gated = 0
+  let late: Promise<Response> | undefined
   const answer = globalThis.fetch
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (urlOf(input, init).searchParams.get('accountId') === 'a2') await held
-    return answer(input, init)
+    if (urlOf(input, init).searchParams.get('accountId') !== 'a2') return answer(input, init)
+    gated++
+    await held
+    late = answer(input, init)
+    return late
   })
   const { rerender } = show(<Account id="a2" />)
+  await settled()
+  expect(gated).toBe(1)
   rerender(
     <SessionProvider value={{ me, refresh: () => {} }}>
       <Account id="a3" />
@@ -156,7 +162,12 @@ test("when the Account changes, the previous one's late answer never replaces it
   )
   await settled()
   expect(screen.getByText('Account ending 2222')).toBeTruthy()
-  release()
+  // The first Account's answer comes now, last.
+  await act(async () => {
+    release()
+    await held
+    expect((await late!).ok).toBe(true)
+  })
   await settled()
   expect(screen.getByRole('heading', { name: 'Made-up second' })).toBeTruthy()
   expect(screen.queryByText('Account ending 1111')).toBeNull()

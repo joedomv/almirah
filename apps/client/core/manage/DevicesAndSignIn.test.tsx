@@ -41,6 +41,7 @@ test('a Member sees their devices, with this one said in words, and signs anothe
   fireEvent.click(within(screen.getByRole('group', { name: 'Almirah app' })).getByRole('button', { name: 'Sign out Almirah app' }))
   expect(calls.revokeDevice).toHaveBeenCalledWith('d1')
   await settled()
+  expect(calls.devices).toHaveBeenCalledTimes(2)
   expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
 })
 
@@ -131,7 +132,6 @@ test('every text box and button has a screen-reader label, and text sizes follow
   const { container } = render(<DevicesAndSignIn safety={safety({ passkeys })} totpOn={false} full onSignedOut={vi.fn()} />)
   await settled()
   screen.getByText('Laptop fingerprint')
-  await settled()
   screen.getByRole('group', { name: 'Almirah app' })
   const controls = [...container.querySelectorAll('input, [role="button"], button')]
   expect(controls.length).toBeGreaterThan(6)
@@ -172,30 +172,30 @@ test('given other server calls, the screen lists devices and passkeys from those
   const { rerender } = render(<DevicesAndSignIn safety={safety({ passkeys: passkeys('Old key') })} totpOn={false} full onSignedOut={vi.fn()} />)
   await settled()
   screen.getByRole('group', { name: 'Almirah app' })
-  await settled()
   screen.getByText('Old key')
 
   rerender(<DevicesAndSignIn safety={safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: passkeys('New key') })} totpOn={false} full onSignedOut={vi.fn()} />)
   await settled()
-  expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
-  await settled()
   screen.getByText('New key')
+  screen.getByRole('group', { name: 'Firefox on Mac' })
+  expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
 })
 
 test('an answer from server calls the screen no longer uses is ignored, even when it comes last (HH-8, HH-10)', async () => {
   let answerOld = (_: Device[]) => {}
   let answerOldKeys = (_: { id: string; name: string }[]) => {}
-  const old = safety({
-    devices: () => new Promise((resolve) => (answerOld = resolve)),
-    passkeys: { list: () => new Promise((resolve) => (answerOldKeys = resolve)), add: vi.fn(), remove: vi.fn() },
-  })
+  const oldDevices = vi.fn(() => new Promise<Device[]>((resolve) => (answerOld = resolve)))
+  const oldKeys = vi.fn(() => new Promise<{ id: string; name: string }[]>((resolve) => (answerOldKeys = resolve)))
+  const old = safety({ devices: oldDevices, passkeys: { list: oldKeys, add: vi.fn(), remove: vi.fn() } })
   const { rerender } = render(<DevicesAndSignIn safety={old} totpOn={false} full onSignedOut={vi.fn()} />)
   const current = safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: { list: vi.fn().mockResolvedValue([{ id: 'k2', name: 'New key' }]), add: vi.fn(), remove: vi.fn() } })
   rerender(<DevicesAndSignIn safety={current} totpOn={false} full onSignedOut={vi.fn()} />)
   await settled()
   screen.getByText('New key')
-  await settled()
   screen.getByRole('group', { name: 'Firefox on Mac' })
+  // The old calls were made, so the answers below are theirs, coming last.
+  expect(oldDevices).toHaveBeenCalled()
+  expect(oldKeys).toHaveBeenCalled()
 
   answerOld([laptop, phone])
   answerOldKeys([{ id: 'k1', name: 'Old key' }])

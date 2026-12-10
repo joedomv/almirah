@@ -36,6 +36,7 @@ vi.mock('expo-camera', () => ({
 afterEach(() => {
   cleanup()
   camera.allowed = false
+  vi.unstubAllGlobals()
 })
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
@@ -57,7 +58,6 @@ test('Notifications on the bar carries the count of Review items waiting, as a n
   await settled()
   const notifications = screen.getByRole('link', { name: 'Notifications, 2 waiting' })
   expect(notifications.textContent).toContain('(2)')
-  vi.unstubAllGlobals()
 })
 
 test('a Member signs in with their email and password, and is told in words when it fails (HH-7, APP-23)', async () => {

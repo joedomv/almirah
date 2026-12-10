@@ -87,6 +87,7 @@ test('one tap answers the payments shown, for just these; choosing "always for t
   await opened()
   fireEvent.click(screen.getByRole('button', { name: 'Aarav Mehta: Home & Family › Household help' }))
   await settled()
+  expect(calls).toHaveLength(1)
   expect(screen.queryByText(/To Aarav Mehta/)).toBeNull()
   const diya = screen.getByRole('radiogroup', { name: 'Diya Sharma: for which payments?' })
   // The choice is said in words, not by colour alone (APP-23).
@@ -119,7 +120,6 @@ test('an answer refused because it was answered meanwhile says so, and the quest
   await settled()
   expect(screen.getByText('Not done: Those payments are no longer all asked about. Look at them again.')).toBeTruthy()
   // What it still asks is shown, and the bar's count follows the list.
-  await settled()
-  expect(screen.queryByText(/To Aarav Mehta/)).toBeNull()
   expect(gets.filter((path) => path === '/api/review').length).toBeGreaterThan(listed)
+  expect(screen.queryByText(/To Aarav Mehta/)).toBeNull()
 })

@@ -115,7 +115,6 @@ test("each Member's Gmail is listed with its state in words, and a Member connec
   expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Ravi Example: Google no longer accepts this connection')])
   expect(items[0]!.textContent).toContain('In production')
   // Enabled once the server says the Google client is set up.
-  await settled()
   screen.getByText('The Google client is set up.')
   fireEvent.click(screen.getByRole('button', { name: 'Connect my Gmail' }))
   await settled()
@@ -160,13 +159,14 @@ test('Tracked senders are listed; a built-in one is tracked when confirmed, and 
 })
 
 test('Notifications ask a Member to reconnect Gmail when Google refused it, and only them (CAP-4)', async () => {
-  server({ connections: [asha, ravi] })
+  const calls = server({ connections: [asha, ravi] })
   render(<GmailNotice personId="p2" />)
   await settled()
   expect(screen.getByRole('link', { name: 'Reconnect Gmail' })).toBeTruthy()
   cleanup()
   render(<GmailNotice personId="p1" />)
   await settled()
+  expect(calls.filter((call) => call === 'GET /api/sources/gmail')).toHaveLength(2)
   expect(screen.queryByRole('link', { name: 'Reconnect Gmail' })).toBeNull()
 })
 
@@ -192,8 +192,8 @@ test('back from Google, the Member is asked to confirm the account that was agre
   expect(screen.getByText('Connect someone-else@example.test to Almirah? Only mail from Tracked senders is read.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Discard this account' }))
   await settled()
-  expect(screen.queryByText(/Connect someone-else@example.test/)).toBeNull()
   expect(calls).toContain('DELETE /api/sources/gmail/pending')
+  expect(screen.queryByText(/Connect someone-else@example.test/)).toBeNull()
 })
 
 test('confirming connects the account (CAP-1)', async () => {
@@ -296,7 +296,7 @@ test('a Member who may not Track is offered Ignore and Ask later only (review fi
 })
 
 test("the built-in senders found in the Member's own Gmail are listed with a count and the earliest date, until Tracked (APP-28)", async () => {
-  server({ found: [{ ...hdfc, count: 3, earliest: Date.parse('2025-01-15T12:00:00Z') }] })
+  const calls = server({ found: [{ ...hdfc, count: 3, earliest: Date.parse('2025-01-15T12:00:00Z') }] })
   render(<Sources personId="p1" full open={() => {}} />)
   await settled()
   const list = screen.getByRole('list', { name: 'Found in your Gmail' })
@@ -304,7 +304,7 @@ test("the built-in senders found in the Member's own Gmail are listed with a cou
   fireEvent.click(screen.getByRole('button', { name: 'Track HDFC Bank (hdfcbank.net)' }))
   await settled()
   screen.getByText('hdfcbank.net, finance, built in, added by Asha Example')
-  await settled()
+  expect(calls.filter((call) => call === 'GET /api/sources/gmail/found')).toHaveLength(2)
   expect(screen.queryByRole('list', { name: 'Found in your Gmail' })).toBeNull()
 })
 

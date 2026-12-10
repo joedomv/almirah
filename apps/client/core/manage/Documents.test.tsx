@@ -89,8 +89,8 @@ test('a locked PDF asks for its password; a wrong one is said in words, a right 
   fireEvent.change(screen.getByLabelText('Password for your locked PDFs'), { target: { value: 'made-up-pass' } })
   fireEvent.click(screen.getByRole('button', { name: 'Open locked PDFs' }))
   await settled()
-  expect(within(screen.getByRole('group', { name: 'made-up-locked.pdf' })).queryByText(/Locked/)).toBeNull()
   expect(c.givePassword).toHaveBeenLastCalledWith('made-up-pass')
+  expect(within(screen.getByRole('group', { name: 'made-up-locked.pdf' })).queryByText(/Locked/)).toBeNull()
   // Nothing is locked any more, so nothing asks.
   expect(screen.queryByLabelText('Password for your locked PDFs')).toBeNull()
 })

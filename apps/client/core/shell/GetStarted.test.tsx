@@ -41,8 +41,9 @@ test('each step links to the screen that does it, and says its state in words, n
 })
 
 test('any step but backups can be skipped, and the card can be dismissed (APP-25)', async () => {
-  // The skip's answer keeps the card; the dismissal's hides it.
-  const c = calls(card, { change: vi.fn().mockResolvedValueOnce(card).mockResolvedValue({ ...card, show: false, dismissed: true }) })
+  // Skipped, history is no longer to do, and the card stays for backups (APP-25); dismissed, it goes.
+  const skipped = { ...card, steps: card.steps.map((step) => (step.key === 'history' ? { ...step, state: 'skipped' as const } : step)) }
+  const c = calls(card, { change: vi.fn().mockResolvedValueOnce(skipped).mockResolvedValue({ ...skipped, show: false, dismissed: true }) })
   render(<GetStarted calls={c} home />)
   await settled()
   screen.getByRole('list', { name: 'Get started' })
@@ -52,6 +53,7 @@ test('any step but backups can be skipped, and the card can be dismissed (APP-25
   // One step's skip, never the whole list rebuilt from what is shown (#55 review finding 4).
   await settled()
   expect(c.change).toHaveBeenCalledWith({ skip: 'history' })
+  expect(screen.getByRole('button', { name: 'Undo skipping Load history' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss Get started' }))
   await settled()
   expect(c.change).toHaveBeenCalledWith({ dismissed: true })
@@ -60,8 +62,10 @@ test('any step but backups can be skipped, and the card can be dismissed (APP-25
 
 test('dismissed, the card is gone from Home and reopened from Manage (APP-25)', async () => {
   const gone = { ...card, show: false, dismissed: true }
-  const { unmount } = render(<GetStarted calls={calls(gone)} home />)
+  const hidden = calls(gone)
+  const { unmount } = render(<GetStarted calls={hidden} home />)
   await settled()
+  expect(hidden.load).toHaveBeenCalled()
   expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull()
   unmount()
   const c = calls(gone, { change: vi.fn().mockResolvedValue(card) })

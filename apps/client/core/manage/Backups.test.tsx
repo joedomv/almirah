@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { settled } from '../../test-support'
 import type { BackupCalls, BackupStatus, BackupTarget } from '../api'
@@ -78,7 +78,6 @@ test('each target says in words how it is doing, never by colour alone, and can 
   fireEvent.click(screen.getByRole('button', { name: 'Back up now' }))
   await settled()
   expect(c.runNow).toHaveBeenCalled()
-  await settled()
   expect(screen.getByRole('button', { name: 'Back up now' }).getAttribute('aria-disabled')).not.toBe('true')
   fireEvent.click(within(failing).getByRole('button', { name: 'Remove Made-up drive' }))
   await settled()
@@ -110,7 +109,12 @@ test('Home warns while backups are not set up, and tells of a target failing for
   expect(screen.getByText(/2 Documents are missing from Made-up drive/)).toBeTruthy()
   second.unmount()
 
-  const { container } = render(<BackupNotice load={async () => ({ state: 'ready', passwordSet: true, targets: [disk], timeZone: 'Asia/Kolkata' })} />)
+  // All well renders nothing, so the answer is given by hand: the check comes after it was asked for and answered.
+  let answer = (_: BackupStatus) => {}
+  const load = vi.fn(() => new Promise<BackupStatus>((resolve) => (answer = resolve)))
+  const { container } = render(<BackupNotice load={load} />)
+  expect(load).toHaveBeenCalled()
+  await act(async () => answer({ state: 'ready', passwordSet: true, targets: [disk], timeZone: 'Asia/Kolkata' }))
   await settled()
   expect(container.textContent).toBe('')
 })

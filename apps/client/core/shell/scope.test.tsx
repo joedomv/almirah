@@ -15,7 +15,6 @@ test('Home offers the Household, then each Person the Viewer can see, and says w
   const { rerender } = render(<ScopeChips value={undefined} onChange={(scope) => chosen.push(scope)} />)
   await settled()
   const chips = within(screen.getByRole('radiogroup', { name: 'Whose figures' }))
-  await settled()
   expect(chips.getByRole('radio', { name: 'Ravi Example' })).toBeTruthy()
   expect(chips.getByRole('radio', { name: 'Household' }).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(chips.getByRole('radio', { name: 'Ravi Example' }))

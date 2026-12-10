@@ -258,7 +258,6 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
   show(<FinanceCard personId="p2" />)
   await settled()
   expect(screen.getByText('Spent this month: INR 450.00')).toBeTruthy()
-  await settled()
   expect(screen.getByText('1 Bill due')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Bills' }).getAttribute('href')).toBe('/bills')
   // One request for each figure; no Accounts list just to know whether there are any (#55 review finding 12).

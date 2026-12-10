@@ -13,15 +13,15 @@ const people = [
 
 /**
  * A made-up server: spending as asked for, by Account or by Spender, for a scope, in the month asked for or, left out, its
- * own this month (2026-11). Records each query. `fail` makes the answers after the first few fail.
+ * own this month (2026-11). Records each query. The month in `failMonth`, if asked for, fails.
  */
-function server({ asVisibleToYou = false, unconverted = [] as object[], failAfter = Infinity } = {}) {
+function server({ asVisibleToYou = false, unconverted = [] as object[], failMonth = '' } = {}) {
   const asked: string[] = []
   fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     if (url.pathname === '/api/people') return Response.json({ people })
     asked.push(url.search)
-    if (asked.length > failAfter) return Response.json({ error: 'made-up failure' }, { status: 500 })
+    if (failMonth && url.searchParams.get('month') === failMonth) return Response.json({ error: 'made-up failure' }, { status: 500 })
     const month = url.searchParams.get('month') ?? '2026-11'
     const by = url.searchParams.get('by')
     const ravi = url.searchParams.get('persons') === 'p2'
@@ -74,13 +74,14 @@ test('the previous and next month are one press away, counted from the month the
 })
 
 test('a total is shown only for what is chosen: while another loads, or when it fails, the last one is gone (finding 12)', async () => {
-  server({ failAfter: 1 })
+  const asked = server({ failMonth: '2026-10' })
   render(<Spending />)
   await settled()
   screen.getByText('Spent in 2026-11: INR 650.00')
   fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
   expect(screen.queryByText('Spent in 2026-11: INR 650.00')).toBeNull()
   await settled()
+  expect(asked.at(-1)).toBe('?month=2026-10&by=account')
   expect(screen.getByText(/Spending could not be loaded\./)).toBeTruthy()
   expect(screen.queryByText(/^Spent in/)).toBeNull()
   expect(screen.queryAllByRole('listitem')).toEqual([])
