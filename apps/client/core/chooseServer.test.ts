@@ -2,8 +2,9 @@
 import { expect, test, vi } from 'vitest'
 import { chooseServer, serverVersion } from './api'
 
-// The iOS device: a Keychain that is slow to write, holding the session of the server used before.
-const keychain = vi.hoisted(() => ({ cookie: 'old-server-session' }))
+// The iOS device: a Keychain that is slow to write, holding the session of the server used before. A save finishes
+// only when the test says so.
+const keychain = vi.hoisted(() => ({ cookie: 'old-server-session', saved: () => {} }))
 vi.mock('./device', () => ({
   auth: () => ({}),
   changesServer: true,
@@ -19,7 +20,7 @@ vi.mock('./device', () => ({
   forgetSession: async () => {},
   savedServer: async () => null,
   saveServer: async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await new Promise<void>((resolve) => (keychain.saved = resolve))
     keychain.cookie = ''
   },
   session: async () => ({ headers: keychain.cookie ? { cookie: keychain.cookie } : {}, credentials: 'omit' as const }),
@@ -33,6 +34,7 @@ test('no request reaches a newly chosen server carrying the previous server\'s s
   })
   const chosen = chooseServer({ server: 'https://new.example.test' })
   await serverVersion().catch(() => null) // a request made while the choice is being saved
+  keychain.saved()
   await chosen
   await serverVersion()
   const toNew = sent.filter((request) => request.url.startsWith('https://new.example.test'))

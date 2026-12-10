@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { settled } from '../../test-support'
 import type { Onboarding, OnboardingCalls } from '../api'
 import { GetStarted } from './GetStarted'
 
@@ -28,7 +29,8 @@ const calls = (loaded: Onboarding, over: Partial<OnboardingCalls> = {}): Onboard
 
 test('each step links to the screen that does it, and says its state in words, not colour alone (APP-23, APP-24, APP-30)', async () => {
   render(<GetStarted calls={calls(card)} home />)
-  const list = await screen.findByRole('list', { name: 'Get started' })
+  await settled()
+  const list = screen.getByRole('list', { name: 'Get started' })
   const links = within(list).getAllByRole('link')
   expect(links.map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')])).toEqual([
     ['Set up backups: to do', '/manage/backups'],
@@ -39,35 +41,48 @@ test('each step links to the screen that does it, and says its state in words, n
 })
 
 test('any step but backups can be skipped, and the card can be dismissed (APP-25)', async () => {
-  const c = calls(card, { change: vi.fn().mockResolvedValue({ ...card, show: false, dismissed: true }) })
+  // Skipped, history is no longer to do, and the card stays for backups (APP-25); dismissed, it goes.
+  const skipped = { ...card, steps: card.steps.map((step) => (step.key === 'history' ? { ...step, state: 'skipped' as const } : step)) }
+  const c = calls(card, { change: vi.fn().mockResolvedValueOnce(skipped).mockResolvedValue({ ...skipped, show: false, dismissed: true }) })
   render(<GetStarted calls={c} home />)
-  await screen.findByRole('list', { name: 'Get started' })
+  await settled()
+  screen.getByRole('list', { name: 'Get started' })
   expect(screen.queryByRole('button', { name: 'Skip Set up backups' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Skip Connect Gmail' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Skip Load history' }))
   // One step's skip, never the whole list rebuilt from what is shown (#55 review finding 4).
-  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ skip: 'history' }))
+  await settled()
+  expect(c.change).toHaveBeenCalledWith({ skip: 'history' })
+  expect(screen.getByRole('button', { name: 'Undo skipping Load history' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss Get started' }))
-  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ dismissed: true }))
-  await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull())
+  await settled()
+  expect(c.change).toHaveBeenCalledWith({ dismissed: true })
+  expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull()
 })
 
 test('dismissed, the card is gone from Home and reopened from Manage (APP-25)', async () => {
   const gone = { ...card, show: false, dismissed: true }
-  const { unmount } = render(<GetStarted calls={calls(gone)} home />)
-  await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull())
+  const hidden = calls(gone)
+  const { unmount } = render(<GetStarted calls={hidden} home />)
+  await settled()
+  expect(hidden.load).toHaveBeenCalled()
+  expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull()
   unmount()
   const c = calls(gone, { change: vi.fn().mockResolvedValue(card) })
   render(<GetStarted calls={c} />)
-  await screen.findByRole('list', { name: 'Get started' })
+  await settled()
+  screen.getByRole('list', { name: 'Get started' })
   fireEvent.click(screen.getByRole('button', { name: 'Show Get started on Home' }))
-  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ dismissed: false }))
+  await settled()
+  expect(c.change).toHaveBeenCalledWith({ dismissed: false })
 })
 
 test('a skipped step can be un-skipped, by itself (APP-25, #55 review finding 4)', async () => {
   const skipped = { ...card, steps: card.steps.map((step) => (step.key === 'history' ? { ...step, state: 'skipped' as const } : step)) }
   const c = calls(skipped)
   render(<GetStarted calls={c} home />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Undo skipping Load history' }))
-  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ unskip: 'history' }))
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo skipping Load history' }))
+  await settled()
+  expect(c.change).toHaveBeenCalledWith({ unskip: 'history' })
 })

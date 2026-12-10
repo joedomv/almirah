@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { settled } from '../../test-support'
 import { SignIn } from '../sign-in/SignIn'
 import type { Device, Safety } from '../api'
 import { DevicesAndSignIn } from './DevicesAndSignIn'
@@ -31,20 +32,25 @@ const safety = (over: Partial<Safety> = {}): Safety => ({
 test('a Member sees their devices, with this one said in words, and signs another one out (HH-10, APP-23)', async () => {
   const calls = safety()
   render(<DevicesAndSignIn safety={calls} totpOn={false} full onSignedOut={vi.fn()} />)
-  const mine = await screen.findByRole('group', { name: 'Firefox on Mac' })
+  await settled()
+  const mine = screen.getByRole('group', { name: 'Firefox on Mac' })
   expect(mine.textContent).toContain('This device')
   expect(within(mine).queryByRole('button')).toBeNull()
 
   vi.mocked(calls.devices).mockResolvedValue([laptop])
   fireEvent.click(within(screen.getByRole('group', { name: 'Almirah app' })).getByRole('button', { name: 'Sign out Almirah app' }))
   expect(calls.revokeDevice).toHaveBeenCalledWith('d1')
-  await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull())
+  await settled()
+  expect(calls.devices).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
 })
 
 test('a device that could not be signed out is said in words (APP-23)', async () => {
   render(<DevicesAndSignIn safety={safety({ revokeDevice: vi.fn().mockResolvedValue('That device could not be signed out.') })} totpOn={false} full onSignedOut={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign out Almirah app' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: That device could not be signed out.')
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out Almirah app' }))
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: That device could not be signed out.')
 })
 
 test('a Member signs out of this device', async () => {
@@ -52,7 +58,8 @@ test('a Member signs out of this device', async () => {
   const onSignedOut = vi.fn()
   render(<DevicesAndSignIn safety={calls} totpOn={false} full onSignedOut={onSignedOut} />)
   press('Sign out')
-  await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalled())
+  await settled()
+  expect(onSignedOut).toHaveBeenCalled()
   expect(calls.signOut).toHaveBeenCalled()
 })
 
@@ -65,14 +72,16 @@ test('a Member turns on authenticator codes: password, then the key and backup c
   type('Your password, to turn authenticator codes on', 'made-up horse battery')
   press('Turn on authenticator codes')
   expect(calls.startTotp).toHaveBeenCalledWith('made-up horse battery')
-  expect((await screen.findByLabelText('Setup key')).textContent).toBe('MADEUPKEY234')
+  await settled()
+  expect(screen.getByLabelText('Setup key').textContent).toBe('MADEUPKEY234')
   expect(section.textContent).toContain('aaaa-bbbb')
   expect(section.textContent).toContain('cccc-dddd')
 
   type('Six-digit code from the app', '123456')
   press('Confirm the code')
   expect(calls.confirmTotp).toHaveBeenCalledWith('123456')
-  await vi.waitFor(() => expect(section.textContent).toContain('Status: On'))
+  await settled()
+  expect(section.textContent).toContain('Status: On')
   expect(screen.queryByLabelText('Setup key')).toBeNull()
 })
 
@@ -82,7 +91,8 @@ test('a Member with authenticator codes on can turn them off with their password
   type('Your password, to turn authenticator codes off', 'made-up horse battery')
   press('Turn off authenticator codes')
   expect(calls.stopTotp).toHaveBeenCalledWith('made-up horse battery')
-  await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Authenticator codes' }).textContent).toContain('Status: Off'))
+  await settled()
+  expect(screen.getByRole('group', { name: 'Authenticator codes' }).textContent).toContain('Status: Off')
 })
 
 test('where passkeys work, a Member adds one and removes one (HH-8)', async () => {
@@ -92,7 +102,8 @@ test('where passkeys work, a Member adds one and removes one (HH-8)', async () =
     remove: vi.fn().mockResolvedValue(null),
   }
   render(<DevicesAndSignIn safety={safety({ passkeys })} totpOn={false} full onSignedOut={vi.fn()} />)
-  await screen.findByText('Laptop fingerprint')
+  await settled()
+  screen.getByText('Laptop fingerprint')
   type('Name for the new passkey', 'Phone')
   press('Add a passkey')
   expect(passkeys.add).toHaveBeenCalledWith('Phone')
@@ -112,14 +123,16 @@ test('a Member creates a reset link for one who forgot their password (HH-12)', 
   type('Email of the Member who forgot their password', 'ravi@example.test')
   press('Create a reset link')
   expect(calls.resetLink).toHaveBeenCalledWith('ravi@example.test')
-  expect((await screen.findByLabelText('Reset link')).textContent).toBe('https://almirah.example.test/reset-password?token=made-up')
+  await settled()
+  expect(screen.getByLabelText('Reset link').textContent).toBe('https://almirah.example.test/reset-password?token=made-up')
 })
 
 test('every text box and button has a screen-reader label, and text sizes follow the reader (APP-23)', async () => {
   const passkeys = { list: vi.fn().mockResolvedValue([{ id: 'k1', name: 'Laptop fingerprint' }]), add: vi.fn(), remove: vi.fn() }
   const { container } = render(<DevicesAndSignIn safety={safety({ passkeys })} totpOn={false} full onSignedOut={vi.fn()} />)
-  await screen.findByText('Laptop fingerprint')
-  await screen.findByRole('group', { name: 'Almirah app' })
+  await settled()
+  screen.getByText('Laptop fingerprint')
+  screen.getByRole('group', { name: 'Almirah app' })
   const controls = [...container.querySelectorAll('input, [role="button"], button')]
   expect(controls.length).toBeGreaterThan(6)
   for (const control of controls) expect(control.getAttribute('aria-label')).toBeTruthy()
@@ -136,10 +149,12 @@ test('signing in asks for a code when the Member has authenticator codes on (HH-
   type('Email', 'asha@example.test')
   type('Password', 'made-up horse battery')
   press('Sign in')
-  fireEvent.change(await screen.findByLabelText('Code from your authenticator app, or a backup code'), { target: { value: '123456' } })
+  await settled()
+  fireEvent.change(screen.getByLabelText('Code from your authenticator app, or a backup code'), { target: { value: '123456' } })
   press('Sign in')
   expect(onCode).toHaveBeenCalledWith('123456')
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: That code is not right.')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: That code is not right.')
 })
 
 test('signing in offers a passkey only where passkeys work (HH-8)', async () => {
@@ -155,38 +170,46 @@ test('signing in offers a passkey only where passkeys work (HH-8)', async () => 
 test('given other server calls, the screen lists devices and passkeys from those (HH-8, HH-10)', async () => {
   const passkeys = (name: string) => ({ list: vi.fn().mockResolvedValue([{ id: name, name }]), add: vi.fn(), remove: vi.fn() })
   const { rerender } = render(<DevicesAndSignIn safety={safety({ passkeys: passkeys('Old key') })} totpOn={false} full onSignedOut={vi.fn()} />)
-  await screen.findByRole('group', { name: 'Almirah app' })
-  await screen.findByText('Old key')
+  await settled()
+  screen.getByRole('group', { name: 'Almirah app' })
+  screen.getByText('Old key')
 
   rerender(<DevicesAndSignIn safety={safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: passkeys('New key') })} totpOn={false} full onSignedOut={vi.fn()} />)
-  await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull())
-  await screen.findByText('New key')
+  await settled()
+  screen.getByText('New key')
+  screen.getByRole('group', { name: 'Firefox on Mac' })
+  expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
 })
 
 test('an answer from server calls the screen no longer uses is ignored, even when it comes last (HH-8, HH-10)', async () => {
   let answerOld = (_: Device[]) => {}
   let answerOldKeys = (_: { id: string; name: string }[]) => {}
-  const old = safety({
-    devices: () => new Promise((resolve) => (answerOld = resolve)),
-    passkeys: { list: () => new Promise((resolve) => (answerOldKeys = resolve)), add: vi.fn(), remove: vi.fn() },
-  })
+  const oldDevices = vi.fn(() => new Promise<Device[]>((resolve) => (answerOld = resolve)))
+  const oldKeys = vi.fn(() => new Promise<{ id: string; name: string }[]>((resolve) => (answerOldKeys = resolve)))
+  const old = safety({ devices: oldDevices, passkeys: { list: oldKeys, add: vi.fn(), remove: vi.fn() } })
   const { rerender } = render(<DevicesAndSignIn safety={old} totpOn={false} full onSignedOut={vi.fn()} />)
   const current = safety({ devices: vi.fn().mockResolvedValue([laptop]), passkeys: { list: vi.fn().mockResolvedValue([{ id: 'k2', name: 'New key' }]), add: vi.fn(), remove: vi.fn() } })
   rerender(<DevicesAndSignIn safety={current} totpOn={false} full onSignedOut={vi.fn()} />)
-  await screen.findByText('New key')
-  await screen.findByRole('group', { name: 'Firefox on Mac' })
+  await settled()
+  screen.getByText('New key')
+  screen.getByRole('group', { name: 'Firefox on Mac' })
+  // The old calls were made, so the answers below are theirs, coming last.
+  expect(oldDevices).toHaveBeenCalled()
+  expect(oldKeys).toHaveBeenCalled()
 
   answerOld([laptop, phone])
   answerOldKeys([{ id: 'k1', name: 'Old key' }])
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  await settled()
   expect(screen.queryByRole('group', { name: 'Almirah app' })).toBeNull()
   expect(screen.queryByText('Old key')).toBeNull()
 })
 
 test('a device sign-out that cannot reach the server is said in words, not dropped (HH-10, APP-23)', async () => {
   render(<DevicesAndSignIn safety={safety({ revokeDevice: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) })} totpOn={false} full onSignedOut={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign out Almirah app' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: The server could not be reached. Try again.')
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out Almirah app' }))
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: The server could not be reached. Try again.')
 })
 
 test('a Member changes their own password while signed in', async () => {
@@ -195,13 +218,15 @@ test('a Member changes their own password while signed in', async () => {
   type('Your current password', 'made-up horse battery')
   type('New password, at least 12 characters', 'made-up staple lantern')
   press('Change password')
-  await screen.findByText('Your password is changed.')
+  await settled()
+  screen.getByText('Your password is changed.')
   expect(calls.changePassword).toHaveBeenCalledWith('made-up horse battery', 'made-up staple lantern')
 })
 
 test('a Limited Member is not offered reset links, which only a Full Member makes (HH-12, HH-30)', async () => {
   render(<DevicesAndSignIn safety={safety()} totpOn={false} full={false} onSignedOut={vi.fn()} />)
-  await screen.findByRole('group', { name: 'Devices' })
+  await settled()
+  screen.getByRole('group', { name: 'Devices' })
   expect(screen.queryByRole('group', { name: 'A Member forgot their password' })).toBeNull()
 })
 
@@ -212,19 +237,22 @@ test('a Member saves their Private records first, chooses who owns what others s
   expect(screen.queryByRole('button', { name: 'Leave this Almirah now' })).toBeNull()
   press('Save my Private records')
   // The Almirah is the new Owner unless the Member chooses someone else.
-  const owner = await screen.findByRole('radiogroup', { name: 'New Owner of Made-up joint savings' })
+  await settled()
+  const owner = screen.getByRole('radiogroup', { name: 'New Owner of Made-up joint savings' })
   expect(within(owner).getByRole('radio', { name: 'The Almirah' }).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(within(owner).getByRole('radio', { name: 'Ravi Example' }))
   expect(calls.leave).not.toHaveBeenCalled()
   press('Leave this Almirah now')
-  await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalled())
+  await settled()
+  expect(onSignedOut).toHaveBeenCalled()
   expect(calls.leave).toHaveBeenCalledWith('made-up-digest', { a1: 'p2' })
 })
 
 test('when the Private records are not saved, leaving is not offered, and the Member is told in words (HH-28, APP-23)', async () => {
   render(<DevicesAndSignIn safety={safety({ saveArchive: vi.fn().mockResolvedValue({ problem: 'Your Private records were not saved. Save them before you leave.' }) })} totpOn={false} full onSignedOut={vi.fn()} />)
   press('Save my Private records')
-  expect((await screen.findByRole('alert')).textContent).toContain('were not saved')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toContain('were not saved')
   expect(screen.queryByRole('button', { name: 'Leave this Almirah now' })).toBeNull()
 })
 
@@ -232,7 +260,9 @@ test('a refused leave is said in words, and the Member stays signed in (APP-23)'
   const onSignedOut = vi.fn()
   render(<DevicesAndSignIn safety={safety({ leave: vi.fn().mockResolvedValue('There must always be a Full Member, and you are the last one.') })} totpOn={false} full onSignedOut={onSignedOut} />)
   press('Save my Private records')
-  fireEvent.click(await screen.findByRole('button', { name: 'Leave this Almirah now' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('you are the last one')
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Leave this Almirah now' }))
+  await settled()
+  expect(screen.getByRole('alert').textContent).toContain('you are the last one')
   expect(onSignedOut).not.toHaveBeenCalled()
 })

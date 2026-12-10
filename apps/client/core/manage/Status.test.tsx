@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { settled } from '../../test-support'
 import type { Status as StatusAnswer } from '../api'
 import { Status } from './Status'
 
@@ -36,7 +37,8 @@ test('Status lists free disk space, each target, each connection, recent failed 
     failedJobs: [{ job: 'Fetching mail from Gmail', reason: 'It failed on each of its 5 tries.', tries: 5 }],
   } satisfies StatusAnswer)
   render(<Status load={load} />)
-  await screen.findByText('Free disk space: 12.5 GB')
+  await settled()
+  screen.getByText('Free disk space: 12.5 GB')
   const disk = within(screen.getByRole('group', { name: 'Made-up USB disk: /made-up/almirah' }))
   disk.getByText(/^Last snapshot: /)
   disk.getByText('No Document copied yet')
@@ -54,7 +56,8 @@ test('Status lists free disk space, each target, each connection, recent failed 
 
 test('Status says when all is quiet, and when the release check failed (OPS-30, OPS-35)', async () => {
   render(<Status load={vi.fn().mockResolvedValue({ ...quiet, releaseCheck: 'failed', latestPrices: '2026-12-09' })} />)
-  await screen.findByText('No backup target yet.')
+  await settled()
+  screen.getByText('No backup target yet.')
   screen.getByText('No Gmail connected.')
   screen.getByText('No job has failed recently.')
   screen.getByText('Latest prices: 2026-12-09')
@@ -63,7 +66,8 @@ test('Status says when all is quiet, and when the release check failed (OPS-30, 
 
 test('with release checks off, Status says so, how to turn them on, and what that sends (review of #54 finding 1, OPS-30)', async () => {
   render(<Status load={vi.fn().mockResolvedValue({ ...quiet, releaseCheck: 'off' })} />)
-  await screen.findByText(
+  await settled()
+  screen.getByText(
     'Checking for a newer release is off. To turn it on, set RELEASE_CHECK=on in .env and restart the Almirah. It then sends one request a day to GitHub, which sees this server\'s address and the time, and nothing else.',
   )
 })
@@ -71,28 +75,33 @@ test('with release checks off, Status says so, how to turn them on, and what tha
 test('Status shows times in the Almirah\'s time zone, and names it, whatever the device\'s (review of #54 finding 9)', async () => {
   // 21:30 UTC on 6 December is 03:00 on 7 December in India.
   render(<Status load={vi.fn().mockResolvedValue({ ...quiet, targets: [{ ...target, lastSnapshotAt: Date.parse('2026-12-06T21:30:00Z') }] })} />)
-  expect((await screen.findByText(/^Last snapshot: /)).textContent).toMatch(/7.*2026.*\(Asia\/Kolkata\)$/)
+  await settled()
+  expect(screen.getByText(/^Last snapshot: /).textContent).toMatch(/7.*2026.*\(Asia\/Kolkata\)$/)
 })
 
 test('Status warns in words when the job runner is not running (review of #54 finding 10, OPS-34)', async () => {
   render(<Status load={vi.fn().mockResolvedValue({ ...quiet, jobsRunning: false })} />)
-  await screen.findByText('Background jobs are not running: nothing has moved for over ten minutes. Restart the Almirah; if it happens again, look at its log.')
+  await settled()
+  screen.getByText('Background jobs are not running: nothing has moved for over ten minutes. Restart the Almirah; if it happens again, look at its log.')
 })
 
 test('two targets with one name are both shown, told apart by their folders (review of #54 finding 11)', async () => {
   render(<Status load={vi.fn().mockResolvedValue({ ...quiet, targets: [target, { ...target, id: 't2', folder: '/made-up/other' }] })} />)
-  await screen.findByRole('group', { name: 'Made-up USB disk: /made-up/almirah' })
+  await settled()
+  screen.getByRole('group', { name: 'Made-up USB disk: /made-up/almirah' })
   screen.getByRole('group', { name: 'Made-up USB disk: /made-up/other' })
 })
 
 test('Status scrolls, so a large text size never hides its end (review of #54 finding 8, APP-23)', async () => {
   const { container } = render(<Status load={vi.fn().mockResolvedValue(quiet)} />)
-  await screen.findByText('Version 0.1.0.')
+  await settled()
+  screen.getByText('Version 0.1.0.')
   // react-native-web draws a ScrollView as a box that scrolls.
   expect([...container.querySelectorAll('div')].some((div) => /scroll|auto/.test(getComputedStyle(div).overflowY))).toBe(true)
 })
 
 test('Status says so when it cannot be loaded', async () => {
   render(<Status load={vi.fn().mockRejectedValue(new Error())} />)
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: Status could not be loaded. Try again.')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: Status could not be loaded. Try again.')
 })

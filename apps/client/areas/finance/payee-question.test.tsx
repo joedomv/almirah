@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../../test-support'
 import { Review } from '../../core/review/Review'
 import { SessionProvider } from '../../core/shell/session'
 import { FinanceReview } from './ReviewItem'
@@ -30,7 +31,7 @@ function server({ refuse = false } = {}) {
   const calls: string[] = []
   const gets: string[] = []
   let answered: string[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
     if (request.method === 'POST' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
@@ -49,8 +50,10 @@ function server({ refuse = false } = {}) {
 /** Notifications, and the question item opened. */
 async function opened() {
   render(<SessionProvider value={{ me, refresh: () => {} }}>{<Review views={{ finance: FinanceReview }} />}</SessionProvider>)
-  fireEvent.click(await screen.findByRole('button', { name: 'Answer what the payments of 2026-12-05 were for' }))
-  await screen.findByText('What were these payments to people for?')
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Answer what the payments of 2026-12-05 were for' }))
+  await settled()
+  screen.getByText('What were these payments to people for?')
 }
 
 afterEach(() => {
@@ -61,10 +64,12 @@ afterEach(() => {
 test('Notifications lists the item by its date and count; its questions are loaded only when it is opened (CAT-15, review finding 10)', async () => {
   const { gets } = server()
   render(<SessionProvider value={{ me, refresh: () => {} }}>{<Review views={{ finance: FinanceReview }} />}</SessionProvider>)
-  expect(await screen.findByText('3 payments to people on 2026-12-05: what were they for?')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('3 payments to people on 2026-12-05: what were they for?')).toBeTruthy()
   expect(gets).not.toContain('/api/finance/review/q1/questions')
   fireEvent.click(screen.getByRole('button', { name: 'Answer what the payments of 2026-12-05 were for' }))
-  expect(await screen.findByText('What were these payments to people for?')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('What were these payments to people for?')).toBeTruthy()
 })
 
 test("one item asks about each person paid: their payments in words, the likeliest Categories as one-tap answers, and no Dismiss (CAT-13, CAT-15)", async () => {
@@ -81,13 +86,16 @@ test('one tap answers the payments shown, for just these; choosing "always for t
   const { calls } = server()
   await opened()
   fireEvent.click(screen.getByRole('button', { name: 'Aarav Mehta: Home & Family › Household help' }))
-  await vi.waitFor(() => expect(screen.queryByText(/To Aarav Mehta/)).toBeNull())
+  await settled()
+  expect(calls).toHaveLength(1)
+  expect(screen.queryByText(/To Aarav Mehta/)).toBeNull()
   const diya = screen.getByRole('radiogroup', { name: 'Diya Sharma: for which payments?' })
   // The choice is said in words, not by colour alone (APP-23).
   expect(within(diya).getByRole('radio', { name: 'Just this payment' }).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(within(diya).getByRole('radio', { name: 'Always for Diya Sharma' }))
   fireEvent.click(screen.getByRole('button', { name: 'Diya Sharma: Home & Family › Gifts & occasions' }))
-  await vi.waitFor(() => expect(calls).toHaveLength(2))
+  await settled()
+  expect(calls).toHaveLength(2)
   expect(calls).toEqual([
     'POST /api/finance/review/q1 {"payeeId":"pa","paymentIds":["t1","t2"],"categoryId":"c1","always":false}',
     'POST /api/finance/review/q1 {"payeeId":"pd","paymentIds":["t3"],"categoryId":"c2","always":true}',
@@ -100,7 +108,8 @@ test('"Pick another" offers the whole list (CAT-13)', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Diya Sharma: Pick another' }))
   fireEvent.click(screen.getByRole('radio', { name: 'Education › Tuition & coaching' }))
   fireEvent.click(screen.getByRole('button', { name: 'Diya Sharma: Save this Category' }))
-  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/q1 {"payeeId":"pd","paymentIds":["t3"],"categoryId":"c3","always":false}']))
+  await settled()
+  expect(calls).toEqual(['POST /api/finance/review/q1 {"payeeId":"pd","paymentIds":["t3"],"categoryId":"c3","always":false}'])
 })
 
 test('an answer refused because it was answered meanwhile says so, and the questions and the list are loaded again (review finding 8)', async () => {
@@ -108,8 +117,9 @@ test('an answer refused because it was answered meanwhile says so, and the quest
   await opened()
   const listed = gets.filter((path) => path === '/api/review').length
   fireEvent.click(screen.getByRole('button', { name: 'Aarav Mehta: Home & Family › Household help' }))
-  expect(await screen.findByText('Not done: Those payments are no longer all asked about. Look at them again.')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Not done: Those payments are no longer all asked about. Look at them again.')).toBeTruthy()
   // What it still asks is shown, and the bar's count follows the list.
-  await vi.waitFor(() => expect(screen.queryByText(/To Aarav Mehta/)).toBeNull())
   expect(gets.filter((path) => path === '/api/review').length).toBeGreaterThan(listed)
+  expect(screen.queryByText(/To Aarav Mehta/)).toBeNull()
 })

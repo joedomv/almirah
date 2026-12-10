@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../../test-support'
 import { ProviderKeys } from './ProviderKeys'
 
 // Built from pieces so the secrets scan does not take it for a real key.
@@ -15,7 +16,7 @@ interface Call {
 /** A made-up server: it remembers which secrets are set, and never has a value to give back. */
 function server({ set = [] as string[], failPut = false } = {}) {
   const calls: Call[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const path = new URL(request.url).pathname
     calls.push({ method: request.method, path, body: request.method === 'GET' ? undefined : await request.text() })
@@ -38,14 +39,16 @@ test('each provider key says in words whether it is set (OPS-11, APP-23)', async
   server({ set: ['anthropic-api-key'] })
   render(<ProviderKeys />)
 
-  expect(await row('Anthropic key').findByText('Set')).toBeTruthy()
+  await settled()
+  expect(row('Anthropic key').getByText('Set')).toBeTruthy()
   expect(row('OpenAI key').getByText('Not set')).toBeTruthy()
 })
 
 test('a key that is set is never shown: the box starts empty', async () => {
   server({ set: ['anthropic-api-key'] })
   render(<ProviderKeys />)
-  await row('Anthropic key').findByText('Set')
+  await settled()
+  row('Anthropic key').getByText('Set')
 
   expect((screen.getByLabelText('New Anthropic key') as HTMLInputElement).value).toBe('')
 })
@@ -53,12 +56,14 @@ test('a key that is set is never shown: the box starts empty', async () => {
 test('saving a key sends it, empties the box and shows it as set (OPS-11)', async () => {
   const calls = server()
   render(<ProviderKeys />)
-  await row('OpenAI key').findByText('Not set')
+  await settled()
+  row('OpenAI key').getByText('Not set')
 
   fireEvent.change(screen.getByLabelText('New OpenAI key'), { target: { value } })
   fireEvent.click(screen.getByRole('button', { name: 'Save OpenAI key' }))
 
-  expect(await row('OpenAI key').findByText('Set')).toBeTruthy()
+  await settled()
+  expect(row('OpenAI key').getByText('Set')).toBeTruthy()
   expect(calls).toContainEqual({ method: 'PUT', path: '/api/secrets/openai-api-key', body: JSON.stringify({ value }) })
   expect((screen.getByLabelText('New OpenAI key') as HTMLInputElement).value).toBe('')
   expect(document.body.innerHTML).not.toContain(value)
@@ -67,12 +72,14 @@ test('saving a key sends it, empties the box and shows it as set (OPS-11)', asyn
 test('a save that fails says so and keeps what was typed', async () => {
   server({ failPut: true })
   render(<ProviderKeys />)
-  await row('OpenAI key').findByText('Not set')
+  await settled()
+  row('OpenAI key').getByText('Not set')
 
   fireEvent.change(screen.getByLabelText('New OpenAI key'), { target: { value } })
   fireEvent.click(screen.getByRole('button', { name: 'Save OpenAI key' }))
 
-  expect((await screen.findByRole('alert')).textContent).toMatch(/could not save/i)
+  await settled()
+  expect(screen.getByRole('alert').textContent).toMatch(/could not save/i)
   expect(row('OpenAI key').getByText('Not set')).toBeTruthy()
   expect((screen.getByLabelText('New OpenAI key') as HTMLInputElement).value).toBe(value)
 })
@@ -80,7 +87,8 @@ test('a save that fails says so and keeps what was typed', async () => {
 test('the key is typed into a password box, and every control has a label (APP-23)', async () => {
   server()
   render(<ProviderKeys />)
-  await row('OpenAI key').findByText('Not set')
+  await settled()
+  row('OpenAI key').getByText('Not set')
 
   expect((screen.getByLabelText('New Anthropic key') as HTMLInputElement).type).toBe('password')
   for (const control of document.querySelectorAll('input, button, [role=button]')) {
