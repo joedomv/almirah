@@ -4,7 +4,7 @@ import type { ReviewView } from '../../core/review/Review'
 import { Body, Button, Choice, Problem, useNewest, useSubmit } from '../../core/ui'
 import { CategoryPicker, type Category } from './CategoryPicker'
 import { money } from './money'
-import { PayeeQuestions, type Question } from './PayeeQuestion'
+import { PayeeQuestionItem } from './PayeeQuestion'
 import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
@@ -17,8 +17,9 @@ interface Loaded {
   categories?: Category[]
   /** CAT-24: the Cycles a payment could pay. */
   cycles?: { id: string; bill: string; dueOn: string; expectedMinor: number }[]
-  /** CAT-13: what payments to people were for. */
-  questions?: Question[]
+  /** CAT-15: a "what was this for?" item's date, and how many payments it asks about. */
+  date?: string
+  count?: number
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -64,13 +65,13 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
 
   if (!loaded) return <Problem>{problem}</Problem>
   const { fields, kind } = loaded
-  if (kind === 'finance.payee-question' && loaded.questions) {
+  if (kind === 'finance.payee-question' && loaded.date !== undefined) {
     // One person answered, the others still asked: the item stays, with what it still asks (CAT-15).
-    const answered = () => {
+    const changed = () => {
       load()
       onDecided()
     }
-    return <PayeeQuestions itemId={item.id} questions={loaded.questions} categories={loaded.categories ?? []} onAnswered={answered} />
+    return <PayeeQuestionItem itemId={item.id} date={loaded.date} count={loaded.count ?? 0} onChanged={changed} />
   }
   if (kind === 'finance.category' && loaded.transaction) {
     const { payee, category } = loaded.transaction

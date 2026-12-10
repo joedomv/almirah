@@ -317,6 +317,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       const labels = await labelIds(box)
       const ids = job.ids ?? (await candidates(box, tracked, job.senders === undefined, labels, job.after))
       for (const id of ids.slice(0, BATCH)) await handle(box, id, job, viewer, tracked, labels)
+      // Once for the batch, not for each message, such as Finance's questions (CAT-13).
+      for (const area of capturing.areas()) if (area.settled) await visibility.scoped<unknown>(viewer).transaction((write) => area.settled!(write))
       const rest = ids.slice(BATCH)
       if (rest.length) await jobs.enqueue('gmail-fetch', { ...job, ids: rest } satisfies Fetch)
       else if (job.senders === undefined) await scoped.update('gmail_connection', connection.id, { last_fetched_at: now() })

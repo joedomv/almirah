@@ -3,6 +3,7 @@ import { billsDaily, BILLS_EVERY_MS } from './bills-daily.ts'
 import { asking } from './ask-tools.ts'
 import { categoriseRun } from './categorise-job.ts'
 import { capturing } from './proposed.ts'
+import { questioned } from './questions.ts'
 import { routes } from './routes.ts'
 import { tables } from './schema/tables.ts'
 
@@ -11,9 +12,10 @@ export { migrations } from './schema/migrations.ts'
 /** The Finance Area's one entry (ADR 0009): declares its tables and its rules, and returns its routes, mounted at `/api/finance`. */
 export function register(core: Core) {
   core.declare(tables)
-  core.captures(capturing)
+  // CAT-13: what the inbox's Member is asked about the payments a batch of their mail made, worked out once for the batch.
+  core.captures({ ...capturing, settled: (write) => questioned(write, core.today()) })
   // CAT-2, CAT-7, CAT-8: the model step, hourly, with its own model setting (ASK-20).
-  core.modelJob('categorise', categoriseRun)
+  core.modelJob('categorise', categoriseRun(core.today))
   // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.
   core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily(core.today))
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.

@@ -5,7 +5,6 @@ import type { Tables } from './schema/tables.ts'
 import { handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
-import { questioned } from './questions.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
@@ -142,8 +141,6 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   // CAT-24: the Cycle it pays, if any, or which one a Member says when it could pay several; CAT-17: the Bill its instruction suggests.
   const billed = await paying(write, transactionId)
   await suggestedBy(write, transactionId)
-  // CAT-13: whether its Spender, when that is who is writing, is to be asked what it was for. Last: a Cycle it pays asks nothing.
-  await questioned(write)
   return billed === 'ambiguous' && about ? ask(write, about, 'finance.bill-payment') : status
 }
 

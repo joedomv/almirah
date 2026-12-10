@@ -8,10 +8,10 @@ import { billRoutes } from './bill-routes.ts'
 import { rechecked, repaid } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
-import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
+import { corrected, refusal, resided, setByMember, type CategoryEdit } from './payees.ts'
 import { proposal, settle } from './proposed.ts'
-import { questioned } from './questions.ts'
-import { decide, reviewView, type Decision } from './review.ts'
+import { thenQuestioned } from './questions.ts'
+import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
@@ -109,8 +109,13 @@ function checkedDecision(body: unknown): string | Decision {
   if (typeof sent?.accountId === 'string') return { accountId: sent.accountId }
   if (typeof sent?.categoryId === 'string') {
     if (sent.always !== undefined && typeof sent.always !== 'boolean') return 'always must be true or false.'
-    if (sent.payeeId !== undefined && typeof sent.payeeId !== 'string') return 'payeeId must be the Payee the question is about.'
-    return { categoryId: sent.categoryId, ...(sent.always !== undefined && { always: sent.always }), ...(typeof sent.payeeId === 'string' && { payeeId: sent.payeeId }) }
+    const always = sent.always !== undefined && { always: sent.always }
+    if (sent.payeeId === undefined) return { categoryId: sent.categoryId, ...always }
+    // CAT-14: what a person's payments were for, naming exactly the payments the Member was shown (review finding 3).
+    const { payeeId, paymentIds } = sent
+    if (typeof payeeId !== 'string') return 'payeeId must be the Payee the question is about.'
+    if (!Array.isArray(paymentIds) || !paymentIds.length || paymentIds.length > 500 || !paymentIds.every((id) => typeof id === 'string')) return 'paymentIds must be the payments you were shown.'
+    return { payeeId, paymentIds: paymentIds.filter((id): id is string => typeof id === 'string'), categoryId: sent.categoryId, ...always }
   }
   if (sent && 'cycleId' in sent) return sent.cycleId === null || typeof sent.cycleId === 'string' ? { cycleId: sent.cycleId } : 'cycleId must be a Cycle, or null.'
   const { transactionId } = sent ?? {}
@@ -288,7 +293,7 @@ export function routes(core: Core) {
         }
         const id = c.req.param('id')
         const result = await written(c.var.scoped, edit, () =>
-          c.var.scoped.transaction(async (write) => {
+          c.var.scoped.transaction(thenQuestioned(core.today(), async (write) => {
             if (!(await write.update('account', id, columns(edit)))) return false
             // Its Transactions' Payees are on the side its Owner and Private now say (open question 3).
             if (edit.ownerId !== undefined || edit.private !== undefined) {
@@ -297,7 +302,7 @@ export function routes(core: Core) {
               await rechecked(write)
             }
             return true
-          }),
+          })),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
@@ -326,7 +331,7 @@ export function routes(core: Core) {
         const input = c.req.valid('json')
         const { scoped } = c.var
         const result = await written(scoped, 'accountId' in input ? {} : input, () =>
-          scoped.transaction(async (write) => {
+          scoped.transaction(thenQuestioned(core.today(), async (write) => {
             const proposed = await proposal(write, c.req.param('id'))
             // Someone else's proposal is held for them, so it is answered as one that does not exist (TXN-7).
             if (!proposed) return { refused: 404 as const, error: 'There is no proposed Account of yours with that id.' }
@@ -355,7 +360,7 @@ export function routes(core: Core) {
             await attach(write, proposed.id, target)
             await write.delete('account', proposed.id)
             return { id: target.id }
-          }),
+          })),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
@@ -440,12 +445,10 @@ export function routes(core: Core) {
           ...(edit.notes !== undefined && { notes: edit.notes }),
           ...(edit.refundOf !== undefined && { refund_of: edit.refundOf }),
           ...(edit.payeeId !== undefined && { payee_id: edit.payeeId }),
-          // CAT-8: a Member's Category is never a suggestion.
-          ...(edit.categoryId !== undefined && { category_id: edit.categoryId, category_suggested: 0 }),
         }
         const id = c.req.param('id')
         const result = await written(scoped, {}, () =>
-          scoped.transaction(async (write) => {
+          scoped.transaction(thenQuestioned(core.today(), async (write) => {
             if (typeof edit.refundOf === 'string' && !(await refundable(write, id, edit.refundOf))) return { refused: 'A refund is a credit, linked to a debit on the same Account.' }
             if (!(await write.selectFrom('transaction').select('id').where('id', '=', id).executeTakeFirst())) return false
             const refused = await refusal(write, id, edit)
@@ -453,14 +456,14 @@ export function routes(core: Core) {
             const before = await write.selectFrom('transaction').select('refund_of').where('id', '=', id).executeTakeFirstOrThrow()
             const set = new Set([...(await memberSet(write, id)), ...Object.keys(changes).filter((column) => column !== 'category_suggested')])
             await write.update('transaction', id, { ...changes, member_set: JSON.stringify([...set]) })
+            // CAT-8: a Member's Category is never a suggestion; on a Transfer's leg, none is written (CAT-6).
+            if (edit.categoryId !== undefined) await setByMember(write, [id], edit.categoryId)
             // A refund pays no Bill, and a purchase refunded in full no Cycle (review finding 7); a new Payee may pay one (CAT-24).
             if (edit.refundOf !== undefined || edit.payeeId !== undefined) await repaid(write, [id, ...[before.refund_of, edit.refundOf].filter((t): t is string => typeof t === 'string')])
             // A new Payee, Category or purchase refunded: its Category is worked out again (TXN-22, review finding 6).
-            if (edit.payeeId !== undefined || edit.categoryId !== undefined || edit.refundOf !== undefined) await corrected(write, id, edit.always === true)
-            // CAT-13: a new Spender is asked, and no longer the old one, when the Viewer was (the new one's at their next hourly run).
-            else if (edit.spenderId !== undefined) await questioned(write)
+            if (edit.payeeId !== undefined || edit.categoryId !== undefined || edit.refundOf !== undefined) await corrected(write, [id], edit.always === true ? (edit.categoryId ?? undefined) : undefined)
             return true
-          }),
+          })),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if (typeof result.ok === 'object') return c.json({ error: result.ok.refused }, 400)
@@ -478,12 +481,12 @@ export function routes(core: Core) {
         const { debitId, creditId } = c.req.valid('json')
         const linker = await linkerOf(c.var.scoped, c.var.viewer)
         const result = await written(c.var.scoped, {}, () =>
-          c.var.scoped.transaction(async (write) => {
+          c.var.scoped.transaction(thenQuestioned(core.today(), async (write) => {
             const linked = await linkByMember(write, linker, debitId, { creditId })
             // What a pair the rule had made leaves is classified again (TXN-18).
             if (!('refused' in linked)) for (const id of linked.freed) await classify(write, id)
             return linked
-          }),
+          })),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
@@ -492,7 +495,7 @@ export function routes(core: Core) {
     )
     // TXN-20: a Member unlinks a Transfer.
     .delete('/transfers/:id', async (c) => {
-      const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => unlink(write, c.req.param('id'))))
+      const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction(thenQuestioned(core.today(), (write) => unlink(write, c.req.param('id')))))
       if ('error' in result) return c.json({ error: result.error }, result.status)
       return result.ok ? c.body(null, 204) : c.json({ error: 'There is no Transfer with that id.' }, 404)
     })
@@ -505,7 +508,7 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const { captureId } = c.req.valid('json')
-        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => split(write, c.req.param('id'), captureId)))
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction(thenQuestioned(core.today(), (write) => split(write, c.req.param('id'), captureId))))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if (result.ok === undefined) return c.json({ error: 'There is no Transaction with that id.' }, 404)
         if (typeof result.ok === 'string') return c.json({ error: result.ok }, 400)
@@ -514,8 +517,13 @@ export function routes(core: Core) {
     )
     // APP-14: Finance's view of one of the Viewer's Review items, and their decision on it. Anyone else's is answered as missing.
     .get('/review/:id', async (c) => {
-      const view = await reviewView(c.var.scoped, c.req.param('id'))
+      const view = await reviewView(c.var.scoped, c.req.param('id'), core.today())
       return view ? c.json(view, 200) : c.json({ error: 'There is no Review item of yours with that id.' }, 404)
+    })
+    // CAT-13: an opened "what was this for?" item, read only then (review finding 10).
+    .get('/review/:id/questions', async (c) => {
+      const view = await questionsView(c.var.scoped, c.req.param('id'), core.today())
+      return view ? c.json(view, 200) : c.json({ error: 'There is no question of yours with that id.' }, 404)
     })
     .post(
       '/review/:id',
@@ -526,7 +534,7 @@ export function routes(core: Core) {
       async (c) => {
         const decision = c.req.valid('json')
         const linker = await linkerOf(c.var.scoped, c.var.viewer)
-        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision, linker)))
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction(thenQuestioned(core.today(), (write) => decide(write, c.req.param('id'), decision, linker, core.today()))))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ status: result.ok.ok }, 200)

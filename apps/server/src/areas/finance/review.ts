@@ -3,10 +3,10 @@ import type { Writer } from '../../core/visibility/visibility.ts'
 import { PAYS_NONE, payableCycles, settleCycle } from './bills.ts'
 import { categoriesOf, categoryName } from './catalogue.ts'
 import { absorb, candidates, categorised, classify, disagree, join, link, made, memberSet, place, reviewKinds, type Readable } from './merging.ts'
-import { corrected, refusal } from './payees.ts'
+import { corrected, refusal, setByMember } from './payees.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
-import { answeredFor, questioned, questionsOf } from './questions.ts'
+import { askedAbout, dayOf, questionsOf, summaryOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
@@ -61,7 +61,7 @@ const accountOf = (write: Writer<Tables>, id: string | null) => write.selectFrom
  * What a Member is shown to decide an item (APP-14): the alert as read; the Accounts it may go to (TXN-8, TXN-9); and, for
  * a suspected duplicate, the Transactions on its Account it may be (TXN-12).
  */
-export async function reviewView(write: Writer<Tables>, id: string) {
+export async function reviewView(write: Writer<Tables>, id: string, today: string) {
   const item = await itemOf(write, id)
   if (!item) return undefined
   const { kind, fields, readable } = item
@@ -77,14 +77,15 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const suggested = kind === 'finance.category' && item.behind ? await suggestedOf(write, item.behind) : undefined
   // CAT-24: the Cycles its payment could have paid.
   const cycles = kind === 'finance.bill-payment' && item.behind ? await payableCycles(write, item.behind) : []
-  // CAT-13: what the people paid that day were paid for.
-  const questions = kind === 'finance.payee-question' ? await questionsOf(write, item.capture_id) : undefined
+  // CAT-13: a date's questions are listed by date and count; they are read when the item is opened (`questionsView`).
+  const day = kind === 'finance.payee-question' ? await dayOf(write, item.id) : undefined
+  const asked = day === undefined ? undefined : await summaryOf(write, today, day)
   return {
     id: item.id,
     kind,
     fields,
     ...(suggested && { transaction: suggested, categories: await categoriesOf(write) }),
-    ...(questions && { questions, categories: await categoriesOf(write) }),
+    ...asked,
     accounts: [...accounts, ...into].map(({ id, name }) => ({ id, name })),
     cycles,
     candidates: [
@@ -95,17 +96,24 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   }
 }
 
+/** CAT-13: an opened question item: each person paid that date, their payments and the likeliest Categories; and the list. */
+export async function questionsView(write: Writer<Tables>, id: string, today: string) {
+  const day = await dayOf(write, id)
+  if (day === undefined) return undefined
+  return { questions: await questionsOf(write, today, day), categories: await categoriesOf(write) }
+}
+
 /**
  * A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is,
  * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9);
- * or the Cycle a payment paid, null for none (CAT-24); or what the payments to a person were for, perhaps always (CAT-14).
+ * or the Cycle a payment paid, null for none (CAT-24); or what the payments to a person it was shown were for, perhaps always (CAT-14).
  */
-export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: string } | { cycleId: string | null }
+export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: undefined } | { payeeId: string; paymentIds: string[]; categoryId: string; always?: boolean } | { cycleId: string | null }
 
 type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
 /** Carries out a Member's decision on a Finance Review item. Choosing an Account may raise a new item, for a suspected duplicate there. */
-export async function decide(write: Writer<Tables>, id: string, decision: Decision, linker: Linker): Promise<Outcome> {
+export async function decide(write: Writer<Tables>, id: string, decision: Decision, linker: Linker, today: string): Promise<Outcome> {
   const item = await itemOf(write, id)
   if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const { readable } = item
@@ -114,9 +122,9 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   if (item.kind === 'finance.refund') return decideRefund(write, item, decision)
   if (item.kind === 'finance.category') return decideCategory(write, item, decision)
   if (item.kind === 'finance.bill-payment') return decideCycle(write, item, decision)
-  if (item.kind === 'finance.payee-question') return decideQuestion(write, item, decision)
+  if (item.kind === 'finance.payee-question') return decideQuestion(write, item, decision, today)
   if ('cycleId' in decision) return { refused: 400, error: 'Only a payment that could pay several Cycles is decided with cycleId.' }
-  if ('categoryId' in decision) return { refused: 400, error: 'Only a suggested Category is decided with categoryId.' }
+  if ('categoryId' in decision) return { refused: 400, error: 'Only a suggested Category, or what a payment was for, is decided with categoryId.' }
   if (item.kind !== 'finance.duplicate') {
     if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
     const account = await eligible(write, item.person_id, item.fields).where('account.id', '=', decision.accountId).executeTakeFirst()
@@ -229,33 +237,27 @@ async function decideCategory(write: Writer<Tables>, item: { id: string; capture
   if (!item.behind) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const refused = await refusal(write, item.behind, decision)
   if (refused) return { refused: 400, error: refused }
-  const set = new Set([...(await memberSet(write, item.behind)), 'category_id'])
-  await write.update('transaction', item.behind, { category_id: decision.categoryId, category_suggested: 0, member_set: JSON.stringify([...set]) })
+  await setByMember(write, [item.behind], decision.categoryId)
   // Answers this item too.
-  await corrected(write, item.behind, decision.always === true)
+  await corrected(write, [item.behind], decision.always === true ? decision.categoryId : undefined)
   return { ok: 'merged' }
 }
 
 /**
- * CAT-14: the Spender says what one person's payments were for: just these payments, or always for this person, which sets
- * their Payee's rule. Either is a Member's edit of the Transactions (TXN-14), as `PATCH /transactions` makes it. An answer to
- * a question that is no longer open (a Member set the Category, a rule came, the payment was merged away) changes nothing.
+ * CAT-14: the Spender says what the payments to one person they were shown were for: just these, or always for this person,
+ * which sets their Payee's rule. Exactly those payments are answered, and only while each is still asked about in this item
+ * (review finding 3): one merged away, set by a Member or newly ruled is refused, and nothing changes. The answer is a
+ * Member's Category (TXN-14), as `PATCH /transactions` sets one; the rule and its catch-up are worked out once.
  */
-async function decideQuestion(write: Writer<Tables>, item: { capture_id: string }, decision: Decision): Promise<Outcome> {
-  if (!('categoryId' in decision) || decision.payeeId === undefined) return { refused: 400, error: 'Say who it is about, as payeeId, and what it was for, as categoryId.' }
-  const payments = await answeredFor(write, item.capture_id, decision.payeeId)
-  if (!payments) {
-    // It no longer asks that: what it still asks, if anything, is worked out again.
-    await questioned(write)
-    return { refused: 409, error: 'That was already answered, or is no longer asked.' }
-  }
-  const refused = await refusal(write, payments[0]!, { categoryId: decision.categoryId })
+async function decideQuestion(write: Writer<Tables>, item: { id: string }, decision: Decision, today: string): Promise<Outcome> {
+  if (!('paymentIds' in decision)) return { refused: 400, error: 'Say who it is about, as payeeId, the payments you were shown, as paymentIds, and what they were for, as categoryId.' }
+  const day = await dayOf(write, item.id)
+  const asked = day === undefined ? undefined : await askedAbout(write, today, day, decision.payeeId)
+  if (!asked || decision.paymentIds.some((id) => !asked.includes(id))) return { refused: 409, error: 'Those payments are no longer all asked about. Look at them again.' }
+  const refused = await refusal(write, decision.paymentIds[0]!, { categoryId: decision.categoryId })
   if (refused) return { refused: 400, error: refused }
-  for (const id of payments) {
-    const set = new Set([...(await memberSet(write, id)), 'category_id'])
-    await write.update('transaction', id, { category_id: decision.categoryId, category_suggested: 0, member_set: JSON.stringify([...set]) })
-    await corrected(write, id, decision.always === true)
-  }
+  await setByMember(write, decision.paymentIds, decision.categoryId)
+  await corrected(write, decision.paymentIds, decision.always === true ? decision.categoryId : undefined)
   return { ok: 'merged' }
 }
 

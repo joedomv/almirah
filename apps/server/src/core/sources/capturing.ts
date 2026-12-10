@@ -41,6 +41,8 @@ export interface Capturing<F, DB> {
   area: string
   rules: readonly Rule<F>[]
   route(capture: NewCapture<F>, write: Writer<DB>): Promise<'merged' | 'review' | 'new'>
+  /** Once after a batch of Captures from one inbox is routed, as its Member, for work done once per batch rather than per Capture. */
+  settled?(write: Writer<DB>): Promise<void>
   /** How the hourly job reads this Area's mail that no rule read (CAP-21, CAP-22). Left out, such mail waits. */
   extraction?: Extraction<F, DB>
 }

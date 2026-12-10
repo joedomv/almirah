@@ -26,9 +26,7 @@ const CATCH_UP = 200
  * model it may go to (`waiting`); nothing about the Transaction, the Account or the Member goes. The reply is untrusted
  * (`answered`). When the model cannot be asked, `ask` throws and the rest waits for the next run.
  */
-export async function categoriseRun({ scoped, names, localOnly, ask }: ModelRun<Tables>) {
-  // CAT-13: the Member's own questions, for what other Members changed or saw first since their last write (no model).
-  await scoped.transaction(questioned)
+export const categoriseRun = (today: () => string) => async ({ scoped, names, localOnly, ask }: ModelRun<Tables>) => {
   for (const { id } of await nameless(scoped)) {
     await scoped.transaction(async (write) => {
       await named(write, id)
@@ -36,6 +34,8 @@ export async function categoriseRun({ scoped, names, localOnly, ask }: ModelRun<
     })
   }
   for (const { id } of await lagging(scoped)) await scoped.transaction((write) => categorised(write, id))
+  // CAT-13: the Member's own questions, once, for what other Members changed or saw first since their last write (no model).
+  await scoped.transaction((write) => questioned(write, today()))
   const categories = (await categoriesOf(scoped)).filter((category) => category.parentId !== null)
   for (let page = await waiting(scoped, localOnly); page.length; page = await waiting(scoped, localOnly)) {
     for (const alias of page) {

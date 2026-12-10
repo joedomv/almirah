@@ -3,6 +3,7 @@ import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { capturing } from './proposed.ts'
+import { questioned } from './questions.ts'
 
 // "What was this for?": CAT-12 to CAT-15, acceptance 4 to 6 of the Categories spec. Every name and amount here is made up.
 
@@ -12,15 +13,15 @@ type As = World['signedIn']
 const [upi] = hdfcUpiDebit.fixtures
 let references = 100000000500
 
-/** A made-up UPI debit from HDFC savings ending 9914, to `to`, as the alert writes it. */
-const paid = ({ amount = '500.00', date = '05-12-26', to = 'AARAV MEHTA' }) => ({
+/** A made-up UPI debit from HDFC savings ending `account`, to `to`, as the alert writes it. */
+const paid = ({ amount = '500.00', date = '05-12-26', to = 'AARAV MEHTA', account = '9914' }) => ({
   ...upi!,
-  text: upi!.text!.replace('Rs.200.00', `Rs.${amount}`).replace('on 05-12-26', `on ${date}`).replace('no.: 100000000001', `no.: ${references++}`).replace('(RAVI KUMAR)', `(${to})`),
+  text: upi!.text!.replace('ending 9914', `ending ${account}`).replace('Rs.200.00', `Rs.${amount}`).replace('on 05-12-26', `on ${date}`).replace('no.: 100000000001', `no.: ${references++}`).replace('(RAVI KUMAR)', `(${to})`),
 })
 
 /** Asha's HDFC savings, confirmed as hers, from a first ₹150 payment (too small to ask about). Returns its id. */
-async function savings(s: World, isPrivate = false) {
-  await s.arrives(paid({ amount: '150.00', to: 'SAMPLE FIRST PAYEE' }))
+async function savings(s: World, isPrivate = false, account = '9914') {
+  await s.arrives(paid({ amount: '150.00', to: 'SAMPLE FIRST PAYEE', account }))
   const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
   const id = proposed[0]!.id
   await s.app.request(`/api/finance/accounts/${id}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: isPrivate })))
@@ -33,11 +34,17 @@ interface Question {
   likeliest: { id: string; name: string }[]
 }
 
-/** The Viewer's "what was this for?" items, each with its questions. */
+/** The Viewer's "what was this for?" items: each as Notifications lists it (its date and count), and its questions, as opened. */
 async function questionsOf(s: World, as: As = s.signedIn) {
   const { items } = await s.get<{ items: { id: string; kind: string }[] }>('/api/review', as)
   const asked = items.filter((item) => item.kind === 'finance.payee-question')
-  return Promise.all(asked.map(async (item) => ({ id: item.id, ...(await s.get<{ questions: Question[] }>(`/api/finance/review/${item.id}`, as)) })))
+  return Promise.all(
+    asked.map(async (item) => ({
+      id: item.id,
+      ...(await s.get<{ date: string; count: number }>(`/api/finance/review/${item.id}`, as)),
+      ...(await s.get<{ questions: Question[] }>(`/api/finance/review/${item.id}/questions`, as)),
+    })),
+  )
 }
 
 test('a UPI payment to a person gets "Uncategorised › People" and one question for its Spender, not for other Members (CAT-12, CAT-13, acceptance 4)', async () => {
@@ -59,7 +66,8 @@ test('a UPI payment to a person gets "Uncategorised › People" and one question
 const categoryId = async (s: World, name: string) => (await s.get<{ categories: { id: string; name: string }[] }>('/api/finance/categories')).categories.find((c) => c.name === name)!.id
 
 /** The Spender's answer to one question of an item. */
-const answer = (s: World, item: string, payeeId: string, categoryId: string, always: boolean, as: As = s.signedIn) => s.app.request(`/api/finance/review/${item}`, as(json('POST', { payeeId, categoryId, always })))
+const answer = (s: World, item: string, question: Question, categoryId: string, always: boolean, as: As = s.signedIn, paymentIds = question.payments.map((p) => p.id)) =>
+  s.app.request(`/api/finance/review/${item}`, as(json('POST', { payeeId: question.payee.id, paymentIds, categoryId, always })))
 
 /** What a payment to `to` was categorised as, by its description. */
 const categoriesTo = async (s: World, account: string, to: string) =>
@@ -72,7 +80,7 @@ test('answering "always for this person" sets their rule: the next payment to th
   await s.arrives(paid({ to: 'AARAV MEHTA' }))
   const [item] = await questionsOf(s)
   const help = await categoryId(s, 'Home & Family › Household help')
-  expect((await answer(s, item!.id, item!.questions[0]!.payee.id, help, true)).status).toBe(200)
+  expect((await answer(s, item!.id, item!.questions[0]!, help, true)).status).toBe(200)
   expect(await questionsOf(s)).toEqual([])
   await s.arrives(paid({ to: 'AARAV MEHTA', amount: '700.00', date: '06-12-26' }))
   expect(await questionsOf(s)).toEqual([])
@@ -84,7 +92,7 @@ test('answering "just this payment" sets that payment alone: the next one to the
   const account = await savings(s)
   await s.arrives(paid({ to: 'AARAV MEHTA' }))
   const [item] = await questionsOf(s)
-  expect((await answer(s, item!.id, item!.questions[0]!.payee.id, await categoryId(s, 'Home & Family › Gifts & occasions'), false)).status).toBe(200)
+  expect((await answer(s, item!.id, item!.questions[0]!, await categoryId(s, 'Home & Family › Gifts & occasions'), false)).status).toBe(200)
   expect(await questionsOf(s)).toEqual([])
   await s.arrives(paid({ to: 'AARAV MEHTA', amount: '700.00', date: '06-12-26' }))
   const [again] = await questionsOf(s)
@@ -108,6 +116,15 @@ test('five payments to people in a day show as one Notifications item; one of �
     ['Kabir Rao', 1],
     ['Meera Iyer', 1],
   ])
+  // Notifications lists the item by its date and count alone; the questions are read when it is opened (review finding 10).
+  expect(item).toMatchObject({ date: '2026-12-05', count: 5 })
+  expect(await s.get(`/api/finance/review/${item!.id}`)).not.toHaveProperty('questions')
+  // Answering the first person leaves the same item, asking about the others (review finding 11).
+  expect((await answer(s, item!.id, item!.questions[0]!, await categoryId(s, 'Home & Family › Household help'), false)).status).toBe(200)
+  const [after, ...others] = await questionsOf(s)
+  expect(others).toEqual([])
+  expect(after).toMatchObject({ id: item!.id, count: 3 })
+  expect(after!.questions.map((q) => q.payee.name)).toEqual(['Diya Sharma', 'Kabir Rao', 'Meera Iyer'])
 })
 
 test('a person paid again on a later day, while their question is open, is still one question; a new person that day is a new item (CAT-15)', async () => {
@@ -174,7 +191,7 @@ test("another Member's Category stands: the question goes within the hour, and a
   expect((await questionsOf(s)).map((i) => i.id)).toEqual([diya!.id])
   // Asha's answer to Diya's, after Ravi set it: Ravi's Category stays, and the question goes.
   await ravisCategory(diya)
-  expect((await answer(s, diya!.id, diya!.questions[0]!.payee.id, await categoryId(s, 'Home & Family › Gifts & occasions'), true)).status).toBe(409)
+  expect((await answer(s, diya!.id, diya!.questions[0]!, await categoryId(s, 'Home & Family › Gifts & occasions'), true)).status).toBe(409)
   expect(await questionsOf(s)).toEqual([])
   expect((await categoriesTo(s, account, 'DIYA SHARMA')).concat(await categoriesTo(s, account, 'AARAV MEHTA'))).toEqual(['Education › Tuition & coaching', 'Education › Tuition & coaching'])
 })
@@ -205,6 +222,8 @@ test('a plain name the bank does not mark as a person (unknown) is asked about a
   const fields = { ...upi!.fields, upi: undefined, vpa: undefined, description: 'NISHA VERMA', amountMinor: 900_00, reference: String(references++) }
   await asha.insert('capture', { id: 'made-up-capture-unknown', kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
   await asha.transaction((write: any) => capturing.route({ id: 'made-up-capture-unknown', kind: 'finance.alert.made-up', personId: s.ashaPerson, fields }, write))
+  // As the fetch job ends its batch (CAT-13).
+  await asha.transaction((write: any) => questioned(write, '2026-12-06'))
   expect(await categoriesTo(s, account, 'NISHA VERMA')).toEqual([null])
   expect((await questionsOf(s)).map((i) => i.questions.map((q) => q.payee.name))).toEqual([['Nisha Verma']])
 })
@@ -216,4 +235,54 @@ test('a question takes an answer, not Dismiss: it would only be asked again (CAT
   const [item] = await questionsOf(s)
   expect((await s.app.request(`/api/review/${item!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(409)
   expect((await questionsOf(s)).map((i) => i.id)).toEqual([item!.id])
+})
+
+test('only payments of the last 90 days are asked about: older ones stay in People (CAT-15)', async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  // The clock says 6 December 2026: 7 September is 90 days back, 8 September 89.
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '07-09-26' }))
+  await s.arrives(paid({ to: 'DIYA SHARMA', date: '08-09-26' }))
+  expect((await questionsOf(s)).flatMap((i) => i.questions.map((q) => q.payee.name))).toEqual(['Diya Sharma'])
+  expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Uncategorised › People'])
+})
+
+test('an answer covers exactly the payments it was shown: one that arrived while it was open is still asked about; one it does not ask about is refused (review finding 3)', async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '05-12-26' }))
+  const [shown] = await questionsOf(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '06-12-26', amount: '650.00' }))
+  const gifts = await categoryId(s, 'Home & Family › Gifts & occasions')
+  const question = shown!.questions[0]!
+  expect((await answer(s, shown!.id, question, gifts, false, s.signedIn, [question.payments[0]!.id, 'made-up-other-payment'])).status).toBe(409)
+  expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Uncategorised › People', 'Uncategorised › People'])
+  expect((await answer(s, shown!.id, question, gifts, false)).status).toBe(200)
+  expect((await questionsOf(s)).flatMap((i) => i.questions.flatMap((q) => q.payments.map((p) => p.amountMinor)))).toEqual([650_00])
+})
+
+test('an answer that comes after a payment it was shown was merged into another is refused, and changes nothing (review finding 3)', async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '05-12-26' }))
+  const first = (await questionsOf(s))[0]!.questions[0]!.payments[0]!.id
+  // The same payment, read with no reference, proposes Account 9915; Asha says that Account is her savings, so it moves in
+  // as a suspected duplicate of the first, and is asked about meanwhile.
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const fields = { ...upi!.fields, identifier: { type: 'account' as const, value: '9915' }, description: 'AARAV MEHTA', amountMinor: 500_00, reference: null }
+  await asha.insert('capture', { id: 'made-up-capture-again', kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
+  await asha.transaction((write: any) => capturing.route({ id: 'made-up-capture-again', kind: 'finance.alert.made-up', personId: s.ashaPerson, fields }, write))
+  const proposal = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
+  expect((await s.app.request(`/api/finance/accounts/${proposal}/confirm`, s.signedIn(json('POST', { accountId: account })))).status).toBe(200)
+  const shown = (await questionsOf(s)).flatMap((item) => item.questions.map((question) => ({ item: item.id, question }))).find(({ question }) => !question.payments.some((p) => p.id === first))!
+  expect(shown).toBeDefined()
+  // Asha says the moved payment is the first: it is merged into it, which keeps its Capture.
+  const { items } = await s.get<{ items: { id: string; kind: string }[] }>('/api/review')
+  const duplicate = items.find((item) => item.kind === 'finance.duplicate')!
+  expect((await s.app.request(`/api/finance/review/${duplicate.id}`, s.signedIn(json('POST', { transactionId: first })))).status).toBe(200)
+  // The answer, as it was shown, names a payment that is no more.
+  expect((await answer(s, shown.item, shown.question, await categoryId(s, 'Education › Tuition & coaching'), true)).status).toBe(409)
+  expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Uncategorised › People'])
+  const { payees } = await s.get<{ payees: { name: string; rule: unknown }[] }>('/api/finance/payees')
+  expect(payees.filter((payee) => payee.name === 'Aarav Mehta').every((payee) => payee.rule === null)).toBe(true)
 })
