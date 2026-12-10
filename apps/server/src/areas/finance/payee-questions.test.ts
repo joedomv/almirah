@@ -208,3 +208,12 @@ test('a plain name the bank does not mark as a person (unknown) is asked about a
   expect(await categoriesTo(s, account, 'NISHA VERMA')).toEqual([null])
   expect((await questionsOf(s)).map((i) => i.questions.map((q) => q.payee.name))).toEqual([['Nisha Verma']])
 })
+
+test('a question takes an answer, not Dismiss: it would only be asked again (CAT-13)', async () => {
+  const s = await startWithAlerts()
+  await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA' }))
+  const [item] = await questionsOf(s)
+  expect((await s.app.request(`/api/review/${item!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(409)
+  expect((await questionsOf(s)).map((i) => i.id)).toEqual([item!.id])
+})
