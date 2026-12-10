@@ -67,10 +67,11 @@ export function catalogueRoutes(core: Core) {
           if (parentId !== null && typeof parentId !== 'string') return c.json({ error: 'parentId must be a group, or null for a new group.' }, 400)
           const kind = sent?.kind ?? 'expense'
           if (kind !== 'expense' && kind !== 'income') return c.json({ error: 'kind must be expense or income.' }, 400)
-          return { name, parentId, kind: kind === 'income' ? ('income' as const) : ('expense' as const) }
+          // A new group is for spending unless it says it is for income; a Category takes its group's kind.
+          return { name, parentId, ...(kind === 'income' && { kind: 'income' as const }) }
         }),
         async (c) => {
-          const { name, parentId, kind } = c.req.valid('json')
+          const { name, parentId, kind = 'expense' } = c.req.valid('json')
           const parent = parentId ? await c.var.scoped.selectFrom('category').select(['kind', 'parent_id']).where('id', '=', parentId).executeTakeFirst() : undefined
           if (parentId && (!parent || parent.parent_id !== null)) return c.json({ error: 'A Category goes under a group: the list has two levels.' }, 400)
           const id = newId()

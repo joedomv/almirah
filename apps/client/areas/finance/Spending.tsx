@@ -14,10 +14,12 @@ interface Loaded {
   asVisibleToYou: boolean
 }
 
-// TXN-31: what a total can be grouped by. Category and Payee join these with #50.
+// TXN-31: what a total can be grouped by.
 const groupings = [
   { value: 'account', label: 'By Account' },
   { value: 'spender', label: 'By Spender' },
+  { value: 'category', label: 'By Category' },
+  { value: 'payee', label: 'By Payee' },
 ] as const
 type Grouping = (typeof groupings)[number]['value']
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, refusal } from '../../core/api'
 import type { ReviewView } from '../../core/review/Review'
 import { Body, Button, Choice, Problem, useNewest, useSubmit } from '../../core/ui'
+import { CategoryPicker, type Category } from './CategoryPicker'
 import { money } from './money'
 import { identifierText } from './ProposedAccounts'
 
@@ -10,6 +11,9 @@ interface Loaded {
   fields: { institution: string; identifier: { type: string; value: string } | null; direction: string; amountMinor: number | null; currency: string; date: string | null; description: string | null }
   accounts: { id: string; name: string }[]
   candidates: { id: string; accountId: string; accountName: string | null; date: string; amountMinor: number; currency: string; description: string | null }[]
+  /** CAT-10: the Transaction whose Category was suggested, and the list. */
+  transaction?: { payee: string | null; category: { id: string; name: string } | null }
+  categories?: Category[]
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -52,6 +56,23 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
 
   if (!loaded) return <Problem>{problem}</Problem>
   const { fields, kind } = loaded
+  if (kind === 'finance.category' && loaded.transaction) {
+    const { payee, category } = loaded.transaction
+    // CAT-10: keep the suggestion or choose another, perhaps always for its Payee (CAT-9).
+    const save = async (categoryId: string, always: boolean) => {
+      const res = await api().api.finance.review[':id'].$post({ param: { id: item.id }, json: { categoryId, always } })
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      onDecided()
+      return null
+    }
+    return (
+      <>
+        <Body>{`A payment${payee ? ` to ${payee}` : ''} of ${money(fields.amountMinor ?? 0, fields.currency)}${fields.date ? ` on ${fields.date}` : ''}.`}</Body>
+        <Body>{`Its Category, ${category?.name ?? 'none'}, was suggested, and it is a large amount. Which Category is it?`}</Body>
+        <CategoryPicker label="Which Category is it?" categories={loaded.categories ?? []} current={category?.id ?? null} payee={payee} save={save} />
+      </>
+    )
+  }
   const amount = fields.amountMinor === null ? 'an amount that could not be read' : money(fields.amountMinor, fields.currency)
   const where = fields.identifier ? ` from ${fields.institution} ${identifierText(fields.identifier)}` : ` from ${fields.institution}`
   const said = `An alert${where}: ${fields.direction === 'debit' ? 'paid' : 'received'} ${amount}${fields.description ? ` (${fields.description})` : ''}${fields.date ? ` on ${fields.date}` : ''}.`

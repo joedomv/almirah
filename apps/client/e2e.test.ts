@@ -235,7 +235,14 @@ test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirm
   const account = await ravi.open(link.getAttribute('href') ?? '')
   await account.heading('Made-up HDFC savings')
   await account.see('Account ending 9914')
-  expect(await account.list('Transactions')).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert.'])
+  // A UPI payment to a person: its Payee, and People until someone says what it was for (CAT-3, CAT-12).
+  expect(await account.list('Transactions')).toEqual([expect.stringContaining('2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert. Payee: Ravi Kumar. Category: Uncategorised › People.')])
+  // Ravi says what it was for, always for this Payee (CAT-9).
+  await account.press('button', 'Change the Category of 2026-12-05, INR 200.00')
+  await account.press('radio', 'Home & Family › Household help')
+  await account.press('switch', 'Always for Ravi Kumar')
+  await account.press('button', 'Save the Category')
+  await account.see(/Category: Home & Family › Household help\./)
 
   /** Mail arrives in Asha's Gmail, and five minutes on, the regular fetch takes it (CAP-9). */
   const arrives = async (text: string) => {
@@ -281,7 +288,8 @@ test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirm
   // Its Transaction is on the Account she chose, for Ravi too.
   const chosen = await ravi.open(link.getAttribute('href') ?? '')
   await chosen.see(/Paid INR 350\.00/)
-  expect(await chosen.list('Transactions')).toHaveLength(2)
+  // The later payment to the same Payee takes his rule (CAT-7).
+  expect(await chosen.list('Transactions')).toEqual([expect.stringContaining('Category: Home & Family › Household help.'), expect.stringContaining('Category: Home & Family › Household help.')])
 }, 120_000)
 
 test('a card bill payment, seen in a savings Account and on the card, is one Transfer, and November spending is unchanged by it (TXN-18, TXN-31, acceptance 5)', async () => {
