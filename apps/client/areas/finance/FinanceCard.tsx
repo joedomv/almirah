@@ -2,7 +2,7 @@ import { Link } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api } from '../../core/api'
-import { AsVisibleToYou, Body, Problem, size } from '../../core/ui'
+import { AsVisibleToYou, Body, Problem, size, useNewest } from '../../core/ui'
 import { money } from './money'
 
 interface NetWorth {
@@ -14,29 +14,34 @@ interface NetWorth {
  * Finance's summary card on Home (APP-9).
  * shortcut: net worth is one total for each currency until exchange rates (#57); Bills due arrive with their ticket.
  */
-export function FinanceCard() {
+export function FinanceCard({ personId }: { personId?: string | undefined }) {
   const [worth, setWorth] = useState<NetWorth>()
   const [spent, setSpent] = useState<{ totalMinor: number; currency: string; asVisibleToYou: boolean }>()
   const [problem, setProblem] = useState<string | null>(null)
+  const newestWorth = useNewest()
+  const newestSpent = useNewest()
   useEffect(() => {
-    const today = new Date().toISOString().slice(0, 10)
-    api()
-      .api.finance.spending.$get({ query: { from: `${today.slice(0, 8)}01`, to: today, by: 'account' } })
+    // Another scope: the last one's figures go at once, and only this one's are shown (APP-8).
+    setSpent(undefined)
+    setWorth(undefined)
+    setProblem(null)
+    const scope = personId === undefined ? {} : { persons: personId }
+    // This month, as the server counts it, in the Almirah's time zone (OPS-6).
+    const spending = api()
+      .api.finance.spending.$get({ query: { by: 'account', ...scope } })
       .then(async (res) => {
         if (!res.ok) throw new Error()
-        setSpent(await res.json())
+        return res.json()
       })
-      .catch(() => setProblem('Spending could not be loaded.'))
-  }, [])
-  useEffect(() => {
-    api()
-      .api.finance['net-worth'].$get()
+    newestSpent(spending, setSpent, () => setProblem('Spending could not be loaded.'))
+    const netWorth = api()
+      .api.finance['net-worth'].$get({ query: scope })
       .then(async (res) => {
         if (!res.ok) throw new Error()
-        setWorth(await res.json())
+        return res.json()
       })
-      .catch(() => setProblem('Net worth could not be loaded.'))
-  }, [])
+    newestWorth(netWorth, setWorth, () => setProblem('Net worth could not be loaded.'))
+  }, [personId, newestSpent, newestWorth])
 
   return (
     <View style={{ borderWidth: 1, borderRadius: 8, padding: 16, gap: 8 }}>

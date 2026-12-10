@@ -10,17 +10,22 @@ const people = [
   { id: 'p2', name: 'Ravi Example' },
 ]
 
-/** A made-up server: spending as asked for, by Account or by Spender, and for a scope. Records each query. */
-function server({ asVisibleToYou = false, unconverted = [] as object[] } = {}) {
+/**
+ * A made-up server: spending as asked for, by Account or by Spender, for a scope, in the month asked for or, left out, its
+ * own this month (2026-11). Records each query. `fail` makes the answers after the first few fail.
+ */
+function server({ asVisibleToYou = false, unconverted = [] as object[], failAfter = Infinity } = {}) {
   const asked: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     if (url.pathname === '/api/people') return Response.json({ people })
     asked.push(url.search)
+    if (asked.length > failAfter) return Response.json({ error: 'made-up failure' }, { status: 500 })
+    const month = url.searchParams.get('month') ?? '2026-11'
     const by = url.searchParams.get('by')
     const ravi = url.searchParams.get('persons') === 'p2'
     const groups = by === 'spender' ? [{ id: 'p2', name: 'Ravi Example', amountMinor: 45_000 }, ...(ravi ? [] : [{ id: 'p1', name: 'Asha Example', amountMinor: 20_000 }])] : [{ id: 'a1', name: 'Made-up savings', amountMinor: ravi ? 45_000 : 65_000 }]
-    return Response.json({ currency: 'INR', totalMinor: ravi ? 45_000 : 65_000, groups, unconverted, asVisibleToYou }, init)
+    return Response.json({ month, from: `${month}-01`, to: `${month}-28`, currency: 'INR', totalMinor: ravi ? 45_000 : 65_000, groups, unconverted, asVisibleToYou }, init)
   })
   return asked
 }
@@ -32,38 +37,49 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test("a month's spending, by Account, for the Household (TXN-31)", async () => {
+test("the month's spending, by Account, for the Household: the server says which month this is (TXN-31, finding 11)", async () => {
   const asked = server()
-  render(<Spending month="2026-11" />)
+  render(<Spending />)
   expect(await rows()).toEqual(['Made-up savings: INR 650.00'])
   expect(screen.getByText('Spent in 2026-11: INR 650.00')).toBeTruthy()
-  expect(asked).toEqual(['?from=2026-11-01&to=2026-11-30&by=account'])
+  expect(asked).toEqual(['?by=account'])
   expect(screen.queryByText('As visible to you')).toBeNull()
 })
 
 test('a Person chip narrows it to what they spent, and By Spender groups it by who spent it (APP-8, TXN-31)', async () => {
   const asked = server()
-  render(<Spending month="2026-11" />)
+  render(<Spending />)
   await rows()
   fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Whose spending' })).getByRole('radio', { name: 'Ravi Example' }))
   expect(await screen.findByText('Spent in 2026-11: INR 450.00')).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'By Spender' }))
   expect(await screen.findByText('Ravi Example: INR 450.00')).toBeTruthy()
-  expect(asked.at(-1)).toBe('?from=2026-11-01&to=2026-11-30&by=spender&persons=p2')
+  expect(asked.at(-1)).toBe('?by=spender&persons=p2')
 })
 
-test('the previous and next month are one press away', async () => {
+test('the previous and next month are one press away, counted from the month the server gave', async () => {
   const asked = server()
-  render(<Spending month="2026-01" />)
+  render(<Spending />)
   await rows()
   fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
-  expect(await screen.findByText('Spent in 2025-12: INR 650.00')).toBeTruthy()
-  expect(asked.at(-1)).toBe('?from=2025-12-01&to=2025-12-31&by=account')
+  expect(await screen.findByText('Spent in 2026-10: INR 650.00')).toBeTruthy()
+  expect(asked.at(-1)).toBe('?month=2026-10&by=account')
+})
+
+test('a total is shown only for what is chosen: while another loads, or when it fails, the last one is gone (finding 12)', async () => {
+  server({ failAfter: 1 })
+  render(<Spending />)
+  await screen.findByText('Spent in 2026-11: INR 650.00')
+  fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+  expect(screen.queryByText('Spent in 2026-11: INR 650.00')).toBeNull()
+  expect(await screen.findByText(/Spending could not be loaded\./)).toBeTruthy()
+  expect(screen.queryByText(/^Spent in/)).toBeNull()
+  expect(screen.queryAllByRole('listitem')).toEqual([])
 })
 
 test('a total that leaves something out says so in words, and so does an amount with no exchange rate yet (APP-10, TXN-30)', async () => {
   server({ asVisibleToYou: true, unconverted: [{ currency: 'USD', amountMinor: 1_250 }] })
-  render(<Spending month="2026-11" />)
+  render(<Spending />)
   expect(await screen.findByText('As visible to you')).toBeTruthy()
   expect(screen.getByText('Not in the total, as there is no exchange rate for its day yet: USD 12.50')).toBeTruthy()
 })

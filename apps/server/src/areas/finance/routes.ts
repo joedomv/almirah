@@ -481,10 +481,14 @@ export function routes(core: Core) {
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.
-    .get('/net-worth', async (c) => {
+    // APP-8: `persons`, a scope of Person ids joined by commas, counts only their Accounts. Left out: the whole Almirah.
+    .get('/net-worth', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
+      const { persons } = c.req.valid('query')
+      const scope = persons?.split(',').filter(Boolean)
       const totals = new Map<string, number>()
       for (const account of await accounts(c.var.scoped)) {
         if (!account.inTotals || account.balanceMinor === null) continue
+        if (scope && !scope.includes(account.ownerId ?? '')) continue
         const signed = debts.includes(account.kind) ? -account.balanceMinor : account.balanceMinor
         totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
       }

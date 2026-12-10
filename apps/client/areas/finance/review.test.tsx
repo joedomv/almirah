@@ -130,9 +130,9 @@ test('a Transaction merged from two alerts says so, and the merge can be undone 
 })
 
 /** A made-up server with one Review item and its view; records what is sent. */
-function oneItem(view: object) {
+function oneItem(view: object, kind = 'finance.transfer') {
   const calls: string[] = []
-  let items = [{ id: 'r9', kind: 'finance.transfer' }]
+  let items = [{ id: 'r9', kind }]
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
@@ -141,7 +141,7 @@ function oneItem(view: object) {
       items = []
       return Response.json({ status: 'merged' })
     }
-    return url.pathname === '/api/review' ? Response.json({ items }) : Response.json({ id: 'r9', kind: 'finance.transfer', fields, accounts: [], candidates: [], ...view })
+    return url.pathname === '/api/review' ? Response.json({ items }) : Response.json({ id: 'r9', kind, fields, accounts: [], candidates: [], ...view })
   })
   return calls
 }
@@ -186,4 +186,14 @@ test('a side of a Transfer and a refund say so in words, and a Transfer can be u
   fireEvent.click(screen.getByRole('button', { name: 'Unlink the Transfer of 2026-11-21, INR 28,750.40' }))
   await vi.waitFor(() => expect(screen.queryByText(/Transfer to another of your Accounts/)).toBeNull())
   expect(calls).toEqual(['DELETE /api/finance/transfers/x1'])
+})
+
+test('a credit that may be a refund: the Member picks the purchase it refunds, or says it refunds none (TXN-22, finding 9)', async () => {
+  const purchase = { id: 't3', accountId: 'a1', accountName: null, date: '2026-11-10', amountMinor: 50_000, currency: 'INR', direction: 'debit', description: 'MADE-UP STORE' }
+  const calls = oneItem({ fields: { ...fields, direction: 'credit', amountMinor: 500_000, description: 'MADE-UP STORE' }, candidates: [purchase] }, 'finance.refund')
+  show(<Review views={{ finance: FinanceReview }} />)
+  expect(await screen.findByText('It comes from someone this Account has paid, but it is more than was paid, or long after. Does it refund one of these?')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Not a refund' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save what it refunds' }))
+  await vi.waitFor(() => expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":null}']))
 })

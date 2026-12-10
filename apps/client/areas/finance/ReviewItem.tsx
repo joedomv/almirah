@@ -15,12 +15,20 @@ interface Loaded {
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
 const OWN = 'own'
 
-/** What each kind asks (TXN-8, TXN-9, TXN-12). */
+/** How each kind that picks a Transaction asks, and saves, its answer. */
+const picking: Record<string, { ask: string; save: string }> = {
+  'finance.duplicate': { ask: 'Which payment is it?', save: 'Save which payment it is' },
+  'finance.transfer': { ask: 'Which is its other side?', save: 'Save its other side' },
+  'finance.refund': { ask: 'Which purchase does it refund?', save: 'Save what it refunds' },
+}
+
+/** What each kind asks (TXN-8, TXN-9, TXN-12, TXN-18, TXN-22). */
 const questions: Record<string, string> = {
   'finance.no-account': 'The alert names no account. Which Account is it about?',
   'finance.two-accounts': 'The account it names matches more than one of your Accounts. Which one is it?',
   'finance.duplicate': 'It may be a payment that is already recorded. Which is it?',
   'finance.transfer': 'It may be one side of a Transfer between two of your Accounts. Which is the other side?',
+  'finance.refund': 'It comes from someone this Account has paid, but it is more than was paid, or long after. Does it refund one of these?',
   'finance.unreadable': 'Its amount or date could not be read, so it cannot become a Transaction.',
 }
 
@@ -50,13 +58,20 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
 
   const duplicate = kind === 'finance.duplicate'
   const transfer = kind === 'finance.transfer'
+  const refund = kind === 'finance.refund'
   const transactions = loaded.candidates.map((t) => ({ value: t.id, label: `${t.accountName ? `${t.accountName}: ` : ''}${t.date}. ${t.description ?? 'No description'}. ${money(t.amountMinor, t.currency)}` }))
   const accounts = loaded.accounts.map((account) => ({ value: account.id, label: account.name }))
   // A Transfer's other side is a Transaction, or for a payment its counterparty recognises, the Account it went into (TXN-19).
-  const options = duplicate ? [...transactions, { value: OWN, label: 'A payment of its own' }] : transfer ? [...transactions, ...accounts, { value: OWN, label: 'Not a Transfer' }] : accounts
+  const options = duplicate
+    ? [...transactions, { value: OWN, label: 'A payment of its own' }]
+    : transfer
+      ? [...transactions, ...accounts, { value: OWN, label: 'Not a Transfer' }]
+      : refund
+        ? [...transactions, { value: OWN, label: 'Not a refund' }]
+        : accounts
   const decide = () =>
     submit(async () => {
-      if (choice === undefined) return duplicate || transfer ? 'Choose which it is.' : 'Choose an Account.'
+      if (choice === undefined) return kind in picking ? 'Choose which it is.' : 'Choose an Account.'
       // A suspected duplicate is about one Account already: the server knows which (TXN-12).
       const isAccount = accounts.some((account) => account.value === choice)
       const json = !isAccount ? { transactionId: choice === OWN ? null : choice } : { accountId: choice }
@@ -72,9 +87,9 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
       <Body>{questions[kind] ?? ''}</Body>
       {kind !== 'finance.unreadable' && (
         <>
-          <Choice label={duplicate ? `Which payment is it? ${said}` : transfer ? `Which is its other side? ${said}` : `Which Account? ${said}`} options={options} value={choice ?? ''} onChange={setChoice} />
+          <Choice label={`${picking[kind]?.ask ?? 'Which Account?'} ${said}`} options={options} value={choice ?? ''} onChange={setChoice} />
           <Problem>{refused}</Problem>
-          <Button label={duplicate ? 'Save which payment it is' : transfer ? 'Save its other side' : 'Put it in this Account'} onPress={decide} disabled={busy} />
+          <Button label={picking[kind]?.save ?? 'Put it in this Account'} onPress={decide} disabled={busy} />
         </>
       )}
     </>

@@ -5,6 +5,8 @@ import { AsVisibleToYou, Body, Button, Choice, Problem, Screen, size, useNewest 
 import { money } from './money'
 
 interface Loaded {
+  /** The month it is for, as the server counts months: in the Almirah's time zone (OPS-6). */
+  month: string
   currency: string
   totalMinor: number
   groups: { id: string | null; name: string; amountMinor: number }[]
@@ -22,20 +24,20 @@ type Grouping = (typeof groupings)[number]['value']
 // The Household scope: every Person the Viewer can see anything of (APP-8).
 const HOUSEHOLD = 'household'
 
-/** A month as `YYYY-MM`, moved by some months. */
+/** A month as `YYYY-MM`, moved by some months: counting months, never reading this device's clock. */
 const moved = (month: string, by: number) => {
   const at = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + by, 1))
   return at.toISOString().slice(0, 7)
 }
-const lastDay = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10)
-const thisMonth = () => new Date().toISOString().slice(0, 7)
 
 /**
  * Spending for a month (TXN-31): debits minus refunds, leaving out Transfers, over the Accounts the Viewer sees, for the
- * Household or one Person, by Account or by Spender. Every state is said in words (APP-23).
+ * Household or one Person, by Account or by Spender. It opens on the month the server says it is, in the Almirah's time
+ * zone, and shows a total only for what is chosen now. Every state is said in words (APP-23).
  */
-export function Spending({ month: first = thisMonth() }: { month?: string }) {
-  const [month, setMonth] = useState(first)
+export function Spending() {
+  // Undefined: this month, as the server counts it.
+  const [month, setMonth] = useState<string>()
   const [by, setBy] = useState<Grouping>('account')
   const [scope, setScope] = useState(HOUSEHOLD)
   const [people, setPeople] = useState<{ id: string; name: string }[]>([])
@@ -54,8 +56,10 @@ export function Spending({ month: first = thisMonth() }: { month?: string }) {
   }, [])
 
   useEffect(() => {
+    // What was shown is for another choice: it goes at once, and only this choice's answer, if it comes, is shown.
+    setLoaded(undefined)
     setProblem(null)
-    const query = { from: `${month}-01`, to: lastDay(month), by, ...(scope !== HOUSEHOLD && { persons: scope }) }
+    const query = { ...(month !== undefined && { month }), by, ...(scope !== HOUSEHOLD && { persons: scope }) }
     const answer = api()
       .api.finance.spending.$get({ query })
       .then(async (res) => {
@@ -71,13 +75,13 @@ export function Spending({ month: first = thisMonth() }: { month?: string }) {
       <Choice label="Whose spending" options={scopes} value={scope} onChange={setScope} />
       <Choice label="Group" options={groupings} value={by} onChange={setBy} />
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button label="Previous month" onPress={() => setMonth((was) => moved(was, -1))} />
-        <Button label="Next month" onPress={() => setMonth((was) => moved(was, 1))} />
+        <Button label="Previous month" onPress={() => loaded && setMonth(moved(loaded.month, -1))} disabled={!loaded} />
+        <Button label="Next month" onPress={() => loaded && setMonth(moved(loaded.month, 1))} disabled={!loaded} />
       </View>
       {loaded && (
         <>
           <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
-            {`Spent in ${month}: ${money(loaded.totalMinor, loaded.currency)}`}
+            {`Spent in ${loaded.month}: ${money(loaded.totalMinor, loaded.currency)}`}
           </Text>
           <AsVisibleToYou when={loaded.asVisibleToYou} />
           {loaded.groups.length === 0 && <Body>No spending in this month.</Body>}

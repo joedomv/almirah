@@ -592,3 +592,13 @@ test("this month is the Almirah's own: at 00:30 on 1 December in Kolkata it is D
   expect(await spending(s, '')).toMatchObject({ month: '2026-12', from: '2026-12-01', to: '2026-12-31', totalMinor: 50_000 })
   expect(await spending(s, 'month=2026-11')).toMatchObject({ month: '2026-11', from: '2026-11-01', to: '2026-11-30', totalMinor: 0 })
 })
+
+test("net worth for a scope of Persons counts their Accounts only, as Home's chips ask (APP-8, finding 13)", async () => {
+  const s = await startWithAlerts()
+  for (const [name, ownerId, as] of [['Made-up Asha cash', s.ashaPerson, s.signedIn], ['Made-up Ravi cash', s.raviPerson, s.asRavi]] as const) {
+    await s.app.request('/api/finance/accounts', as(json('POST', { name, kind: 'cash', currency: 'INR', ownerId, balanceMinor: ownerId === s.ashaPerson ? 1_000 : 2_000 })))
+  }
+  const worth = async (query: string) => (await s.get<{ totals: { amountMinor: number }[] }>(`/api/finance/net-worth${query}`)).totals
+  expect(await worth('')).toEqual([{ currency: 'INR', amountMinor: 3_000 }])
+  expect(await worth(`?persons=${s.raviPerson}`)).toEqual([{ currency: 'INR', amountMinor: 2_000 }])
+})
