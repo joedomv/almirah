@@ -27,6 +27,11 @@ export interface AlertFields {
   /** The other side, as the alert writes it. The Payee is found from it later (#50). */
   description: string | null
   reference: string | null
+  /**
+   * The standing instruction, e-mandate or NACH mandate it was paid or will be paid under (its SI id, Mandate ID or UMRN): it
+   * names every payment of one Bill, so it suggests the Bill and matches its Cycles (CAT-17, CAT-24). Never a reference (TXN-10).
+   */
+  instruction?: string
   /** Paid by UPI: a payment to an individual's name is a payment to a person (CAT-3). */
   upi?: true
   /** The UPI handle the money went to, as the bank shows it: a merchant's says so (CAT-3). */

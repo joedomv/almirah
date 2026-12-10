@@ -20,6 +20,7 @@ const fields = (id: string, amountMinor: number, description: string, date: stri
   date,
   description,
   reference: null,
+  instruction: 'Qw3rTy7UiO',
 })
 
 /**
@@ -32,7 +33,7 @@ export const iciciSiUpcoming: Rule<AlertFields> = {
   from: ICICI,
   pattern: new RegExp(
     [
-      String.raw`^Your payment of INR (?<amount>[\d,.]{1,20}) towards (?<description>[^©]{1,100}?) through Standing Instruction \w{1,40} `,
+      String.raw`^Your payment of INR (?<amount>[\d,.]{1,20}) towards (?<description>[^©]{1,100}?) through Standing Instruction (?<instruction>\w{1,40}) `,
       String.raw`is due on (?<day>\d{2})/(?<month>\d{2})/(?<year>\d{4}) and will be debited from your ICICI Bank Credit Card (?<card>\d{4})\. `,
       String.raw`Click here to cancel this Debit or your Standing Instruction\. Sincerely, Team ICICI Bank$`,
     ].join(''),
@@ -47,6 +48,7 @@ export const iciciSiUpcoming: Rule<AlertFields> = {
     date: dated(g.day!, g.month!, g.year!),
     description: g.description!,
     reference: null,
+    instruction: g.instruction!,
   }),
   fixtures: [
     { from: 'ICICI Bank <cards@icici.bank.in>', subject: SUBJECT, text: alert('5521', '274.55', 'Shopmart', '29/11/2026'), fields: fields('5521', 27_455, 'Shopmart', '2026-11-29') },

@@ -20,6 +20,7 @@ const fields = (id: string, amountMinor: number, description: string, date: stri
   date,
   description,
   reference: null,
+  instruction: 'Qw3rTy7UiO',
 })
 
 /**
@@ -33,7 +34,7 @@ export const iciciSiPaid: Rule<AlertFields> = {
   pattern: new RegExp(
     [
       String.raw`^We have successfully processed your payment of INR (?<amount>[\d,.]{1,20}) towards (?<description>[^©]{1,100}?), `,
-      String.raw`with Standing Instruction \w{1,40}, on (?<day>\d{2})/(?<month>\d{2})/(?<year>\d{4}), through your ICICI Bank Credit Card (?<card>\d{4})\. `,
+      String.raw`with Standing Instruction (?<instruction>\w{1,40}), on (?<day>\d{2})/(?<month>\d{2})/(?<year>\d{4}), through your ICICI Bank Credit Card (?<card>\d{4})\. `,
       String.raw`Click here to manage your Standing Instructions\. Sincerely, Team ICICI Bank$`,
     ].join(''),
   ),
@@ -47,6 +48,7 @@ export const iciciSiPaid: Rule<AlertFields> = {
     date: dated(g.day!, g.month!, g.year!),
     description: g.description!,
     reference: null,
+    instruction: g.instruction!,
   }),
   fixtures: [
     { from: 'ICICI Bank <cards@icici.bank.in>', subject: SUBJECT, text: alert('5521', '274.55', 'Shopmart', '29/11/2026'), fields: fields('5521', 27_455, 'Shopmart', '2026-11-29') },
