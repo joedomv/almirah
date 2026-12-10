@@ -2,7 +2,7 @@ import { sql, type Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
-import { hdfcUpiDebit } from './areas/finance/rules/hdfc-upi-debit.ts'
+import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { createFakeGoogle, startSignedIn } from './test-support.ts'
 

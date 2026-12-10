@@ -1,8 +1,8 @@
 import type { Capturing, NewCapture } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import type { AlertFields } from './rules/alert.ts'
-import { rules } from './rules/index.ts'
+import type { AlertFields } from './parsers/alert.ts'
+import { rules } from './parsers/index.ts'
 import type { FinanceTables } from './schema/tables.ts'
 
 // Finance's tables, the Captures behind Transactions, and the People it names.

@@ -3,7 +3,7 @@ import { ALMIRAH } from '../../core/secrets/secrets.ts'
 import { addressOf } from '../../core/sources/capturing.ts'
 import { createFakeGoogle, startSignedIn } from '../../test-support.ts'
 import { spenderOf } from './proposed.ts'
-import { hdfcUpiDebit } from './rules/hdfc-upi-debit.ts'
+import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 
 // From an alert in a Member's Gmail to a Transaction on a confirmed Account: CAP-15 to CAP-17, TXN-6 to TXN-8, TXN-16, TXN-17.
 
