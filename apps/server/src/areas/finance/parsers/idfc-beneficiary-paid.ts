@@ -1,6 +1,6 @@
 import type { Rule } from '../../../core/core.ts'
 import { dated, minorUnits, type AlertFields } from './alert.ts'
-import { IDFC } from './banks.ts'
+import { IDFC, IDFC_GREETING } from './banks.ts'
 
 // The real wording and layout, seen 2026-12-06; every name, amount, date and UTR here is made up.
 const alert = (beneficiary: string, amount: string, date: string, how: string, utr: string) =>
@@ -30,7 +30,7 @@ export const idfcBeneficiaryPaid: Rule<AlertFields> = {
   from: IDFC,
   pattern: new RegExp(
     [
-      String.raw`^Dear [^,]{0,100}, Greetings from IDFC FIRST Bank\. Your beneficiary (?<description>[^©]{1,100}?) has received ₹ ?(?<amount>[\d,.]{1,20}) `,
+      IDFC_GREETING + String.raw`Your beneficiary (?<description>[^©]{1,100}?) has received ₹ ?(?<amount>[\d,.]{1,20}) `,
       String.raw`on (?<day>\d{2})-(?<month>\d{2})-(?<year>\d{4}) transferred via \w{1,20} UTR (?<reference>\w{1,40})\. `,
       String.raw`This is an auto generated e-mail\. Please do not reply\.$`,
     ].join(''),
@@ -65,6 +65,12 @@ export const idfcBeneficiaryPaid: Rule<AlertFields> = {
       from: 'transactionalerts@idfcfirstbank.com',
       subject: 'Your transfers this month',
       text: `Dear , your transfers:\n${alert('RAVI KUMAR', '1,000,000.00', '04-11-2026', 'RTGS', 'IDFBR62026110400000001')}`,
+    },
+    {
+      // A summary that opens with its own greeting, then copies the alert: the recipient is a name, never a sentence.
+      from: 'transactionalerts@idfcfirstbank.com',
+      subject: SUBJECT,
+      text: `Dear Customer: here is a copy of your last alert. ${alert('RAVI KUMAR', '1,000,000.00', '04-11-2026', 'RTGS', 'IDFBR62026110400000001')}`,
     },
   ],
 }

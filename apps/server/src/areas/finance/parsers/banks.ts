@@ -22,3 +22,6 @@ export const HDFC_CARD_HELP = String.raw` Important Note: If you did not authori
 
 /** Gmail's plain text of an ICICI credit card standing instruction notice: the message, then the sign-off, in a table. */
 export const inIciciNoticeLayout = (message: string) => `| |\n\n| |\n| ${message} |\n| |\n| Sincerely, Team ICICI Bank |`
+
+/** IDFC's greeting, flattened: the account holder's name in capitals, or none ("Dear ,"); never a sentence, so a mail that copies an alert under its own greeting is not read. */
+export const IDFC_GREETING = String.raw`^Dear (?:[A-Z][A-Z.' ]{0,60}[A-Z.])?, Greetings from IDFC FIRST Bank\. `
