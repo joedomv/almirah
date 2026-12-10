@@ -242,3 +242,29 @@ test('an upcoming notice sets the amount and due date of its Bill\'s Cycle (CAT-
   await s.arrives({ ...iciciSiUpcoming.fixtures[0]!, text: iciciSiUpcoming.fixtures[0]!.text!.replace('29/11/2026', '29/12/2026').replace('274.55', '301.00') })
   expect((await bills(s))[0]!.cycles).toEqual([expect.objectContaining({ dueOn: '2026-12-29', expectedMinor: 30_100 })])
 })
+
+/** A day passes, so the daily Bills job runs as each Member. */
+async function daily(s: World) {
+  s.clock.now += DAY
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+}
+
+const gym = (date: string, amountMinor: number) => ({ description: 'MADE-UP FITNESS STUDIO', date, amountMinor })
+
+test.each([
+  ['three monthly payments, amounts within 20%', 1, [gym('2026-09-05', 150_000), gym('2026-10-08', 165_000), gym('2026-11-04', 150_000)]],
+  ['two monthly payments', 0, [gym('2026-10-05', 150_000), gym('2026-11-05', 150_000)]],
+  ['three payments, one five days off the month', 0, [gym('2026-09-05', 150_000), gym('2026-10-10', 150_000), gym('2026-11-05', 150_000)]],
+  ['three monthly payments, one 25% above', 0, [gym('2026-09-05', 150_000), gym('2026-10-05', 187_500), gym('2026-11-05', 150_000)]],
+])('%s to one Payee: %i Bill suggestions (CAT-18, acceptance 8)', async (_what, count, payments) => {
+  const s = await startWithAlerts()
+  const { accountId } = await shared(s)
+  for (const payment of payments) await captured(s, payment)
+  await daily(s)
+  const found = await suggestions(s)
+  expect(found).toHaveLength(count)
+  if (count) expect(found[0]).toMatchObject({ accountId, name: expect.stringMatching(/fitness/i), payeeId: expect.any(String), expectedMinor: 150_000, dueOn: '2026-12-04', instruction: null, fixed: false })
+  // Made once: the next day does not suggest it again.
+  await daily(s)
+  expect(await suggestions(s)).toHaveLength(count)
+})

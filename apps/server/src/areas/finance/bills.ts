@@ -209,3 +209,47 @@ export async function confirmSuggestion(write: Writer<Tables>, id: string, today
   await firstCycle(write, bill, first)
   return true
 }
+
+/** CAT-18: how many payments, how far off a month apart, and how far apart in amount, make a repeated payment a Bill. */
+export const REPEATS = 3
+const MONTH_SLACK_DAYS = 4
+
+const daysBetween = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / (24 * 60 * 60_000)
+
+/**
+ * CAT-18: the latest run of payments that are monthly within four days of each other, with amounts within 20% of each other.
+ * `payments` are one Payee's on one Account, oldest first.
+ */
+export function steadyRun<P extends { on_date: string; amount_minor: number }>(payments: readonly P[]): P[] {
+  const run: P[] = []
+  for (const payment of [...payments].reverse()) {
+    const later = run[0]
+    if (later && daysBetween(nextDue(payment.on_date, { every: 'month', every_days: null }), later.on_date) > MONTH_SLACK_DAYS) break
+    const amounts = [...run, payment].map((p) => p.amount_minor)
+    if (5 * Math.max(...amounts) > 6 * Math.min(...amounts)) break
+    run.unshift(payment)
+  }
+  return run
+}
+
+/** CAT-18: suggests a Bill for each Payee paid steadily from an Account the Viewer sees, unless the Account has one for it already. */
+export async function suggestRepeated(write: Writer<Tables>) {
+  const payments = await write
+    .selectFrom('transaction')
+    .innerJoin('account', 'account.id', 'transaction.account_id')
+    .innerJoin('payee', 'payee.id', 'transaction.payee_id')
+    .select(['transaction.account_id', 'transaction.payee_id', 'payee.name', 'transaction.on_date', 'transaction.amount_minor'])
+    .where('account.proposed_for', 'is', null)
+    .where('transaction.direction', '=', 'debit')
+    .orderBy('transaction.on_date')
+    .orderBy('transaction.id')
+    .execute()
+  const byPayee = Map.groupBy(payments, (p) => `${p.account_id} ${p.payee_id}`)
+  for (const group of byPayee.values()) {
+    const run = steadyRun(group)
+    const last = run.at(-1)
+    if (run.length < REPEATS || !last) continue
+    const fixed = run.every((p) => p.amount_minor === last.amount_minor) ? 1 : 0
+    await suggest(write, { account_id: last.account_id, kind: 'payee', name: last.name, payee_id: last.payee_id, instruction: null, expected_minor: last.amount_minor, first_due: nextDue(last.on_date, { every: 'month', every_days: null }), fixed })
+  }
+}

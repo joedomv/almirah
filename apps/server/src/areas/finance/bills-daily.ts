@@ -1,4 +1,5 @@
 import type { Scoped } from '../../core/visibility/visibility.ts'
+import { suggestRepeated } from './bills.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { billed } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
@@ -8,7 +9,7 @@ export const BILLS_EVERY_MS = 24 * 60 * 60_000
 
 /**
  * Finance's daily Bills job, run for each Member as them (`core.memberJob`): the upcoming notices still waiting for their
- * Account are tried again (CAP-19).
+ * Account are tried again (CAP-19); Payees paid steadily get a suggested Bill (CAT-18).
  */
 export async function billsDaily(scoped: Scoped<Tables>) {
   await scoped.transaction(async (write) => {
@@ -19,5 +20,6 @@ export async function billsDaily(scoped: Scoped<Tables>) {
       const status = await billed(write, { id: capture.id, personId: capture.person_id, fields: { ...fields, amountMinor: fields.amountMinor, date: fields.date } })
       if (status !== 'new') await write.update('capture', capture.id, { status })
     }
+    await suggestRepeated(write)
   })
 }
