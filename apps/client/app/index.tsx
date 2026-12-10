@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { ScrollView } from 'react-native'
 import { FinanceCard } from '../areas/finance/FinanceCard'
-import { backupCalls } from '../core/api'
+import { backupCalls, onboardingCalls } from '../core/api'
 import { BackupNotice } from '../core/manage/Backups'
+import { GetStarted } from '../core/shell/GetStarted'
 import { ScopeChips } from '../core/shell/ScopeChips'
 import { useMe } from '../core/shell/session'
 import { Screen } from '../core/ui'
@@ -12,12 +14,17 @@ export default function Home() {
   const { almirah, member } = useMe()
   const [scope, setScope] = useState<string>()
   return (
-    // A Limited Member is not given the Almirah's record (HH-21), so not its name either.
-    <Screen title={almirah.name || 'Almirah'}>
-      {/* APP-26: the backup warning, for the Full Members who can act on it. */}
-      {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
-      <ScopeChips value={scope} onChange={setScope} />
-      <FinanceCard personId={scope} />
-    </Screen>
+    // It scrolls: the Get started card is long, more so at a large text size (APP-23).
+    <ScrollView>
+      {/* A Limited Member is not given the Almirah's record (HH-21), so not its name either. */}
+      <Screen title={almirah.name || 'Almirah'}>
+        {/* APP-26: the backup warning, for the Full Members who can act on it. */}
+        {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
+        {/* APP-24, APP-31: the Member's own checklist, until it is done or dismissed. */}
+        <GetStarted calls={onboardingCalls} home />
+        <ScopeChips value={scope} onChange={setScope} />
+        <FinanceCard personId={scope} />
+      </Screen>
+    </ScrollView>
   )
 }

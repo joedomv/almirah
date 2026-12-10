@@ -6,6 +6,8 @@ import { Body } from '../ui'
 
 // APP-15. Sections not built yet (Areas) join this list as they arrive.
 const sections = [
+  // APP-25: where a dismissed "Get started" card is reopened. Every Member has one.
+  { href: '/manage/get-started', label: 'Get started', limited: true },
   { href: '/manage/people', label: 'People', limited: false },
   { href: '/manage/accounts', label: 'Accounts', limited: true },
   // A Limited Member connects their own Gmail here; the guide and the Tracked senders are a Full Member's.

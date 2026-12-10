@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { Onboarding, OnboardingCalls } from '../api'
+import { GetStarted } from './GetStarted'
+
+vi.mock('expo-router', () => ({
+  Link: ({ href, children, accessibilityLabel }: { href: string; children: React.ReactNode; accessibilityLabel: string }) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
+afterEach(cleanup)
+
+const card: Onboarding = {
+  show: true,
+  dismissed: false,
+  steps: [
+    { key: 'backups', title: 'Set up backups', href: '/manage/backups', state: 'to do', detail: 'You chose "later".' },
+    { key: 'gmail', title: 'Connect Gmail', href: '/manage/sources', state: 'done', detail: 'Your Gmail is connected.' },
+    { key: 'history', title: 'Load history', href: '/manage/sources', state: 'to do', detail: 'Loading in the background: 1,204 messages handled so far.' },
+  ],
+}
+
+const calls = (loaded: Onboarding, over: Partial<OnboardingCalls> = {}): OnboardingCalls => ({ load: vi.fn().mockResolvedValue(loaded), change: vi.fn().mockResolvedValue(loaded), ...over })
+
+test('each step links to the screen that does it, and says its state in words, not colour alone (APP-23, APP-24, APP-30)', async () => {
+  render(<GetStarted calls={calls(card)} home />)
+  const list = await screen.findByRole('list', { name: 'Get started' })
+  const links = within(list).getAllByRole('link')
+  expect(links.map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')])).toEqual([
+    ['Set up backups: to do', '/manage/backups'],
+    ['Connect Gmail: done', '/manage/sources'],
+    ['Load history: to do', '/manage/sources'],
+  ])
+  expect(within(list).getByText('Loading in the background: 1,204 messages handled so far.')).toBeTruthy()
+})
+
+test('any step but backups can be skipped, and the card can be dismissed (APP-25)', async () => {
+  const c = calls(card, { change: vi.fn().mockResolvedValue({ ...card, show: false, dismissed: true }) })
+  render(<GetStarted calls={c} home />)
+  await screen.findByRole('list', { name: 'Get started' })
+  expect(screen.queryByRole('button', { name: 'Skip Set up backups' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Skip Connect Gmail' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Skip Load history' }))
+  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ skipped: ['history'] }))
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss Get started' }))
+  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ dismissed: true }))
+  await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull())
+})
+
+test('dismissed, the card is gone from Home and reopened from Manage (APP-25)', async () => {
+  const gone = { ...card, show: false, dismissed: true }
+  const { unmount } = render(<GetStarted calls={calls(gone)} home />)
+  await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull())
+  unmount()
+  const c = calls(gone, { change: vi.fn().mockResolvedValue(card) })
+  render(<GetStarted calls={c} />)
+  await screen.findByRole('list', { name: 'Get started' })
+  fireEvent.click(screen.getByRole('button', { name: 'Show Get started on Home' }))
+  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ dismissed: false }))
+})

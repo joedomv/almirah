@@ -41,7 +41,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Manage
 
-- **APP-15** Manage lists: People, Accounts, Sources, Documents, Categories, Areas, AI models, Backups, Devices and sign-in, and Status. A Limited Member sees only the sections they can use: Accounts, Sources, Documents, and Devices and sign-in.
+- **APP-15** Manage lists: Get started, People, Accounts, Sources, Documents, Categories, Areas, AI models, Backups, Devices and sign-in, and Status. A Limited Member sees only the sections they can use: Get started, Accounts, Sources, Documents, and Devices and sign-in.
 
 ### Private
 

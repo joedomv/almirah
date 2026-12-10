@@ -298,3 +298,23 @@ export const backupCalls: BackupCalls = {
   removeTarget: async (id) => done(await api().api.backups.targets[':id'].$delete({ param: { id } }), 'Could not remove the target. Try again.'),
   runNow: async () => done(await api().api.backups.run.$post(), 'Could not start a backup. Try again.'),
 }
+
+/** The "Get started" card (APP-24, APP-25): each step's state, worked out by the server from the Member's records. */
+export type Onboarding = { show: boolean; dismissed: boolean; steps: { key: string; title: string; href: string; state: 'to do' | 'done' | 'skipped'; detail: string }[] }
+export interface OnboardingCalls {
+  load(): Promise<Onboarding>
+  /** Dismisses or reopens the card, or sets the steps skipped; resolves to the card as it now stands. */
+  change(patch: { dismissed?: boolean; skipped?: string[] }): Promise<Onboarding>
+}
+export const onboardingCalls: OnboardingCalls = {
+  load: async () => {
+    const res = await api().api.onboarding.$get()
+    if (!res.ok) throw new Error()
+    return res.json()
+  },
+  change: async (patch) => {
+    const res = await api().api.onboarding.$patch({ json: patch })
+    if (!res.ok) throw new Error((await refusal(res)) ?? 'Could not save that. Try again.')
+    return res.json()
+  },
+}
