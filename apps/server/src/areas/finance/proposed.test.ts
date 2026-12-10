@@ -11,7 +11,7 @@ const [upi] = hdfcUpiDebit.fixtures
 const start = startWithAlerts
 
 interface Proposed {
-  proposed: { id: string; institution: string; kind: string; currency: string; identifiers: { type: string; value: string }[]; transactions: number }[]
+  proposed: { id: string; institution: string; kind: string; currency: string; identifiers: { type: string; value: string }[]; transactions: number; emails: number }[]
 }
 
 test("an HDFC UPI debit alert becomes a Capture of its kind, with the fields its rule read, and who and what produced it (CAP-15 to CAP-17)", async () => {
@@ -36,7 +36,7 @@ test('an alert for an account the Almirah does not know proposes one, seen only 
   const s = await start()
   await s.arrives()
   const ashas = await s.get<Proposed>('/api/finance/accounts/proposed')
-  expect(ashas.proposed).toEqual([{ id: expect.any(String), name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 1 }])
+  expect(ashas.proposed).toEqual([{ id: expect.any(String), name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 1, emails: 1 }])
   // Not among the Accounts until it is confirmed, for her either.
   expect((await s.get<{ accounts: unknown[] }>('/api/finance/accounts')).accounts).toEqual([])
   // Ravi, a Full Member too, sees nothing of it anywhere.
@@ -286,4 +286,12 @@ test('an alert sent as HTML only is read from its words, and its Capture keeps t
   const [capture] = await s.seen(s.ashaPerson, 'capture')
   expect(capture).toMatchObject({ kind: 'finance.alert.hdfc.upi-debit', status: 'merged', raw_text: expect.stringContaining('Rs.<span style="font-weight:bold">350.00</span>') })
   expect(JSON.parse(capture.fields)).toEqual(html.fields)
+})
+
+test('each proposed Account says how many emails it was proposed from: two alerts for one payment are one Transaction and two emails (APP-29)', async () => {
+  const s = await start()
+  await s.arrives({ ...upi!, messageId: '<made-up-first@example.test>' })
+  await s.arrives({ ...upi!, messageId: '<made-up-second@example.test>' })
+  const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  expect([proposed!.transactions, proposed!.emails]).toEqual([1, 2])
 })

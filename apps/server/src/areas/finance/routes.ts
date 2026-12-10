@@ -307,11 +307,20 @@ export function routes(core: Core) {
         .selectFrom('account')
         .select(['account.id', 'account.name', 'account.institution', 'account.kind', 'account.currency'])
         .select((eb) => eb.selectFrom('transaction').whereRef('transaction.account_id', '=', 'account.id').select((count) => count.fn.countAll<number>().as('n')).as('transactions'))
+        // APP-29: the emails behind its Transactions; two alerts for one payment are one Transaction.
+        .select((eb) =>
+          eb
+            .selectFrom('transaction_capture')
+            .innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id')
+            .whereRef('transaction.account_id', '=', 'account.id')
+            .select((count) => count.fn.count<number>('transaction_capture.capture_id').distinct().as('n'))
+            .as('emails'),
+        )
         .where('account.proposed_for', 'is not', null)
         .orderBy('account.id')
         .execute()
       const identifiers = await identifiersOf(c.var.scoped, rows.map((row) => row.id))
-      return c.json({ proposed: rows.map((row) => ({ ...row, transactions: Number(row.transactions ?? 0), identifiers: identifiers(row.id) })) }, 200)
+      return c.json({ proposed: rows.map((row) => ({ ...row, transactions: Number(row.transactions ?? 0), emails: Number(row.emails ?? 0), identifiers: identifiers(row.id) })) }, 200)
     })
     // TXN-8: the Member names it, gives it an Owner and a Private setting; or it is one of their Accounts already, which takes its identifier and Transactions.
     .post(
