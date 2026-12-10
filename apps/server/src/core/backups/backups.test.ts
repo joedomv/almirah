@@ -128,19 +128,66 @@ test('snapshots are kept for 7 days, 4 weeks and 12 months: the newest of each (
   ])
 })
 
-/** An rclone that hangs on every run for a target whose configuration says `hang = yes`, and is the real one otherwise. */
+/**
+ * The real rclone, except for a target whose configuration asks it to misbehave: `hang = yes` hangs every run,
+ * `fail_rcat = yes` fails every upload of a key (so every Snapshot), `fail_lsjson = yes` fails every listing.
+ */
 async function hangingRclone() {
   const real = await testRclone()
   const file = join(mkdtempSync(join(tmpdir(), 'almirah-rclone-')), 'rclone')
-  writeFileSync(file, `#!/bin/sh\nif [ -n "$RCLONE_CONFIG_ALMIRAHTARGET_HANG" ]; then exec sleep 600; fi\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  const fails = (verb: string, key: string) => `  if [ "$a" = ${verb} ] && [ -n "$RCLONE_CONFIG_ALMIRAHTARGET_${key}" ]; then exit 1; fi`
+  writeFileSync(file, ['#!/bin/sh', 'if [ -n "$RCLONE_CONFIG_ALMIRAHTARGET_HANG" ]; then exec sleep 600; fi', 'for a in "$@"; do', fails('rcat', 'FAIL_RCAT'), fails('lsjson', 'FAIL_LSJSON'), 'done', `exec "${real}" "$@"`, ''].join('\n'), { mode: 0o755 })
   return file
 }
+
+/** A misbehaving target added to `s`, and backups that use `hangingRclone`. */
+async function misbehaving(s: Awaited<ReturnType<typeof backingUp>>, config: string, { first = false } = {}) {
+  await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up bad drive', config: `type = local\n${config}`, folder: mkdtempSync(join(tmpdir(), 'almirah-remote-')) })))
+  // Tried before the good target when `first`.
+  if (first) await s.db.updateTable('backup_target').set({ added_at: 0 }).where('name', '=', 'Made-up bad drive').execute()
+  return createBackups({ db: s.db, secrets: s.secrets, dataDir: s.dataDir, keysDir: s.keysDir, masterKey: s.masterKey, rclone: await hangingRclone(), timeoutMs: 1_500, now: () => s.clock.now, log: () => {} })
+}
+
+test('a target whose Snapshots keep failing stays failing, though Document copies with nothing to send come and go (review finding 9, OPS-23)', async () => {
+  const s = await backingUp()
+  const backups = await misbehaving(s, 'fail_rcat = yes')
+  await Promise.all(await backups.copyDocuments())
+  await Promise.all(await backups.snapshot())
+  s.clock.now += 25 * 60 * 60_000
+  await Promise.all(await backups.snapshot())
+  // Nothing new to send: the copy reaches no target, so it says nothing of the Snapshots' failure.
+  await Promise.all(await backups.copyDocuments())
+  const bad = (await s.targets())[1]!
+  expect(bad).toMatchObject({ failing: true })
+})
+
+test('a weekly check whose listing fails is a failure, not an empty target (review finding 9, OPS-22)', async () => {
+  const s = await backingUp()
+  const backups = await misbehaving(s, 'fail_lsjson = yes')
+  await Promise.all(await backups.copyDocuments())
+  await Promise.all(await backups.check())
+  expect((await s.targets())[1]).toMatchObject({ checkedAt: null, failingSince: s.clock.now })
+})
+
+test('the weekly check repairs a damaged file without holding the job runner, and a hung target does not hold up the others (review finding 10, OPS-22)', async () => {
+  const s = await backingUp()
+  await s.after(5)
+  const backups = await misbehaving(s, 'hang = yes', { first: true })
+  writeFileSync(s.file, 'made-up damage')
+  const started = Date.now()
+  const queued = await backups.check()
+  expect(Date.now() - started).toBeLessThan(1_000)
+  // The good target, second in line, checks and repairs while the first still hangs.
+  await queued[1]
+  expect(Date.now() - started).toBeLessThan(1_400)
+  expect(readFileSync(s.file).equals(Buffer.from(s.pdf))).toBe(true)
+  await Promise.all(queued)
+})
 
 test('a target that hangs delays neither the job runner nor another target, is stopped after its time, and after a day of failing every Full Member is told (OPS-23)', async () => {
   const s = await backingUp()
   const asRavi = await s.join()
-  await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up hanging drive', config: 'type = local\nhang = yes', folder: mkdtempSync(join(tmpdir(), 'almirah-remote-')) })))
-  const backups = createBackups({ db: s.db, secrets: s.secrets, dataDir: s.dataDir, keysDir: s.keysDir, masterKey: s.masterKey, rclone: await hangingRclone(), timeoutMs: 1_500, now: () => s.clock.now, log: () => {} })
+  const backups = await misbehaving(s, 'hang = yes')
   const states = async () => {
     const body: { targets: { name: string; lastSnapshotAt: number | null; failing: boolean }[] } = await (await s.app.request('/api/backups/targets', asRavi())).json()
     return body.targets
@@ -150,7 +197,7 @@ test('a target that hangs delays neither the job runner nor another target, is s
   const [disk, hanging] = await backups.snapshot()
   expect(Date.now() - started).toBeLessThan(1_000)
   await disk
-  expect(await states()).toEqual([expect.objectContaining({ name: 'Made-up USB disk', lastSnapshotAt: s.clock.now }), expect.objectContaining({ name: 'Made-up hanging drive', lastSnapshotAt: null })])
+  expect(await states()).toEqual([expect.objectContaining({ name: 'Made-up USB disk', lastSnapshotAt: s.clock.now }), expect.objectContaining({ name: 'Made-up bad drive', lastSnapshotAt: null })])
   await hanging
   expect(Date.now() - started).toBeLessThan(10_000)
 

@@ -20,6 +20,10 @@ const CONFIG = 'backup-target:'
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
+/** How many damaged files the weekly check tries to repair from each target in one pass (OPS-22): the rest wait a week, or their next read. */
+const REPAIRS_PER_CHECK = 20
+/** The kinds of backup work, each with its own failure record (OPS-23). */
+type Work = 'copy' | 'snapshot' | 'check'
 
 export type BackupTables = Pick<Database, 'backup_target' | 'almirah'>
 
@@ -116,9 +120,12 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
   /**
    * Queues `work` on each target, in the background. A target does one piece of work at a time, and holds at most one
    * waiting piece of each kind: so a target that hangs delays only itself, by at most `timeoutMs` a run, and its queue
-   * never grows. A failure is recorded; one lasting a day is shown to every Full Member (OPS-23).
+   * never grows. A failure is recorded against that kind of work alone, and cleared only when the same kind next reaches
+   * the target: `work` resolves to undefined when it had nothing to do there. One lasting a day is shown to every Full
+   * Member (OPS-23).
    */
-  const forEachTarget = async (kind: string, work: (target: Target, env: Record<string, string>) => Promise<Partial<Database['backup_target']>>) => {
+  const forEachTarget = async (kind: Work, work: (target: Target, env: Record<string, string>) => Promise<Partial<Database['backup_target']> | undefined>) => {
+    const failing = `${kind}_failing_since` as const
     const queued: Promise<void>[] = []
     for (const target of await targets()) {
       const lane = lanes.get(target.id) ?? { tail: Promise.resolve(), waiting: new Set<string>() }
@@ -131,10 +138,10 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
           const env = await envOf(target)
           if (!env) throw new SafeError('This target cannot be used before the backup password is set.')
           const patch = await work(target, env)
-          await db.updateTable('backup_target').set({ ...patch, failing_since: null }).where('id', '=', target.id).execute()
+          if (patch) await db.updateTable('backup_target').set({ ...patch, [failing]: null }).where('id', '=', target.id).execute()
         } catch (e) {
-          log(`Backing up to "${target.name}" failed: ${safeMessage(e)}`)
-          await db.updateTable('backup_target').set({ failing_since: sql`coalesce(failing_since, ${now()})` }).where('id', '=', target.id).execute()
+          log(`Backing up to "${target.name}" failed (${kind}): ${safeMessage(e)}`)
+          await db.updateTable('backup_target').set({ [failing]: sql`coalesce(${sql.ref(failing)}, ${now()})` }).where('id', '=', target.id).execute()
         }
       })
         .catch((e: unknown) => log(`Backing up could not record its outcome: ${safeMessage(e)}`))
@@ -165,7 +172,7 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
       .where('hash', 'not in', db.selectFrom('document_copy').select('hash').where('target_id', '=', target.id))
       .execute()
     const whole = unsent.map((row) => row.hash).filter((hash) => local(hash))
-    if (!whole.length) return {}
+    if (!whole.length) return undefined
     await rclone.run(['copy', '--files-from-raw', '-', documentsDir, inSafe('documents')], env, whole.map(documentPath).join('\n'))
     const at = now()
     for (const hash of whole) await db.insertInto('document_copy').values({ id: newId(), target_id: target.id, hash, copied_at: at }).onConflict((c) => c.doNothing()).execute()
@@ -179,19 +186,24 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
   const fetch = async (hash: string): Promise<Buffer | undefined> => {
     if (!/^[0-9a-f]{64}$/.test(hash)) return undefined
     for (const target of await targets()) {
-      const env = await envOf(target)
-      if (!env) continue
-      const bytes = await rclone.run(['cat', inSafe(`documents/${documentPath(hash)}`)], env).catch(() => undefined)
-      if (!bytes || sha256(bytes) !== hash) continue
-      const path = join(documentsDir, documentPath(hash))
-      mkdirSync(join(documentsDir, hash.slice(0, 2)), { recursive: true })
-      const aside = `${path}.${newId()}.part`
-      writeFileSync(aside, bytes, { flag: 'wx' })
-      renameSync(aside, path)
-      log(`A Document's file was damaged or missing, and was restored from "${target.name}".`)
-      return bytes
+      const env = await envOf(target).catch(() => undefined)
+      const bytes = env && (await fetchFrom(target, env, hash))
+      if (bytes) return bytes
     }
     return undefined
+  }
+
+  /** A Document's file from one target, verified against its hash and put back on disk; undefined if it has none whole. */
+  const fetchFrom = async (target: Target, env: Record<string, string>, hash: string) => {
+    const bytes = await rclone.run(['cat', inSafe(`documents/${documentPath(hash)}`)], env).catch(() => undefined)
+    if (!bytes || sha256(bytes) !== hash) return undefined
+    const path = join(documentsDir, documentPath(hash))
+    mkdirSync(join(documentsDir, hash.slice(0, 2)), { recursive: true })
+    const aside = `${path}.${newId()}.part`
+    writeFileSync(aside, bytes, { flag: 'wx' })
+    renameSync(aside, path)
+    log(`A Document's file was damaged or missing, and was restored from "${target.name}".`)
+    return bytes
   }
 
   return {
@@ -207,7 +219,7 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
     },
 
     /** Starts sending new Documents to every target (OPS-17). */
-    copyDocuments: () => forEachTarget('documents', copyDocuments),
+    copyDocuments: () => forEachTarget('copy', copyDocuments),
 
     /**
      * Starts a snapshot (OPS-18): the database copied with `VACUUM INTO`, consistent while the server runs, and the master
@@ -240,10 +252,13 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
      * Manage → Backups and the Full Members' notice until then.
      */
     async check() {
-      const hashes = (await db.selectFrom('document').select('hash').distinct().execute()).map((row) => row.hash)
-      for (const hash of hashes) if (!local(hash)) await fetch(hash)
       return forEachTarget('check', async (target, env) => {
-        const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '-R', '--files-only', inSafe('documents')], env).catch(() => Buffer.from('[]'))).toString())
+        const hashes = (await db.selectFrom('document').select('hash').distinct().execute()).map((row) => row.hash)
+        // Repair in this target's own queue, so a target that hangs holds up only itself; a bounded number a pass.
+        for (const hash of hashes.filter((h) => !local(h)).slice(0, REPAIRS_PER_CHECK)) await fetchFrom(target, env, hash)
+        // Made first, so a target that has no Documents yet lists as empty; any other failure to list is a failure.
+        await rclone.run(['mkdir', inSafe('documents')], env)
+        const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '-R', '--files-only', '--no-mimetype', '--no-modtime', inSafe('documents')], env)).toString())
         const there = new Set(listed.map((entry) => entry.Name))
         const missing = hashes.filter((hash) => !there.has(hash))
         if (missing.length) await db.deleteFrom('document_copy').where('target_id', '=', target.id).where('hash', 'in', missing).execute()
@@ -256,8 +271,12 @@ export function createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone
       while (pending.size) await Promise.allSettled([...pending])
     },
 
-    /** Whether a target's failures have lasted a day (OPS-23). */
-    failing: (failingSince: number | null) => failingSince !== null && now() - failingSince >= DAY,
+    /** Since when any of a target's work has been failing, and whether for a day (OPS-23). */
+    failing(target: Pick<Database['backup_target'], 'copy_failing_since' | 'snapshot_failing_since' | 'check_failing_since'>) {
+      const since = [target.copy_failing_since, target.snapshot_failing_since, target.check_failing_since].filter((at) => at !== null)
+      const failingSince = since.length ? Math.min(...since) : null
+      return { failingSince, failing: failingSince !== null && now() - failingSince >= DAY }
+    },
   }
 }
 
@@ -296,8 +315,7 @@ export function backupsRoutes({ core, db, visibility, secrets, backups }: { core
           folder: row.folder,
           lastSnapshotAt: row.last_snapshot_at,
           lastCopyAt: row.last_copy_at,
-          failingSince: row.failing_since,
-          failing: backups.failing(row.failing_since),
+          ...backups.failing(row),
           checkedAt: row.checked_at,
           missing: row.missing,
         }))

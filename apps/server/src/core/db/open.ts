@@ -76,7 +76,7 @@ export interface Database {
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }
   /** Where backups go (OPS-14): an rclone remote, whose configuration is the secret `backup-target:<id>`. */
-  backup_target: { id: string; name: string; folder: string; added_at: number; last_snapshot_at: number | null; last_copy_at: number | null; failing_since: number | null; checked_at: number | null; missing: number | null }
+  backup_target: { id: string; name: string; folder: string; added_at: number; last_snapshot_at: number | null; last_copy_at: number | null; copy_failing_since: number | null; snapshot_failing_since: number | null; check_failing_since: number | null; checked_at: number | null; missing: number | null }
   /** A Document's file, by hash, already on a target (OPS-17). */
   document_copy: { id: string; target_id: string; hash: string; copied_at: number }
 }
