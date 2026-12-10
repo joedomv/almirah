@@ -40,7 +40,7 @@ function server({ on = true } = {}) {
     if (path === '/api/ask' && request.method === 'POST') {
       const answer = 'You spent ₹1,000.00 in December 2026. As visible to you.'
       state.conversations = [{ id: 'c1', title: body.question, messages: [{ question: body.question, answer, links: [link] }] }]
-      return Response.json({ conversationId: 'c1', answer, verified: true, links: [link], steps: [{ tool: 'spending_summary', input: { scope: 'almirah' }, result: { total: '1000.00' } }], asVisibleToYou: true })
+      return Response.json({ conversationId: 'c1', answer, verified: true, links: [link], steps: [{ tool: 'spending_summary', input: { scope: 'almirah' }, result: { total: '₹1,000.00' } }], asVisibleToYou: true })
     }
     return Response.json({ error: 'made-up: not found' }, { status: 404 })
   })
@@ -62,7 +62,7 @@ test('a Member asks a question and reads the answer, the records it used as link
   const used = screen.getByRole('list', { name: 'Records this answer used' })
   expect(within(used).getByRole('link', { name: 'Account: Made-up savings' }).getAttribute('href')).toBe('/manage/account?id=a1')
   fireEvent.click(screen.getByRole('button', { name: 'How I got this' }))
-  expect(within(screen.getByRole('list', { name: 'How I got this' })).getByText(/spending_summary.*1000\.00/)).toBeTruthy()
+  expect(within(screen.getByRole('list', { name: 'How I got this' })).getByText(/spending summary.*₹1,000\.00/)).toBeTruthy()
   // Kept in past conversations; the next question continues it.
   expect(await screen.findByText('You asked: How much did we spend in December?')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'And in November?' } })
@@ -99,4 +99,22 @@ test('a past conversation can be deleted, or all of them (ASK-18)', async () => 
   fireEvent.click(await screen.findByRole('button', { name: 'Delete “A made-up question?”' }))
   expect(await screen.findByText('No conversations yet.')).toBeTruthy()
   expect(sent.some((request) => request.method === 'DELETE' && request.path === '/api/ask/conversations/c1')).toBe(true)
+})
+
+test('beside the question box, the Member is told what is sent and what deleting does (review findings 5, 13)', async () => {
+  server()
+  render(<Ask />)
+  expect(await screen.findByText(/What you type is sent to the AI model as you typed it, names included/)).toBeTruthy()
+  expect(screen.getByText(/Deleting a conversation removes it from the Almirah's live database; backup Snapshots made before then still hold it until they age out\./)).toBeTruthy()
+})
+
+test('"How I got this" reads as labelled sentences, not JSON (review finding 15)', async () => {
+  server()
+  render(<Ask />)
+  fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'How much?' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'How I got this' }))
+  const [step] = within(screen.getByRole('list', { name: 'How I got this' })).getAllByRole('listitem')
+  expect(step!.textContent).toBe('Step 1: spending summary. Asked for: scope almirah. Result: total ₹1,000.00.')
+  expect(step!.textContent).not.toMatch(/[{}"]/)
 })

@@ -27,6 +27,21 @@ const SUGGESTED = ['How much did we spend this month?', 'What did we spend most 
 
 const kinds: Record<string, string> = { account: 'Account', transaction: 'Transaction' }
 
+/** "notListed" as words: "not listed". */
+const words = (key: string) => key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()
+
+/** A tool's input or result as labelled plain text a screen reader reads well (review finding 15). */
+function plain(value: unknown): string {
+  if (Array.isArray(value)) return value.map(plain).join('; ')
+  if (value && typeof value === 'object') {
+    const record: Record<string, unknown> = { ...value }
+    const { name, ...rest } = record
+    const fields = Object.entries(rest).map(([key, item]) => `${words(key)} ${plain(item)}`)
+    return typeof name === 'string' ? `${name}: ${fields.join(', ')}` : fields.join(', ')
+  }
+  return String(value)
+}
+
 function Heading({ children }: { children: string }) {
   return (
     <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
@@ -125,6 +140,7 @@ export function Ask({ about }: { about?: { table: string; id: string } }) {
           {about && !conversationId && <Body>{`Asking about this ${kinds[about.table] ?? 'record'}.`}</Body>}
           {conversationId && <Body>Your next question continues this conversation.</Body>}
           <Field label="Your question" value={question} onChangeText={setQuestion} multiline />
+          <Body>{"What you type is sent to the AI model as you typed it, names included, though your Almirah's people are named by stand-ins in it."}</Body>
           <Button label={busy ? 'Asking…' : 'Ask'} onPress={ask} disabled={busy || !question.trim()} />
           {conversationId && <Button label="New conversation" onPress={() => { setConversationId(undefined); setAnswered(undefined) }} disabled={busy} />}
           {!answered && (
@@ -149,7 +165,7 @@ export function Ask({ about }: { about?: { table: string; id: string } }) {
               {answered.steps.length === 0 && <Body>No tool was used.</Body>}
               {answered.steps.map((step, at) => (
                 <View role="listitem" key={at}>
-                  <Body>{`Step ${at + 1}: ${step.tool}, asked for ${JSON.stringify(step.input)}. Result: ${JSON.stringify(step.result)}`}</Body>
+                  <Body>{`Step ${at + 1}: ${words(step.tool)}. Asked for: ${plain(step.input)}. Result: ${plain(step.result)}.`}</Body>
                 </View>
               ))}
             </View>
@@ -176,6 +192,7 @@ export function Ask({ about }: { about?: { table: string; id: string } }) {
         ))}
       </View>
       {conversations.length > 0 && <Button label="Delete all conversations" onPress={() => remove()} disabled={busy} />}
+      <Body>{"Deleting a conversation removes it from the Almirah's live database; backup Snapshots made before then still hold it until they age out."}</Body>
     </Screen>
   )
 }

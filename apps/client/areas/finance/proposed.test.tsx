@@ -102,6 +102,14 @@ test('the Account screen shows its identifiers and its Transactions, each state 
   expect(calls).toContain('GET /api/finance/transactions?accountId=a2')
 })
 
+test('opened from an answer\'s link, the Account screen marks the Transaction it cited (review finding 14)', async () => {
+  server({ accounts: [joint] })
+  show(<Account id="a2" transaction="t1" />)
+  const rows = within(await screen.findByRole('list', { name: 'Transactions' })).getAllByRole('listitem')
+  expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+  expect(within(rows[0]!).getByText('The Transaction Ask linked to.')).toBeTruthy()
+})
+
 test('an Account with no Transactions yet says so', async () => {
   server({ transactions: [] })
   show(<Account id="a2" />)

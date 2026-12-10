@@ -17,7 +17,8 @@ interface Loaded {
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** One Account: its identifiers and its Transactions, newest first (TXN-3, TXN-16). Every state is said in words (APP-23). */
-export function Account({ id }: { id: string }) {
+/** `transaction`: the one an Ask answer linked to, marked in the list (review finding 14). */
+export function Account({ id, transaction }: { id: string; transaction?: string }) {
   const [loaded, setLoaded] = useState<Loaded>()
   const [problem, setProblem] = useState<string | null>(null)
   const newest = useNewest()
@@ -88,7 +89,8 @@ export function Account({ id }: { id: string }) {
       {loaded && transactions.length === 0 && <Body>No Transactions yet.</Body>}
       <View role="list" aria-label="Transactions" style={{ gap: 8 }}>
         {transactions.map((t) => (
-          <View role="listitem" key={t.id}>
+          <View role="listitem" key={t.id} aria-current={t.id === transaction ? true : undefined}>
+            {t.id === transaction && <Body>The Transaction Ask linked to.</Body>}
             <Body>
               {t.date}. {t.description ?? 'No description'}. {t.direction === 'debit' ? 'Paid' : 'Received'} {money(t.amountMinor, t.currency)}. Spender: {spender(t.spenderId)}.{' '}
               {t.status === 'provisional' ? 'Provisional, from an alert.' : 'Confirmed by a statement.'}

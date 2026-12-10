@@ -111,7 +111,7 @@ test('with AI off for a Member, Ask sends no request, and says so; turned on aga
   expect((await ask(s, 'How much did we spend in December?')).status).toBe(200)
 })
 
-test('deleting a conversation removes it for good; deleting all removes every one (ASK-18, acceptance 10)', async () => {
+test('deleting a conversation removes its rows from the live database, its messages too; deleting all removes every one (ASK-18, acceptance 10, review finding 13)', async () => {
   const s = await startWithAlerts({ asker: fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.')) })
   await december(s)
   const first = (await ask(s, 'How much did we spend in December?')).body.conversationId
@@ -120,7 +120,7 @@ test('deleting a conversation removes it for good; deleting all removes every on
   expect((await s.app.request(`/api/ask/conversations/${first}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   const { conversations } = await s.get<{ conversations: { id: string }[] }>('/api/ask/conversations')
   expect(conversations.map((c) => c.id)).toEqual([second])
-  // Gone from the database itself, its messages too.
+  // Its rows are gone from the live database (backup Snapshots made before then are not touched).
   expect(await s.db.selectFrom('conversation').select('id').where('id', '=', first).execute()).toEqual([])
   expect(await s.db.selectFrom('message').select('id').where('conversation_id', '=', first).execute()).toEqual([])
   expect((await s.app.request(`/api/ask/conversations/${first}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)

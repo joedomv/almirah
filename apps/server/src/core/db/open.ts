@@ -110,7 +110,7 @@ export async function openDatabase(options: OpenOptions): Promise<Db> {
   try {
     sqlite.pragma('journal_mode = WAL')
     sqlite.pragma('foreign_keys = ON')
-    // What is deleted is overwritten, not left in free pages: a deleted conversation is gone for good (ASK-18).
+    // What is deleted is overwritten in the live database, not left in its free pages (ASK-18). Snapshots made before keep it.
     sqlite.pragma('secure_delete = ON')
 
     const applied = appliedMigrations(sqlite)
