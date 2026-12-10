@@ -26,7 +26,7 @@ async function start({ dataDir = mkdtempSync(join(tmpdir(), 'almirah-')), setupP
   const lines: string[] = []
   const clock = { now: Date.parse('2026-01-01T00:00:00Z') }
   const secrets = createSecrets({ db, masterKey })
-  const app = await createApp({ db, secrets, clientDir, publicUrl, setupPassword: given ?? undefined, log: (line) => lines.push(line), now: () => clock.now })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), clientDir, publicUrl, setupPassword: given ?? undefined, log: (line) => lines.push(line), now: () => clock.now })
   const unlock = (pw: string) => app.request('http://almirah.example.test/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: pw }) })
   const pair = async (pw = given ?? loggedCode()!) => {
     const page = await (await unlock(pw)).text()

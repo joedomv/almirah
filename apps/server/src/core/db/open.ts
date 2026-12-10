@@ -56,7 +56,10 @@ export interface Database {
     fields: string | null
     produced_by: string | null
     status: Generated<'new' | 'merged' | 'review' | 'ignored'>
+    /** The Document it came from, if any. */
+    document_id?: string | null
   }
+  document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; locked: Generated<number>; added_at: number }
 }
 
 export type Db = Kysely<Database>

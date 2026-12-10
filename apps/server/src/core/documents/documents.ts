@@ -1,0 +1,217 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { validator } from 'hono/validator'
+import type { Kysely } from 'kysely'
+import type { Core, SignedIn } from '../core.ts'
+import { newId } from '../db/id.ts'
+import type { Database, Db } from '../db/open.ts'
+import type { Secrets } from '../secrets/secrets.ts'
+import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
+import { openPdf } from './pdf.ts'
+
+/** The largest file kept, uploaded or attached (CAP-29). */
+export const MAX_FILE = 25 * 1024 * 1024
+/** A Person's PDF passwords are secrets named with this, then an id; the owner is the Person (ADR 0007). */
+const PASSWORD = 'pdf-password:'
+/** The kind of the Capture made for each Document as it arrives: Review asks for its password while it is locked (CAP-31). */
+export const DOCUMENT = 'document'
+
+export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person'>
+
+export const documentTables: Record<string, Declaration> = {
+  document: { owner: 'owner_id', private: 'private', example: { hash: 'e'.repeat(64), type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
+}
+
+/** The kinds of file kept, each known by its first bytes and its file name's extension. */
+const KINDS = [
+  { type: 'application/pdf', extensions: ['pdf'], magic: [0x25, 0x50, 0x44, 0x46, 0x2d] },
+  { type: 'image/png', extensions: ['png'], magic: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+  { type: 'image/jpeg', extensions: ['jpg', 'jpeg'], magic: [0xff, 0xd8, 0xff] },
+]
+
+/** A file that is not kept, and why, in words fit to show, with the status to answer. */
+export class Unfit extends Error {
+  status: 413 | 415
+  constructor(message: string, status: 413 | 415 = 415) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** A file checked and its bytes kept, ready to be recorded as a Document. */
+export interface Checked {
+  hash: string
+  type: string
+  name: string
+  /** A PDF that none of its Owner's stored passwords opens yet. */
+  locked: boolean
+}
+
+/** The name a Member sees: the last part of what they sent, printable, never a path. */
+const nameOf = (sent: string, type: string) => {
+  const last = sent.split(/[/\\]/).pop() ?? ''
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what is stripped
+  const clean = last.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 200)
+  return clean || `document.${KINDS.find((k) => k.type === type)?.extensions[0] ?? 'bin'}`
+}
+
+/**
+ * Documents (CAP-29 to CAP-32, ADR 0008): files kept once by content hash in `dir`, each recorded with an Owner and a
+ * Private flag. The bytes are only ever handed out after the record is read through `scoped(viewer)`.
+ */
+export function createDocuments({ dir, secrets }: { dir: string; secrets: Secrets }) {
+  const pathOf = (hash: string) => {
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Not a content hash.')
+    return join(dir, hash.slice(0, 2), hash)
+  }
+
+  /** The PDF passwords a Person has stored. For opening files only: never in an answer or a log. */
+  const passwordsOf = async (personId: string) => {
+    const names = (await secrets.names(personId)).filter((name) => name.startsWith(PASSWORD))
+    const values = await Promise.all(names.map((name) => secrets.get(name, personId)))
+    return values.filter((value) => value !== undefined)
+  }
+
+  return {
+    passwordsOf,
+
+    /** A Document's bytes, by the hash of a record already read through `scoped`. */
+    bytes: (hash: string) => readFile(pathOf(hash)),
+
+    /** Deletes a file no Document names any more. */
+    drop: (hash: string) => rmSync(pathOf(hash), { force: true }),
+
+    /**
+     * Outside any transaction: checks the file is a kind kept and what it claims to be, keeps its bytes (once per hash,
+     * CAP-32), and for a PDF tries the passwords `ownerId` has stored (CAP-31). Throws `Unfit` for a file not kept.
+     */
+    async check(bytes: Uint8Array, sentName: string, claimedType: string, ownerId: string): Promise<Checked> {
+      if (bytes.length > MAX_FILE) throw new Unfit('The file is larger than 25 MB.', 413)
+      const kind = KINDS.find((k) => k.magic.every((byte, i) => bytes[i] === byte))
+      if (!kind) throw new Unfit('Only PDF, PNG and JPEG files can be kept.')
+      const extension = /\.([^.]+)$/.exec(sentName)?.[1]?.toLowerCase()
+      const claimed = claimedType.split(';')[0]?.trim().toLowerCase()
+      if ((extension && !kind.extensions.includes(extension)) || (claimed && claimed !== 'application/octet-stream' && claimed !== kind.type)) {
+        throw new Unfit('The file is not what its name or type says it is.')
+      }
+      let locked = false
+      if (kind.type === 'application/pdf') {
+        try {
+          locked = (await openPdf(bytes, await passwordsOf(ownerId))) === 'locked'
+        } catch {
+          throw new Unfit('The file is not a PDF that can be read.')
+        }
+      }
+      const hash = createHash('sha256').update(bytes).digest('hex')
+      const path = pathOf(hash)
+      mkdirSync(join(dir, hash.slice(0, 2)), { recursive: true })
+      // Written aside, then renamed: a file under its hash is always whole.
+      const aside = `${path}.${newId()}.part`
+      writeFileSync(aside, bytes, { flag: 'wx' })
+      renameSync(aside, path)
+      return { hash, type: kind.type, name: nameOf(sentName, kind.type), locked }
+    },
+
+    /**
+     * Inside the write: the Document for a checked file, owned by `ownerId`, and its Capture. When its Owner already has
+     * that file, it is the one Document they had (CAP-32): `created` is false and nothing is written.
+     */
+    async record(write: Writer<DocumentTables>, file: Checked, { ownerId, isPrivate, source }: { ownerId: string; isPrivate: boolean; source: 'upload' | 'gmail' }, now: number) {
+      const had = await write.selectFrom('document').select(['id', 'locked']).where('owner_id', '=', ownerId).where('hash', '=', file.hash).executeTakeFirst()
+      if (had) return { id: had.id, locked: had.locked === 1, created: false }
+      const id = newId()
+      await write.insert('document', { id, hash: file.hash, type: file.type, name: file.name, owner_id: ownerId, private: isPrivate ? 1 : 0, source, locked: file.locked ? 1 : 0, added_at: now })
+      // Review asks its Owner for the password while it is locked (CAP-31). Private to them, as every new Capture is.
+      await write.insert('capture', { id: newId(), kind: DOCUMENT, person_id: ownerId, private: 1, source, raw_text: file.name, document_id: id, status: file.locked ? 'review' : 'new' })
+      return { id, locked: file.locked, created: true }
+    },
+  }
+}
+
+export type Documents = ReturnType<typeof createDocuments>
+
+/**
+ * `/api/documents`: upload (CAP-29), list, a Document's bytes, and giving a PDF password (CAP-31).
+ * Holds the database only to keep a password in the same transaction as the Documents it opens.
+ */
+export function documentsRoutes({ core, db, visibility, documents, secrets }: { core: Core; db: Db; visibility: Visibility; documents: Documents; secrets: Secrets }) {
+  const tooLarge = bodyLimit({ maxSize: MAX_FILE + 64 * 1024, onError: (c) => c.json({ error: 'The file is larger than 25 MB.' }, 413) })
+  return (
+    new Hono<SignedIn<DocumentTables>>()
+      .get('/', core.signedIn<DocumentTables>(), async (c) => {
+        const rows = await c.var.scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'locked', 'source', 'added_at']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
+        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, locked: row.locked === 1, source: row.source, addedAt: row.added_at }))
+        return c.json({ documents: list, asVisibleToYou: await c.var.scoped.hidesAny('document') }, 200)
+      })
+      // CAP-29: a file from the web or the iOS app, owned by the Member who sends it.
+      .post(
+        '/',
+        core.signedIn<DocumentTables>(),
+        tooLarge,
+        validator('form', (form, c) => {
+          const file = form.file
+          if (!(file instanceof File)) return c.json({ error: 'Choose a file to upload.' }, 400)
+          return { file, private: form.private === 'true' ? 'true' : 'false' }
+        }),
+        async (c) => {
+          const { viewer, scoped } = c.var
+          const { file, private: isPrivate } = c.req.valid('form')
+          let checked: Checked
+          try {
+            checked = await documents.check(new Uint8Array(await file.arrayBuffer()), file.name, file.type, viewer.personId)
+          } catch (e) {
+            if (e instanceof Unfit) return c.json({ error: e.message }, e.status)
+            throw e
+          }
+          const { id, locked, created } = await scoped.transaction((write) => documents.record(write, checked, { ownerId: viewer.personId, isPrivate: isPrivate === 'true', source: 'upload' }, core.now()))
+          return c.json({ id, locked }, created ? 201 : 200)
+        },
+      )
+      // A Document's bytes, only after its record is read as the Viewer: as protected as the record (HH-21).
+      .get('/:id/file', core.signedIn<DocumentTables>(), async (c) => {
+        const document = await c.var.scoped.selectFrom('document').select(['hash', 'type', 'name']).where('id', '=', c.req.param('id')).executeTakeFirst()
+        if (!document) return c.json({ error: 'No such Document.' }, 404)
+        const bytes = await documents.bytes(document.hash)
+        return c.body(new Uint8Array(bytes), 200, {
+          'content-type': document.type,
+          // Saved, never rendered from the Almirah's own origin, never sniffed as anything else.
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(document.name)}`,
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "sandbox; default-src 'none'",
+          'cache-control': 'private, no-store',
+        })
+      })
+      // CAP-31: a password for the Member's own locked PDFs. Kept, encrypted and write-only, only when it opens one of them.
+      .post(
+        '/passwords',
+        core.signedIn<DocumentTables>(),
+        validator('json', (body: unknown, c) => {
+          const sent = typeof body === 'object' && body !== null ? { ...body } : {}
+          const password = 'password' in sent && typeof sent.password === 'string' ? sent.password : ''
+          if (!password || password.length > 200) return c.json({ error: 'Type the password that opens the PDF.' }, 400)
+          return { password }
+        }),
+        async (c) => {
+          const { viewer, scoped } = c.var
+          const { password } = c.req.valid('json')
+          const locked = await scoped.selectFrom('document').select(['id', 'hash']).where('owner_id', '=', viewer.personId).where('locked', '=', 1).execute()
+          const opened: string[] = []
+          for (const document of locked) if ((await openPdf(await documents.bytes(document.hash), [password])) !== 'locked') opened.push(document.id)
+          if (!opened.length) return c.json({ error: 'That password opens none of your locked PDFs.' }, 422)
+          const known = (await documents.passwordsOf(viewer.personId)).includes(password)
+          await db.transaction().execute(async (trx: Kysely<Database>) => {
+            const write = visibility.writerIn<DocumentTables>(viewer, trx)
+            if (!known) await secrets.set(`${PASSWORD}${newId()}`, viewer.personId, password, trx)
+            for (const id of opened) await write.update('document', id, { locked: 0 })
+            const waiting = await write.selectFrom('capture').select('id').where('kind', '=', DOCUMENT).where('status', '=', 'review').where('document_id', 'in', opened).execute()
+            for (const capture of waiting) await write.update('capture', capture.id, { status: 'new' })
+          })
+          return c.json({ opened: opened.length }, 200)
+        },
+      )
+  )
+}

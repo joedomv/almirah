@@ -4,7 +4,9 @@ import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
 import { addressOf } from './core/sources/capturing.ts'
-import { createFakeGoogle, startSignedIn } from './test-support.ts'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createFakeGoogle, madeUpPdf, startSignedIn } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
 // one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
@@ -61,6 +63,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
     ignore: ['leftAt'],
     last: true,
   },
+  // The digest hashes the records' ids, which differ between the servers; the records themselves are compared.
+  'GET /api/members/me/archive': { body: undefined, ignore: ['digest'] },
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // The Account proposed from the alert in Asha's inbox, on the server that has it (TXN-8).
@@ -78,7 +82,22 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'DELETE /api/sources/gmail/pending': { body: {} },
   'DELETE /api/sources/gmail': { body: {} },
   'POST /api/sources/senders': { body: { address: 'made-up-shop.example', area: 'finance' } },
+  // A fresh form each time: the same made-up PDF, uploaded by whoever sends it.
+  'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
+  // The password of the locked PDF Asha uploaded on both servers.
+  'POST /api/documents/passwords': { body: { password: 'made-up-pass' } },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
+}
+
+// Made once, so both servers get the same bytes: each new one is encrypted with fresh random keys.
+const uploadedPdf = await madeUpPdf('Made-up uploaded statement')
+const lockedPdf = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-256' })
+
+/** A form that uploads one file (CAP-29). */
+const upload = (bytes: Uint8Array, name: string) => {
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(bytes)], name))
+  return form
 }
 
 type Row = Record<string, unknown>
@@ -112,6 +131,8 @@ async function world(privateIds?: Record<string, string>) {
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
+  // A locked PDF of Asha's, waiting for its password (CAP-31).
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: upload(lockedPdf, 'made-up-locked.pdf') }))
   // And another account Asha agreed to on Google, waiting for her to confirm it (CAP-1).
   await consentAs('asha-other@example.test')
   const db: Kysely<any> = s.db // the suite walks every table by name
@@ -143,6 +164,12 @@ async function world(privateIds?: Record<string, string>) {
       if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId
       await db.insertInto(table).values(row).execute()
+      // A Document's file, so its bytes can be read and archived.
+      if (table === 'document') {
+        const hash = String(row.hash)
+        mkdirSync(join(s.dataDir, 'documents', hash.slice(0, 2)), { recursive: true })
+        writeFileSync(join(s.dataDir, 'documents', hash.slice(0, 2), hash), 'made-up document bytes')
+      }
     }
     for (const table of Object.keys(ids)) await add(table)
   }
@@ -205,7 +232,8 @@ async function answers({ app, here }: typeof without, as: (init?: RequestInit) =
   for (const { key, route, method, path, fixture } of requests) {
     const get = async (p: string) => (await app.request(p, as())).json()
     const sentBody = typeof fixture?.body === 'function' ? await fixture.body(here, get) : fixture?.body
-    const res = await app.request(typeof path === 'string' ? path : path(here), as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sentBody ?? {}) }))
+    const init: RequestInit = method === 'GET' ? {} : sentBody instanceof FormData ? { method, body: sentBody } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sentBody ?? {}) }
+    const res = await app.request(typeof path === 'string' ? path : path(here), as(init))
     const raw = await res.text()
     let body: unknown = raw
     try {

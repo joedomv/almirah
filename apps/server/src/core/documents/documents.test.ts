@@ -1,0 +1,115 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import { startSignedIn } from '../../test-support.ts'
+import { madeUpPdf } from './made-up-pdf.ts'
+
+type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
+type Listed = { documents: { id: string; name: string; type: string; private: boolean; locked: boolean; source: string }[]; asVisibleToYou: boolean }
+
+async function start() {
+  const s = await startSignedIn()
+  const asRavi = await s.join()
+  const upload = (as: As, bytes: Uint8Array, name: string, { isPrivate = false, type = '' } = {}) => {
+    const form = new FormData()
+    form.set('file', new File([new Uint8Array(bytes)], name, { type }))
+    form.set('private', String(isPrivate))
+    return s.app.request('/api/documents', as({ method: 'POST', body: form }))
+  }
+  const list = async (as: As): Promise<Listed> => (await s.app.request('/api/documents', as())).json()
+  const givePassword = (as: As, password: string) => s.app.request('/api/documents/passwords', as({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }) }))
+  /** Every file kept on disk, by name. */
+  const stored = () => readdirSync(join(s.dataDir, 'documents'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name)
+  return { ...s, asRavi, upload, list, givePassword, stored }
+}
+
+test('a Member uploads a file and it is kept as a Document with an Owner and a Private flag, its bytes stored under their hash (CAP-29, CAP-30)', async () => {
+  const s = await start()
+  const pdf = await madeUpPdf('Made-up statement for March')
+  const res = await s.upload(s.signedIn, pdf, 'march.pdf', { type: 'application/pdf' })
+  expect(res.status).toBe(201)
+  const { id }: { id: string } = await res.json()
+  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ id, name: 'march.pdf', type: 'application/pdf', private: false, locked: false, source: 'upload' })])
+  expect(s.stored()).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)])
+  const file = await s.app.request(`/api/documents/${id}/file`, s.signedIn())
+  expect(file.status).toBe(200)
+  expect(new Uint8Array(await file.arrayBuffer())).toEqual(pdf)
+  // Downloaded, never shown inline from our origin, and never sniffed into something else.
+  expect(file.headers.get('content-disposition')).toMatch(/^attachment/)
+  expect(file.headers.get('x-content-type-options')).toBe('nosniff')
+  expect(file.headers.get('content-security-policy')).toContain('sandbox')
+})
+
+test('uploading the same file twice creates one Document, stored once (CAP-32)', async () => {
+  const s = await start()
+  const pdf = await madeUpPdf('Made-up statement for April')
+  const first: { id: string } = await (await s.upload(s.signedIn, pdf, 'april.pdf')).json()
+  const again = await s.upload(s.signedIn, pdf, 'april-copy.pdf')
+  expect(again.status).toBe(200)
+  expect(await again.json()).toEqual(expect.objectContaining({ id: first.id }))
+  expect((await s.list(s.signedIn)).documents).toHaveLength(1)
+  // Another Member's copy is their own Document, and the file is still kept once.
+  await s.upload(s.asRavi, pdf, 'april.pdf')
+  expect((await s.list(s.asRavi)).documents).toHaveLength(2)
+  expect(s.stored()).toHaveLength(1)
+})
+
+test("a Private Document and its bytes reach nobody but its Owner (HH-21, CAP-30)", async () => {
+  const s = await start()
+  const { id }: { id: string } = await (await s.upload(s.signedIn, await madeUpPdf('Made-up private letter'), 'letter.pdf', { isPrivate: true })).json()
+  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ id, private: true })])
+  expect(await s.list(s.asRavi)).toEqual({ documents: [], asVisibleToYou: true })
+  expect((await s.app.request(`/api/documents/${id}/file`, s.asRavi())).status).toBe(404)
+  expect((await s.app.request(`/api/documents/made-up-missing/file`, s.asRavi())).status).toBe(404)
+  expect((await s.app.request(`/api/documents/${id}/file`)).status).toBe(401)
+})
+
+test('an upload must be what it claims, of a kind kept, and not too large; its name is never a path', async () => {
+  const s = await start()
+  const text = new TextEncoder().encode('made-up text pretending to be a PDF')
+  expect((await s.upload(s.signedIn, text, 'fake.pdf')).status).toBe(415)
+  // A real PDF named as a picture, or sent as another type.
+  const pdf = await madeUpPdf('Made-up statement')
+  expect((await s.upload(s.signedIn, pdf, 'photo.png')).status).toBe(415)
+  expect((await s.upload(s.signedIn, pdf, 'statement.pdf', { type: 'text/html' })).status).toBe(415)
+  // Starts like a PDF but is not one.
+  expect((await s.upload(s.signedIn, new TextEncoder().encode('%PDF-1.7 made-up garbage'), 'broken.pdf')).status).toBe(415)
+  expect((await s.upload(s.signedIn, new Uint8Array(26 * 1024 * 1024), 'huge.pdf')).status).toBe(413)
+  const sneaky = await s.upload(s.signedIn, pdf, '../../keys/master.key.pdf')
+  expect(sneaky.status).toBe(201)
+  expect((await s.list(s.signedIn)).documents.map((d) => d.name)).toEqual(['master.key.pdf'])
+  expect(s.stored()).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)])
+  // A form with no file in it.
+  expect((await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: new FormData() }))).status).toBe(400)
+})
+
+test('a locked PDF waits for its password, which opens it and every other it fits, and is kept encrypted and never shown (CAP-31)', async () => {
+  const s = await start()
+  const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-128' })
+  const res = await s.upload(s.signedIn, locked, 'locked.pdf')
+  expect(await res.json()).toEqual(expect.objectContaining({ locked: true }))
+  // Asked for in Review: a Capture of the Document, waiting for its Owner.
+  const waiting = await s.db.selectFrom('capture').select(['kind', 'status', 'document_id']).execute()
+  expect(waiting).toEqual([{ kind: 'document', status: 'review', document_id: expect.any(String) }])
+  // A password that opens none of their locked Documents is refused and not kept.
+  expect((await s.givePassword(s.signedIn, 'made-up-wrong')).status).toBe(422)
+  const asha = await personOf(s, 'asha@example.test')
+  expect(await s.secrets.names(asha)).toEqual([])
+  const given = await s.givePassword(s.signedIn, 'made-up-pass')
+  expect(given.status).toBe(200)
+  const answer = await given.text()
+  expect(JSON.parse(answer)).toEqual({ opened: 1 })
+  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ locked: false })])
+  expect(await s.db.selectFrom('capture').select('status').execute()).toEqual([{ status: 'new' }])
+  // Kept as the Person's secret, encrypted; no answer and no row holds it in the clear.
+  expect(await s.secrets.names(asha)).toEqual([expect.stringMatching(/^pdf-password:/)])
+  const rows = await s.db.selectFrom('secret').select('encrypted_value').execute()
+  for (const row of rows) expect(row.encrypted_value.toString('latin1')).not.toContain('made-up-pass')
+  // The next PDF it fits opens on arrival.
+  const next = await madeUpPdf('Made-up next statement', { password: 'made-up-pass', cipher: 'RC4' })
+  expect(await (await s.upload(s.signedIn, next, 'next.pdf')).json()).toEqual(expect.objectContaining({ locked: false }))
+  // Ravi has no locked Document of his own, so Asha's password does nothing for him.
+  expect((await s.givePassword(s.asRavi, 'made-up-pass')).status).toBe(422)
+})
+
+const personOf = async (s: Awaited<ReturnType<typeof start>>, email: string) => (await s.db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId

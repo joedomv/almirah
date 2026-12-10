@@ -35,7 +35,7 @@ export async function startFresh({ now, clientDir, publicUrl, googleFetch }: { n
   const time = now ?? (() => clock.now)
   // Never started: a test runs what is due with `jobs.tick()`.
   const jobs = createJobs({ db, now: time, log: () => {} })
-  const app = await createApp({ db, secrets, visibility, jobs, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log: () => {} })
   return { app, db, secrets, visibility, jobs, dataDir, clock }
 }
 
@@ -71,6 +71,9 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
     })
   return { ...fresh, signedIn, join: join_, listen }
 }
+
+/** A one-page PDF with made-up text, locked when asked (CAP-31). */
+export { madeUpPdf } from './core/documents/made-up-pdf.ts'
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
 export { createFakeGoogle } from './core/sources/fake-google.ts'

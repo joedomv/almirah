@@ -29,6 +29,8 @@ const ownThings: Record<string, string> = {
   'PATCH /api/finance/accounts/:id': 'their own Accounts; the visibility rule refuses any other (HH-23a)',
   'POST /api/finance/accounts/:id/confirm': 'an Account proposed from their own inbox (TXN-8)',
   'DELETE /api/devices/:id': 'their own devices (HH-10)',
+  'POST /api/documents': 'their own Documents, which they own as they upload them (CAP-29)',
+  'POST /api/documents/passwords': 'their own PDF passwords, for their own locked PDFs (HH-30, CAP-31)',
   'POST /api/members/me/leave': 'their own login (HH-27)',
   'POST /api/sources/gmail/connect': 'their own Gmail (CAP-1, CAP-33)',
   'DELETE /api/sources/gmail': 'their own Gmail (CAP-3)',
