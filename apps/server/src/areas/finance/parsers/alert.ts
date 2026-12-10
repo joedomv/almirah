@@ -27,6 +27,8 @@ export interface AlertFields {
   /** The other side, as the alert writes it. The Payee is found from it later (#50). */
   description: string | null
   reference: string | null
+  /** Paid by UPI: a payment to an individual's name is a payment to a person (CAT-3). */
+  upi?: true
 }
 
 // Digits grouped the Indian way (1,23,456), the Western way (123,456), or not at all; then up to two decimals.

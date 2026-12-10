@@ -61,6 +61,8 @@ export class Refused extends Error {}
 
 /** Reading, adding and changing records as one Viewer. Inside a transaction, reads see its writes. */
 export interface Writer<DB> {
+  /** Whom it writes as: a record held for someone can only be held for them. */
+  readonly viewer: Viewer
   /** A Kysely query that sees only the Viewer's records, in every join and subquery. An undeclared table throws. */
   selectFrom: QueryCreator<DB>['selectFrom']
   /**
@@ -309,6 +311,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       }
     }
     return {
+      viewer,
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
       selectFrom: ((from: Any) => reader.selectFrom(from)) as Writer<Any>['selectFrom'],
       async insert(table: string, row: { id: string }) {
@@ -361,6 +364,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       // Every write is a transaction, so a refusal after the write leaves nothing behind.
       const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(issue(writer(viewer, trx))))
       return issue({
+        viewer,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {

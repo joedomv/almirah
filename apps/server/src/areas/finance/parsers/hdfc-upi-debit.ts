@@ -22,6 +22,7 @@ const fields = (id: string, amountMinor: number, description: string, date: stri
   date,
   description,
   reference,
+  upi: true,
 })
 
 /** HDFC Bank: money paid by UPI from a savings or current account. */
@@ -49,6 +50,7 @@ export const hdfcUpiDebit: Rule<AlertFields> = {
     date: dayFirst(g.date!),
     description: g.description!,
     reference: g.reference!,
+    upi: true,
   }),
   fixtures: [
     {

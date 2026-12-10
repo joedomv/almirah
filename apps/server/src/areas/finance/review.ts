@@ -1,6 +1,6 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { absorb, candidates, classify, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
+import { absorb, candidates, categorised, classify, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
 import { purchasesFor, refunds } from './refunds.ts'
@@ -157,11 +157,13 @@ async function decideTransfer(write: Writer<Tables>, item: { id: string; capture
   } else freed = await ruledOut(write, side.id)
   await settled(write, item, 'merged')
   for (const id of freed) await classify(write, id)
+  // A Transfer has no Category; one it is not gets its Category now (CAT-6, acceptance 11).
+  await categorised(write, side.id)
   return { ok: 'merged' }
 }
 
 /** The credit an item's Capture is behind, as refunds need it. */
-const creditOf = (write: Writer<Tables>, id: string) => write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'description']).where('id', '=', id).where('direction', '=', 'credit').executeTakeFirst()
+const creditOf = (write: Writer<Tables>, id: string) => write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'payee_id']).where('id', '=', id).where('direction', '=', 'credit').executeTakeFirst()
 
 /** TXN-22: the Member says which purchase a credit refunds, or that it refunds none (null). */
 async function decideRefund(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
@@ -170,6 +172,8 @@ async function decideRefund(write: Writer<Tables>, item: { id: string; capture_i
   if (!credit) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   if (decision.transactionId !== null && !(await purchasesFor(write, credit)).some((t) => t.id === decision.transactionId)) return { refused: 400, error: 'That is not a purchase this credit could refund.' }
   await refunds(write, credit.id, decision.transactionId)
+  // A refund takes its purchase's Category (TXN-22).
+  await categorised(write, credit.id)
   await settled(write, item, 'merged')
   return { ok: 'merged' }
 }

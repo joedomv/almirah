@@ -206,6 +206,9 @@ async function identifiersOf(scoped: Scoped<Tables>, accountIds: string[]) {
   return (accountId: string) => rows.filter((row) => row.account_id === accountId).map(({ type, value, holder_id }) => ({ type, value, holderId: holder_id }))
 }
 
+/** A Category as a Member reads it: "Food & Dining › Groceries", or a group's own name. */
+export const categoryName = (group: string | null, name: string) => (group ? `${group} › ${name}` : name)
+
 /** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
 async function written<T>(scoped: Scoped<Tables>, edit: AccountEdit, write: () => Promise<T>): Promise<{ ok: T } | { error: string; status: 400 | 403 }> {
   // A Person this Viewer cannot see is, to them, no Person at all.
@@ -336,7 +339,17 @@ export function routes(core: Core) {
           .where('id', '=', accountId)
           .executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
-        const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
+        const rows = await c.var.scoped
+          .selectFrom('transaction')
+          .leftJoin('payee', 'payee.id', 'transaction.payee_id')
+          .leftJoin('category', 'category.id', 'transaction.category_id')
+          .leftJoin('category as grp', 'grp.id', 'category.parent_id')
+          .selectAll('transaction')
+          .select(['payee.name as payee_name', 'payee.kind as payee_kind', 'category.name as category_name', 'grp.name as group_name'])
+          .where('transaction.account_id', '=', accountId)
+          .orderBy('transaction.on_date', 'desc')
+          .orderBy('transaction.id', 'desc')
+          .execute()
         // TXN-15: the Captures behind each, oldest first.
         const links = rows.length
           ? await c.var.scoped.selectFrom('transaction_capture').select(['transaction_id', 'capture_id']).where('transaction_id', 'in', rows.map((row) => row.id)).orderBy('id').execute()
@@ -367,6 +380,9 @@ export function routes(core: Core) {
           captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
           transfer: transferOf(row.id),
           refundOf: row.refund_of,
+          // CAT-1, CAT-6, CAT-8: its Payee and Category, as the Viewer may see them (a Limited Member sees no Category name).
+          payee: row.payee_id && row.payee_name && row.payee_kind ? { id: row.payee_id, name: row.payee_name, kind: row.payee_kind } : null,
+          category: row.category_id && row.category_name ? { id: row.category_id, name: categoryName(row.group_name, row.category_name), suggested: row.category_suggested === 1 } : null,
         }))
         return c.json({ transactions }, 200)
       },

@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
 
@@ -10,10 +11,11 @@ import { pair, reopened, transferOf } from './transfers.ts'
 /**
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
- * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); or only to look at an alert whose amount
+ * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); whether a
+ * large Transaction's suggested Category is right (CAT-10); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -127,11 +129,21 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
  */
 export async function classify(write: Writer<Tables>, transactionId: string, capture?: { id: string; personId: string | null }): Promise<'merged' | 'review'> {
   const about = capture ?? (await capturesBehind(write, transactionId))[0]
+  // Its Payee first: a refund is from the Payee a purchase went to (CAT-1, TXN-22).
+  await named(write, transactionId)
   const paired = await pair(write, transactionId)
+  // Until a Member says whether it is a Transfer, it gets no Category, nor a suggestion (acceptance 11).
   if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
   // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
-  if (paired === 'none' && (await refund(write, transactionId)) === 'review') return about ? ask(write, about, 'finance.refund') : 'merged'
-  return 'merged'
+  const refunded = paired === 'none' ? await refund(write, transactionId) : 'none'
+  return categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
+}
+
+/** CAT-7 to CAT-10: its Category is chosen again; a large suggestion waits in Review, once. Returns the status for its Capture. */
+export async function categorised(write: Writer<Tables>, transactionId: string, status: 'merged' | 'review' = 'merged', about?: { id: string; personId: string | null }) {
+  const large = await categorise(write, transactionId)
+  const capture = about ?? (large ? (await capturesBehind(write, transactionId))[0] : undefined)
+  return large && capture ? ask(write, capture, 'finance.category') : status
 }
 
 /** TXN-18: Transactions whose evidence changed: the pairs the rule made on them go, and they and their old other sides are classified again. */
@@ -202,7 +214,8 @@ async function rederive(write: Writer<Tables>, transactionId: string, account: P
   if (!first?.fields) return
   const { fields } = first
   const reference = behind.map((capture) => sameReference(capture.fields?.reference ?? null)).find((r) => r !== null) ?? null
-  const keepSpender = (await memberSet(write, transactionId)).includes('spender_id')
+  const set = await memberSet(write, transactionId)
+  const keepSpender = set.includes('spender_id')
   await write.update('transaction', transactionId, {
     on_date: fields.date,
     amount_minor: fields.amountMinor,
@@ -211,6 +224,8 @@ async function rederive(write: Writer<Tables>, transactionId: string, account: P
     description: fields.description,
     reference,
     ...(!keepSpender && { spender_id: await spenderFor(write, account, { personId: first.personId, fields }) }),
+    // Its other side may have changed: its Payee is found again when it is classified (CAT-2), unless a Member set it.
+    ...(!set.includes('payee_id') && { payee_id: null }),
   })
 }
 
