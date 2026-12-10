@@ -135,6 +135,10 @@ function withholding(earlier: readonly (readonly [string, string])[]) {
 const restoredIn = (value: unknown, restore: (text: string) => string): unknown =>
   typeof value === 'string' ? restore(value) : Array.isArray(value) ? value.map((item) => restoredIn(item, restore)) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, restoredIn(item, restore)])) : value
 
+// What this module itself stored, read back.
+const withheldOf = (json: string): [string, string][] => JSON.parse(json)
+const linksOf = (json: string): Link[] => JSON.parse(json)
+
 /** The links a Viewer still sees, each checked through scoped(viewer), never taken from what the model said (ASK-12). */
 async function visibleLinks(scoped: Scoped<any>, links: readonly Link[]): Promise<Link[]> {
   const seen = new Set<string>()
@@ -166,13 +170,15 @@ interface Body {
 
 function checkedBody(body: unknown): Body | string {
   if (typeof body !== 'object' || body === null) return 'Send a question.'
-  const { question, conversationId, about } = { ...body } as Record<string, unknown>
+  const fields: Record<string, unknown> = { ...body }
+  const { question, conversationId, about } = fields
   if (typeof question !== 'string' || !question.trim()) return 'Send a question.'
   if (question.length > MAX_QUESTION) return `A question can be at most ${MAX_QUESTION} characters.`
   if (conversationId !== undefined && typeof conversationId !== 'string') return 'conversationId must be a string.'
   if (about !== undefined) {
     if (typeof about !== 'object' || about === null) return 'about must name a record.'
-    const { table, id } = { ...about } as Record<string, unknown>
+    const record: Record<string, unknown> = { ...about }
+    const { table, id } = record
     if (typeof table !== 'string' || typeof id !== 'string') return 'about must name a record.'
     return { question: question.trim(), conversationId, about: { table, id } }
   }
@@ -227,7 +233,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           const earlier = conversationId ? await scoped.selectFrom('message').innerJoin('conversation', 'conversation.id', 'message.conversation_id').select(['question', 'answer', 'withheld']).where('conversation.id', '=', conversationId).orderBy('asked_at').execute() : []
           if (conversationId && !(await scoped.selectFrom('conversation').select('id').where('id', '=', conversationId).executeTakeFirst())) return c.json({ error: 'No such conversation.' }, 404)
 
-          const names = withholding(earlier.flatMap((message) => JSON.parse(message.withheld) as [string, string][]))
+          const names = withholding(earlier.flatMap((message) => withheldOf(message.withheld)))
           const persons = await scoped.selectFrom('person').select(['id', 'name']).orderBy('id').execute()
           const handleOf = new Map(persons.map((person) => [person.id, names.handle(person.name, 'Person')]))
           const personNames = persons.map((person) => person.name)
@@ -323,7 +329,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
             id: conversation.id,
             title: conversation.title,
             createdAt: conversation.created_at,
-            messages: await Promise.all(own.map(async (message) => ({ question: message.question, answer: message.answer, links: await visibleLinks(scoped, JSON.parse(message.links) as Link[]) }))),
+            messages: await Promise.all(own.map(async (message) => ({ question: message.question, answer: message.answer, links: await visibleLinks(scoped, linksOf(message.links)) }))),
           })
         }
         return c.json({ conversations: listed }, 200)

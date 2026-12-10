@@ -45,7 +45,8 @@ const summingThen = (answer: string) => ({ step }: { step: number }): AskTurn =>
 
 const ask = async (s: World, question: string, as = s.signedIn, more: Record<string, unknown> = {}) => {
   const res = await s.app.request('/api/ask', as(json('POST', { question, ...more })))
-  return { status: res.status, body: (await res.json()) as Answer }
+  const body: Answer = await res.json()
+  return { status: res.status, body }
 }
 
 test('a Member asks a spending question; the tool sums it in code, the answer links the Account it used, and "How I got this" shows the call (ASK-1, ASK-6, ASK-11 to ASK-13)', async () => {
