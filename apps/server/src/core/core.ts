@@ -45,3 +45,5 @@ export function createCore({ db, auth, visibility, now }: { db: Db; auth: Auth; 
       }),
   }
 }
+
+export type { Capturing, NewCapture, Rule } from './sources/capturing.ts'
