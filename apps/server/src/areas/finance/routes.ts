@@ -108,7 +108,8 @@ function checkedDecision(body: unknown): string | Decision {
   if (typeof sent?.accountId === 'string') return { accountId: sent.accountId }
   if (typeof sent?.categoryId === 'string') {
     if (sent.always !== undefined && typeof sent.always !== 'boolean') return 'always must be true or false.'
-    return { categoryId: sent.categoryId, ...(sent.always !== undefined && { always: sent.always }) }
+    if (sent.payeeId !== undefined && typeof sent.payeeId !== 'string') return 'payeeId must be the Payee the question is about.'
+    return { categoryId: sent.categoryId, ...(sent.always !== undefined && { always: sent.always }), ...(typeof sent.payeeId === 'string' && { payeeId: sent.payeeId }) }
   }
   if (sent && 'cycleId' in sent) return sent.cycleId === null || typeof sent.cycleId === 'string' ? { cycleId: sent.cycleId } : 'cycleId must be a Cycle, or null.'
   const { transactionId } = sent ?? {}

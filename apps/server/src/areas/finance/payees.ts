@@ -3,6 +3,7 @@ import type { Writer } from '../../core/visibility/visibility.ts'
 import { APART } from './catalogue.ts'
 import { carried, categorise, isOn, named, sideOf } from './categorising.ts'
 import { categorised } from './merging.ts'
+import { questioned } from './questions.ts'
 import type { Tables } from './schema/tables.ts'
 import { transferOf } from './transfers.ts'
 
@@ -49,6 +50,8 @@ export async function corrected(write: Writer<Tables>, transactionId: string, al
     .where('review_item.kind', '=', 'finance.category')
     .execute()
   for (const item of waiting) await settled(write, item, 'merged')
+  // CAT-13: a question their answer, or this edit, settled goes.
+  await questioned(write)
 }
 
 /**

@@ -6,7 +6,7 @@ import { absorb, candidates, categorised, classify, disagree, join, link, made, 
 import { corrected, refusal } from './payees.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
-import { questionsOf } from './questions.ts'
+import { answeredFor, questionsOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
@@ -98,9 +98,9 @@ export async function reviewView(write: Writer<Tables>, id: string) {
 /**
  * A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is,
  * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9);
- * or the Cycle a payment paid, null for none (CAT-24).
+ * or the Cycle a payment paid, null for none (CAT-24); or what the payments to a person were for, perhaps always (CAT-14).
  */
-export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean } | { cycleId: string | null }
+export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: string } | { cycleId: string | null }
 
 type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
@@ -114,6 +114,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   if (item.kind === 'finance.refund') return decideRefund(write, item, decision)
   if (item.kind === 'finance.category') return decideCategory(write, item, decision)
   if (item.kind === 'finance.bill-payment') return decideCycle(write, item, decision)
+  if (item.kind === 'finance.payee-question') return decideQuestion(write, item, decision)
   if ('cycleId' in decision) return { refused: 400, error: 'Only a payment that could pay several Cycles is decided with cycleId.' }
   if ('categoryId' in decision) return { refused: 400, error: 'Only a suggested Category is decided with categoryId.' }
   if (item.kind !== 'finance.duplicate') {
@@ -232,6 +233,25 @@ async function decideCategory(write: Writer<Tables>, item: { id: string; capture
   await write.update('transaction', item.behind, { category_id: decision.categoryId, category_suggested: 0, member_set: JSON.stringify([...set]) })
   // Answers this item too.
   await corrected(write, item.behind, decision.always === true)
+  return { ok: 'merged' }
+}
+
+/**
+ * CAT-14: the Spender says what one person's payments were for: just these payments, or always for this person, which sets
+ * their Payee's rule. Either is a Member's edit of the Transactions (TXN-14), as `PATCH /transactions` makes it. An answer to
+ * a question that is no longer open (a Member set the Category, a rule came, the payment was merged away) changes nothing.
+ */
+async function decideQuestion(write: Writer<Tables>, item: { capture_id: string }, decision: Decision): Promise<Outcome> {
+  if (!('categoryId' in decision) || decision.payeeId === undefined) return { refused: 400, error: 'Say who it is about, as payeeId, and what it was for, as categoryId.' }
+  const payments = await answeredFor(write, item.capture_id, decision.payeeId)
+  if (!payments) return { refused: 409, error: 'That was already answered, or is no longer asked.' }
+  const refused = await refusal(write, payments[0]!, { categoryId: decision.categoryId })
+  if (refused) return { refused: 400, error: refused }
+  for (const id of payments) {
+    const set = new Set([...(await memberSet(write, id)), 'category_id'])
+    await write.update('transaction', id, { category_id: decision.categoryId, category_suggested: 0, member_set: JSON.stringify([...set]) })
+    await corrected(write, id, decision.always === true)
+  }
   return { ok: 'merged' }
 }
 

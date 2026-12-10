@@ -101,6 +101,14 @@ export async function questioned(write: Writer<Tables>) {
   for (const capture of wanted.keys()) await write.insert('review_item', { id: newId(), capture_id: capture, person_id: write.viewer.personId, kind: PAYEE_QUESTION })
 }
 
+/** The open payments to a person that an item of the Viewer's asks about (CAT-14); undefined when it asks nothing about them. */
+export async function answeredFor(write: Writer<Tables>, captureId: string, payeeId: string) {
+  const payments = grouped(await openPayments(write))
+    .get(captureId)
+    ?.find((asked) => asked[0]!.payee_id === payeeId)
+  return payments?.map((payment) => payment.id)
+}
+
 /** The questions an item asks, each a person and their open payments, with the likeliest Categories first (CAT-13). Empty once answered. */
 export async function questionsOf(write: Writer<Tables>, captureId: string) {
   const asked = grouped(await openPayments(write)).get(captureId) ?? []

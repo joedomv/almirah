@@ -52,3 +52,42 @@ test('a UPI payment to a person gets "Uncategorised › People" and one question
   expect((await s.get<{ items: unknown[] }>('/api/review', s.asRavi)).items).toEqual([])
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.asRavi())).status).toBe(404)
 })
+
+/** The id of a Category by its name as a Member reads it. */
+const categoryId = async (s: World, name: string) => (await s.get<{ categories: { id: string; name: string }[] }>('/api/finance/categories')).categories.find((c) => c.name === name)!.id
+
+/** The Spender's answer to one question of an item. */
+const answer = (s: World, item: string, payeeId: string, categoryId: string, always: boolean, as: As = s.signedIn) => s.app.request(`/api/finance/review/${item}`, as(json('POST', { payeeId, categoryId, always })))
+
+/** What a payment to `to` was categorised as, by its description. */
+const categoriesTo = async (s: World, account: string, to: string) =>
+  (await s.get<{ transactions: { description: string; category: { name: string; suggested: boolean } | null }[] }>(`/api/finance/transactions?accountId=${account}`)).transactions.filter((t) => t.description === to).map((t) => t.category?.name ?? null)
+    .sort()
+
+test('answering "always for this person" sets their rule: the next payment to them is categorised with no question (CAT-14, acceptance 5)', async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA' }))
+  const [item] = await questionsOf(s)
+  const help = await categoryId(s, 'Home & Family › Household help')
+  expect((await answer(s, item!.id, item!.questions[0]!.payee.id, help, true)).status).toBe(200)
+  expect(await questionsOf(s)).toEqual([])
+  await s.arrives(paid({ to: 'AARAV MEHTA', amount: '700.00', date: '06-12-26' }))
+  expect(await questionsOf(s)).toEqual([])
+  expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Home & Family › Household help', 'Home & Family › Household help'])
+})
+
+test('answering "just this payment" sets that payment alone: the next one to them is asked about again (CAT-14)', async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA' }))
+  const [item] = await questionsOf(s)
+  expect((await answer(s, item!.id, item!.questions[0]!.payee.id, await categoryId(s, 'Home & Family › Gifts & occasions'), false)).status).toBe(200)
+  expect(await questionsOf(s)).toEqual([])
+  await s.arrives(paid({ to: 'AARAV MEHTA', amount: '700.00', date: '06-12-26' }))
+  const [again] = await questionsOf(s)
+  expect(again!.questions).toMatchObject([{ payee: { name: 'Aarav Mehta' }, payments: [{ amountMinor: 700_00 }] }])
+  // What they said before comes first among the answers offered (CAT-13).
+  expect(again!.questions[0]!.likeliest[0]).toMatchObject({ name: 'Home & Family › Gifts & occasions' })
+  expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Home & Family › Gifts & occasions', 'Uncategorised › People'].sort())
+})
