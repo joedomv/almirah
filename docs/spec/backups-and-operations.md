@@ -56,7 +56,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-27** An upgrade is `docker compose pull && docker compose up -d`.
 - **OPS-28** On start, if migrations are pending, the server snapshots the database to `data/pre-upgrade/` and then runs them. If a migration fails, the server stops and names the snapshot to restore.
 - **OPS-29** The server refuses to start on a database written by a newer version.
-- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself.
+- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself. To know, the server asks GitHub for the repo's latest published release (`api.github.com/repos/joedomv/almirah/releases/latest`) when Status is opened, at most once a day, with no cookie and no Almirah data; when GitHub cannot be reached, Status says it could not check.
 
 ### Jobs
 
@@ -67,7 +67,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 ### Health
 
 - **OPS-34** `GET /healthz` returns 200 when the database opens and the job runner is alive. It needs no sign-in and reveals nothing else.
-- **OPS-35** Manage → Status shows: free disk space; the last snapshot and the last Document copy for each target; each Gmail and INDmoney connection; failed jobs; the date of the latest prices; the version.
+- **OPS-35** Manage → Status shows: free disk space (of the disk `DATA_DIR` is on); the last snapshot and the last Document copy for each target, and what its weekly check found missing (OPS-22); each Gmail and INDmoney connection; failed jobs; the date of the latest prices ("No prices yet." until there are any); the version. It is a Full Member's (APP-15) and changes nothing. A connection shows the Member's name, the address and its state, as Manage → Sources does. A failed job shows what the job does and a reason in the server's own words: never its stored error, which can name a sender, a subject or a file.
 
 ### Google setup
 
@@ -95,7 +95,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | Endpoint | Does |
 |---|---|
 | `GET /healthz` | Health for Docker |
-| `GET /api/status` | Everything in OPS-35 |
+| `GET /api/status` | Everything in OPS-30 and OPS-35. Full Members only |
 | `GET /api/backups/targets`, `POST`, `DELETE /:id` | Backup targets, and where backups stand (`ready`, `later`, `none`) |
 | `POST /api/backups/password` | Set the backup password, once |
 | `POST /api/backups/later` | "Later" (APP-26): Sources may be connected, and Home warns |
