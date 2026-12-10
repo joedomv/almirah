@@ -1,6 +1,6 @@
 import { backupsFirst } from '../backups/first.ts'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Hono } from 'hono'
@@ -157,6 +157,9 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork(), recover 
     /** A Document's bytes, by the hash of a record already read through `scoped`. */
     bytes: fileOf,
 
+    /** A Document's size in bytes, by the hash of a record already read through `scoped` (APP-21). */
+    size: (hash: string): number => statSync(pathOf(hash)).size,
+
     /**
      * A Document's file, for an Area that reads it (#48, #56): read through `read`, which `core.document` has checked is a
      * reader the visibility layer issued, so undefined for one its Viewer cannot see. A PDF's text is read in a child
@@ -258,9 +261,13 @@ export function documentsRoutes({ core, db, visibility, documents, secrets, back
     new Hono<SignedIn<DocumentTables>>()
       .get('/', core.signedIn<DocumentTables>(), async (c) => {
         const { scoped, viewer } = c.var
-        const rows = await scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'state', 'source', 'added_at']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
+        const rows = await scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'state', 'source', 'added_at', 'hash']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
+        // The Viewer's own pins on Documents they no longer see go (#63 review finding 10): a pin is not kept for a Document
+        // that may be shared again later. Their own rows, by their id; nothing is read back.
+        const seen = rows.map((row) => row.id)
+        await db.deleteFrom('pinned_document').where('person_id', '=', viewer.personId).$if(seen.length > 0, (q) => q.where('document_id', 'not in', seen)).execute()
         const pins = new Set((await scoped.selectFrom('pinned_document').select('document_id').where('person_id', '=', viewer.personId).execute()).map((pin) => pin.document_id))
-        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, state: row.state, source: row.source, addedAt: row.added_at, pinned: pins.has(row.id) }))
+        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, state: row.state, source: row.source, addedAt: row.added_at, pinned: pins.has(row.id), hash: row.hash, size: documents.size(row.hash) }))
         return c.json({ documents: list, asVisibleToYou: await c.var.scoped.hidesAny('document') }, 200)
       })
       // CAP-29: a file from the web or the iOS app, owned by the Member who sends it.

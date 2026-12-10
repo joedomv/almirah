@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { crc32, deflateSync } from 'node:zlib'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -333,4 +334,25 @@ test('a Member pins a Document they see, for themselves alone; unpinning takes i
 
   expect((await pin(s.asRavi, open.id, 'DELETE')).status).toBe(204)
   expect(await pinned(s.asRavi)).toEqual([])
+})
+
+test('a pin on a Document the Member no longer sees is deleted when pins are read, so it does not come back when the Document is shared again (APP-21, #63 review finding 10)', async () => {
+  const s = await start()
+  const pdf = await madeUpPdf('Made-up shared plan')
+  const { id }: { id: string } = await (await s.upload(s.signedIn, pdf, 'plan.pdf')).json()
+  await s.app.request(`/api/documents/${id}/pin`, s.asRavi({ method: 'PUT' }))
+  // Asha makes it Private, Ravi reads his list, then she shares it again.
+  await s.db.updateTable('document').set({ private: 1 }).where('id', '=', id).execute()
+  expect((await s.list(s.asRavi)).documents).toEqual([])
+  expect(await s.db.selectFrom('pinned_document').select('id').execute()).toEqual([])
+  await s.db.updateTable('document').set({ private: 0 }).where('id', '=', id).execute()
+  expect((await s.list(s.asRavi)).documents).toEqual([expect.objectContaining({ id, pinned: false })])
+})
+
+test("the list gives each Document's SHA-256 and size, so a device can check the file it keeps (APP-21, #63 review finding 11)", async () => {
+  const s = await start()
+  const pdf = await madeUpPdf('Made-up kept policy')
+  await s.upload(s.signedIn, pdf, 'policy.pdf')
+  const [listed] = (await s.list(s.signedIn)).documents as unknown as { hash: string; size: number }[]
+  expect(listed).toEqual(expect.objectContaining({ hash: createHash('sha256').update(pdf).digest('hex'), size: pdf.length }))
 })
