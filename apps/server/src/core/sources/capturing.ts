@@ -78,6 +78,13 @@ export const MAX_BODY = 20_000
 /** The address in a From header, lower-cased: `Bank <alerts@bank.example>` gives `alerts@bank.example`. */
 export const addressOf = (from: string) => (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase()
 
+/** A sender a Member may Track (CAP-10): an address or a domain of letters, digits and `. _ + -` only, lower-cased. */
+export function validSender(value: string) {
+  const domain = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
+  const [local, at, ...rest] = value.split('@')
+  return at === undefined ? domain.test(value) : rest.length === 0 && /^[a-z0-9._+-]+$/.test(local ?? '') && domain.test(at)
+}
+
 /** A lower-cased address is a Tracked sender's: that address, or any at that domain or below it. */
 export const isFrom = (address: string, sender: string) => (sender.includes('@') ? address === sender : address.endsWith(`@${sender}`) || address.endsWith(`.${sender}`))
 

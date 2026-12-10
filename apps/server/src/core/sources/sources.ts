@@ -13,7 +13,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, isFrom, UNMATCHED, type Captures } from './capturing.ts'
+import { addressOf, isFrom, UNMATCHED, validSender, type Captures } from './capturing.ts'
 import { discovery } from './discovery.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
@@ -505,10 +505,7 @@ function checkedSender(body: unknown): string | { address: string; area: string;
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Send the sender as a JSON object.'
   const { address, area, months = 24 }: Record<string, unknown> = { ...body }
   const value = typeof address === 'string' ? address.trim().toLowerCase() : ''
-  const domain = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
-  const [local, at, ...rest] = value.split('@')
-  const valid = at === undefined ? domain.test(value) : rest.length === 0 && /^[a-z0-9._+-]+$/.test(local ?? '') && domain.test(at)
-  if (!valid) return 'Give an email address, such as alerts@bank.example, or a domain, such as bank.example.'
+  if (!validSender(value)) return 'Give an email address, such as alerts@bank.example, or a domain, such as bank.example.'
   if (typeof area !== 'string' || !/^[a-z]+$/.test(area)) return 'Say which Area the sender belongs to, such as finance.'
   if (typeof months !== 'number' || !Number.isInteger(months) || months < 1 || months > 240) return 'The backfill depth is a whole number of months, from 1 to 240.'
   return { address: value, area, months }

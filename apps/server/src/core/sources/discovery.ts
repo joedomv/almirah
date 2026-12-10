@@ -10,9 +10,9 @@ import type { Jobs } from '../jobs/jobs.ts'
 import { settled } from '../review/review.ts'
 import { viewerOf } from '../people/viewer.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, isFrom, type Captures } from './capturing.ts'
+import { addressOf, isFrom, validSender, type Captures } from './capturing.ts'
 import { aboutMoney, answerOf, normalised, RUN_CALLS } from './hourly.ts'
-import { header, Rejected, type gmail } from './gmail.ts'
+import { Rejected, type gmail } from './gmail.ts'
 
 // Sender discovery (CAP-26 to CAP-28, CAP-33, ADR 0005): once a day, each Full Member's new mail is read by From and Subject
 // only, never a body, and a likely sender no one Tracks becomes a Review item held for that Member: Track, Ignore, Ask later.
@@ -38,8 +38,21 @@ export const discoveryTables: Record<string, Declaration> = {
   member_ai: { owner: 'person_id', private: 'private', goesWithOwner: true, example: { discovery: 1 } },
 }
 
-/** A sender address the Tracked list can hold: only letters, digits and `. _ + -` (CAP-10). */
-const trackable = (address: string) => /^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(address)
+/**
+ * The one mailbox a message's From headers name, lower-cased; undefined unless there is exactly one From header holding
+ * exactly one address that manual Track would take (review finding 4). It is what the mail claims, not verified.
+ */
+export function oneMailbox(headers: readonly { name: string; value: string }[] | undefined) {
+  const from = (headers ?? []).filter((h) => h.name.toLowerCase() === 'from')
+  if (from.length !== 1) return undefined
+  // A quoted display name may hold anything; outside it, one address, alone or in angle brackets, and no list.
+  const bare = from[0]!.value.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+  if (/[,;]/.test(bare)) return undefined
+  const angled = /^([^<>]*)<([^<>]*)>\s*$/.exec(bare)
+  if (angled ? angled[1]!.includes('@') : /[<>]/.test(bare)) return undefined
+  const address = (angled ? angled[2]! : bare).trim().toLowerCase()
+  return address.includes('@') && validSender(address) ? address : undefined
+}
 
 /**
  * Personal mailbox services: a sender there is a person, never a finance sender to Track, so discovery never suggests one
@@ -78,7 +91,7 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
    * The senders of one inbox's new mail, with up to SAMPLES subject lines each: headers only (format=metadata), at most SCAN
    * messages, and where the scan stands kept on the connection, so a full inbox is read over several days.
    */
-  const scan = async (viewer: Viewer, connection: Pick<Database['gmail_connection'], 'id' | 'connected_at' | 'discovery_after' | 'discovery_before' | 'discovery_page'>) => {
+  const scan = async (viewer: Viewer, connection: Pick<Database['gmail_connection'], 'id' | 'connected_at' | 'discovery_after' | 'discovery_before' | 'discovery_page'>, dismissed: readonly { address: string; until: number | null }[]) => {
     const box = mailbox(connection.id, viewer.personId)
     const after = connection.discovery_after ?? Math.floor((connection.connected_at - LOOK_BACK) / 1000)
     const before = connection.discovery_before ?? Math.floor(now() / 1000)
@@ -89,9 +102,13 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
       // A fixed window, so a page token stays good from one day to the next. Mail the Member marked Skip is left alone.
       const found = await box.page(`after:${after} before:${before} -label:almirah-skip`, page, PAGE)
       for (const id of found.ids) {
-        const { payload } = await box.metadata(id, ['From', 'Subject'])
-        const sender = addressOf(header(payload, 'From') ?? '')
-        const subject = header(payload, 'Subject') ?? ''
+        const { payload, internalDate } = await box.headers(id)
+        const sender = oneMailbox(payload?.headers)
+        if (!sender) continue
+        // Ask later holds back what arrived before it ends, by when Gmail received it, whenever the scan reaches it (review finding 10).
+        const received = Number(internalDate ?? 0)
+        if (dismissed.some((d) => d.address === sender && (d.until === null || d.until > received))) continue
+        const subject = payload?.headers?.find((h) => h.name.toLowerCase() === 'subject')?.value ?? ''
         const subjects = senders.get(sender) ?? []
         if (subjects.length < SAMPLES && subject && !subjects.includes(subject)) subjects.push(subject)
         senders.set(sender, subjects)
@@ -127,8 +144,8 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
       .where('status', '=', 'connected')
       .executeTakeFirst()
     if (!connection) return
-    const { senders, position } = await scan(viewer, connection)
     const dismissed = await scoped.selectFrom('dismissed_sender').select(['address', 'until']).where('person_id', '=', viewer.personId).execute()
+    const { senders, position } = await scan(viewer, connection, dismissed)
     const waiting = new Set(
       (await scoped.selectFrom('capture').select('fields').where('kind', '=', NEW_SENDER).where('status', '=', 'review').where('person_id', '=', viewer.personId).execute()).map(
         (c) => addressOf(String(JSON.parse(c.fields ?? '{}').address ?? '')),
@@ -136,8 +153,7 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
     )
     const names = (await scoped.selectFrom('person').select('name').execute()).map((p) => p.name)
     for (const [sender, subjects] of senders) {
-      if (!trackable(sender) || personal(sender) || tracked.some((t) => isFrom(sender, t)) || waiting.has(sender)) continue
-      if (dismissed.some((d) => d.address === sender && (d.until === null || d.until > now()))) continue
+      if (personal(sender) || tracked.some((t) => isFrom(sender, t)) || waiting.has(sender)) continue
       if (!likely(sender, subjects)) continue
       // A local model, when the job has one; never a cloud one, as this is personal mail (review finding 1). Else the keyword
       // and domain check alone decides, and the Member still chooses.

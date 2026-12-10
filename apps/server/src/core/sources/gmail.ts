@@ -109,8 +109,16 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
       } while (pageToken)
       return ids
     },
-    /** A message's labels and the headers named (From and Message-ID unless told), without its body. */
-    metadata: (id: string, headers = ['From', 'Message-ID']) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata${headers.map((name) => `&metadataHeaders=${name}`).join('')}`),
+    /** A message's labels and its From and Message-ID headers, without its body. */
+    metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`),
+    /**
+     * Only a message's From and Subject headers and when Gmail received it: no body, snippet or labels, as the `fields`
+     * mask asks Gmail to send nothing else (discovery, CAP-26; Gmail's partial responses).
+     */
+    headers: (id: string) =>
+      call<{ payload?: { headers?: { name: string; value: string }[] }; internalDate?: string }>(
+        `messages/${encodeURIComponent(id)}?${new URLSearchParams([['format', 'metadata'], ['metadataHeaders', 'From'], ['metadataHeaders', 'Subject'], ['fields', 'payload(headers),internalDate']])}`,
+      ),
     message: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=full`),
     /** An attachment's bytes, by the id its part gives. */
     attachment: async (id: string, attachmentId: string) =>

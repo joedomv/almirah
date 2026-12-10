@@ -32,9 +32,9 @@ test('once a day, a likely finance sender that is not Tracked becomes a Review i
   const items = await s.items()
   expect(items).toEqual([{ id: expect.any(String), kind: 'sources.new-sender' }])
   expect(await s.get(`/api/sources/discovered/${items[0]!.id}`)).toEqual({ id: items[0]!.id, address: 'statements@samplecard.example', area: 'finance', subjects: [newCard.subject] })
-  // Never a body: only the header-only fetch was made for the new mail.
-  expect(s.google.fetched()).not.toContain(id)
-  expect(s.google.calls.some((call) => call.includes(`messages/${id}?format=metadata`))).toBe(true)
+  // Never a body: the one request for the new mail asks for its From and Subject headers and its receipt time, and only
+  // those come back (review finding 3).
+  expect(s.google.callsOf('asha@example.test').filter((call) => call.includes(id))).toEqual([`GET messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=payload%28headers%29%2CinternalDate`])
 })
 
 test("a Limited Member's inbox is never put through discovery: not one header of it is read, and they get no suggestion (CAP-33)", async () => {
@@ -47,6 +47,8 @@ test("a Limited Member's inbox is never put through discovery: not one header of
   await s.daily()
   const kaviCalls = s.google.calls.slice(before).filter((call) => /format=metadata&metadataHeaders=From&metadataHeaders=Subject/.test(call))
   expect(kaviCalls).toEqual([])
+  // Nothing discovery asks for, by Kavi's mailbox: no window search and no header read (review finding 15).
+  expect(s.google.callsOf('kavi@example.test').filter((call) => /before%3A|metadataHeaders=Subject/.test(call))).toEqual([])
   expect(await s.items(asKavi)).toEqual([])
   expect(await s.items()).toEqual([])
 })
@@ -208,5 +210,34 @@ test('a sender at a personal mailbox domain is never suggested, and never sent t
   for (const from of ['meera.sample@gmail.com', 'ravi.sample@yahoo.co.in', 'a.friend@outlook.com', 'kin@icloud.com']) s.lands({ from, subject: 'Payment for the school trip, Rs 1,200 due' })
   await s.daily()
   expect(model.prompts).toEqual([])
+  expect(await s.items()).toEqual([])
+})
+
+test('a message whose From is not exactly one header holding exactly one valid mailbox is skipped (review finding 4)', async () => {
+  const s = await start()
+  await s.daily()
+  const statement = 'Your Sample Card statement for November-2026 is ready'
+  s.google.deliver('asha@example.test', { from: '', fromHeaders: ['Sample Card <statements@samplecard.example>, Helper <help@sample-imposter.example>'], subject: statement, text: 'Made-up body', date: s.clock.now + 60_000 })
+  s.google.deliver('asha@example.test', { from: '', fromHeaders: ['Sample Card <statements@samplecard.example>', 'Helper <help@sample-imposter.example>'], subject: statement, text: 'Made-up body', date: s.clock.now + 60_000 })
+  s.google.deliver('asha@example.test', { from: '', fromHeaders: ['statements@samplecard.example <help@sample-imposter.example>'], subject: statement, text: 'Made-up body', date: s.clock.now + 60_000 })
+  s.google.deliver('asha@example.test', { from: '', fromHeaders: ['Sample Card <statements@samplecard.example'], subject: statement, text: 'Made-up body', date: s.clock.now + 60_000 })
+  await s.daily()
+  expect(await s.items()).toEqual([])
+})
+
+test('Ask later holds back mail received during the 30 days, even when the scan reaches it after they end (review finding 10)', async () => {
+  const s = await start()
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  const [item] = await s.items()
+  await answer(s, item!.id, 'later')
+  // A backlog: the next mail from the sender comes behind 600 others, a day into the 30.
+  s.clock.now += 24 * 60 * 60_000
+  for (let i = 0; i < 600; i++) s.lands({ from: `friend${i}@mail.example`, subject: `Photos from the trip, part ${i}` })
+  s.lands({ ...newCard, subject: 'Your Sample Card statement for December-2026 is ready' })
+  s.clock.now += 30 * 24 * 60 * 60_000
+  await s.daily()
+  await s.daily()
   expect(await s.items()).toEqual([])
 })
