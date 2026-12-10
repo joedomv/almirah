@@ -45,7 +45,8 @@ test('any step but backups can be skipped, and the card can be dismissed (APP-25
   expect(screen.queryByRole('button', { name: 'Skip Set up backups' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Skip Connect Gmail' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Skip Load history' }))
-  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ skipped: ['history'] }))
+  // One step's skip, never the whole list rebuilt from what is shown (#55 review finding 4).
+  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ skip: 'history' }))
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss Get started' }))
   await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ dismissed: true }))
   await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Get started' })).toBeNull())
@@ -61,4 +62,12 @@ test('dismissed, the card is gone from Home and reopened from Manage (APP-25)', 
   await screen.findByRole('list', { name: 'Get started' })
   fireEvent.click(screen.getByRole('button', { name: 'Show Get started on Home' }))
   await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ dismissed: false }))
+})
+
+test('a skipped step can be un-skipped, by itself (APP-25, #55 review finding 4)', async () => {
+  const skipped = { ...card, steps: card.steps.map((step) => (step.key === 'history' ? { ...step, state: 'skipped' as const } : step)) }
+  const c = calls(skipped)
+  render(<GetStarted calls={c} home />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo skipping Load history' }))
+  await vi.waitFor(() => expect(c.change).toHaveBeenCalledWith({ unskip: 'history' }))
 })

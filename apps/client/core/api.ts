@@ -303,8 +303,8 @@ export const backupCalls: BackupCalls = {
 export type Onboarding = { show: boolean; dismissed: boolean; steps: { key: string; title: string; href: string; state: 'to do' | 'done' | 'skipped'; detail: string }[] }
 export interface OnboardingCalls {
   load(): Promise<Onboarding>
-  /** Dismisses or reopens the card, or sets the steps skipped; resolves to the card as it now stands. */
-  change(patch: { dismissed?: boolean; skipped?: string[] }): Promise<Onboarding>
+  /** Dismisses or reopens the card, or skips or un-skips one step; resolves to the card as it now stands. */
+  change(patch: { dismissed?: boolean } | { skip: string } | { unskip: string }): Promise<Onboarding>
 }
 export const onboardingCalls: OnboardingCalls = {
   load: async () => {

@@ -19,7 +19,6 @@ export function GetStarted({ calls, home = false }: { calls: OnboardingCalls; ho
     calls.change(patch).then(setCard, (e: unknown) => setProblem(e instanceof Error && e.message ? e.message : 'The server could not be reached. Try again.'))
   }
   if (home && !card?.show) return <Problem>{problem}</Problem>
-  const skipped = card?.steps.filter((step) => step.state === 'skipped').map((step) => step.key) ?? []
   return (
     <View style={{ borderWidth: 1, borderRadius: 8, padding: 16, gap: 8 }}>
       <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
@@ -34,8 +33,8 @@ export function GetStarted({ calls, home = false }: { calls: OnboardingCalls; ho
             </Link>
             <Body>{step.detail}</Body>
             {/* APP-25, APP-26: backups is the one step that cannot be skipped. */}
-            {step.state === 'to do' && step.key !== 'backups' && <Button label={`Skip ${step.title}`} onPress={() => change({ skipped: [...skipped, step.key] })} />}
-            {step.state === 'skipped' && <Button label={`Undo skipping ${step.title}`} onPress={() => change({ skipped: skipped.filter((key) => key !== step.key) })} />}
+            {step.state === 'to do' && step.key !== 'backups' && <Button label={`Skip ${step.title}`} onPress={() => change({ skip: step.key })} />}
+            {step.state === 'skipped' && <Button label={`Undo skipping ${step.title}`} onPress={() => change({ unskip: step.key })} />}
           </View>
         ))}
       </View>
