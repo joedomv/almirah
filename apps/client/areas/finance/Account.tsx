@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
@@ -76,6 +77,11 @@ export function Account({ id }: { id: string }) {
         </Body>
       )}
       {account?.identifiers.map((identifier) => <Body key={`${identifier.type} ${identifier.value}`}>{capitalised(identifierText(identifier))}</Body>)}
+      {account && (
+        <Link href={{ pathname: '/ask', params: { table: 'account', id } }} accessibilityLabel={`Ask about ${account.name}`}>
+          <Body>Ask about this Account</Body>
+        </Link>
+      )}
       <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
         Transactions
       </Text>
@@ -95,6 +101,9 @@ export function Account({ id }: { id: string }) {
             {!t.transfer && categories.length > 0 && <Button label={`Change the Category of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => setChanging(t.id)} disabled={busy} />}
             {changing === t.id && <CategoryPicker label={`Category of ${t.date}, ${money(t.amountMinor, t.currency)}`} categories={categories} current={t.category?.id ?? null} payee={t.payee?.name ?? null} save={(categoryId, always) => categorise(t.id, categoryId, always)} />}
             {t.transfer && <Button label={`Unlink the Transfer of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => unlink(t.transfer!.id)} disabled={busy} />}
+            <Link href={{ pathname: '/ask', params: { table: 'transaction', id: t.id } }} accessibilityLabel={`Ask about ${t.date}, ${money(t.amountMinor, t.currency)}`}>
+              <Body>Ask about this</Body>
+            </Link>
             {t.captures.slice(1).map((captureId, at) => (
               <Button key={captureId} label={`Undo merge: make alert ${at + 2} of ${t.date}, ${money(t.amountMinor, t.currency)}, its own Transaction`} onPress={() => unmerge(t.id, captureId)} disabled={busy} />
             ))}

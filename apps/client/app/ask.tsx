@@ -1,9 +1,8 @@
-import { Body, Screen } from '../core/ui'
+import { useLocalSearchParams } from 'expo-router'
+import { Ask } from '../core/ask/Ask'
 
-export default function Ask() {
-  return (
-    <Screen title="Ask">
-      <Body>Nothing here yet.</Body>
-    </Screen>
-  )
+/** Ask, from the bar, or as `/ask?table=…&id=…` from "Ask about this" on a record (ASK-2). */
+export default function AskRoute() {
+  const { table, id } = useLocalSearchParams<{ table?: string; id?: string }>()
+  return <Ask about={table && id ? { table, id } : undefined} />
 }
