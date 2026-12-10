@@ -52,7 +52,7 @@ const categoryId = async (s: World, name: string) => (await s.get<{ categories: 
 test('a correction with "always for this Payee" re-categorises its past Transactions, except one a Member set by hand, and its next ones (CAT-9, TXN-14, acceptance 3)', async () => {
   const s = await startWithAlerts()
   const account = await savings(s)
-  for (const [i, amount] of ['310.00', '320.00', '330.00'].entries()) await s.arrives(paid({ to: 'SAMPLE GARMENTS', amount, reference: `10000000020${i}` }))
+  for (const [i, amount] of ['310.00', '320.00', '330.00'].entries()) await s.arrives(paid({ to: 'SAMPLE GARMENTS', amount, reference: ['100000000200', '100000000201', '100000000202'][i]! }))
   const [byHand, corrected, other] = (await transactionsOf(s, account)).filter((t) => t.description === 'SAMPLE GARMENTS')
   expect(corrected!.category).toBeNull()
   await s.app.request(`/api/finance/transactions/${byHand!.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Home & Family › Gifts & occasions') })))
