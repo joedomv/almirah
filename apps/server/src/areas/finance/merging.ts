@@ -216,10 +216,58 @@ export async function respend(write: Writer<Tables>, transactionId: string, acco
   if (first?.fields) await write.update('transaction', transactionId, { spender_id: await spenderFor(write, account, { personId: first.personId, fields: first.fields }) })
 }
 
-/** TXN-8: a proposed Account's Transactions move into the Account its identifier is attached to. */
+/** A Transaction as merging two of them needs it. */
+type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes'> & { member_set: string }
+
+// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50.
+const EDITABLE = ['spender_id', 'notes'] as const
+
+/** Two Transactions disagree when a Member set the same field on both, to different values (TXN-14). */
+export function disagree(one: Whole, other: Whole) {
+  const [a, b]: string[][] = [JSON.parse(one.member_set), JSON.parse(other.member_set)]
+  return EDITABLE.some((column) => a.includes(column) && b.includes(column) && one[column] !== other[column])
+}
+
+/**
+ * Two Transactions are one payment (TXN-8, TXN-12): `from`'s Captures move to `into`, which keeps what a Member set on
+ * either (TXN-14) and takes a reference it lacked; `from` goes. Callers check first that they do not disagree.
+ */
+export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
+  for (const { link } of await capturesBehind(write, from.id)) await write.update('transaction_capture', link, { transaction_id: into.id })
+  const [mine, theirs]: string[][] = [JSON.parse(into.member_set), JSON.parse(from.member_set)]
+  const taken = EDITABLE.filter((column) => theirs.includes(column) && !mine.includes(column))
+  await write.update('transaction', into.id, {
+    ...(into.reference === null && { reference: from.reference }),
+    ...(taken.includes('spender_id') && { spender_id: from.spender_id }),
+    ...(taken.includes('notes') && { notes: from.notes }),
+    member_set: JSON.stringify([...mine, ...taken]),
+  })
+  await write.delete('transaction', from.id)
+}
+
+/**
+ * TXN-8: a proposed Account's Transactions go into the Account its identifier is attached to, each matched as a Capture is
+ * (TXN-10): the one Transaction with its reference takes its Captures, unless their Member edits disagree; with no match it
+ * moves in; anything else moves in and waits in Review as a suspected duplicate (TXN-12). Items waiting about the proposed
+ * Account then wait about the Account, for whoever reviews it.
+ */
 export async function attach(write: Writer<Tables>, from: string, target: Placed) {
-  for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', from).orderBy('id').execute()) {
-    await write.update('transaction', id, { account_id: target.id })
-    await respend(write, id, target)
+  const moved: string[] = []
+  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
+    const { all, strong } = await candidates(write, target.id, { amountMinor: t.amount_minor, direction: t.direction, date: t.on_date, reference: t.reference }, moved)
+    const only = strong.length === 1 ? strong[0]! : undefined
+    if (only && !disagree(t, only)) {
+      await absorb(write, t, only)
+      continue
+    }
+    await write.update('transaction', t.id, { account_id: target.id })
+    await respend(write, t.id, target)
+    moved.push(t.id)
+    const [first] = await capturesBehind(write, t.id)
+    if (all.length > 0 && first) await raise(write, first, 'finance.duplicate', target)
+  }
+  for (const waiting of await write.selectFrom('capture_account').select(['id', 'capture_id']).where('account_id', '=', from).execute()) {
+    await write.update('capture_account', waiting.id, { account_id: target.id })
+    for (const { id } of await write.selectFrom('review_item').select('id').where('capture_id', '=', waiting.capture_id).execute()) await write.update('review_item', id, { person_id: target.owner_id })
   }
 }

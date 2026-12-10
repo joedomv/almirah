@@ -329,3 +329,69 @@ test("confirming a proposed Account keeps a Spender the Member set on its Transa
   await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: "Made-up Ravi's savings", ownerId: s.raviPerson, private: false })))
   expect((await transactionsOf(s, proposed[0]!.id)).map((t) => t.spenderId)).toEqual([s.ashaPerson])
 })
+
+/**
+ * The family's savings Account, at HDFC Bank but not yet named by any identifier, already holds a payment (entered before
+ * any alert, set up directly); then Asha's alert for it proposes an Account, which she attaches to the savings (TXN-8).
+ */
+async function attaching(s: World, held: { reference: string | null; amount?: number; notes?: string }) {
+  const savings = await add(s, 'Made-up family savings', null)
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  await asha.insert('transaction', { id: 'made-up-held', account_id: savings, on_date: '2026-12-05', amount_minor: held.amount ?? 20_000, currency: 'INR', direction: 'debit', status: 'provisional', reference: held.reference, ...(held.notes && { notes: held.notes, member_set: '["notes"]' }) })
+  await s.arrives()
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  return { savings, proposal: proposed[0]!.id }
+}
+const attach = (s: World, proposal: string, accountId: string) => s.app.request(`/api/finance/accounts/${proposal}/confirm`, s.signedIn(json('POST', { accountId })))
+
+test('attaching a proposed Account whose payment the Account holds already merges the two: one Transaction, with the alert behind it (TXN-8, TXN-10)', async () => {
+  const s = await startWithAlerts()
+  const { savings, proposal } = await attaching(s, { reference: '100000000001' })
+  expect((await attach(s, proposal, savings)).status).toBe(200)
+  expect(await transactionsOf(s, savings)).toEqual([expect.objectContaining({ id: 'made-up-held', captures: [expect.any(String)] })])
+})
+
+test('a payment the Account does not hold moves in as it is (TXN-8)', async () => {
+  const s = await startWithAlerts()
+  const { savings, proposal } = await attaching(s, { reference: '100000000001', amount: 30_000 })
+  await attach(s, proposal, savings)
+  expect(await transactionsOf(s, savings)).toHaveLength(2)
+})
+
+test('a payment that may be one the Account holds, with no reference to settle it, moves in and waits in Review, for any Full Member as the Almirah owns it; deciding it merges them (TXN-8, TXN-12)', async () => {
+  const s = await startWithAlerts()
+  const { savings, proposal } = await attaching(s, { reference: null })
+  await attach(s, proposal, savings)
+  expect(await transactionsOf(s, savings)).toHaveLength(2)
+  const [item] = (await s.get<Items>('/api/review', s.asRavi)).items
+  expect(item!.kind).toBe('finance.duplicate')
+  expect((await s.get<View>(`/api/finance/review/${item!.id}`, s.asRavi)).candidates.map((t) => t.id)).toEqual(['made-up-held'])
+  expect((await decide(s, item!.id, { transactionId: 'made-up-held' }, s.asRavi)).status).toBe(200)
+  expect(await transactionsOf(s, savings)).toEqual([expect.objectContaining({ id: 'made-up-held', captures: [expect.any(String)] })])
+  expect((await s.get<Items>('/api/review')).items).toEqual([])
+})
+
+test("a match whose Member edits disagree is not merged but waits in Review; edits on one side only are kept on the merged Transaction (TXN-8, TXN-14)", async () => {
+  const s = await startWithAlerts()
+  const { savings, proposal } = await attaching(s, { reference: '100000000001', notes: 'Made-up: school fees' })
+  const [mine] = await transactionsOf(s, proposal)
+  await s.app.request(`/api/finance/transactions/${mine!.id}`, s.signedIn(json('PATCH', { notes: 'Made-up: rent' })))
+  await attach(s, proposal, savings)
+  expect(await transactionsOf(s, savings)).toHaveLength(2)
+  expect((await s.get<Items>('/api/review')).items.map((i) => i.kind)).toEqual(['finance.duplicate'])
+
+  const other = await startWithAlerts()
+  const second = await attaching(other, { reference: '100000000001' })
+  const [theirs] = await transactionsOf(other, second.proposal)
+  await other.app.request(`/api/finance/transactions/${theirs!.id}`, other.signedIn(json('PATCH', { notes: 'Made-up: rent' })))
+  await attach(other, second.proposal, second.savings)
+  expect(await transactionsOf(other, second.savings)).toEqual([expect.objectContaining({ id: 'made-up-held', notes: 'Made-up: rent' })])
+})
+
+test("a proposed Account attaches only to the Member's own Account or the Almirah's, as alerts are routed (TXN-8)", async () => {
+  const s = await startWithAlerts()
+  const ravis = await add(s, "Made-up Ravi's savings", s.raviPerson, 'HDFC Bank', s.asRavi)
+  await s.arrives()
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  expect((await attach(s, proposed[0]!.id, ravis)).status).toBe(400)
+})

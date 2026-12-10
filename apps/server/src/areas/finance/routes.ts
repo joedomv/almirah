@@ -266,7 +266,14 @@ export function routes(core: Core) {
               await settle(write, { id: proposed.id, owner_id: input.ownerId })
               return { id: proposed.id }
             }
-            const target = await write.selectFrom('account').select(['id', 'owner_id', 'institution']).where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst()
+            // Only an Account an alert from this inbox could go to: the Member's own or the Almirah's (TXN-8).
+            const target = await write
+              .selectFrom('account')
+              .select(['id', 'owner_id', 'institution'])
+              .where('id', '=', input.accountId)
+              .where('proposed_for', 'is', null)
+              .where((eb) => eb.or([eb('owner_id', '=', c.var.viewer.personId), eb('owner_id', 'is', null)]))
+              .executeTakeFirst()
             if (!target) return { refused: 400 as const, error: 'There is no Account of yours with that id to add it to.' }
             // Later alerts find the Account by its institution and identifier together (TXN-6).
             if (target.institution && target.institution !== proposed.institution) {
