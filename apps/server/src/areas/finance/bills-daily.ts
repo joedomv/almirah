@@ -1,5 +1,5 @@
 import type { Scoped } from '../../core/visibility/visibility.ts'
-import { suggestRepeated } from './bills.ts'
+import { rolledOver, suggestRepeated } from './bills.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { billed } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
@@ -9,10 +9,11 @@ export const BILLS_EVERY_MS = 24 * 60 * 60_000
 
 /**
  * Finance's daily Bills job, run for each Member as them (`core.memberJob`): the upcoming notices still waiting for their
- * Account are tried again (CAP-19); Payees paid steadily get a suggested Bill (CAT-18).
+ * Account are tried again (CAP-19); Payees paid steadily get a suggested Bill (CAT-18); and each Bill's
+ * next Cycle is started once its last is due (CAT-22).
  */
-export async function billsDaily(scoped: Scoped<Tables>) {
-  await scoped.transaction(async (write) => {
+export const billsDaily = (today: () => string) => (scoped: Scoped<Tables>) =>
+  scoped.transaction(async (write) => {
     const waiting = await write.selectFrom('capture').select(['id', 'person_id', 'fields']).where('kind', 'like', 'finance.upcoming.%').where('status', '=', 'new').orderBy('id').execute()
     for (const capture of waiting) {
       const fields: AlertFields | null = capture.fields ? JSON.parse(capture.fields) : null
@@ -21,5 +22,5 @@ export async function billsDaily(scoped: Scoped<Tables>) {
       if (status !== 'new') await write.update('capture', capture.id, { status })
     }
     await suggestRepeated(write)
+    await rolledOver(write, today())
   })
-}

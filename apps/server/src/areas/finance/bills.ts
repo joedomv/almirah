@@ -257,3 +257,24 @@ export async function suggestRepeated(write: Writer<Tables>) {
     await suggest(write, { account_id: last.account_id, kind: 'payee', name: last.name, payee_id: last.payee_id, instruction: null, expected_minor: last.amount_minor, first_due: nextDue(last.on_date, { every: 'month', every_days: null }), fixed })
   }
 }
+
+/** Most Cycles one Bill gets in a day, so a server that was off a long time catches up without end. */
+const CATCH_UP = 60
+
+/** CAT-22: each confirmed Bill the Viewer sees whose last Cycle is due before today gets its next ones, up to today. */
+export async function rolledOver(write: Writer<Tables>, today: string) {
+  const latest = await write
+    .selectFrom('bill')
+    .innerJoin('cycle', 'cycle.bill_id', 'bill.id')
+    .select(['bill.id', 'bill.every', 'bill.every_days', 'bill.expected_minor', (eb) => eb.fn.max('cycle.due_on').as('last')])
+    .where('bill.status', '=', 'confirmed')
+    .groupBy('bill.id')
+    .execute()
+  for (const bill of latest) {
+    let due = bill.last
+    for (let i = 0; due < today && i < CATCH_UP; i++) {
+      due = nextDue(due, bill)
+      await firstCycle(write, bill, due)
+    }
+  }
+}

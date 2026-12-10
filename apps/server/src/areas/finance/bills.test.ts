@@ -268,3 +268,16 @@ test.each([
   await daily(s)
   expect(await suggestions(s)).toHaveLength(count)
 })
+
+test('each day, a confirmed Bill whose last Cycle is past gets its next one; a paused Bill gets none (CAT-22, CAT-25)', async () => {
+  const s = await startWithAlerts()
+  const accountId = await account(s)
+  await added(s, accountId, { dueOn: '2026-12-20' })
+  const paused = await added(s, accountId, { dueOn: '2026-12-20', name: 'Made-up paused' })
+  await s.app.request(`/api/finance/bills/${paused}`, s.signedIn(json('PATCH', { paused: true })))
+  s.clock.now = Date.parse('2026-12-20T10:00:00Z')
+  await daily(s)
+  const [bill, still] = await bills(s)
+  expect(bill!.cycles.map((c) => [c.dueOn, c.status])).toEqual([['2026-12-20', 'overdue'], ['2027-01-20', 'upcoming']])
+  expect(still!.cycles).toHaveLength(1)
+})

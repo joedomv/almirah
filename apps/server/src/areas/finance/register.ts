@@ -14,6 +14,6 @@ export function register(core: Core) {
   // CAT-2, CAT-7, CAT-8: the model step, hourly, with its own model setting (ASK-20).
   core.modelJob('categorise', categoriseRun)
   // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.
-  core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily)
+  core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily(core.today))
   return routes(core)
 }
