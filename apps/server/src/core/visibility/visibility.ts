@@ -41,6 +41,8 @@ export interface Viewer {
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  *   `governs: { table, via }`: this table links records of `table` (by their id in column `via`); a linked record is seen
  *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
+ *   `heldFor` on an inheriting table: while set, that Person alone sees the record, and only while they see its parent;
+ *   set and cleared as above. A Review item is held for the Member it is meant for, and inherits from its Capture (APP-12).
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
  * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
  * Give one anyway when the table starts empty, so the suite has a record to test with.
@@ -48,7 +50,7 @@ export interface Viewer {
 export type Declaration =
   | { owner: null; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
-  | { inherits: string; via: string; governs?: { table: string; via: string }; example: Record<string, unknown> }
+  | { inherits: string; via: string; governs?: { table: string; via: string }; heldFor?: string; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
@@ -132,7 +134,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const declaration = declarationOf(table)
     if ('inherits' in declaration) {
       const parent = declaration.inherits
-      return eb(eb.ref(`${table}.${declaration.via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(visible(viewer, parent)))
+      const inherited = eb(eb.ref(`${table}.${declaration.via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(visible(viewer, parent)))
+      return declaration.heldFor ? heldOr(viewer, table, declaration.heldFor, inherited) : inherited
     }
     const any: Expression<SqlBool>[] = []
     // The Viewer is its Owner, or a Guardian of its Owner.
@@ -140,10 +143,18 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     // The Viewer is a Full Member and the record is not Private.
     if (viewer.role === 'full') any.push('private' in declaration && declaration.private ? eb(eb.ref(`${table}.${declaration.private}`), '=', 0) : eb.lit(true))
     const usual = any.length ? eb.or(any) : eb.lit(false)
-    if (!('heldFor' in declaration && declaration.heldFor)) return usual
-    // Held: for that Person alone. Not held: the usual rule. Never NULL, so `not visible` (hidesAny) means what it says.
-    const heldFor = eb.ref(`${table}.${declaration.heldFor}`)
-    return eb.or([eb.and([eb(heldFor, 'is', null), usual]), eb.and([eb(heldFor, 'is not', null), eb(heldFor, '=', viewer.personId)])])
+    return 'heldFor' in declaration && declaration.heldFor ? heldOr(viewer, table, declaration.heldFor, usual) : usual
+  }
+  /**
+   * Held: for that Person alone (and, for an inheriting record, only while they see its parent too). Not held: `usual`.
+   * Never NULL, so `not visible` (hidesAny) means what it says.
+   */
+  const heldOr = (viewer: Viewer, table: string, column: string, usual: Expression<SqlBool>): Expression<SqlBool> => {
+    const eb = expressionBuilder<Any, Any>()
+    const heldFor = eb.ref(`${table}.${column}`)
+    const forViewer = eb.and([eb(heldFor, 'is not', null), eb(heldFor, '=', viewer.personId)])
+    const declaration = declarationOf(table)
+    return eb.or([eb.and([eb(heldFor, 'is', null), usual]), 'inherits' in declaration ? eb.and([forViewer, usual]) : forViewer])
   }
 
   /** The records of `table` held for someone, directly or through what they inherit from: `hidesAny` never counts these. */
@@ -152,7 +163,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const declaration = declarationOf(table)
     if ('inherits' in declaration) {
       const parent = declaration.inherits
-      return eb(eb.ref(`${table}.${declaration.via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(held(parent)))
+      const viaParent = eb(eb.ref(`${table}.${declaration.via}`), 'in', eb.selectFrom(parent).select(`${parent}.id`).where(held(parent)))
+      return declaration.heldFor ? eb.or([viaParent, eb(eb.ref(`${table}.${declaration.heldFor}`), 'is not', null)]) : viaParent
     }
     return 'heldFor' in declaration && declaration.heldFor ? eb(eb.ref(`${table}.${declaration.heldFor}`), 'is not', null) : eb.lit(false)
   }

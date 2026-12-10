@@ -14,6 +14,7 @@ interface Tables {
   proposal_line: { id: string; proposal_id: string }
   scrap: { id: string; owner_id: string | null; private: number }
   scrap_link: { id: string; proposal_id: string; scrap_id: string }
+  note: { id: string; proposal_id: string; for_id: string | null }
 }
 
 const asha: Viewer = { personId: 'asha', role: 'full', guardianOf: [] }
@@ -37,6 +38,8 @@ async function start() {
           await sql`insert into proposal_line values ('l-kiran', 'p-kiran'), ('l-open', 'p-open')`.execute(db)
           await sql`insert into scrap values ('s-kiran', 'kiran', 1), ('s-asha', 'asha', 1), ('s-asha-loose', 'asha', 1)`.execute(db)
           await sql`insert into scrap_link values ('k-kiran', 'p-kiran', 's-kiran'), ('k-asha', 'p-open', 's-asha')`.execute(db)
+          await sql`create table note (id text primary key, proposal_id text not null references proposal (id), for_id text)`.execute(db)
+          await sql`insert into note values ('n-open-for-asha', 'p-open', 'asha'), ('n-kiran-for-kiran', 'p-kiran', 'kiran'), ('n-kiran-for-ravi', 'p-kiran', 'ravi'), ('n-open-for-all', 'p-open', null)`.execute(db)
         },
       },
     },
@@ -47,6 +50,7 @@ async function start() {
     proposal_line: { inherits: 'proposal', via: 'proposal_id', example: {} },
     scrap: { owner: 'owner_id', private: 'private', example: {} },
     scrap_link: { inherits: 'proposal', via: 'proposal_id', governs: { table: 'scrap', via: 'scrap_id' }, example: {} },
+    note: { inherits: 'proposal', via: 'proposal_id', heldFor: 'for_id', example: {} },
   })
   const as = (viewer: Viewer) => visibility.scoped<Tables>(viewer)
   const ids = async (viewer: Viewer, table: keyof Tables) => (await as(viewer).selectFrom(table).select('id').orderBy('id').execute()).map((row) => row.id)
@@ -101,4 +105,18 @@ test('deleting a record a link governs removes the link, and a link to a shared 
   const { as, db } = await start()
   expect(await as(asha).delete('scrap', 's-asha')).toBe(true)
   expect((await sql<{ id: string }>`select id from scrap_link`.execute(db)).rows).toEqual([{ id: 'k-kiran' }])
+})
+
+test('an inheriting record held for a Person is seen by that Person alone, and only while they can see what it inherits from, as a Review item is (APP-12)', async () => {
+  const { as, ids } = await start()
+  expect(await ids(asha, 'note')).toEqual(['n-open-for-all', 'n-open-for-asha'])
+  // Ravi sees the open proposal, but not the note held for Asha on it, nor the one held for him on a proposal he cannot see.
+  expect(await ids(ravi, 'note')).toEqual(['n-open-for-all'])
+  expect(await ids(kiran, 'note')).toEqual(['n-kiran-for-kiran'])
+  // A note is held only by the Person it is for, as they add it.
+  await expect(as(ravi).insert('note', { id: 'n-new', proposal_id: 'p-open', for_id: 'asha' })).rejects.toThrow(Refused)
+  await as(asha).insert('note', { id: 'n-new', proposal_id: 'p-open', for_id: 'asha' })
+  expect(await ids(asha, 'note')).toContain('n-new')
+  // Held for someone, it is never counted as hidden.
+  expect(await as(asha).hidesAny('note')).toBe(false)
 })
