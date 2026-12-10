@@ -6,7 +6,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`create table conversation (
     id text not null primary key,
     person_id text not null references person (id),
-    private integer not null default 1 check (private = 1),
+    private integer not null default 1 check (private in (0, 1)),
     title text not null,
     created_at integer not null
   )`.execute(db)

@@ -168,7 +168,7 @@ export function fakeAsker(script: (sent: { messages: string; step: number; tools
       const turn = fake.script({ messages, step, tools: tools.map((tool) => tool.name) })
       const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
       if ('text' in turn) return { content: [{ type: 'text', text: turn.text }], finishReason: { unified: 'stop', raw: undefined }, usage, warnings: [] }
-      const content = turn.calls.map((call, i) => ({ type: 'tool-call' as const, toolCallId: `made-up-call-${fake.requests.length}-${i}`, toolName: call.name, input: JSON.stringify(call.input) }))
+      const content = turn.calls.map((call, i) => ({ type: 'tool-call' as const, toolCallId: `made-up-call-${step}-${i}`, toolName: call.name, input: JSON.stringify(call.input) }))
       return { content, finishReason: { unified: 'tool-calls', raw: undefined }, usage, warnings: [] }
     },
   })

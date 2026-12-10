@@ -47,6 +47,10 @@ const ownThings: Record<string, string> = {
   'ALL /setup': 'closed once a Member exists (HH-5)',
   'POST /reset-password': 'needs a reset link, which only a Full Member makes (HH-12)',
   'POST /api/invites/accept': 'needs an invite, which only a Full Member makes (HH-14)',
+  'POST /api/ask': 'their own questions, answered from what they see (ASK-1, ASK-7)',
+  'PUT /api/ask/ai': 'their own AI switch (ASK-17)',
+  'DELETE /api/ask/conversations/:id': 'their own conversations (ASK-18)',
+  'DELETE /api/ask/conversations': 'their own conversations (ASK-18)',
 }
 
 test("a Limited Member's request to every endpoint that changes something shared is refused (HH-30, acceptance 12)", async () => {
