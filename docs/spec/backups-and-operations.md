@@ -56,7 +56,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-27** An upgrade is `docker compose pull && docker compose up -d`.
 - **OPS-28** On start, if migrations are pending, the server snapshots the database to `data/pre-upgrade/` and then runs them. If a migration fails, the server stops and names the snapshot to restore.
 - **OPS-29** The server refuses to start on a database written by a newer version.
-- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself. To know, the server asks GitHub for the repo's latest published release (`api.github.com/repos/joedomv/almirah/releases/latest`) when Status is opened, at most once a day, with no cookie and no Almirah data; when GitHub cannot be reached, Status says it could not check.
+- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself. The check is off unless `RELEASE_CHECK=on` is set in `.env`; while off the server never contacts GitHub, and Status says the check is off, how to turn it on, and what that sends. When on, opening Status asks GitHub for the repo's latest published release (`api.github.com/repos/joedomv/almirah/releases/latest`), as User-Agent `almirah-server`, with no version, install id, cookie or Almirah data: GitHub sees the server's address and the time. The attempt is reserved in the database before the request, so it happens at most once a day for the database, whatever the outcome (an answer, nothing published, or a failure, each kept for the day), across restarts and Status opened twice at once. The answer is read to at most 256 KB.
 
 ### Jobs
 
@@ -67,7 +67,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 ### Health
 
 - **OPS-34** `GET /healthz` returns 200 when the database opens and the job runner is alive. It needs no sign-in and reveals nothing else.
-- **OPS-35** Manage → Status shows: free disk space (of the disk `DATA_DIR` is on); the last snapshot and the last Document copy for each target, and what its weekly check found missing (OPS-22); each Gmail and INDmoney connection; failed jobs; the date of the latest prices ("No prices yet." until there are any); the version. It is a Full Member's (APP-15) and changes nothing. A connection shows the Member's name, the address and its state, as Manage → Sources does. A failed job shows what the job does and a reason in the server's own words: never its stored error, which can name a sender, a subject or a file.
+- **OPS-35** Manage → Status shows: free disk space (of the disk `DATA_DIR` is on); the last snapshot and the last Document copy for each target, and what its weekly check found missing (OPS-22); each Gmail and INDmoney connection; failed jobs; the date of the latest prices ("No prices yet." until there are any); the version; and, when the job runner has stopped making progress (OPS-34), a warning in words. Every time is shown in the Almirah's time zone, named. It is a Full Member's (APP-15) and changes nothing. A connection shows the Member's name, the address and its state, as Manage → Sources does. "Recent failed jobs" are the 20 newest, each shown by what the job does and a reason in the server's own words, never its stored error, which can name a sender, a subject or a file. A failure of the Almirah's own work (backups, the scheduled runs) is shown to every Full Member; a failure of one Member's work (their Gmail fetch) only to that Member and their Guardians, as their Private records are; a job not classified for Status is never shown. A failure is gone once the same job (for the same Member) next succeeds.
 
 ### Google setup
 
@@ -86,7 +86,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 |---|---|
 | `secret` | name, owner (the Almirah or a Member), encrypted value |
 | `backup_target` | name, folder, last snapshot, last Document copy, since when each kind of work (copy, Snapshot, removing old Snapshots, check) has failed, last check and how many Documents it lacked. Its rclone config is the secret `backup-target:<id>` |
-| `job` | the queue: name, JSON payload, when due, tries so far, status (pending, running, failed), the claim's expiry, the last error (its kind only, unless the message is safe to show). A finished job is deleted; a failed one stays for Status |
+| `job` | the queue: name, JSON payload, when due, tries so far, status (pending, running, failed), the claim's expiry, the last error (its kind only, unless the message is safe to show; never shown in Status). A finished job is deleted, with the failures of the same job before it; a failed one stays for Status until then |
 | `job_schedule` | one row per recurring job, named by it: its interval and its next run. A run missed while the server was down is one job at the next start (OPS-33) |
 | `document_copy` | a Document's file by its hash, target, copied at. Files are kept once per hash, so one copy serves every Document of that file |
 

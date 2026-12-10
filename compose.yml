@@ -15,6 +15,8 @@ services:
       TZ: ${TZ:-Asia/Kolkata}
       # A local model's address, for a job set to ollama:<model> (ASK-20). Empty: localhost.
       OLLAMA_URL: ${OLLAMA_URL:-}
+      # Whether Status asks GitHub, once a day, for a newer release (OPS-30). Off unless "on".
+      RELEASE_CHECK: ${RELEASE_CHECK:-}
     volumes:
       - ./data:/data
       # The master key, kept apart from the data (OPS-5).
