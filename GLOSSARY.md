@@ -181,3 +181,17 @@ _Avoid_: Task, ticket, alert
 **Aggregator**:
 A third-party app that already collects a Person's accounts and holdings, such as INDmoney or a bank's all-accounts view. To the Almirah it is a Source, not a finance engine.
 _Avoid_: Tracker, finance app, finance engine
+
+## Backups
+
+**Backup target**:
+A place off the server that backups go to, such as Google Drive, a Backblaze B2 bucket or a USB disk: one rclone remote and a folder on it. A Full Member adds targets; everything sent to one is encrypted with the backup password.
+_Avoid_: Destination, remote, backup location
+
+**Backup password**:
+The password everything sent to a backup target is encrypted with. Set once by a Full Member, who must keep it, for instance in a password manager: without it no backup can be restored.
+_Avoid_: Encryption key, master key, passphrase
+
+**Snapshot**:
+A consistent copy of the Almirah's database, with the master key beside it, sent to every backup target and named by when it was taken. A restore starts from one. Not a Balance snapshot.
+_Avoid_: Backup file, dump, export

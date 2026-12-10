@@ -34,21 +34,21 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 
 ### Backups
 
-- **OPS-14** A backup target is an rclone remote. A Full Member adds targets in Manage, and there can be several.
+- **OPS-14** A backup target is an rclone remote and a folder on it. A Full Member adds targets in Manage, and there can be several, by pasting the remote's lines as `rclone config` writes them (`type = drive`, `token = …`). That configuration is a secret: kept encrypted, never shown again, and passed to rclone only in its environment, never on its command line.
 - **OPS-15** Everything sent to a target is encrypted with rclone crypt under the backup password.
-- **OPS-16** The backup password is set once, in Manage. The app shows it once, asks the Member to confirm they saved it, and never shows it again.
+- **OPS-16** The backup password is set once, in Manage, before any target is added. The Member types it and sees it as they type; the app asks them to confirm they saved it, and never shows it again. It cannot be changed.
 - **OPS-17** Each new Document is copied to every target by a job, within minutes of arriving.
-- **OPS-18** Each night the server takes a consistent snapshot of the database with `VACUUM INTO` and sends it to every target, with the master key inside the encrypted snapshot.
+- **OPS-18** Each night the server takes a consistent snapshot of the database with `VACUUM INTO` and sends it to every target, with the master key inside the encrypted snapshot. A snapshot is named by when it was taken in the Almirah's time zone (`snapshots/2026-12-06T2130/`). "Nightly" is every 24 hours from the server's first start, not a fixed hour.
 - **OPS-19** Snapshots are kept for 7 days, 4 weeks and 12 months. Older ones are removed from each target.
 - **OPS-20** When Litestream is on, it streams database changes continuously to one S3-style target. When it is off, snapshots are taken hourly.
 - **OPS-21** A Document missing from disk, or whose hash is wrong, is fetched from a target, verified and restored when it is next read.
 - **OPS-22** Once a week a job checks every Document's hash on disk and its presence on one target, and reports what is missing in Status and to all Full Members.
-- **OPS-23** A backup that has failed for 24 hours raises an item for all Full Members.
+- **OPS-23** A backup that has failed for 24 hours raises an item for all Full Members: Home and Notifications say so to every Full Member until it works again, from the target's own state rather than a stored Review item. Each rclone run is stopped after a time limit, and each target's work runs apart from the job runner and from other targets, so a target that hangs delays nothing else.
 
 ### Restore
 
-- **OPS-24** `almirah restore --from <target> --date <day>` rebuilds `data/` and `keys/` on a fresh host from a target, asking for the backup password.
-- **OPS-25** Restore refuses to run over an existing database unless `--force` is given.
+- **OPS-24** `almirah restore --from <remote:folder> [--config <rclone.conf>] [--date <day>]` rebuilds `data/` and `keys/` on a fresh host from a target, asking for the backup password on its input, never as an argument. The target is a remote in the operator's own rclone config file. Without `--date` it uses the newest snapshot; with it, that day's newest. It runs with the server stopped.
+- **OPS-25** Restore refuses to run over an existing database or key unless `--force` is given. With it, what `data/` held is moved aside into `data/.before-restore-<id>/`, not deleted. Everything is downloaded and checked beside the data first, so a restore that fails changes nothing.
 - **OPS-26** After a restore, Members sign in with their existing passwords, and Gmail and INDmoney stay connected.
 
 ### Upgrades
@@ -85,10 +85,10 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | Table | Holds |
 |---|---|
 | `secret` | name, owner (the Almirah or a Member), encrypted value |
-| `backup_target` | name, encrypted rclone config, last snapshot, last Document copy, status |
+| `backup_target` | name, folder, last snapshot, last Document copy, failing since, last check and how many Documents it lacked. Its rclone config is the secret `backup-target:<id>` |
 | `job` | the queue: name, JSON payload, when due, tries so far, status (pending, running, failed), the claim's expiry, the last error (its kind only, unless the message is safe to show). A finished job is deleted; a failed one stays for Status |
 | `job_schedule` | one row per recurring job, named by it: its interval and its next run. A run missed while the server was down is one job at the next start (OPS-33) |
-| `document_copy` | Document, target, copied at, verified at |
+| `document_copy` | a Document's file by its hash, target, copied at. Files are kept once per hash, so one copy serves every Document of that file |
 
 ## API
 
@@ -96,8 +96,9 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 |---|---|
 | `GET /healthz` | Health for Docker |
 | `GET /api/status` | Everything in OPS-35 |
-| `GET /api/backups/targets`, `POST`, `DELETE /:id` | Backup targets |
+| `GET /api/backups/targets`, `POST`, `DELETE /:id` | Backup targets, and where backups stand (`ready`, `later`, `none`) |
 | `POST /api/backups/password` | Set the backup password, once |
+| `POST /api/backups/later` | "Later" (APP-26): Sources may be connected, and Home warns |
 | `POST /api/backups/run` | Take a snapshot now |
 | `GET /api/secrets` | The names of the secrets that are set, never a value |
 | `PUT /api/secrets/:name` | Set a secret; nothing reads one back |
@@ -132,3 +133,4 @@ Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-membe
 3. ~~**The Google OAuth client type**~~ Settled in #40: a "Web application" client whose redirect URI is `<PUBLIC_URL>/api/sources/gmail/callback`. Google takes only an https redirect, or localhost, so connecting Gmail needs `PUBLIC_URL` set to an https address (ADR 0010). Not yet checked against a real Google account: whether a private name such as a `.ts.net` address is accepted.
 4. **The minimum hardware** in OPS-8 is an estimate. Nothing has been measured.
 5. **TPM sealing of the master key** is described in the docs as an option. Its exact steps are unverified.
+6. **Targets other than a local folder are untested.** Backups and restore are tested through rclone 1.76.1's local backend with crypt on top. Google Drive, B2, SFTP and the rest have never been run, nor has the Litestream service (configured in `compose.yml` and `litestream.yml`).
