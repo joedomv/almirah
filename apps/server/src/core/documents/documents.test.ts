@@ -163,3 +163,41 @@ test('a PDF that cannot be read, or that is killed for its memory, is kept as a 
   const { items }: { items: { kind: string }[] } = await (await s.app.request('/api/review', s.signedIn())).json()
   expect(items.map((item) => item.kind)).toEqual(['document.unreadable', 'document.unreadable'])
 }, 120_000)
+
+test("a password opens every locked PDF of its Member's that it fits, and none of another Owner's, even a copy of the same file (CAP-31; review finding 14)", async () => {
+  const s = await start()
+  const first = await madeUpPdf('Made-up first statement', { password: 'made-up-pass', cipher: 'AES-128' })
+  const second = await madeUpPdf('Made-up second statement', { password: 'made-up-pass', cipher: 'RC4' })
+  await s.upload(s.signedIn, first, 'first.pdf')
+  await s.upload(s.signedIn, second, 'second.pdf')
+  await s.upload(s.asRavi, first, 'ravis-copy.pdf')
+  expect(await (await s.givePassword(s.signedIn, 'made-up-pass')).json()).toEqual({ opened: 2 })
+  const states = async (as: As) => Object.fromEntries((await s.list(as)).documents.map((d) => [d.name, d.state]))
+  expect(await states(s.signedIn)).toEqual({ 'first.pdf': 'open', 'second.pdf': 'open', 'ravis-copy.pdf': 'locked' })
+  expect((await states(s.asRavi))['ravis-copy.pdf']).toBe('locked')
+})
+
+test('password checks: the body is capped before it is read, five wrong ones in 15 minutes lock checking until the window passes, and one runs at a time per Person (review finding 2)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-128' }), 'locked.pdf')
+  const huge = await s.app.request('/api/documents/passwords', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'x'.repeat(1024 * 1024) }) }))
+  expect(huge.status).toBe(413)
+  // Two at once: one is checked, the other is refused, not queued. Both requests really overlap: each check takes a child process.
+  expect((await Promise.all([s.givePassword(s.signedIn, 'made-up-wrong-1'), s.givePassword(s.signedIn, 'made-up-wrong-2')])).map((r) => r.status).sort()).toEqual([422, 429])
+  for (let i = 0; i < 4; i++) expect((await s.givePassword(s.signedIn, `made-up-wrong-${i + 3}`)).status).toBe(422)
+  // Five wrong: even the right one is refused for now, and Ravi is not affected.
+  expect((await s.givePassword(s.signedIn, 'made-up-pass')).status).toBe(429)
+  expect((await s.givePassword(s.asRavi, 'made-up-pass')).status).toBe(422)
+  s.clock.now += 15 * 60_000 + 1
+  expect((await s.givePassword(s.signedIn, 'made-up-pass')).status).toBe(200)
+}, 60_000)
+
+test('a password given while a PDF it fits is being uploaded opens that PDF too (review finding 10)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf('Made-up waiting statement', { password: 'made-up-pass', cipher: 'AES-128' }), 'waiting.pdf')
+  const arriving = await madeUpPdf('Made-up arriving statement', { password: 'made-up-pass', cipher: 'AES-256' })
+  // Sent together: the upload's password check and the password's check of locked PDFs each take a child process, so
+  // they overlap in practice; the order they finish in is not forced by the test.
+  await Promise.all([s.upload(s.signedIn, arriving, 'arriving.pdf'), s.givePassword(s.signedIn, 'made-up-pass')])
+  expect(Object.fromEntries((await s.list(s.signedIn)).documents.map((d) => [d.name, d.state]))).toEqual({ 'waiting.pdf': 'open', 'arriving.pdf': 'open' })
+})

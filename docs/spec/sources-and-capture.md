@@ -101,7 +101,7 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims |
 | `GET /api/documents` | Lists the Documents visible to the Viewer |
 | `GET /api/documents/:id/file` | A Document's file, as a download (404 for a Document the Viewer cannot see) |
-| `POST /api/documents/passwords` | Gives a password for the Viewer's locked PDFs: `{ opened }`, or 422 when it opens none, and then nothing is stored |
+| `POST /api/documents/passwords` | Gives a password for the Viewer's locked PDFs: `{ opened }`, or 422 when it opens none, and then nothing is stored. A body over 4 KB is refused (413) before it is read; after five wrong passwords in 15 minutes, or while one of theirs is being checked, the Person gets 429. A Person's password checks and uploads are worked on one at a time |
 | `GET /api/review?area=…` | Lists Review items visible to the Viewer |
 
 ## Screens

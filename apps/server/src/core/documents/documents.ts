@@ -10,11 +10,14 @@ import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Secrets } from '../secrets/secrets.ts'
-import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
+import type { Declaration, Scoped, Viewer, Visibility, Writer } from '../visibility/visibility.ts'
 import { createPdfWork, type PdfWork } from './pdf.ts'
 
 /** The largest file kept, uploaded or attached (CAP-29). */
 export const MAX_FILE = 25 * 1024 * 1024
+/** Wrong PDF passwords a Person may give in `WINDOW` before checking is refused until the window passes (review finding 2). */
+const WRONG_LIMIT = 5
+const WINDOW = 15 * 60_000
 /** A Person's PDF passwords are secrets named with this, then an id; the owner is the Person (ADR 0007). */
 const PASSWORD = 'pdf-password:'
 /** The kind of the Capture made for each Document as it arrives. */
@@ -91,9 +94,22 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
     return values.filter((value) => value !== undefined)
   }
 
+  // One piece of password work at a time per Person: an upload's check of their stored passwords, and a new password's
+  // check of their locked PDFs, never overlap, so neither misses what the other is about to store (review finding 10).
+  const queues = new Map<string, Promise<unknown>>()
+  const exclusive = <T>(personId: string, run: () => Promise<T>): Promise<T> => {
+    const result = (queues.get(personId) ?? Promise.resolve()).then(run, run)
+    const settled = result.catch(() => {})
+    queues.set(personId, settled)
+    const forget = () => void (queues.get(personId) === settled && queues.delete(personId))
+    settled.then(forget, forget)
+    return result
+  }
+
   return {
     passwordsOf,
     pdfs,
+    exclusive,
 
     /** A Document's bytes, by the hash of a record already read through `scoped`. */
     bytes: (hash: string) => readFile(pathOf(hash)),
@@ -167,6 +183,11 @@ export type Documents = ReturnType<typeof createDocuments>
  */
 export function documentsRoutes({ core, db, visibility, documents, secrets }: { core: Core; db: Db; visibility: Visibility; documents: Documents; secrets: Secrets }) {
   const tooLarge = bodyLimit({ maxSize: MAX_FILE + 64 * 1024, onError: (c) => c.json({ error: 'The file is larger than 25 MB.' }, 413) })
+  // A password is at most 200 characters: its request is refused before it is read when it could not be one.
+  const shortBody = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: 'Type the password that opens the PDF.' }, 413) })
+  // Each Person's wrong passwords, by when they were given, and who has a check running (review finding 2). In memory.
+  const wrong = new Map<string, number[]>()
+  const checking = new Set<string>()
   return (
     new Hono<SignedIn<DocumentTables>>()
       .get('/', core.signedIn<DocumentTables>(), async (c) => {
@@ -187,15 +208,17 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
         async (c) => {
           const { viewer, scoped } = c.var
           const { file, private: isPrivate } = c.req.valid('form')
-          let checked: Checked
+          const bytes = new Uint8Array(await file.arrayBuffer())
           try {
-            checked = await documents.check(new Uint8Array(await file.arrayBuffer()), file.name, file.type, viewer.personId)
+            const { id, state, created } = await documents.exclusive(viewer.personId, async () => {
+              const checked = await documents.check(bytes, file.name, file.type, viewer.personId)
+              return scoped.transaction((write) => documents.record(write, checked, { ownerId: viewer.personId, isPrivate: isPrivate === 'true', source: 'upload' }, core.now()))
+            })
+            return c.json({ id, state }, created ? 201 : 200)
           } catch (e) {
             if (e instanceof Unfit) return c.json({ error: e.message }, e.status)
             throw e
           }
-          const { id, state, created } = await scoped.transaction((write) => documents.record(write, checked, { ownerId: viewer.personId, isPrivate: isPrivate === 'true', source: 'upload' }, core.now()))
-          return c.json({ id, state }, created ? 201 : 200)
         },
       )
       // A Document's bytes, only after its record is read as the Viewer: as protected as the record (HH-21).
@@ -216,6 +239,7 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
       .post(
         '/passwords',
         core.signedIn<DocumentTables>(),
+        shortBody,
         validator('json', (body: unknown, c) => {
           const sent = typeof body === 'object' && body !== null ? { ...body } : {}
           const password = 'password' in sent && typeof sent.password === 'string' ? sent.password : ''
@@ -223,26 +247,44 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
           return { password }
         }),
         async (c) => {
-          const { viewer, scoped } = c.var
+          const { viewer } = c.var
           const { password } = c.req.valid('json')
-          const locked = await scoped.selectFrom('document').select(['id', 'hash']).where('owner_id', '=', viewer.personId).where('state', '=', 'locked').execute()
-          const opened: string[] = []
-          for (const document of locked) if ((await documents.pdfs.open(await documents.bytes(document.hash), [password])).state === 'open') opened.push(document.id)
-          if (!opened.length) return c.json({ error: 'That password opens none of your locked PDFs.' }, 422)
-          const known = (await documents.passwordsOf(viewer.personId)).includes(password)
-          await db.transaction().execute(async (trx: Kysely<Database>) => {
-            const write = visibility.writerIn<DocumentTables>(viewer, trx)
-            if (!known) await secrets.set(`${PASSWORD}${newId()}`, viewer.personId, password, trx)
-            for (const id of opened) await write.update('document', id, { state: 'open' })
-            // Their Review items are answered: each Capture is ready to be read.
-            const waiting = await write.selectFrom('review_item').innerJoin('capture', 'capture.id', 'review_item.capture_id').select(['review_item.id', 'review_item.capture_id']).where('review_item.kind', '=', NEEDS_PASSWORD).where('capture.document_id', 'in', opened).execute()
-            for (const item of waiting) {
-              await write.delete('review_item', item.id)
-              await write.update('capture', item.capture_id, { status: 'new' })
-            }
-          })
-          return c.json({ opened: opened.length }, 200)
+          const person = viewer.personId
+          const recent = (wrong.get(person) ?? []).filter((at) => at > core.now() - WINDOW)
+          wrong.set(person, recent)
+          if (recent.length >= WRONG_LIMIT) return c.json({ error: 'Too many wrong passwords. Try again in 15 minutes.' }, 429)
+          if (checking.has(person)) return c.json({ error: 'A password of yours is being tried already. Wait for it.' }, 429)
+          checking.add(person)
+          try {
+            const opened = await documents.exclusive(person, () => tryPassword(c.var, password))
+            if (opened) return c.json({ opened }, 200)
+            wrong.set(person, [...recent, core.now()])
+            return c.json({ error: 'That password opens none of your locked PDFs.' }, 422)
+          } finally {
+            checking.delete(person)
+          }
         },
       )
   )
+
+  /** Tries a password on the Viewer's own locked PDFs, and keeps it when it opens any: how many it opened. */
+  async function tryPassword({ viewer, scoped }: { viewer: Viewer; scoped: Scoped<DocumentTables> }, password: string) {
+    const locked = await scoped.selectFrom('document').select(['id', 'hash']).where('owner_id', '=', viewer.personId).where('state', '=', 'locked').execute()
+    const opened: string[] = []
+    for (const document of locked) if ((await documents.pdfs.open(await documents.bytes(document.hash), [password])).state === 'open') opened.push(document.id)
+    if (!opened.length) return 0
+    const known = (await documents.passwordsOf(viewer.personId)).includes(password)
+    await db.transaction().execute(async (trx: Kysely<Database>) => {
+      const write = visibility.writerIn<DocumentTables>(viewer, trx)
+      if (!known) await secrets.set(`${PASSWORD}${newId()}`, viewer.personId, password, trx)
+      for (const id of opened) await write.update('document', id, { state: 'open' })
+      // Their Review items are answered: each Capture is ready to be read.
+      const waiting = await write.selectFrom('review_item').innerJoin('capture', 'capture.id', 'review_item.capture_id').select(['review_item.id', 'review_item.capture_id']).where('review_item.kind', '=', NEEDS_PASSWORD).where('capture.document_id', 'in', opened).execute()
+      for (const item of waiting) {
+        await write.delete('review_item', item.id)
+        await write.update('capture', item.capture_id, { status: 'new' })
+      }
+    })
+    return opened.length
+  }
 }
