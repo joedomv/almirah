@@ -116,5 +116,5 @@ Home; Ask; Notifications; Manage and its sections; the "Get started" card and ea
 ## Open questions
 
 1. **The offline copy's size.** APP-19 keeps "what it last loaded". Should it also fetch the last 90 days of Transactions ahead of time, so they are there offline even if never opened?
-2. **Web Push** for the Home Screen web app on iOS needs checking on a real device.
+2. **Web Push** for the Home Screen web app on iOS needs checking on a real device. (#52: not built in v1, decided in build, owner to confirm; see CAT-28 and ADR 0010.)
 3. **The Finance card's three figures** in APP-9 are a first choice, to be judged once real data is on screen.

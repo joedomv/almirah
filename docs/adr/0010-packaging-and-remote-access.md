@@ -17,7 +17,7 @@ A stranger should be able to self-host Almirah with one command, and the family'
 - **Google setup:** each self-hoster creates their own Google Cloud OAuth client for the Gmail API, published "In production". A setup wizard in Almirah walks through the steps. The client type is settled at build time.
 - **Health:** `/healthz`, plus a Settings page showing disk space, last backup, Gmail connections, jobs and price freshness.
 - **Minimum hardware:** 1 vCPU and 1 GB RAM, 2 GB recommended. This is an estimate until measured.
-- **iOS:** the family installs through TestFlight (paid Apple Developer account, internal testers, a new build at least every 90 days). Other self-hosters use the Home Screen web app with Web Push, with VAPID keys generated on first run. Bill reminders are local notifications.
+- **iOS:** the family installs through TestFlight (paid Apple Developer account, internal testers, a new build at least every 90 days). Other self-hosters use the Home Screen web app. Bill reminders are local notifications on iOS, with generic words only. (Amended in #52, decided in build, owner to confirm: no Web Push in v1, as v1 has no push service; the web app lists due and overdue Cycles in Notifications and on Home while it is open, and gives no reminder while it is closed.)
 - **Hooks for a later relay:** the setup and invite QR codes carry the server's public key, and the client reaches the server through one transport module.
 
 ## Considered Options
