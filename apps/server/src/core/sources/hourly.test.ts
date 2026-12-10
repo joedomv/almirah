@@ -451,7 +451,9 @@ test('a Capture another run has taken meanwhile, or already placed, is not place
   await withAccounts(s, '9914')
   await s.arrives(unknownWording)
   const [capture] = (await s.seen(s.ashaPerson, 'capture')).filter((c) => c.kind === 'unmatched')
-  model.during = () => s.db.updateTable('capture').set({ status: 'review' }).where('id', '=', capture.id).execute()
+  model.during = async () => {
+    if (!asksForVerdict(model.prompts.at(-1)!)) await s.db.updateTable('capture').set({ status: 'review' }).where('id', '=', capture.id).execute()
+  }
   await s.hourly()
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
   expect(await s.get('/api/review')).toEqual({ items: [] })
