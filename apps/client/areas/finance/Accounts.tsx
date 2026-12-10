@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
@@ -108,6 +109,9 @@ export function Accounts() {
                 {account.inTotals ? '' : '. Not in household totals'}
               </Text>
             </View>
+            <Link href={{ pathname: '/manage/account', params: { id: account.id } }} accessibilityLabel={`Transactions of ${account.name}`}>
+              <Body>Transactions</Body>
+            </Link>
             {/* HH-22: only its Owner marks an Account Private. */}
             {account.ownerId === member.personId && (
               <Button
