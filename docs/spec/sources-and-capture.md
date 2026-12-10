@@ -64,6 +64,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-26** Once a day, for each Member who has discovery turned on, the Almirah reads From and Subject, never the body, of new mail from senders that are neither Tracked nor dismissed.
 - **CAP-27** Likely senders become Review items for the Member whose inbox they came from, with three answers: Track, Ignore, Ask later.
 - **CAP-28** Each Member can turn discovery off. A Member's dismissed senders are their own.
+  (Built as, #46, corrected after review: the daily job `sender-discovery` in `core/sources/discovery.ts`. It reads the window since its last run (the first run: from 30 days before the Gmail connection) a page at a time, each message with Gmail's metadata format behind a `fields` mask: the From and Subject headers and the receipt time, nothing else. At most 500 messages per inbox per run, and a run stops after 5 minutes or at its last model call; where an inbox stands is saved after each page, so the rest is read the next day. Before every Gmail and model request, and inside every write, it checks again that the Member is Full, has not left, has discovery on, and that the scan is where this run left it; otherwise that inbox stops. A message Gmail has deleted is skipped; a saved page Gmail no longer knows starts the window again; an inbox Gmail refuses or rate-limits waits for the next day while the others go on. Mail labelled `Almirah/Skip` is left out. A sender is taken only from exactly one From header holding exactly one address that manual Track accepts, and the suggestion says it is what the mail claims, unverified. A sender at a personal mailbox domain (`PERSONAL_MAIL` in `discovery.ts`: gmail.com, outlook.com, yahoo and the like) is never suggested nor sent anywhere. A sender is likely when any of its subjects passes the hourly job's keyword check (about money, no marketing word) or its domain ends `.bank.in`. Discovery never calls a cloud model: only when every model the Discovery job (ASK-20) may call is local is it asked, with the sender's address and up to three subjects normalised as in CAP-23, through the same model path and per-run limit of 50 calls; a "none" answer sets the sender aside for 30 days, an unusable answer leaves it for its next mail, and when the calls are spent the rest waits for the next run. With a cloud model set, or a local one down, the keyword and domain check decides alone, since the Member still chooses. A suggestion is a Capture of kind `sources.new-sender` (the sender, the Area and up to three subject lines, those about money first; Private, the inbox's Person's) with a Review item of that kind held for them. It takes only Track, Ignore or Ask later, never a plain dismiss (409), and answering deletes the Capture with its subjects. Track is a Full Member's alone (a Limited Member is not offered it) and adds the address (never its domain) to the shared list, with a 24-month backfill; Ignore keeps the sender from being suggested to that Member again; Ask later holds back mail received in the next 30 days, by Gmail's receipt time. Turning discovery on from off reads only mail that comes after; a Limited Member is told it is off. Dismissed senders and the switch go with their Member when they leave.)
 - **CAP-33** Only a Full Member changes the Tracked sender list. Discovery does not run for a Limited Member in v1: their inbox is searched for the shared Tracked senders only, so their subject lines are never shown to anyone else.
 
 ### Uploads and Documents
@@ -77,9 +78,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 | Table | Holds |
 |---|---|
-| `gmail_connection` | Person, Google account address, status (connected, rejected, disconnected), when connected and when rejected, when last fetched. The refresh token is a secret (`gmail-refresh-token`, owned by the Person), never a column |
+| `gmail_connection` | Person, Google account address, status (connected, rejected, disconnected), when connected and when rejected, when last fetched, where discovery's scan stands (the window and Gmail's page). The refresh token is a secret (`gmail-refresh-token`, owned by the Person), never a column |
 | `tracked_sender` | address or domain, Area, added by, built-in or not |
-| `dismissed_sender` | Member, address |
+| `dismissed_sender` | Member, address, until when (none: Ignore; a time: Ask later) |
+| `member_ai` | Member, discovery on or off (ask.md's AI switch joins it with Ask) |
 | `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model, the Limited Member it was learnt for (none: the Almirah's shared verdict) |
 | `subject_seen` | which Full Member's inbox had which shared subject; held for that Member |
 | `ai_job` | per AI job: its `provider:model`, local-only, and the fallback `provider:model` (none: falling back is off) (ASK-20 to ASK-22) |
@@ -101,12 +103,17 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
 | `GET /api/sources/senders` | Lists Tracked senders, each with the subjects the Viewer's own inbox had (`{ id, subject, verdict, decidedBy, needsRule }`) and `fromOthers`, how many more other Members' inboxes had |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
+| `GET /api/sources/discovery` | Whether discovery runs for the Viewer: `{ on }`, never on for a Limited Member |
+| `PUT /api/sources/discovery` | A Full Member turns their own discovery on or off: `{ on }`; from off to on, the scan starts from now |
+| `GET /api/sources/discovered/:id` | A sender suggested to the Viewer, by its Review item: `{ id, address, area, subjects, canTrack }`; 404 for anyone else's |
+| `POST /api/sources/discovered/:id` | The Viewer answers it: `{ answer: "track" \| "ignore" \| "later" }`, 204, and the suggestion's Capture is deleted; Track is 403 for a Limited Member; 404 for anyone else's |
 | `PATCH /api/sources/verdicts/:id` | A Full Member sets the verdict of a subject their own inbox had: `{ verdict: "read" \| "ignore" }`; 404 for any other |
 | `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims |
 | `GET /api/documents` | Lists the Documents visible to the Viewer |
 | `GET /api/documents/:id/file` | A Document's file, as a download (404 for a Document the Viewer cannot see) |
 | `POST /api/documents/passwords` | Gives a password for the Viewer's locked PDFs: `{ opened }`, or 422 when it opens none, and then nothing is stored. A body over 4 KB is refused (413) before it is read; after five wrong passwords in 15 minutes, or while one of theirs is being checked, the Person gets 429. A Person's password checks and uploads are worked on one at a time |
 | `GET /api/review?area=…` | Lists Review items visible to the Viewer |
+| `DELETE /api/review/:id` | Dismisses an item; 409 for a suggested sender, which takes an answer |
 
 ## Screens
 

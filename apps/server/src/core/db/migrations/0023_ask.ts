@@ -22,13 +22,6 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     asked_at integer not null
   )`.execute(db)
   await sql`create index message_by_conversation on message (conversation_id, asked_at)`.execute(db)
-  // Each Member's AI settings (ask.md: member_ai). Sender discovery (#46) makes this table too: whichever runs first makes it,
-  // and Ask adds its own switch. No row: on.
-  await sql`create table if not exists member_ai (
-    id text not null primary key,
-    person_id text not null unique references person (id),
-    private integer not null default 1 check (private in (0, 1)),
-    discovery integer not null default 1 check (discovery in (0, 1))
-  )`.execute(db)
+  // ASK-17: each Member's switch for Ask, beside discovery's (0022). No row, or 1: on.
   await sql`alter table member_ai add column ai integer not null default 1 check (ai in (0, 1))`.execute(db)
 }

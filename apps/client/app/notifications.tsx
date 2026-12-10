@@ -1,7 +1,7 @@
 import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
 import { DocumentReview } from '../core/manage/Documents'
-import { GmailNotice } from '../core/manage/Sources'
+import { GmailNotice, SenderReview } from '../core/manage/Sources'
 import { backupCalls } from '../core/api'
 import { BackupNotice } from '../core/manage/Backups'
 import { Review } from '../core/review/Review'
@@ -17,7 +17,7 @@ export default function Notifications() {
       {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
       <GmailNotice personId={member.personId} />
       <ProposedAccounts />
-      <Review views={{ finance: FinanceReview, document: DocumentReview }} />
+      <Review views={{ finance: FinanceReview, document: DocumentReview, sources: SenderReview }} />
     </Screen>
   )
 }

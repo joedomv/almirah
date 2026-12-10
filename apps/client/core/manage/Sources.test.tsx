@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { GmailNotice, Sources } from './Sources'
+import { Review } from '../review/Review'
+import { GmailNotice, SenderReview, Sources } from './Sources'
 
 vi.mock('expo-router', () => ({
   // Like the real Link on the web: an anchor that keeps its label.
@@ -18,7 +19,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true } = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -29,6 +30,16 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
     if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
     if (path === '/api/sources/gmail/connect') return Response.json({ url: consent })
+    if (path === '/api/sources/discovery') {
+      if (request.method === 'PUT') discovery = JSON.parse(body).on
+      return Response.json({ on: discovery })
+    }
+    if (request.method === 'GET' && path === '/api/review') return Response.json({ items: [{ id: 'r1', kind: 'sources.new-sender' }] })
+    if (request.method === 'GET' && path === '/api/sources/discovered/r1') return Response.json({ id: 'r1', address: 'statements@samplecard.example', area: 'finance', subjects: ['Your Sample Card statement for November-2026 is ready'], canTrack: !limitedReviewer })
+    if (request.method === 'POST' && path === '/api/sources/discovered/r1') {
+      if (JSON.parse(body).answer === 'track' && limitedReviewer) return Response.json({ error: 'Only a Full Member changes the Tracked senders.' }, { status: 403 })
+      return new Response(null, { status: 204 })
+    }
     if (path === '/api/sources/gmail/confirm') {
       connections = [{ ...asha, address: pending ?? '' }]
       const address = pending
@@ -64,7 +75,10 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
   return calls
 }
 
+let limitedReviewer = false
+
 afterEach(() => {
+  limitedReviewer = false
   cleanup()
   vi.unstubAllGlobals()
 })
@@ -191,4 +205,59 @@ test('each Tracked sender lists its subjects in words, flags one that needs a ru
   fireEvent.click(within(list).getByRole('button', { name: 'Read "an exclusive offer for <name>"' }))
   expect(await screen.findByText(/an exclusive offer for <name>: read, set by a Member\./)).toBeTruthy()
   expect(calls).toContain('PATCH /api/sources/verdicts/v2 {"verdict":"read"}')
+})
+
+test('a Full Member turns discovery of new senders in their Gmail off with a labelled switch (CAP-28, APP-23)', async () => {
+  const calls = server()
+  render(<Sources personId="p1" full />)
+  const toggle = await screen.findByRole('switch', { name: 'Suggest new senders from my Gmail' })
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(toggle)
+  await screen.findByRole('switch', { name: 'Suggest new senders from my Gmail', checked: false })
+  expect(calls).toContain('PUT /api/sources/discovery {"on":false}')
+})
+
+test("a Limited Member is offered no discovery switch: discovery never reads their inbox (CAP-33)", async () => {
+  server()
+  render(<Sources personId="p1" full={false} />)
+  await screen.findByRole('button', { name: 'Disconnect my Gmail' })
+  expect(screen.queryByRole('switch', { name: 'Suggest new senders from my Gmail' })).toBeNull()
+})
+
+test('a suggested sender says who it is and why, and is answered Track, Ignore or Ask later, each a labelled button (CAP-27, APP-23)', async () => {
+  for (const [label, answer] of [['Track statements@samplecard.example', 'track'], ['Ignore statements@samplecard.example', 'ignore'], ['Ask later about statements@samplecard.example', 'later']] as const) {
+    const calls = server()
+    const decided = vi.fn()
+    render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={decided} />)
+    expect(await screen.findByText(/statements@samplecard\.example may send finance mail/)).toBeTruthy()
+    expect(screen.getByText('Your Sample Card statement for November-2026 is ready')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    await vi.waitFor(() => expect(decided).toHaveBeenCalled())
+    expect(calls).toContain(`POST /api/sources/discovered/r1 {"answer":"${answer}"}`)
+    cleanup()
+  }
+})
+
+test('in Notifications a suggested sender offers only Track, Ignore and Ask later: no Dismiss, which would bring it straight back (review finding 11)', async () => {
+  server()
+  render(<Review views={{ sources: SenderReview }} />)
+  await screen.findByRole('button', { name: 'Track statements@samplecard.example' })
+  expect(screen.queryByRole('button', { name: /dismiss/i })).toBeNull()
+})
+
+test('a suggestion says the address is only what the mail claims, and next to Track both of its effects (review findings 4, 13)', async () => {
+  server()
+  render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={() => {}} />)
+  await screen.findByRole('button', { name: 'Track statements@samplecard.example' })
+  expect(screen.getByText(/the address the mail claims to be from; it has not been verified/)).toBeTruthy()
+  expect(screen.getByText(/goes on the Tracked sender list every Full Member sees/)).toBeTruthy()
+  expect(screen.getByText(/mail from it is read in every connected Gmail/)).toBeTruthy()
+})
+
+test('a Member who may not Track is offered Ignore and Ask later only (review finding 14)', async () => {
+  server()
+  limitedReviewer = true
+  render(<SenderReview item={{ id: 'r1', kind: 'sources.new-sender' }} onDecided={() => {}} />)
+  await screen.findByRole('button', { name: 'Ignore statements@samplecard.example' })
+  expect(screen.queryByRole('button', { name: 'Track statements@samplecard.example' })).toBeNull()
 })

@@ -10,6 +10,15 @@ const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 /** No call to Google may hold the job runner longer than this. */
 const TIMEOUT = 30_000
 
+/** Gmail answered with an error status, which the caller may act on (a message gone, a page token it no longer knows). */
+export class GmailError extends SafeError {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 /** Google refused the token: the Member must connect again (CAP-4). */
 export class Rejected extends SafeError {}
 
@@ -78,7 +87,7 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
     if (res.status === 401) throw new Rejected('Gmail no longer accepts this connection.')
     // Only the status and our own path go in an error, so no message text reaches a log (OPS-12).
     const what = path.split(/[/?]/)[0]
-    if (!res.ok) throw new SafeError(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${what}.`)
+    if (!res.ok) throw new GmailError(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${what}.`, res.status)
     try {
       const body: T = await res.json()
       return body
@@ -87,23 +96,38 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
     }
   }
 
+  /** One page of the ids a search finds, and the token of the next page if there is one. */
+  const page = async (q: string, pageToken?: string, maxResults = 500, labelIds: string[] = []): Promise<{ ids: string[]; next?: string }> => {
+    const found = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams([['q', q], ['maxResults', String(maxResults)], ...labelIds.map((id) => ['labelIds', id]), ...(pageToken ? [['pageToken', pageToken]] : [])])}`)
+    return { ids: (found.messages ?? []).map((m) => m.id), next: found.nextPageToken }
+  }
+
   return {
     profile: () => call<{ emailAddress: string }>('profile'),
     labels: () => call<{ labels?: { id: string; name: string }[] }>('labels'),
     createLabel: (name: string) => call<{ id: string; name: string }>('labels', { method: 'POST', body: { name, labelListVisibility: 'labelShow', messageListVisibility: 'show' } }),
+    page,
     /** The ids of every message the search finds, page after page; with `labelIds`, only messages carrying them all. */
     async search(q: string, labelIds: string[] = []): Promise<string[]> {
       const ids: string[] = []
       let pageToken: string | undefined
       do {
-        const page = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams([['q', q], ['maxResults', '500'], ...labelIds.map((id) => ['labelIds', id]), ...(pageToken ? [['pageToken', pageToken]] : [])])}`)
-        ids.push(...(page.messages ?? []).map((m) => m.id))
-        pageToken = page.nextPageToken
+        const found = await page(q, pageToken, 500, labelIds)
+        ids.push(...found.ids)
+        pageToken = found.next
       } while (pageToken)
       return ids
     },
     /** A message's labels and its From and Message-ID headers, without its body. */
     metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`),
+    /**
+     * Only a message's From and Subject headers and when Gmail received it: no body, snippet or labels, as the `fields`
+     * mask asks Gmail to send nothing else (discovery, CAP-26; Gmail's partial responses).
+     */
+    headers: (id: string) =>
+      call<{ payload?: { headers?: { name: string; value: string }[] }; internalDate?: string }>(
+        `messages/${encodeURIComponent(id)}?${new URLSearchParams([['format', 'metadata'], ['metadataHeaders', 'From'], ['metadataHeaders', 'Subject'], ['fields', 'payload(headers),internalDate']])}`,
+      ),
     message: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=full`),
     /** An attachment's bytes, by the id its part gives. */
     attachment: async (id: string, attachmentId: string) =>

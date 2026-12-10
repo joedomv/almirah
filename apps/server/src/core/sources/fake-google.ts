@@ -1,7 +1,7 @@
 // For tests only: a fake of Google's OAuth token endpoint and the parts of the Gmail API the Almirah calls, as `fetch`.
 // Shapes follow Google's reference pages (users.messages list/get/modify, users.labels list/create, users.getProfile,
 // OAuth 2.0 for web server apps, Gmail's "handle errors" page). The search language is the subset the Almirah sends:
-// `{a b}` (any of), `-x` (not), `from:`, `label:` and `after:` (epoch seconds).
+// `{a b}` (any of), `-x` (not), `from:`, `label:`, `after:` and `before:` (epoch seconds).
 
 interface Message {
   id: string
@@ -33,6 +33,8 @@ export interface Delivery {
   labels?: string[]
   /** Epoch milliseconds. */
   date: number
+  /** The From headers as sent, in place of the one made from `from`: to test a forged or ambiguous one. */
+  fromHeaders?: string[]
   /**
    * Files attached, each fetched apart from the message (users.messages.attachments.get); with `inline`, its bytes are in
    * the part itself (`body.data`), as Gmail may send a small one (MessagePartBody).
@@ -54,6 +56,19 @@ export interface Call {
   format?: string
   /** The mailbox it is for, when known. */
   address?: string
+  /** The query string, with its `?`, or ''. */
+  query?: string
+}
+
+/** A partial response (Gmail's `fields`, such as `payload(headers),internalDate`): only the fields named. */
+function partial(value: Record<string, unknown>, fields: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [, name = '', inner] of fields.matchAll(/([A-Za-z]+)(?:\(([^()]*)\))?/g)) {
+    const field = value[name]
+    if (field === undefined) continue
+    out[name] = inner && typeof field === 'object' && field !== null ? partial(Object.fromEntries(Object.entries(field)), inner) : field
+  }
+  return out
 }
 
 // Google takes only redirect URIs registered for the client, matched exactly (OAuth 2.0 for web server apps).
@@ -66,6 +81,8 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
   const accessTokens = new Map<string, string>() // access token -> address
   /** Every request made, as `METHOD path?query`. Acceptance 2 reads it. */
   const calls: string[] = []
+  /** Every Gmail call, with the mailbox it was for. */
+  const byMailbox: Call[] = []
   let issued = 0
   // Extra ids a mailbox's search returns whatever the query: Gmail's search is not to be trusted alone (CAP-10).
   const alsoFound = new Map<string, string[]>()
@@ -97,6 +114,7 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       if (op === 'from') return value.includes('@') ? message.from === value : message.from.endsWith(`@${value}`) || message.from.endsWith(`.${value}`)
       if (op === 'label') return message.labelIds.some((id) => searchName(box.labels.find((l) => l.id === id)?.name ?? '') === value)
       if (op === 'after') return Number(message.internalDate) > Number(value) * 1000
+      if (op === 'before') return Number(message.internalDate) < Number(value) * 1000
       throw new Error(`The fake Gmail does not know the search term "${t}"`)
     }
     // Clauses are separated by spaces outside braces; a braced clause matches when any term in it does.
@@ -136,7 +154,9 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
     }
     const box = mailbox(address)
     const path = url.pathname.slice('/gmail/v1/users/me/'.length)
-    const replaced = await intercept({ method: request.method, path, format: url.searchParams.get('format') ?? undefined, address })
+    const call = { method: request.method, path, format: url.searchParams.get('format') ?? undefined, address, query: url.search }
+    byMailbox.push(call)
+    const replaced = await intercept(call)
     if (replaced) return replaced
 
     if (path === 'profile') return json({ emailAddress: address, messagesTotal: box.messages.length, threadsTotal: box.messages.length, historyId: '1001' })
@@ -175,7 +195,9 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       const wanted = url.searchParams.getAll('metadataHeaders').map((h) => h.toLowerCase())
       const metadata = (part: { headers: { name: string; value: string }[] }) => ({ mimeType: 'multipart/alternative', headers: part.headers.filter((h) => wanted.includes(h.name.toLowerCase())) })
       const shown = url.searchParams.get('format') === 'metadata' ? metadata(payload) : payload
-      return json({ ...resource, payload: shown, snippet: '', historyId: '1001', sizeEstimate: 1024 })
+      const answer = { ...resource, payload: shown, snippet: 'A made-up snippet', historyId: '1001', sizeEstimate: 1024 }
+      const fields = url.searchParams.get('fields')
+      return json(fields ? partial(answer, fields) : answer)
     }
     if (message && action && request.method === 'POST') {
       const { addLabelIds = [], removeLabelIds = [] }: { addLabelIds?: string[]; removeLabelIds?: string[] } = await request.json()
@@ -230,7 +252,7 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       // Real ids are hex; a long digit run would trip the repo's secrets scan.
       const id = `fake${box.messages.length + 1}`
       const headers = [
-        { name: 'From', value: `Made-up Sender <${delivery.from}>` },
+        ...(delivery.fromHeaders ?? [`Made-up Sender <${delivery.from}>`]).map((value) => ({ name: 'From', value })),
         { name: 'To', value: address },
         { name: 'Subject', value: delivery.subject },
         { name: 'Date', value: new Date(delivery.date).toUTCString() },
@@ -256,6 +278,10 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
         attachments,
       })
       return id
+    },
+    /** The Gmail calls made for one mailbox, each as `METHOD path?query`. */
+    callsOf(address: string): string[] {
+      return byMailbox.filter((call) => call.address === address).map((call) => `${call.method} ${call.path}${call.query ?? ''}`)
     },
     /** The label names on a message. */
     labelsOf(address: string, id: string): string[] {

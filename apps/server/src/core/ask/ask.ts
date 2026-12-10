@@ -187,14 +187,13 @@ function checkedBody(body: unknown): Body | string {
 
 type Tables = Pick<Database, 'conversation' | 'message' | 'member_ai' | 'person'>
 
-/** Each Member's conversations, Private to them alone: no Guardian, nobody else (ASK-18). Their AI switch is theirs (ASK-17). */
+/** Each Member's conversations, Private to them alone: no Guardian, nobody else (ASK-18). */
 export const askTables = {
   conversation: { owner: 'person_id', private: 'private', heldFor: 'person_id', goesWithOwner: true, example: { title: 'Made-up question', created_at: 0 } },
   message: { inherits: 'conversation', via: 'conversation_id', example: { question: 'Made-up question', answer: 'Made-up answer', links: '[]', withheld: '[]', asked_at: 0 } },
-  member_ai: { owner: 'person_id', private: 'private', goesWithOwner: true, example: {} },
 } as const
 
-/** Whether AI is on for this Member (ASK-17): no row means on. */
+/** Whether AI is on for this Member (ASK-17): no row means on. `member_ai` is declared by Sources (discovery). */
 const aiOn = async (scoped: Scoped<Tables>, personId: string) => (await scoped.selectFrom('member_ai').select('ai').where('person_id', '=', personId).executeTakeFirst())?.ai !== 0
 
 /** `/api/ask` (ask.md, API). */
@@ -228,7 +227,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           // ASK-17: with AI off, nothing is sent.
           if (!(await aiOn(scoped, viewer.personId))) return c.json({ error: 'AI is off for you, so Ask sends nothing. Turn it on to ask.' }, 409)
           // ASK-16: a password or code is never sent to a model that may be in the cloud.
-          if (holdsSecret(question) && !(await models.settingOf('ask')).localOnly) return c.json({ error: 'This question looks like it holds a password or a code, so it was not sent. Ask without it.' }, 400)
+          if (holdsSecret(question) && !(await models.local('ask'))) return c.json({ error: 'This question looks like it holds a password or a code, so it was not sent. Ask without it.' }, 400)
           // Only the asker's own conversation: anyone else's is no conversation at all (ASK-18).
           const earlier = conversationId ? await scoped.selectFrom('message').innerJoin('conversation', 'conversation.id', 'message.conversation_id').select(['question', 'answer', 'withheld']).where('conversation.id', '=', conversationId).orderBy('asked_at').execute() : []
           if (conversationId && !(await scoped.selectFrom('conversation').select('id').where('id', '=', conversationId).executeTakeFirst())) return c.json({ error: 'No such conversation.' }, 404)

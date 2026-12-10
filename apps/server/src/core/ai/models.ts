@@ -7,11 +7,11 @@ import { SafeError } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import { localOnly, pinned, type Fetch, type Lookup } from './transport.ts'
 
-/** The AI jobs (ASK-20). Discovery joins this list when it is built. */
-export type Job = 'parse-fallback' | 'categorise' | 'ask'
+/** The AI jobs (ASK-20). */
+export type Job = 'parse-fallback' | 'categorise' | 'discovery' | 'ask'
 
 /** ASK-25: Sonnet 5.5 for Ask, Haiku 5.5 for every other job. */
-const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', categorise: 'anthropic:claude-haiku-5-5', ask: 'anthropic:claude-sonnet-5-5' }
+const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', categorise: 'anthropic:claude-haiku-5-5', discovery: 'anthropic:claude-haiku-5-5', ask: 'anthropic:claude-sonnet-5-5' }
 
 /** A tool a model may be offered (ASK-5): its name, what it does, and its input's JSON Schema. */
 export interface ToolDefinition {
@@ -125,6 +125,11 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
 
   return {
     settingOf,
+    /** Whether every model the job may call runs on the family's own machines (ASK-21): local-only, or each provider local. */
+    async local(job: Job) {
+      const { model, localOnly, fallback } = await settingOf(job)
+      return localOnly || [model, ...(fallback ? [fallback] : [])].every((name) => providers[name.split(':')[0] ?? '']?.local === true)
+    },
     /** Sets a job's model. shortcut: no route yet; #62 adds Manage's settings, with the eval each change runs first (ASK-23). */
     async set(job: Job, setting: ModelSetting) {
       const row = { model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback }

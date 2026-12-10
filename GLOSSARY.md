@@ -166,6 +166,14 @@ _Avoid_: Integration, connector, feed, provider
 An email sender whose messages the Almirah reads, on one list shared by all Members.
 _Avoid_: Filter, whitelist, known sender
 
+**Discovery**:
+The daily job that reads the From and Subject of a Full Member's new mail, never a body, never sends it to a cloud model, and suggests a likely sender no one Tracks to that Member alone, as a Review item answered Track, Ignore or Ask later. Each Member can turn it off; it never runs for a Limited Member.
+_Avoid_: Scanning, sender detection
+
+**Dismissed sender**:
+A sender a Member answered Ignore (never suggested to them again) or Ask later (mail received in the next 30 days does not suggest it again). Their own: no one else sees it, and it changes nothing for others.
+_Avoid_: Blocked sender, blacklist
+
 **Verdict**:
 What the hourly job does with mail no rule read, remembered per sender and normalised subject on one table shared by the Almirah: read it, or ignore it. Decided by a rule, the keyword check, a model, or a Member, who can override it in Manage → Sources, where each Member sees the subjects of their own inbox and only a count of others'. A subject a model has read 5 bodies under is flagged "needs a rule".
 _Avoid_: Classification, label, filter
