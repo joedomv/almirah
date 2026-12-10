@@ -2,7 +2,8 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { payeeFor, sideOf } from './categorising.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
-import type { Every, Tables } from './schema/tables.ts'
+import { transferOf } from './transfers.ts'
+import type { AccountKind, BillKind, Every, Tables } from './schema/tables.ts'
 
 // Bills and their Cycles (CAT-16 to CAT-29): schedules, what a Cycle's status is today, and starting a Bill's Cycles.
 
@@ -44,29 +45,43 @@ export async function firstCycle(write: Writer<Tables>, bill: { id: string; expe
 /** CAT-24: a payment counts for a Cycle within five days of its due date. */
 export const MATCH_DAYS = 5
 
-/** CAT-24: within 20% of the expected amount; exactly it for a fixed Bill. */
+/** CAT-24: within 20% of the expected amount; exactly it for a fixed Bill. An amount not known yet (0, as a new card's Bill) is not checked. */
 const amountFits = (amountMinor: number, cycle: { expected_minor: number; fixed: number }) =>
-  cycle.fixed === 1 ? amountMinor === cycle.expected_minor : 5 * Math.abs(amountMinor - cycle.expected_minor) <= cycle.expected_minor
+  cycle.expected_minor === 0 || (cycle.fixed === 1 ? amountMinor === cycle.expected_minor : 5 * Math.abs(amountMinor - cycle.expected_minor) <= cycle.expected_minor)
 
 /**
- * CAT-24: the open Cycles of the confirmed Bills a Transaction may pay: on its Account, to its Payee, within five days of
- * the due date and near the expected amount. A Cycle a Member settled, or one already paid, is never a candidate (CAT-26).
+ * CAT-24, CAT-20, CAT-29: the open Cycles of the confirmed Bills a Transaction may pay, within five days of their due date. A
+ * Payee's Bill: a payment from its Account to its Payee, or under its instruction, near the expected amount. A card's or a
+ * loan's own: money into it, as a credit on it or a Transfer into it, near the expected amount. An Overdraft loan's interest:
+ * any interest entry in it, a debit that is no Transfer (ADR 0003), whatever its amount. A Cycle a Member settled, or one
+ * already paid, is never a candidate (CAT-26).
  */
-async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id'>) {
-  if (t.direction !== 'debit') return []
+async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'id' | 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id'>) {
+  const transfer = await transferOf(write, t.id)
+  const into = transfer?.debit_id === t.id ? transfer.to_account_id : null
   const open = await write
     .selectFrom('cycle')
     .innerJoin('bill', 'bill.id', 'cycle.bill_id')
-    .select(['cycle.id', 'cycle.expected_minor', 'bill.fixed', 'bill.payee_id'])
+    .innerJoin('account', 'account.id', 'bill.account_id')
+    .select(['cycle.id', 'cycle.expected_minor', 'bill.kind', 'bill.fixed', 'bill.payee_id', 'bill.instruction', 'bill.account_id', 'account.owner_id', 'account.private'])
     .where('bill.status', '=', 'confirmed')
-    .where('bill.account_id', '=', t.account_id)
+    .where('bill.account_id', 'in', into ? [t.account_id, into] : [t.account_id])
     .where('cycle.status', '=', 'open')
     .where('cycle.set_by', '=', 'code')
     .where('cycle.due_on', '>=', shifted(t.on_date, -MATCH_DAYS))
     .where('cycle.due_on', '<=', shifted(t.on_date, MATCH_DAYS))
     .orderBy('cycle.due_on')
     .execute()
-  return open.filter((cycle) => cycle.payee_id !== null && cycle.payee_id === t.payee_id && amountFits(t.amount_minor, cycle))
+  if (!open.length) return []
+  const instructions = await instructionsOf(write, t.id)
+  const from = await write.selectFrom('account').select(['owner_id', 'private']).where('id', '=', t.account_id).executeTakeFirstOrThrow()
+  const debitHere = (cycle: { account_id: string }) => cycle.account_id === t.account_id && t.direction === 'debit'
+  return open.filter((cycle) => {
+    if (cycle.kind === 'interest') return debitHere(cycle) && !transfer
+    if (cycle.kind === 'payee') return debitHere(cycle) && ((cycle.payee_id !== null && cycle.payee_id === t.payee_id) || (cycle.instruction !== null && instructions.includes(cycle.instruction))) && amountFits(t.amount_minor, cycle)
+    const intoIt = cycle.account_id === t.account_id ? t.direction === 'credit' : into === cycle.account_id && covers(from, cycle)
+    return intoIt && amountFits(t.amount_minor, cycle)
+  })
 }
 
 /**
@@ -77,6 +92,8 @@ async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'ac
 export async function paying(write: Writer<Tables>, transactionId: string): Promise<'paid' | 'none' | 'ambiguous'> {
   const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id']).where('id', '=', transactionId).executeTakeFirst()
   if (!t) return 'none'
+  // CAT-29: what is owed may have changed, so an Overdraft loan's interest is estimated again.
+  await estimated(write, t.account_id)
   const marked = await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', '=', t.id).execute()
   if (marked.some((cycle) => cycle.set_by === 'member')) return 'paid'
   for (const cycle of marked) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null })
@@ -275,6 +292,59 @@ export async function rolledOver(write: Writer<Tables>, today: string) {
     for (let i = 0; due < today && i < CATCH_UP; i++) {
       due = nextDue(due, bill)
       await firstCycle(write, bill, due)
+    }
+  }
+}
+
+/** CAT-20, CAT-29: the Bill of its own each kind of Account has, and what it is called. */
+const own: Partial<Record<AccountKind, readonly [BillKind, string]>> = { credit_card: ['card', 'bill'], loan: ['loan', 'EMI'], overdraft_loan: ['interest', 'interest'] }
+
+/**
+ * CAT-20, CAT-29: suggests the Bill of its own for each confirmed credit card, loan and Overdraft loan the Viewer sees that has
+ * none in any state. Its due date and, but for interest, its amount come from the Member; an EMI is fixed.
+ */
+export async function suggestOwn(write: Writer<Tables>) {
+  const accounts = await write
+    .selectFrom('account')
+    .select(['id', 'name', 'kind'])
+    .where('proposed_for', 'is', null)
+    .where('kind', 'in', ['credit_card', 'loan', 'overdraft_loan'])
+    .where('id', 'not in', write.selectFrom('bill').select('account_id').where('kind', 'in', ['card', 'loan', 'interest']))
+    .orderBy('id')
+    .execute()
+  for (const account of accounts) {
+    const [kind, label] = own[account.kind] ?? []
+    if (!kind) continue
+    await write.insert('bill', { id: newId(), account_id: account.id, kind, name: `${account.name} ${label}`, payee_id: null, instruction: null, every: 'month', every_days: null, expected_minor: 0, fixed: kind === 'loan' ? 1 : 0, status: 'suggested', first_due: null, rate_bp: null })
+    await estimated(write, account.id)
+  }
+}
+
+/** CAT-29: what is owed on a loan: its newest Balance snapshot, plus what was drawn and less what was paid in since. */
+async function owed(write: Writer<Tables>, accountId: string) {
+  const snapshot = await write.selectFrom('balance_snapshot').select(['on_date', 'amount_minor']).where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').executeTakeFirst()
+  const since = await write
+    .selectFrom('transaction')
+    .select(['direction', 'amount_minor'])
+    .where('account_id', '=', accountId)
+    .$if(snapshot !== undefined, (query) => query.where('on_date', '>', snapshot!.on_date))
+    .execute()
+  return since.reduce((sum, t) => sum + (t.direction === 'debit' ? t.amount_minor : -t.amount_minor), snapshot?.amount_minor ?? 0)
+}
+
+/**
+ * CAT-29: an Overdraft loan's interest Bill expects what is owed times the yearly rate divided by twelve, or the last charge
+ * when no rate is known; so do its open Cycles, but those a Member settled. Worked out again whenever what is owed changes.
+ */
+export async function estimated(write: Writer<Tables>, accountId: string) {
+  const bills = await write.selectFrom('bill').select(['id', 'rate_bp']).where('account_id', '=', accountId).where('kind', '=', 'interest').where('status', '!=', 'dismissed').execute()
+  for (const bill of bills) {
+    const last = bill.rate_bp === null ? await write.selectFrom('transaction').select('amount_minor').where('account_id', '=', accountId).where('direction', '=', 'debit').where('id', 'not in', write.selectFrom('transfer').select('debit_id')).orderBy('on_date', 'desc').orderBy('id', 'desc').executeTakeFirst() : undefined
+    const expected = bill.rate_bp === null ? last?.amount_minor : Math.round(((await owed(write, accountId)) * bill.rate_bp) / 120_000)
+    if (expected === undefined || expected < 0) continue
+    await write.update('bill', bill.id, { expected_minor: expected })
+    for (const cycle of await write.selectFrom('cycle').select('id').where('bill_id', '=', bill.id).where('status', '=', 'open').where('set_by', '=', 'code').execute()) {
+      await write.update('cycle', cycle.id, { expected_minor: expected })
     }
   }
 }

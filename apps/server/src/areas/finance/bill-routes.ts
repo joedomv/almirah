@@ -3,7 +3,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
-import { confirmSuggestion, firstCycle, settleCycle, statusOf } from './bills.ts'
+import { confirmSuggestion, estimated, firstCycle, settleCycle, statusOf } from './bills.ts'
 import { isOn, sideOf } from './categorising.ts'
 import { dated } from './parsers/alert.ts'
 import { everies, type Every, type Tables } from './schema/tables.ts'
@@ -205,6 +205,7 @@ export function billRoutes(core: Core) {
             if (refused) return refused
             const status = edit.paused === undefined ? {} : { status: edit.paused ? ('paused' as const) : ('confirmed' as const) }
             await write.update('bill', id, { ...columns(edit), ...status })
+            if (edit.rateBp !== undefined) await estimated(write, bill.account_id)
             return undefined
           }),
         )
@@ -234,6 +235,8 @@ export function billRoutes(core: Core) {
             const refused = await payeeRefusal(write, bill.account_id, edit.payeeId)
             if (refused) return refused
             await write.update('bill', id, columns(edit))
+            // CAT-29: with a rate given, an Overdraft loan's interest is estimated from it.
+            await estimated(write, bill.account_id)
             return confirmSuggestion(write, id, core.today(), dueOn)
           }),
         )

@@ -1,3 +1,4 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
@@ -210,7 +211,7 @@ test('an upcoming notice that arrives before its Account waits, and suggests its
   await card(s)
   s.clock.now += DAY
   for (let i = 0; i < 5; i++) await s.jobs.tick()
-  expect(await suggestions(s)).toHaveLength(1)
+  expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([expect.objectContaining({ instruction: 'Qw3rTy7UiO' })])
 })
 
 test('confirming a suggestion makes it a Bill with its first Cycle; a dismissed one is never suggested again (CAT-19)', async () => {
@@ -280,4 +281,61 @@ test('each day, a confirmed Bill whose last Cycle is past gets its next one; a p
   const [bill, still] = await bills(s)
   expect(bill!.cycles.map((c) => [c.dueOn, c.status])).toEqual([['2026-12-20', 'overdue'], ['2027-01-20', 'upcoming']])
   expect(still!.cycles).toHaveLength(1)
+})
+
+/** An Account of the Almirah's with an HDFC identifier, so alerts for it are routed to it (TXN-6). */
+async function identified(s: World, kind: string, value: string, fields: Record<string, unknown> = {}) {
+  const id = await account(s, { kind, name: `Made-up ${kind}`, institution: 'HDFC Bank', ...fields })
+  const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+  await finance.insertInto('account_identifier').values({ id: `made-up-identifier-${value}`, account_id: id, type: 'account', value, holder_id: null }).execute()
+  return id
+}
+
+const confirm = (s: World, id: string, body: unknown) => s.app.request(`/api/finance/bills/suggestions/${id}/confirm`, s.signedIn(json('POST', body)))
+
+test('a credit card, a loan and an Overdraft loan each get a suggested Bill of their own, once (CAT-20, CAT-29)', async () => {
+  const s = await startWithAlerts()
+  const cardId = await card(s)
+  const loanId = await identified(s, 'loan', '7701')
+  const overdraftId = await identified(s, 'overdraft_loan', '7702')
+  await daily(s)
+  await daily(s)
+  const found = await suggestions(s)
+  expect(found.map((b) => [b.accountId, b.kind, b.fixed])).toEqual(expect.arrayContaining([[cardId, 'card', false], [loanId, 'loan', true], [overdraftId, 'interest', false]]))
+  expect(found).toHaveLength(3)
+  // It has no due date of its own: the Member gives one.
+  expect((await confirm(s, found[0]!.id, {})).status).toBe(400)
+})
+
+test('an EMI is paid by a Transfer into its loan: a fixed Bill on the loan Account (CAT-29, ADR 0003)', async () => {
+  const s = await startWithAlerts()
+  const { accountId: savings } = await shared(s)
+  // Asha's own loan: an EMI from the joint savings goes into it by itself (TXN-19).
+  await identified(s, 'loan', '7701', { ownerId: s.ashaPerson })
+  await daily(s)
+  const emi = (await suggestions(s)).find((b) => b.kind === 'loan')!
+  expect((await confirm(s, emi.id, { dueOn: '2026-12-10', expectedMinor: 2_345_600 })).status).toBe(200)
+  await captured(s, { amountMinor: 2_345_600, date: '2026-12-10', description: 'MADE-UP HOME LOAN EMI' })
+  const { transactions } = await s.get<{ transactions: { id: string; amountMinor: number; transfer: unknown }[] }>(`/api/finance/transactions?accountId=${savings}`)
+  const debit = transactions.find((t) => t.amountMinor === 2_345_600)!
+  expect(debit.transfer).not.toBeNull()
+  expect((await bills(s)).find((b) => b.id === emi.id)!.cycles[0]).toMatchObject({ status: 'paid', transactionId: debit.id })
+})
+
+test('an Overdraft loan\'s interest Bill expects more after a withdrawal, and its next interest entry pays the Cycle whatever its amount (CAT-29, acceptance 12)', async () => {
+  const s = await startWithAlerts()
+  // ₹10,00,000 owed.
+  const overdraft = await identified(s, 'overdraft_loan', '7702', { balanceMinor: 100_000_000 })
+  await daily(s)
+  const interest = (await suggestions(s)).find((b) => b.kind === 'interest')!
+  // 9% a year: ₹10,00,000 × 9% ÷ 12 = ₹7,500.
+  expect((await confirm(s, interest.id, { dueOn: '2026-12-31', rateBp: 900 })).status).toBe(200)
+  const expected = async () => (await bills(s)).find((b) => b.id === interest.id)!.cycles[0]!
+  expect((await expected()).expectedMinor).toBe(750_000)
+  // ₹2,00,000 withdrawn: ₹12,00,000 owed, so ₹9,000.
+  await captured(s, { identifier: { type: 'account', value: '7702' }, amountMinor: 20_000_000, date: '2026-12-12', description: 'MADE-UP WITHDRAWAL' })
+  expect((await expected()).expectedMinor).toBe(900_000)
+  await captured(s, { identifier: { type: 'account', value: '7702' }, amountMinor: 912_345, date: '2026-12-31', description: 'INTEREST CHARGED' })
+  expect(await expected()).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
+  expect(overdraft).toBeTruthy()
 })
