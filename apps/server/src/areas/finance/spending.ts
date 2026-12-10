@@ -3,8 +3,11 @@ import type { Tables } from './schema/tables.ts'
 
 // The spending total (TXN-29 to TXN-31).
 
-/** Home-currency units for one unit of `currency` on `date`, or null when no rate is known for that day. */
-export type Rates = (currency: string, date: string) => number | null
+/**
+ * Home-currency units for one unit of `currency` on `date`, as an exact decimal (`'83.5'`), or null when no rate is known for
+ * that day. A decimal string, so a rate is never rounded by floating point on its way in.
+ */
+export type Rates = (currency: string, date: string) => string | null
 
 // shortcut: no exchange rates exist until #57, so a foreign amount is listed as not converted; give `spendingOf` the real rates then.
 export const noRates: Rates = () => null
@@ -25,18 +28,32 @@ export interface Spent {
  * TXN-30: spending in the Home currency, each foreign amount converted at its own date's rate, by group. An amount with no
  * rate for its date is listed by currency in `unconverted`, never guessed at.
  */
+/**
+ * An amount in minor units times a decimal rate, in whole minor units, exactly: halves round away from zero, so a purchase
+ * and its full refund convert to amounts that cancel (TXN-30).
+ */
+export function converted(amountMinor: number, rate: string): number {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(rate)
+  if (!match) throw new Error(`Not a rate: ${rate}`)
+  const decimals = match[2] ?? ''
+  const scale = 10n ** BigInt(decimals.length)
+  const product = BigInt(amountMinor) * BigInt(match[1]! + decimals)
+  const magnitude = (2n * (product < 0n ? -product : product) + scale) / (2n * scale)
+  return Number(product < 0n ? -magnitude : magnitude)
+}
+
 export function totalled(spent: readonly Spent[], home: string, rateOn: Rates) {
   const groups = new Map<string | null, { id: string | null; name: string; amountMinor: number }>()
   const unconverted = new Map<string, number>()
   for (const { amountMinor, currency, date, group } of spent) {
     // Minor units of INR and USD are both hundredths (TXN-29), so a rate between whole units converts minor units too.
-    const rate = currency === home ? 1 : rateOn(currency, date)
+    const rate = currency === home ? '1' : rateOn(currency, date)
     if (rate === null) {
       unconverted.set(currency, (unconverted.get(currency) ?? 0) + amountMinor)
       continue
     }
     const total = groups.get(group.id) ?? { ...group, amountMinor: 0 }
-    total.amountMinor += Math.round(amountMinor * rate)
+    total.amountMinor += converted(amountMinor, rate)
     groups.set(group.id, total)
   }
   const sorted = [...groups.values()].sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name))
