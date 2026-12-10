@@ -11,7 +11,7 @@ import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
-import { openPdf } from './pdf.ts'
+import { createPdfWork, type PdfWork } from './pdf.ts'
 
 /** The largest file kept, uploaded or attached (CAP-29). */
 export const MAX_FILE = 25 * 1024 * 1024
@@ -21,6 +21,12 @@ const PASSWORD = 'pdf-password:'
 export const DOCUMENT = 'document'
 /** The kind of the Review item that asks a locked PDF's Owner for its password (CAP-31). */
 export const NEEDS_PASSWORD = 'document.needs-password'
+/** The kind of the Review item that tells its Owner a PDF could not be read (CAP-30). */
+export const UNREADABLE = 'document.unreadable'
+
+/** A Document's state, and the Review item each but 'open' raises. */
+export type State = 'open' | 'locked' | 'unreadable'
+const reviewKind = { locked: NEEDS_PASSWORD, unreadable: UNREADABLE } as const
 
 export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'review_item'>
 
@@ -39,7 +45,7 @@ const KINDS = [
 export interface DocumentFile {
   type: string
   bytes: Buffer
-  pdf?: { text: string; password: string | undefined } | 'locked'
+  pdf?: { text: string; password: string | undefined } | 'locked' | 'unreadable'
 }
 
 /** A file that is not kept, and why, in words fit to show, with the status to answer. */
@@ -56,8 +62,8 @@ export interface Checked {
   hash: string
   type: string
   name: string
-  /** A PDF that none of its Owner's stored passwords opens yet. */
-  locked: boolean
+  state: State
+  bytes: Uint8Array
 }
 
 /** The name a Member sees: the last part of what they sent, printable, never a path. */
@@ -71,7 +77,7 @@ const nameOf = (sent: string, type: string) => {
  * Documents (CAP-29 to CAP-32, ADR 0008): files kept once by content hash in `dir`, each recorded with an Owner and a
  * Private flag. The bytes are only ever handed out after the record is read through `scoped(viewer)`.
  */
-export function createDocuments({ dir, secrets }: { dir: string; secrets: Secrets }) {
+export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir: string; secrets: Secrets; pdfs?: PdfWork }) {
   const pathOf = (hash: string) => {
     if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Not a content hash.')
     return join(dir, hash.slice(0, 2), hash)
@@ -86,6 +92,7 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
 
   return {
     passwordsOf,
+    pdfs,
 
     /** A Document's bytes, by the hash of a record already read through `scoped`. */
     bytes: (hash: string) => readFile(pathOf(hash)),
@@ -100,7 +107,8 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
       if (!document) return undefined
       const bytes = await readFile(pathOf(document.hash))
       if (document.type !== 'application/pdf') return { type: document.type, bytes }
-      return { type: document.type, bytes, pdf: await openPdf(bytes, document.owner_id ? await passwordsOf(document.owner_id) : []) }
+      const opened = await pdfs.open(bytes, document.owner_id ? await passwordsOf(document.owner_id) : [], { text: true })
+      return { type: document.type, bytes, pdf: opened.state === 'open' ? { text: opened.text ?? '', password: opened.password } : opened.state }
     },
 
     /** Deletes a file no Document names any more. */
@@ -108,7 +116,8 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
 
     /**
      * Outside any transaction: checks the file is a kind kept and what it claims to be, keeps its bytes (once per hash,
-     * CAP-32), and for a PDF tries the passwords `ownerId` has stored (CAP-31). Throws `Unfit` for a file not kept.
+     * CAP-32), and for a PDF tries the passwords `ownerId` has stored (CAP-31), in a child process with limits (CAP-30):
+     * a PDF that cannot be read is still kept, as 'unreadable'. Throws `Unfit` for a file not kept.
      */
     async check(bytes: Uint8Array, sentName: string, claimedType: string, ownerId: string): Promise<Checked> {
       if (bytes.length > MAX_FILE) throw new Unfit('The file is larger than 25 MB.', 413)
@@ -119,14 +128,7 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
       if ((extension && !kind.extensions.includes(extension)) || (claimed && claimed !== 'application/octet-stream' && claimed !== kind.type)) {
         throw new Unfit('The file is not what its name or type says it is.')
       }
-      let locked = false
-      if (kind.type === 'application/pdf') {
-        try {
-          locked = (await openPdf(bytes, await passwordsOf(ownerId))) === 'locked'
-        } catch {
-          throw new Unfit('The file is not a PDF that can be read.')
-        }
-      }
+      const state = kind.type === 'application/pdf' ? (await pdfs.open(bytes, await passwordsOf(ownerId))).state : 'open'
       const hash = createHash('sha256').update(bytes).digest('hex')
       const path = pathOf(hash)
       mkdirSync(join(dir, hash.slice(0, 2)), { recursive: true })
@@ -134,7 +136,7 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
       const aside = `${path}.${newId()}.part`
       writeFileSync(aside, bytes, { flag: 'wx' })
       renameSync(aside, path)
-      return { hash, type: kind.type, name: nameOf(sentName, kind.type), locked }
+      return { hash, type: kind.type, name: nameOf(sentName, kind.type), state, bytes }
     },
 
     /**
@@ -142,15 +144,16 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
      * that file, it is the one Document they had (CAP-32): `created` is false and nothing is written.
      */
     async record(write: Writer<DocumentTables>, file: Checked, { ownerId, isPrivate, source }: { ownerId: string; isPrivate: boolean; source: 'upload' | 'gmail' }, now: number) {
-      const had = await write.selectFrom('document').select(['id', 'locked']).where('owner_id', '=', ownerId).where('hash', '=', file.hash).executeTakeFirst()
-      if (had) return { id: had.id, locked: had.locked === 1, created: false }
+      const had = await write.selectFrom('document').select(['id', 'state']).where('owner_id', '=', ownerId).where('hash', '=', file.hash).executeTakeFirst()
+      if (had) return { id: had.id, state: had.state, created: false }
       const id = newId()
-      await write.insert('document', { id, hash: file.hash, type: file.type, name: file.name, owner_id: ownerId, private: isPrivate ? 1 : 0, source, locked: file.locked ? 1 : 0, added_at: now })
-      // Review asks its Owner for the password while it is locked (CAP-31). Private to them, as every new Capture is.
+      await write.insert('document', { id, hash: file.hash, type: file.type, name: file.name, owner_id: ownerId, private: isPrivate ? 1 : 0, source, state: file.state, added_at: now })
+      // Review asks its Owner for the password while it is locked (CAP-31), and tells them when it cannot be read (CAP-30).
+      // Private to them, as every new Capture is.
       const captureId = newId()
-      await write.insert('capture', { id: captureId, kind: DOCUMENT, person_id: ownerId, private: 1, source, raw_text: file.name, document_id: id, status: file.locked ? 'review' : 'new' })
-      if (file.locked) await write.insert('review_item', { id: newId(), capture_id: captureId, person_id: ownerId, kind: NEEDS_PASSWORD })
-      return { id, locked: file.locked, created: true }
+      await write.insert('capture', { id: captureId, kind: DOCUMENT, person_id: ownerId, private: 1, source, raw_text: file.name, document_id: id, status: file.state === 'open' ? 'new' : 'review' })
+      if (file.state !== 'open') await write.insert('review_item', { id: newId(), capture_id: captureId, person_id: ownerId, kind: reviewKind[file.state] })
+      return { id, state: file.state, created: true }
     },
   }
 }
@@ -166,8 +169,8 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
   return (
     new Hono<SignedIn<DocumentTables>>()
       .get('/', core.signedIn<DocumentTables>(), async (c) => {
-        const rows = await c.var.scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'locked', 'source', 'added_at']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
-        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, locked: row.locked === 1, source: row.source, addedAt: row.added_at }))
+        const rows = await c.var.scoped.selectFrom('document').select(['id', 'name', 'type', 'owner_id', 'private', 'state', 'source', 'added_at']).orderBy('added_at', 'desc').orderBy('id', 'desc').execute()
+        const list = rows.map((row) => ({ id: row.id, name: row.name, type: row.type, ownerId: row.owner_id, private: row.private === 1, state: row.state, source: row.source, addedAt: row.added_at }))
         return c.json({ documents: list, asVisibleToYou: await c.var.scoped.hidesAny('document') }, 200)
       })
       // CAP-29: a file from the web or the iOS app, owned by the Member who sends it.
@@ -190,8 +193,8 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
             if (e instanceof Unfit) return c.json({ error: e.message }, e.status)
             throw e
           }
-          const { id, locked, created } = await scoped.transaction((write) => documents.record(write, checked, { ownerId: viewer.personId, isPrivate: isPrivate === 'true', source: 'upload' }, core.now()))
-          return c.json({ id, locked }, created ? 201 : 200)
+          const { id, state, created } = await scoped.transaction((write) => documents.record(write, checked, { ownerId: viewer.personId, isPrivate: isPrivate === 'true', source: 'upload' }, core.now()))
+          return c.json({ id, state }, created ? 201 : 200)
         },
       )
       // A Document's bytes, only after its record is read as the Viewer: as protected as the record (HH-21).
@@ -221,15 +224,15 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
         async (c) => {
           const { viewer, scoped } = c.var
           const { password } = c.req.valid('json')
-          const locked = await scoped.selectFrom('document').select(['id', 'hash']).where('owner_id', '=', viewer.personId).where('locked', '=', 1).execute()
+          const locked = await scoped.selectFrom('document').select(['id', 'hash']).where('owner_id', '=', viewer.personId).where('state', '=', 'locked').execute()
           const opened: string[] = []
-          for (const document of locked) if ((await openPdf(await documents.bytes(document.hash), [password])) !== 'locked') opened.push(document.id)
+          for (const document of locked) if ((await documents.pdfs.open(await documents.bytes(document.hash), [password])).state === 'open') opened.push(document.id)
           if (!opened.length) return c.json({ error: 'That password opens none of your locked PDFs.' }, 422)
           const known = (await documents.passwordsOf(viewer.personId)).includes(password)
           await db.transaction().execute(async (trx: Kysely<Database>) => {
             const write = visibility.writerIn<DocumentTables>(viewer, trx)
             if (!known) await secrets.set(`${PASSWORD}${newId()}`, viewer.personId, password, trx)
-            for (const id of opened) await write.update('document', id, { locked: 0 })
+            for (const id of opened) await write.update('document', id, { state: 'open' })
             // Their Review items are answered: each Capture is ready to be read.
             const waiting = await write.selectFrom('review_item').innerJoin('capture', 'capture.id', 'review_item.capture_id').select(['review_item.id', 'review_item.capture_id']).where('review_item.kind', '=', NEEDS_PASSWORD).where('capture.document_id', 'in', opened).execute()
             for (const item of waiting) {

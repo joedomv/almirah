@@ -640,11 +640,11 @@ test("a fetched message's attachments are kept as Documents, owned by the inbox'
   ]
   s.deliver(ASHA, { from: 'statements@hdfcbank.bank.in', subject: 'Made-up statement', attachments })
   await s.work()
-  const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'owner_id', 'private', 'locked', 'source']).orderBy('name').execute()
+  const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'owner_id', 'private', 'state', 'source']).orderBy('name').execute()
   const asha = (await viewerOf(s, ASHA)).personId
   expect(documents).toEqual([
-    { name: 'locked.pdf', owner_id: asha, private: 1, locked: 1, source: 'gmail' },
-    { name: 'statement.pdf', owner_id: asha, private: 1, locked: 0, source: 'gmail' },
+    { name: 'locked.pdf', owner_id: asha, private: 1, state: 'locked', source: 'gmail' },
+    { name: 'statement.pdf', owner_id: asha, private: 1, state: 'open', source: 'gmail' },
   ])
   // The message itself is a Capture as before, beside one for each Document.
   expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'new'], ['document', 'review'], ['unmatched', 'new']])

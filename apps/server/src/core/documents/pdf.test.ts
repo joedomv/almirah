@@ -1,19 +1,40 @@
 import { expect, test } from 'vitest'
-import { madeUpPdf, type Cipher } from './made-up-pdf.ts'
-import { openPdf } from './pdf.ts'
+import { inflatingPdf, madeUpPdf, type Cipher } from './made-up-pdf.ts'
+import { createPdfWork, PDF_MEMORY_MB, PDF_TIME_MS } from './pdf.ts'
 
-test('an unlocked PDF opens with no password, and its text is read', async () => {
-  const opened = await openPdf(await madeUpPdf('Made-up statement for March'), [])
-  expect(opened).toEqual({ text: expect.stringContaining('Made-up statement for March'), password: undefined })
+const pdfs = createPdfWork()
+
+test('the limits are 512 MB and 30 seconds (CAP-30)', () => {
+  expect([PDF_MEMORY_MB, PDF_TIME_MS]).toEqual([512, 30_000])
+})
+
+test('an unlocked PDF opens with no password, and its text is read only when asked for', async () => {
+  const pdf = await madeUpPdf('Made-up statement for March')
+  expect(await pdfs.open(pdf, [])).toEqual({ state: 'open', password: undefined })
+  expect(await pdfs.open(pdf, [], { text: true })).toEqual({ state: 'open', password: undefined, text: expect.stringContaining('Made-up statement for March') })
 })
 
 test.each<Cipher>(['RC4', 'AES-128', 'AES-256'])('a PDF locked with %s opens with the stored password that fits, and with no other (CAP-31)', async (cipher) => {
   const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher })
-  expect(await openPdf(locked, [])).toBe('locked')
-  expect(await openPdf(locked, ['made-up-wrong'])).toBe('locked')
-  expect(await openPdf(locked, ['made-up-wrong', 'made-up-pass'])).toEqual({ text: expect.stringContaining('Made-up locked statement'), password: 'made-up-pass' })
+  expect(await pdfs.open(locked, [])).toEqual({ state: 'locked' })
+  expect(await pdfs.open(locked, ['made-up-wrong'])).toEqual({ state: 'locked' })
+  expect(await pdfs.open(locked, ['made-up-wrong', 'made-up-pass'], { text: true })).toEqual({ state: 'open', password: 'made-up-pass', text: expect.stringContaining('Made-up locked statement') })
 })
 
-test('a file that is not a PDF is refused, not taken for a locked one', async () => {
-  await expect(openPdf(new TextEncoder().encode('%PDF-1.7 made-up garbage'), [])).rejects.toThrow()
+test('a file pdf.js cannot read is unreadable, not locked', async () => {
+  expect(await pdfs.open(new TextEncoder().encode('%PDF-1.7 made-up garbage'), [])).toEqual({ state: 'unreadable' })
+})
+
+test('a PDF that inflates past the memory limit is killed and is unreadable; this process goes on meanwhile (CAP-30)', async () => {
+  let ticks = 0
+  const beat = setInterval(() => ticks++, 10)
+  const started = Date.now()
+  expect(await createPdfWork({ memoryMb: 256, timeMs: 30_000 }).open(inflatingPdf(400), [])).toEqual({ state: 'unreadable' })
+  clearInterval(beat)
+  // Not blocked: the beat kept going while the child worked.
+  expect(ticks).toBeGreaterThan((Date.now() - started) / 40)
+}, 60_000)
+
+test('a PDF still being read at the time limit is killed and is unreadable (CAP-30)', async () => {
+  expect(await createPdfWork({ memoryMb: 512, timeMs: 1 }).open(await madeUpPdf('Made-up slow statement'), [])).toEqual({ state: 'unreadable' })
 })

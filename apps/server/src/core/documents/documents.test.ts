@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { startSignedIn } from '../../test-support.ts'
 import { createDocuments } from './documents.ts'
-import { madeUpPdf } from './made-up-pdf.ts'
+import { inflatingPdf, madeUpPdf } from './made-up-pdf.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
-type Listed = { documents: { id: string; name: string; type: string; private: boolean; locked: boolean; source: string }[]; asVisibleToYou: boolean }
+type Listed = { documents: { id: string; name: string; type: string; private: boolean; state: string; source: string }[]; asVisibleToYou: boolean }
 
 async function start() {
   const s = await startSignedIn()
@@ -30,7 +30,7 @@ test('a Member uploads a file and it is kept as a Document with an Owner and a P
   const res = await s.upload(s.signedIn, pdf, 'march.pdf', { type: 'application/pdf' })
   expect(res.status).toBe(201)
   const { id }: { id: string } = await res.json()
-  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ id, name: 'march.pdf', type: 'application/pdf', private: false, locked: false, source: 'upload' })])
+  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ id, name: 'march.pdf', type: 'application/pdf', private: false, state: 'open', source: 'upload' })])
   expect(s.stored()).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)])
   const file = await s.app.request(`/api/documents/${id}/file`, s.signedIn())
   expect(file.status).toBe(200)
@@ -73,8 +73,6 @@ test('an upload must be what it claims, of a kind kept, and not too large; its n
   const pdf = await madeUpPdf('Made-up statement')
   expect((await s.upload(s.signedIn, pdf, 'photo.png')).status).toBe(415)
   expect((await s.upload(s.signedIn, pdf, 'statement.pdf', { type: 'text/html' })).status).toBe(415)
-  // Starts like a PDF but is not one.
-  expect((await s.upload(s.signedIn, new TextEncoder().encode('%PDF-1.7 made-up garbage'), 'broken.pdf')).status).toBe(415)
   expect((await s.upload(s.signedIn, new Uint8Array(26 * 1024 * 1024), 'huge.pdf')).status).toBe(413)
   const sneaky = await s.upload(s.signedIn, pdf, '../../keys/master.key.pdf')
   expect(sneaky.status).toBe(201)
@@ -88,7 +86,7 @@ test('a locked PDF waits for its password, which opens it and every other it fit
   const s = await start()
   const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-128' })
   const res = await s.upload(s.signedIn, locked, 'locked.pdf')
-  expect(await res.json()).toEqual(expect.objectContaining({ locked: true }))
+  expect(await res.json()).toEqual(expect.objectContaining({ state: 'locked' }))
   // Asked for in Review: a Capture of the Document, waiting for its Owner.
   const waiting = await s.db.selectFrom('capture').select(['kind', 'status', 'document_id']).execute()
   expect(waiting).toEqual([{ kind: 'document', status: 'review', document_id: expect.any(String) }])
@@ -106,7 +104,7 @@ test('a locked PDF waits for its password, which opens it and every other it fit
   expect(given.status).toBe(200)
   const answer = await given.text()
   expect(JSON.parse(answer)).toEqual({ opened: 1 })
-  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ locked: false })])
+  expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ state: 'open' })])
   expect(await s.db.selectFrom('capture').select('status').execute()).toEqual([{ status: 'new' }])
   expect(await review(s.signedIn)).toEqual([])
   // Kept as the Person's secret, encrypted; no answer and no row holds it in the clear.
@@ -115,7 +113,7 @@ test('a locked PDF waits for its password, which opens it and every other it fit
   for (const row of rows) expect(row.encrypted_value.toString('latin1')).not.toContain('made-up-pass')
   // The next PDF it fits opens on arrival.
   const next = await madeUpPdf('Made-up next statement', { password: 'made-up-pass', cipher: 'RC4' })
-  expect(await (await s.upload(s.signedIn, next, 'next.pdf')).json()).toEqual(expect.objectContaining({ locked: false }))
+  expect(await (await s.upload(s.signedIn, next, 'next.pdf')).json()).toEqual(expect.objectContaining({ state: 'open' }))
   // Ravi has no locked Document of his own, so Asha's password does nothing for him.
   expect((await s.givePassword(s.asRavi, 'made-up-pass')).status).toBe(422)
 })
@@ -134,3 +132,17 @@ test("an Area reads a Document's file and text through a Viewer's scope, opened 
   expect(await documents.read(s.visibility.scoped(asha), id)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked), pdf: { text: expect.stringContaining('Made-up locked statement'), password: 'made-up-pass' } })
   expect(await documents.read(s.visibility.scoped(ravi), id)).toBeUndefined()
 })
+
+test('a PDF that cannot be read, or that is killed for its memory, is kept as a Document marked not readable, with a Review item saying so; the server answers meanwhile (CAP-30)', async () => {
+  const s = await start()
+  const garbage = await s.upload(s.signedIn, new TextEncoder().encode('%PDF-1.7 made-up garbage'), 'broken.pdf')
+  expect(garbage.status).toBe(201)
+  expect(await garbage.json()).toEqual(expect.objectContaining({ state: 'unreadable' }))
+  // The real limit, 512 MB, kills this one in its own process.
+  const upload = s.upload(s.signedIn, inflatingPdf(800), 'inflating.pdf')
+  expect((await s.app.request('/api/documents', s.signedIn())).status).toBe(200)
+  expect(await (await upload).json()).toEqual(expect.objectContaining({ state: 'unreadable' }))
+  expect((await s.list(s.signedIn)).documents.map((d) => [d.name, d.state])).toEqual([['inflating.pdf', 'unreadable'], ['broken.pdf', 'unreadable']])
+  const { items }: { items: { kind: string }[] } = await (await s.app.request('/api/review', s.signedIn())).json()
+  expect(items.map((item) => item.kind)).toEqual(['document.unreadable', 'document.unreadable'])
+}, 120_000)

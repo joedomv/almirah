@@ -61,7 +61,7 @@ export interface Database {
   }
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
-  document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; locked: Generated<number>; added_at: number }
+  document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }
 }
 
 export type Db = Kysely<Database>

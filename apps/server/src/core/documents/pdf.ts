@@ -1,27 +1,84 @@
-import { extractText, getDocumentProxy } from 'unpdf'
+import { fork } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import type { Answer, Ask } from './pdf-child.ts'
 
-/** pdf.js says "no password given" (1) or "incorrect password" (2) with a PasswordException. */
-const needsPassword = (e: unknown) => e instanceof Error && e.name === 'PasswordException'
+/** How much memory one PDF may take, in megabytes, and how long, in milliseconds, before it is killed (CAP-30). */
+export const PDF_MEMORY_MB = 512
+export const PDF_TIME_MS = 30_000
+/** How many PDFs are worked on at once, so a burst of them cannot take more than this many times the limit. */
+const AT_ONCE = 2
+/** How often the child's memory is looked at. */
+const WATCH_MS = 25
+
+export type Opened = { state: 'open'; password: string | undefined; text?: string } | { state: 'locked' } | { state: 'unreadable' }
+
+/** The child's resident memory in bytes, from Linux's /proc; 0 where that cannot be read. */
+const residentBytes = (pid: number) => {
+  try {
+    return Number(readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]) * 4096
+  } catch {
+    return 0
+  }
+}
 
 /**
- * Opens a PDF with pdf.js (research/parsers.md: RC4, AES-128 and AES-256 all open), trying no password, then each of
- * `passwords` in turn (CAP-31). Its text and the password that opened it, or 'locked' when none does.
- * Throws for a file pdf.js cannot read at all. Never put a password in what it throws or logs.
+ * All work on an untrusted PDF, each in its own child process (`pdf-child.ts`): opening it, trying passwords, reading
+ * its text. The child's V8 heap is capped and its resident memory watched; past `memoryMb` or `timeMs` it is killed, and
+ * the PDF is 'unreadable'. The server's own process never parses a PDF, so a hostile one cannot take it down or block it.
  */
-export async function openPdf(bytes: Uint8Array, passwords: readonly string[]): Promise<{ text: string; password: string | undefined } | 'locked'> {
-  for (const password of [undefined, ...passwords]) {
-    try {
-      // pdf.js takes over the buffer it is given, so each try gets its own copy.
-      const pdf = await getDocumentProxy(new Uint8Array(bytes), { password, stopAtErrors: true })
-      try {
-        const { text } = await extractText(pdf, { mergePages: true })
-        return { text, password }
-      } finally {
-        await pdf.cleanup()
-      }
-    } catch (e) {
-      if (!needsPassword(e)) throw e
-    }
+export function createPdfWork({ memoryMb = PDF_MEMORY_MB, timeMs = PDF_TIME_MS } = {}) {
+  let running = 0
+  const waiting: (() => void)[] = []
+  const turn = async () => {
+    if (running >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve))
+    running++
   }
-  return 'locked'
+  const done = () => {
+    running--
+    waiting.shift()?.()
+  }
+
+  const inChild = (ask: Ask) =>
+    new Promise<Answer>((resolve) => {
+      const child = fork(new URL('./pdf-child.ts', import.meta.url), [], {
+        execArgv: [`--max-old-space-size=${memoryMb}`],
+        serialization: 'advanced',
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      })
+      let answer: Answer = { state: 'unreadable' }
+      const kill = () => child.kill('SIGKILL')
+      const timer = setTimeout(kill, timeMs)
+      const watch = setInterval(() => {
+        if (child.pid && residentBytes(child.pid) > memoryMb * 1024 * 1024) kill()
+      }, WATCH_MS)
+      child.on('message', (reply: Answer) => (answer = reply))
+      // An error starting it, a crash, or a kill all end here: no answer means unreadable.
+      child.on('error', kill)
+      child.on('exit', () => {
+        clearTimeout(timer)
+        clearInterval(watch)
+        resolve(answer)
+      })
+      child.send(ask)
+    })
+
+  return {
+    /**
+     * Opens a PDF, trying no password, then each of `passwords` (CAP-31). With `text`, also reads its text; without, it
+     * only loads the document. Never throws: a file that cannot be read, or that is killed, is 'unreadable'.
+     */
+    async open(bytes: Uint8Array, passwords: readonly string[], { text = false } = {}): Promise<Opened> {
+      await turn()
+      try {
+        const answer = await inChild({ bytes, passwords: [...passwords], text })
+        if (answer.state !== 'open') return answer
+        const opened: Opened = { state: 'open', password: answer.password < 0 ? undefined : passwords[answer.password] }
+        return answer.text === undefined ? opened : { ...opened, text: answer.text }
+      } finally {
+        done()
+      }
+    },
+  }
 }
+
+export type PdfWork = ReturnType<typeof createPdfWork>

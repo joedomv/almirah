@@ -5,6 +5,9 @@ import type { DocumentCalls, DocumentItem, Picked } from '../api'
 import type { ReviewView } from '../review/Review'
 import { AsVisibleToYou, Body, Button, Field, Lock, Problem, PRIVATE_MEANS, Screen, Toggle, useNewest, useSubmit } from '../ui'
 
+/** A Document's state, in words (APP-23). */
+const said = { open: '', locked: '. Locked: give its password below', unreadable: '. Not readable: it could not be opened safely, so nothing will be read from it' }
+
 /** Manage → Documents: upload a file (CAP-29), see the Documents visible to you, and open locked PDFs with their password (CAP-31). */
 export function Documents({ calls }: { calls: DocumentCalls }) {
   const [list, setList] = useState<{ documents: DocumentItem[]; asVisibleToYou: boolean } | null>(null)
@@ -48,7 +51,7 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
       }
       return problem
     })
-  const anyLocked = list?.documents.some((d) => d.locked) ?? false
+  const anyLocked = list?.documents.some((d) => d.state === 'locked') ?? false
 
   return (
     <Screen title="Documents">
@@ -77,7 +80,7 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
           </Body>
           <Body>
             {document.source === 'gmail' ? 'From Gmail' : 'Uploaded'}
-            {document.locked ? '. Locked: give its password below' : ''}
+            {said[document.state]}
           </Body>
           {calls.download && <Button label={`Download ${document.name}`} onPress={() => calls.download?.(document)} />}
         </View>
@@ -86,12 +89,17 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
   )
 }
 
-/** Notifications' view of a `document.needs-password` item: the password is given in Manage → Documents, which answers the item (CAP-31). */
-export const DocumentReview: ReviewView = () => (
+/**
+ * Notifications' view of a Document's Review item: `document.needs-password` leads to Manage → Documents, where the password
+ * answers it (CAP-31); `document.unreadable` only says so, and is dismissed (CAP-30).
+ */
+export const DocumentReview: ReviewView = ({ item }) => (
   <View style={{ gap: 8 }}>
-    <Body>A PDF of yours is locked. Give its password to open it.</Body>
-    <Link href="/manage/documents" accessibilityLabel="Give the password in Documents">
-      <Body>Give the password in Documents</Body>
-    </Link>
+    <Body>{item.kind === 'document.unreadable' ? 'A PDF of yours could not be read: it was too large or damaged to open safely. Its file is kept.' : 'A PDF of yours is locked. Give its password to open it.'}</Body>
+    {item.kind === 'document.needs-password' && (
+      <Link href="/manage/documents" accessibilityLabel="Give the password in Documents">
+        <Body>Give the password in Documents</Body>
+      </Link>
+    )}
   </View>
 )
