@@ -424,9 +424,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         const subjectsOf = (match: (sender: string) => boolean) =>
           verdicts.filter((v) => match(v.sender)).map((v) => ({ id: v.id, subject: v.subject, verdict: v.verdict, decidedBy: v.decided_by, needsRule: v.decided_by !== 'rule' && v.extracted >= NEEDS_RULE }))
         const senders = rows.map((row) => ({ id: row.id, address: row.address, area: row.area, addedBy: row.name, builtIn: row.built_in === 1, subjects: subjectsOf((sender) => isFrom(sender, row.address)) }))
-        // Mail a Member labelled Include, from senders no one Tracks.
-        const others = subjectsOf((sender) => !rows.some((row) => isFrom(sender, row.address)))
-        return c.json({ senders, others, builtIn: builtInSenders.filter((b) => !senders.some((s) => s.address === b.address)) }, 200)
+        return c.json({ senders, builtIn: builtInSenders.filter((b) => !senders.some((s) => s.address === b.address)) }, 200)
       })
       // A Full Member sets a subject's verdict; the model is not asked about it again (CAP-21). Mail set aside under it is read at the next run.
       .patch(
