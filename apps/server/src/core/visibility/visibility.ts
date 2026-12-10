@@ -280,13 +280,13 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       }
       throw new Refused(SAME_AS_MISSING)
     }
-    // A reference to a record that is not there fails the same way as one to a record the Viewer cannot see,
-    // so a refusal never tells the two apart.
+    // A reference to a record that is not there fails the same way as one to a record the Viewer cannot see, and a clash on
+    // a unique column the same way too, as the record clashed with may be hidden: a refusal never tells any of them apart.
     const run = async (write: () => Promise<unknown>) => {
       try {
         await write()
       } catch (e) {
-        if (e instanceof SQLite.SqliteError && e.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') throw new Refused(SAME_AS_MISSING)
+        if (e instanceof SQLite.SqliteError && ['SQLITE_CONSTRAINT_FOREIGNKEY', 'SQLITE_CONSTRAINT_UNIQUE'].includes(e.code)) throw new Refused(SAME_AS_MISSING)
         throw e
       }
     }

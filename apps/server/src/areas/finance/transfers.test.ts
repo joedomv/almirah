@@ -102,3 +102,44 @@ test("a Transfer is made only by a Member who sees both sides, and to one who se
   expect(hers).toMatchObject({ totalMinor: 2_875_040, asVisibleToYou: true })
   expect(JSON.stringify([hers, await transactionsOf(s, savings)])).not.toContain(card)
 })
+
+interface Items {
+  items: { id: string; kind: string }[]
+}
+
+test('two debits and one credit of the same amount: the second debit goes to Review, which pairs the one the Member picks (TXN-18, TXN-20)', async () => {
+  const s = await startWithAlerts()
+  const { savings, card } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+  await s.arrives(paid({ amount: '28,750.40', date: '23-11-26', reference: '100000000303', to: 'MADE-UP FRIEND' }))
+  const [second, first] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
+  const [credit] = await transactionsOf(s, card)
+  // The first was the only one when it came, so it paired; the second could be it as well, so nothing is guessed.
+  expect(first!.transfer?.otherId).toBe(credit!.id)
+  expect(second!.transfer).toBeNull()
+  const { items } = await s.get<Items>('/api/review')
+  expect(items).toEqual([{ id: expect.any(String), kind: 'finance.transfer' }])
+  const view = await s.get<{ candidates: { id: string; accountName: string }[] }>(`/api/finance/review/${items[0]!.id}`)
+  expect(view.candidates).toEqual([expect.objectContaining({ id: credit!.id, accountName: 'Made-up card' })])
+
+  // The Member says the second one paid the card: the pair moves, and the first is spending.
+  const decided = await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(json('POST', { transactionId: credit!.id })))
+  expect(decided.status).toBe(200)
+  const after = await transactionsOf(s, savings)
+  expect(after.find((t) => t.id === second!.id)!.transfer?.otherId).toBe(credit!.id)
+  expect(after.find((t) => t.id === first!.id)!.transfer).toBeNull()
+  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_040)
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+test('or that it is no Transfer: nothing changes, and the item goes (TXN-21)', async () => {
+  const s = await startWithAlerts()
+  const { savings } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+  await s.arrives(paid({ amount: '28,750.40', date: '23-11-26', reference: '100000000303', to: 'MADE-UP FRIEND' }))
+  const [item] = (await s.get<Items>('/api/review')).items
+  expect((await s.app.request(`/api/finance/review/${item!.id}`, s.asRavi(json('POST', { transactionId: null })))).status).toBe(404)
+  expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
+  expect((await transactionsOf(s, savings)).filter((t) => t.transfer !== null)).toHaveLength(1)
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})

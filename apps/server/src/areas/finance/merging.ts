@@ -8,10 +8,11 @@ import { pair } from './transfers.ts'
 
 /**
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
- * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); or only to look at an alert whose amount
+ * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
+ * Transfer, when more than one could be (TXN-18); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -99,8 +100,7 @@ export async function place(write: Writer<Tables>, capture: Readable, account: P
   if (all.length > 0) return raise(write, capture, 'finance.duplicate', account)
   const id = await made(write, capture, account)
   await link(write, capture.id, id)
-  await pair(write, id)
-  return 'merged'
+  return paired(write, capture, id)
 }
 
 /**
@@ -116,8 +116,12 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
   if (Object.keys(changes).length) await write.update('transaction', transactionId, changes)
   await link(write, capture.id, transactionId)
   // This Capture's Member may see an Account the Transaction's first Member could not: they may pair it (TXN-18).
-  await pair(write, transactionId)
-  return 'merged' as const
+  return paired(write, capture, transactionId)
+}
+
+/** TXN-18: the Transaction a Capture is behind is paired as a Transfer if it can be; when the evidence cannot say which pair, it waits in Review. */
+async function paired(write: Writer<Tables>, capture: Readable, transactionId: string) {
+  return (await pair(write, transactionId)) === 'ambiguous' ? raise(write, capture, 'finance.transfer') : ('merged' as const)
 }
 
 export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })

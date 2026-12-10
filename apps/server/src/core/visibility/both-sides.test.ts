@@ -25,9 +25,9 @@ async function start() {
       '9999_pairs': {
         up: async (db: Kysely<unknown>) => {
           await sql`create table side (id text primary key, owner_id text, private integer not null default 0, held_for text)`.execute(db)
-          await sql`create table pair (id text primary key, one_id text not null references side (id), other_id text not null references side (id))`.execute(db)
-          await sql`insert into side values ('open', null, 0, null), ('open-too', null, 0, null), ('ravi-private', 'ravi', 1, null), ('held-for-ravi', 'ravi', 1, 'ravi')`.execute(db)
-          await sql`insert into pair values ('open-pair', 'open', 'open-too'), ('half-private', 'open', 'ravi-private'), ('half-held', 'held-for-ravi', 'open-too')`.execute(db)
+          await sql`create table pair (id text primary key, one_id text not null references side (id), other_id text not null unique references side (id))`.execute(db)
+          await sql`insert into side values ('open', null, 0, null), ('open-too', null, 0, null), ('open-three', null, 0, null), ('ravi-private', 'ravi', 1, null), ('held-for-ravi', 'ravi', 1, 'ravi')`.execute(db)
+          await sql`insert into pair values ('open-pair', 'open', 'open-too'), ('half-private', 'ravi-private', 'open'), ('half-held', 'held-for-ravi', 'open-three')`.execute(db)
         },
       },
     },
@@ -61,4 +61,12 @@ test("hidesAny counts a record whose other side is hidden, but not one whose oth
   const onlyHeld = await start()
   await onlyHeld.as(ravi).delete('pair', 'half-private')
   expect(await onlyHeld.as(asha).hidesAny('pair')).toBe(false)
+})
+
+test('a record that would clash with a hidden one on a unique column is refused exactly as one naming a hidden record is, never told apart', async () => {
+  const { as } = await start()
+  // `open` is the other side of Ravi's half-private pair, which Asha cannot see.
+  const clash = as(asha).insert('pair', { id: 'new', one_id: 'open-too', other_id: 'open' })
+  await expect(clash).rejects.toThrow(Refused)
+  await expect(clash).rejects.toThrow('You can only add or change records you can see.')
 })
