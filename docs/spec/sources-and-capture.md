@@ -15,7 +15,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 ### Connecting Gmail
 
-- **CAP-1** A Member connects their own Gmail through Google's OAuth screen. The Almirah requests the `gmail.modify` scope only.
+- **CAP-1** A Member connects their own Gmail through Google's OAuth screen. The Almirah requests the `gmail.modify` scope only. Google's callback never connects anything: it holds the agreed account, with its address, for the Member who started (amended after review, 2026-12-10). That Member, signed in to the app, is asked "Connect <address>?" and confirms or discards it; only the confirmation keeps the refresh token and starts fetching. An account not confirmed within 10 minutes is dropped with its token. The same flow serves the web and the iOS app.
 - **CAP-2** The refresh token is stored as a secret (ADR 0007). The access token is kept in memory only.
 - **CAP-3** A Member can disconnect at any time. Disconnecting deletes the token, and keeps Captures already made. When a Member leaves (HH-27), their connection and token are deleted, never handed to anyone else; their Captures follow the Private rule like any record (Private ones go, shared ones get a new Owner, which may be the Almirah).
 - **CAP-4** When Google rejects the token, the Almirah stops fetching for that Member and raises a "Reconnect Gmail" item in their Notifications.
@@ -30,7 +30,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 ### Fetching and labelling
 
 - **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen.
-- **CAP-10** The Almirah fetches only messages that match a Tracked sender, or carry the `Almirah/Include` label. It never fetches or stores any other message.
+- **CAP-10** The Almirah fetches only messages that match a Tracked sender, or carry the `Almirah/Include` label. It never fetches or stores any other message. Gmail's search only narrows: each message's sender and label ids are checked from its metadata before its body is downloaded, and again before it is stored. A Tracked sender is a plain address or domain (letters, digits and `. _ + -`).
 - **CAP-11** A message with the `Almirah/Skip` label is never fetched.
 - **CAP-12** A message is processed once. Its Message-ID header is recorded for the inbox's Person, and a second arrival of the same ID is dropped (and labelled again, so it is not asked for again).
 - **CAP-13** After handling a message, the Almirah labels it `Almirah/Processed`, or `Almirah/Failed` when no Capture could be made (today: the message has no text or HTML body). A message no rule matches is still a Capture, of kind `unmatched`, which the hourly job (CAP-21) takes up. The Almirah creates its four labels in each connected Gmail.
@@ -89,8 +89,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 | Endpoint | Does |
 |---|---|
 | `GET /api/sources/gmail` | Each Member's connection and its state, whether the Google client is set up, and the redirect URI for the guide |
-| `POST /api/sources/gmail/connect` | Starts the OAuth flow for the signed-in Member: answers the consent-screen address (409 until the Google client is set up) |
-| `GET /api/sources/gmail/callback` | Google's redirect. Needs no session: a one-use `state`, ten minutes long, says who is connecting. Redirects to Manage → Sources with `?gmail=connected` or `?gmail=failed` |
+| `POST /api/sources/gmail/connect` | Starts the OAuth flow for the signed-in Member: answers the consent-screen address (409 until the Google client is set up, or when the address Google would send them back to is neither https nor localhost) |
+| `GET /api/sources/gmail/callback` | Google's redirect. Needs no session: a one-use `state`, ten minutes long, says who started. Holds the agreed account for that Member and redirects to Manage → Sources with `?gmail=confirm`, or `?gmail=failed` |
+| `POST /api/sources/gmail/confirm` | The signed-in Member connects the account waiting for them (404 when none is) |
+| `DELETE /api/sources/gmail/pending` | The signed-in Member discards the account waiting for them |
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
 | `GET /api/sources/senders` | Lists Tracked senders with their subjects and verdicts |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
