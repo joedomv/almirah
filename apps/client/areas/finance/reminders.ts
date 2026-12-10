@@ -1,42 +1,30 @@
-import { money } from './money'
-
-/** A Bill as reminders need it: from `GET /api/finance/bills`. */
-export interface Reminded {
-  name: string
-  currency: string
-  status: string
-  cycles: { id: string; dueOn: string; expectedMinor: number; status: string }[]
-}
-
-/** One local notification the iOS app schedules (CAT-27): on a day, in the morning. */
-export interface Reminder {
+/** A reminder the server says the phone should give, at an instant (CAT-27): from `GET /api/finance/bills`. */
+export interface Due {
   id: string
-  on: string
-  title: string
-  body: string
+  at: string
 }
 
-/** A `YYYY-MM-DD` day moved by some days, counted in UTC so the device's time zone never moves it. */
-const shifted = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 24 * 60 * 60_000).toISOString().slice(0, 10)
+/** One local notification the iOS app schedules. */
+export interface Reminder extends Due {
+  title: string
+}
 
 /**
- * CAT-27: for each Cycle of a confirmed Bill the Viewer can see, not paid or skipped, a reminder the day it becomes due
- * (three days before its due date) and the day it becomes overdue (the day after), as the server counts them (CAT-25).
- * Only days after `today`, the Almirah's today as the server last answered: what is due already is in Notifications.
+ * CAT-27: the only words a reminder shows, the same for every Bill, so a lock screen says nothing of whose Bill, which, or
+ * how much (review finding 3). The detail is in the app, once the Member opens it and is signed in.
  */
-export function reminders(bills: readonly Reminded[], today: string): Reminder[] {
-  return bills
-    .filter((bill) => bill.status === 'confirmed')
-    .flatMap((bill) =>
-      bill.cycles
-        .filter((cycle) => cycle.status !== 'paid' && cycle.status !== 'skipped')
-        .flatMap((cycle) => {
-          const what = `${bill.name}, ${money(cycle.expectedMinor, bill.currency)},`
-          return [
-            { id: `${cycle.id}:due`, on: shifted(cycle.dueOn, -3), title: `${bill.name} is due`, body: `${what} is due on ${cycle.dueOn}.` },
-            { id: `${cycle.id}:overdue`, on: shifted(cycle.dueOn, 1), title: `${bill.name} is overdue`, body: `${what} was due on ${cycle.dueOn} and is not marked paid.` },
-          ]
-        }),
-    )
-    .filter((reminder) => reminder.on > today)
+export const REMINDER_TEXT = 'A Bill is due'
+
+/** CAT-27: the reminders still to come, at the instants the server gave (review finding 12), each with the generic words. */
+export const reminders = (due: readonly Due[], now: number): Reminder[] => due.filter((reminder) => Date.parse(reminder.at) > now).map((reminder) => ({ ...reminder, title: REMINDER_TEXT }))
+
+const listeners = new Set<() => void>()
+
+/** A Bill or a Cycle changed: the phone's reminders are worked out again (review finding 12). */
+export const remindersChanged = () => listeners.forEach((listener) => listener())
+
+/** Calls `listener` whenever a Bill or a Cycle changes; returns how to stop. */
+export function onRemindersChanged(listener: () => void) {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
 }

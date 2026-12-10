@@ -3,6 +3,7 @@ import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
 import { Body, Button, Choice, Field, Problem, Screen, size, useNewest, useSubmit } from '../../core/ui'
 import { money, toMinor } from './money'
+import { remindersChanged } from './reminders'
 
 // Bills and their Cycles (CAT-16 to CAT-29): Finance → Bills, the Bills in Notifications, and the iOS app's reminders.
 
@@ -18,19 +19,25 @@ export const loadBills = (persons?: string) =>
 type Bill = Awaited<ReturnType<typeof loadBills>>['bills'][number]
 type Cycle = Bill['cycles'][number]
 
+/** After a Bill or a Cycle changed: the phone's reminders are worked out again (review finding 12), and the screen reloads. */
+const changed = (reload: () => void) => () => {
+  remindersChanged()
+  reload()
+}
+
 /** A Cycle's status in words: never colour alone (APP-23). */
 const statusText: Record<Cycle['status'], string> = { upcoming: 'Upcoming', due: 'Due', paid: 'Paid', overdue: 'Overdue', skipped: 'Skipped' }
 const scheduleText = (bill: Bill) => (bill.every === 'days' ? `every ${bill.everyDays} days` : { month: 'monthly', quarter: 'quarterly', year: 'yearly' }[bill.every] ?? bill.every)
 /** The Cycles that need the Member now (CAT-25). */
 const pressing = (bill: Bill) => bill.cycles.filter((cycle) => cycle.status === 'due' || cycle.status === 'overdue')
 
-/** APP-9: how many Cycles are due or overdue, for Home's Finance card, in its scope (APP-8). */
+/** APP-9: how many Bills have a Cycle due or overdue (review finding 15), for Home's Finance card, in its scope (APP-8). */
 export function useBillsDue(personId: string | undefined) {
   const [due, setDue] = useState<number>()
   const newest = useNewest()
   useEffect(() => {
     setDue(undefined)
-    const count = loadBills(personId).then(({ bills }) => bills.filter((bill) => bill.status === 'confirmed').flatMap(pressing).length)
+    const count = loadBills(personId).then(({ bills }) => bills.filter((bill) => bill.status === 'confirmed' && pressing(bill).length > 0).length)
     newest(count, setDue, () => setDue(undefined))
   }, [personId, newest])
   return due
@@ -43,6 +50,7 @@ export function BillNotices() {
   const newest = useNewest()
   const load = useCallback(() => newest(loadBills(), ({ bills }) => setBills(bills), () => setProblem('Bills could not be loaded.')), [newest])
   useEffect(load, [load])
+  const done = changed(load)
   const suggested = bills?.filter((bill) => bill.status === 'suggested') ?? []
   const confirmed = bills?.filter((bill) => bill.status === 'confirmed' && pressing(bill).length > 0) ?? []
   return (
@@ -52,9 +60,9 @@ export function BillNotices() {
       </Text>
       {bills && suggested.length === 0 && confirmed.length === 0 && <Body>No Bill needs you.</Body>}
       {suggested.map((bill) => (
-        <Suggestion key={bill.id} bill={bill} onDone={load} />
+        <Suggestion key={bill.id} bill={bill} onDone={done} />
       ))}
-      {confirmed.flatMap((bill) => pressing(bill).map((cycle) => <CycleItem key={cycle.id} bill={bill} cycle={cycle} onDone={load} />))}
+      {confirmed.flatMap((bill) => pressing(bill).map((cycle) => <CycleItem key={cycle.id} bill={bill} cycle={cycle} onDone={done} />))}
       <Problem>{problem}</Problem>
     </View>
   )
@@ -150,11 +158,11 @@ export function Bills() {
       {bills?.length === 0 && <Body>No Bills yet. Confirm a suggestion in Notifications, or add one below.</Body>}
       <View role="list" aria-label="Bills" style={{ gap: 16 }}>
         {sorted.map((bill) => (
-          <BillItem key={bill.id} bill={bill} onDone={load} />
+          <BillItem key={bill.id} bill={bill} onDone={changed(load)} />
         ))}
       </View>
       <Problem>{problem}</Problem>
-      {accounts.length > 0 && <NewBill accounts={accounts} onAdded={load} />}
+      {accounts.length > 0 && <NewBill accounts={accounts} onAdded={changed(load)} />}
     </Screen>
   )
 }

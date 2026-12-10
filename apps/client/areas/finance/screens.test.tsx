@@ -233,8 +233,8 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     asked.push(`${url.pathname}${url.search}`)
     if (url.pathname === '/api/finance/net-worth') return Response.json({ totals: [{ currency: 'INR', amountMinor: 2_000 }], asVisibleToYou: false })
-    // One Cycle overdue and one paid, on a confirmed Bill; one due on a suggestion, which is no Bill yet (CAT-19, CAT-25).
-    const cycles = [{ status: 'overdue' }, { status: 'paid' }]
+    // A Bill with one Cycle overdue and the next due, and one paid; a suggestion with one due, which is no Bill yet: one Bill due (review finding 15).
+    const cycles = [{ status: 'paid' }, { status: 'overdue' }, { status: 'due' }]
     if (url.pathname === '/api/finance/bills') return Response.json({ today: '2026-12-10', bills: [{ status: 'confirmed', cycles }, { status: 'suggested', cycles: [{ status: 'due' }] }] })
     return Response.json({ month: '2026-12', from: '2026-12-01', to: '2026-12-31', currency: 'INR', totalMinor: 45_000, groups: [], unconverted: [], asVisibleToYou: false })
   })

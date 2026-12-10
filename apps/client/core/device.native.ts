@@ -75,20 +75,24 @@ export const downloadFile: ((url: string) => void) | null = null
 // iOS keeps at most 64 pending local notifications for an app: the earliest are kept.
 const MOST_REMINDERS = 60
 
+// One replacement at a time, in the order asked for, so an older list never lands after a newer one (review finding 3).
+let replacing: Promise<void> = Promise.resolve()
+
 /**
- * CAT-27: replaces the local notifications this app scheduled with these, each at 9 in the morning of its day, on this
- * device's clock. Nothing leaves the phone: no push service is involved. Asks for permission once; refused, it does nothing.
+ * CAT-27: replaces the local notifications this app scheduled with these, each at its instant. The words are the caller's:
+ * generic, so a lock screen shows nothing of a Bill. Nothing leaves the phone: no push service is involved. An empty list
+ * clears them, without asking for permission. Asks once; refused, it schedules nothing.
  */
-export const scheduleReminders = async (reminders: readonly { id: string; on: string; title: string; body: string }[]): Promise<void> => {
-  const { granted } = (await Notifications.getPermissionsAsync()).granted ? { granted: true } : await Notifications.requestPermissionsAsync()
-  if (!granted) return
-  await Notifications.cancelAllScheduledNotificationsAsync()
-  for (const reminder of [...reminders].sort((a, b) => a.on.localeCompare(b.on)).slice(0, MOST_REMINDERS)) {
-    const [year, month, day] = reminder.on.split('-').map(Number)
-    await Notifications.scheduleNotificationAsync({
-      identifier: reminder.id,
-      content: { title: reminder.title, body: reminder.body },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(year!, month! - 1, day!, 9) },
-    })
-  }
+export const scheduleReminders = (reminders: readonly { id: string; at: string; title: string }[]): Promise<void> => {
+  const run = replacing.then(async () => {
+    await Notifications.cancelAllScheduledNotificationsAsync()
+    if (!reminders.length) return
+    const { granted } = (await Notifications.getPermissionsAsync()).granted ? { granted: true } : await Notifications.requestPermissionsAsync()
+    if (!granted) return
+    for (const reminder of [...reminders].sort((a, b) => a.at.localeCompare(b.at)).slice(0, MOST_REMINDERS)) {
+      await Notifications.scheduleNotificationAsync({ identifier: reminder.id, content: { title: reminder.title }, trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(reminder.at) } })
+    }
+  })
+  replacing = run.catch(() => undefined)
+  return run
 }

@@ -537,7 +537,7 @@ test('Asha adds a Bill by hand, due in two days: it shows as due on Bills, on Ho
   await bills.see(`Made-up broadband: Due. INR 999.00, due ${dueOn}.`)
 
   const home = await ravi.open('/')
-  await home.see(/^\d+ Bills? due$/)
+  await home.see('1 Bill due')
   const notifications = await ravi.open('/notifications')
   await notifications.see(`Made-up broadband: Due. INR 999.00, due ${dueOn}.`)
   await notifications.press('button', `Mark Made-up broadband due ${dueOn} paid`)
