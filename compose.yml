@@ -11,6 +11,8 @@ services:
       SETUP_PASSWORD: ${SETUP_PASSWORD:-}
       # The address Members reach the Almirah on (OPS-6). Empty: taken from each request.
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # A local model's address, for a job set to ollama:<model> (ASK-20). Empty: localhost.
+      OLLAMA_URL: ${OLLAMA_URL:-}
     volumes:
       - ./data:/data
       # The master key, kept apart from the data (OPS-5).

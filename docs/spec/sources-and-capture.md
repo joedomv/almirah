@@ -52,8 +52,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
   2. if there is no verdict, run the keyword and domain check;
   3. if it passes, ask the model for a verdict from From and Subject only, and store it;
   4. for a "read it" verdict, ask the model to extract the fields from the body.
-- **CAP-22** A model's extraction becomes a Capture only if all of these hold: the amount appears verbatim in the message; the account's last four digits appear verbatim and belong to a known Account; the date is within three days of the message's date. Otherwise it becomes a Review item.
-- **CAP-23** The subject is normalised before lookup: digits, dates and names are replaced with placeholders, so "Statement for November-2026" and "Statement for October-2026" share one verdict.
+
+  (Built as, #45: the job `hourly-mail` in `core/sources/hourly.ts`, with the Parse fallback job's model (ASK-20). Step 2 passes a message from a Tracked sender, or labelled `Almirah/Include`, whose subject names money (debit, payment, statement, card…) and no marketing word (offer, sale, newsletter…); one that fails is stored as "ignore", decided by keyword. Step 3 sends the sender's address and the normalised subject (CAP-23), not the display name or the raw subject. Step 4 sends the body as the rules read it, masked first: a run of 9 or more digits keeps its last four (`XXXX1234`), and a PAN, a link, an email address and a word after "password", "PIN", "OTP" or "CVV" are hidden. An "ignore" verdict sets the Capture aside (status `ignored`); a Member's override to "read" brings it back at the next run, and the `Almirah/Include` label overrides "ignore" (ADR 0013). A model answer that gives no verdict leaves its message waiting. A message that a rule reads records its subject as "read", decided by rule.)
+- **CAP-22** A model's extraction becomes a Capture only if all of these hold: the amount appears verbatim in the message; the account's last four digits appear verbatim and belong to a known Account; the date is within three days of the message's date. Otherwise it becomes a Review item. (Built as, #45: the Area checks the answer in code, as the inbox's Member. The known Account is the one Account, among the Member's own and the Almirah's, with an identifier ending in those four digits; the model never names the Account, its Owner or the Person, and never proposes an Account. A value that fails its check is left out, so the Area's routing raises the item: `finance.unreadable` for an amount, date or direction, `finance.no-account` for the account. One that passes is a Capture of kind `finance.alert.model`, `produced_by: model:<provider:model>`, placed and merged like a rule's. Its reference is always empty, so it merges only through Review.)
+- **CAP-23** The subject is normalised before lookup: digits, dates and names are replaced with placeholders, so "Statement for November-2026" and "Statement for October-2026" share one verdict. (Built as, #45: masked as in CAP-21, then each word of the Almirah's Persons' names, the words after a greeting ("Dear MEERA SAMPLE"), month names and every run of digits become `<name>`, `<month>` and `#`, and it is lower-cased.) A subject is listed in Manage → Sources only once a Full Member's mail has had it; one only a Limited Member's mail had gets its verdict but is never shown (CAP-33). A listed subject tells every Full Member that some Full Member's inbox received mail from that sender with that normalised subject; never whose, when, or what it said.
 - **CAP-24** When the model has extracted the same sender and subject 5 times, the Almirah flags it "needs a rule" in Manage → Sources.
 - **CAP-25** If the model is unavailable, unmatched messages wait for the next run. Nothing is lost and nothing is guessed.
 
@@ -78,9 +80,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 | `gmail_connection` | Person, Google account address, status (connected, rejected, disconnected), when connected and when rejected, when last fetched. The refresh token is a secret (`gmail-refresh-token`, owned by the Person), never a column |
 | `tracked_sender` | address or domain, Area, added by, built-in or not |
 | `dismissed_sender` | Member, address |
-| `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model |
+| `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model, listed (a Full Member's mail had it) |
+| `ai_job` | per AI job: its `provider:model`, local-only, and the fallback `provider:model` (none: falling back is off) (ASK-20 to ASK-22) |
 | `message_seen` | Person, Message-ID header, outcome (processed, failed) |
-| `capture` | kind, Person, Private (on until something routes it), Source, raw text (From, To, Subject and Date lines, then the body), extracted fields, produced by, status (new, merged, review, ignored), Document if any |
+| `capture` | kind, Person, whether it carried `Almirah/Include`, the verdict it was set aside by, Private (on until something routes it), Source, raw text (From, To, Subject and Date lines, then the body), extracted fields, produced by, status (new, merged, review, ignored), Document if any |
 | `document` | content hash, file type, name (for display), Owner, Private, Source (upload, gmail), locked, when added |
 
 PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hints are not kept in v1.
@@ -95,9 +98,9 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `POST /api/sources/gmail/confirm` | The signed-in Member connects the account waiting for them (404 when none is) |
 | `DELETE /api/sources/gmail/pending` | The signed-in Member discards the account waiting for them |
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
-| `GET /api/sources/senders` | Lists Tracked senders with their subjects and verdicts |
+| `GET /api/sources/senders` | Lists Tracked senders, each with its listed subjects: `{ id, subject, verdict, decidedBy, needsRule }` |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
-| `PATCH /api/sources/verdicts/:id` | A Member overrides a verdict |
+| `PATCH /api/sources/verdicts/:id` | A Full Member sets a listed subject's verdict: `{ verdict: "read" \| "ignore" }`; 404 for one not listed |
 | `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims |
 | `GET /api/documents` | Lists the Documents visible to the Viewer |
 | `GET /api/documents/:id/file` | A Document's file, as a download (404 for a Document the Viewer cannot see) |
