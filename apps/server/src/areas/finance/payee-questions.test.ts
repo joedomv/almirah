@@ -338,3 +338,55 @@ test("\"always for this person\" leaves a payment of theirs that paid a Bill's C
   await s.hourly()
   expect(await byAmount()).toEqual({ 50000: 'Home & Family › Gifts & occasions', 70000: 'Uncategorised › People' })
 })
+
+/**
+ * The Almirah's savings, and a payment from it, read from Ravi's inbox, to a name that may be a person's (no UPI marker, so
+ * unknown, and Uncategorised): Ravi is its Spender and is asked.
+ */
+async function ravisPayment(s: World) {
+  await s.arrives(paid({ amount: '150.00', to: 'SAMPLE FIRST PAYEE' }))
+  const proposal = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${proposal}/confirm`, s.signedIn(json('POST', { name: 'Made-up joint savings', ownerId: null, private: false })))
+  const ravi = s.visibility.scoped<any>({ personId: s.raviPerson, role: 'full', guardianOf: [] })
+  const fields = { ...upi!.fields, upi: undefined, vpa: undefined, description: 'NISHA VERMA', amountMinor: 500_00, reference: String(references++) }
+  await ravi.insert('capture', { id: 'made-up-capture-ravi', kind: 'finance.alert.made-up', person_id: s.raviPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
+  await ravi.transaction(async (write: any) => {
+    await capturing.route({ id: 'made-up-capture-ravi', kind: 'finance.alert.made-up', personId: s.raviPerson, fields }, write)
+    await questioned(write, '2026-12-06')
+  })
+  const [item] = await questionsOf(s, s.asRavi)
+  return { item: item!, payment: item!.questions[0]!.payments[0]!.id }
+}
+
+/** An Account of Asha's own, Private. */
+async function ashasPrivate(s: World) {
+  const res = await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name: 'Made-up own savings', kind: 'savings', ownerId: s.ashaPerson, currency: 'INR', private: true })))
+  return ((await res.json()) as { id: string }).id
+}
+
+test("a payment Asha links as a Transfer into her Private Account is not asked about, and Ravi, who cannot see that, can neither answer nor leave a Category marked on it (CAT-6, review finding 2)", async () => {
+  const s = await startWithAlerts()
+  const { item, payment } = await ravisPayment(s)
+  const own = await ashasPrivate(s)
+  const credit = 'made-up-private-credit'
+  await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('transaction', { id: credit, account_id: own, on_date: '2026-12-05', amount_minor: 500_00, currency: 'INR', direction: 'credit', status: 'provisional' })
+  expect((await s.app.request('/api/finance/transfers', s.signedIn(json('POST', { debitId: payment, creditId: credit })))).status).toBe(201)
+  const tuition = await categoryId(s, 'Education › Tuition & coaching')
+  expect((await answer(s, item.id, item.questions[0]!, tuition, true, s.asRavi)).status).toBe(409)
+  expect(await questionsOf(s, s.asRavi)).toEqual([])
+  // His own edit of it is taken, as before, but no Category is written on a Transfer's leg, nor marked as a Member's.
+  expect((await s.app.request(`/api/finance/transactions/${payment}`, s.asRavi(json('PATCH', { categoryId: tuition })))).status).toBe(200)
+  const t = await s.db.selectFrom('transaction' as any).select(['category_id', 'member_set'] as any).where('id' as any, '=', payment).executeTakeFirstOrThrow() as { category_id: string | null; member_set: string }
+  expect(t.category_id).toBeNull()
+  expect(JSON.parse(t.member_set)).not.toContain('category_id')
+})
+
+test("Asha cannot mark a Cycle of her Private Bill paid by a payment Ravi sees: the Bill and its payment are seen by the same Members, so Ravi's question cannot tell him of the Bill (ADR 0014, review finding 2)", async () => {
+  const s = await startWithAlerts()
+  const { payment } = await ravisPayment(s)
+  const own = await ashasPrivate(s)
+  expect((await s.app.request('/api/finance/bills', s.signedIn(json('POST', { accountId: own, every: 'month', fixed: true, name: 'Made-up music lessons', expectedMinor: 500_00, dueOn: '2026-12-05' })))).status).toBe(201)
+  const { bills } = await s.get<{ bills: { cycles: { id: string }[] }[] }>('/api/finance/bills')
+  expect((await s.app.request(`/api/finance/cycles/${bills[0]!.cycles[0]!.id}`, s.signedIn(json('PATCH', { status: 'paid', transactionId: payment })))).status).toBe(400)
+  expect((await questionsOf(s, s.asRavi)).flatMap((i) => i.questions.map((q) => q.payee.name))).toEqual(['Nisha Verma'])
+})
