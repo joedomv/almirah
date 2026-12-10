@@ -28,6 +28,7 @@ import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
 import { askRoutes, askTables, createAskRegistry } from './core/ask/ask.ts'
+import { statusRoutes } from './core/status/status.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -116,6 +117,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
+    .route('/api/status', statusRoutes({ core, jobs, version }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 
