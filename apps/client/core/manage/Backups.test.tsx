@@ -100,3 +100,13 @@ test('Home warns while backups are not set up, and tells of a target failing for
   await new Promise((resolve) => setTimeout(resolve, 10))
   expect(container.textContent).toBe('')
 })
+
+test('the password step and the restore instructions say a Snapshot holds everyone\'s records, Private ones too, and the master key (review finding 13, OPS-16)', async () => {
+  render(<Backups calls={calls({ state: 'none', passwordSet: false, targets: [] })} />)
+  const field = await screen.findByLabelText('Backup password')
+  const said = 'A Snapshot holds every Member\'s records, Private ones included, and the master key: anyone with the backup password and access to a target can restore the whole Almirah.'
+  expect(screen.getAllByText(new RegExp(said.replace(/[.:]/g, '\\$&'))).length).toBe(2)
+  // Said before the Member confirms they saved it.
+  const first = screen.getAllByText(new RegExp(said.replace(/[.:]/g, '\\$&')))[0]!
+  expect(first.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})

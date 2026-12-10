@@ -4,6 +4,9 @@ import { View } from 'react-native'
 import type { BackupCalls, BackupStatus, BackupTarget } from '../api'
 import { Body, Button, Field, Problem, Screen, Toggle, useNewest, useSubmit } from '../ui'
 
+/** Who can read a restored Snapshot (review finding 13): said before the password is set, and with how to restore. */
+const WHO_CAN_RESTORE = "A Snapshot holds every Member's records, Private ones included, and the master key: anyone with the backup password and access to a target can restore the whole Almirah."
+
 const when = (at: number | null) => (at === null ? null : new Date(at).toLocaleString())
 
 /** How a target is doing, in words (APP-23, OPS-35). */
@@ -56,6 +59,7 @@ export function Backups({ calls }: { calls: BackupCalls }) {
       ) : (
         <View style={{ gap: 8 }}>
           <Body>Everything sent to a target is encrypted with this password. Without it, no backup can ever be restored. Save it now: you will not see it again.</Body>
+          <Body>{WHO_CAN_RESTORE} Keep the password where only the people who may do that can reach it.</Body>
           <Field label="Backup password" value={password} onChangeText={setPassword} autoCapitalize="none" autoCorrect={false} autoComplete="off" />
           <Toggle label="I have saved this password somewhere safe, such as a password manager" value={saved} onChange={setSaved} />
           <Button label="Set the backup password" disabled={!saved || password.length < 12 || action.busy} onPress={() => change(() => calls.setPassword(password))} />
@@ -87,6 +91,7 @@ export function Backups({ calls }: { calls: BackupCalls }) {
       <Problem>{action.problem}</Problem>
 
       <Body>To restore onto a new server: stop the Almirah, put your rclone config file in data/, then run `docker compose run --rm almirah almirah restore --from remote:folder --config /data/rclone.conf`, and type the backup password when asked.</Body>
+      <Body>{WHO_CAN_RESTORE}</Body>
     </Screen>
   )
 }
