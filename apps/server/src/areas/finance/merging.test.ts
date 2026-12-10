@@ -107,13 +107,15 @@ async function captured(s: World, fields: Record<string, unknown>) {
 interface Items {
   items: { id: string; kind: string }[]
 }
+/** The Review items these tests are about. A payment to a person also asks what it was for (CAT-13): payee-questions.test.ts tests that. */
+const reviewOf = async (s: World, as: World['signedIn'] = s.signedIn): Promise<Items> => ({ items: (await s.get<Items>('/api/review', as)).items.filter((item) => item.kind !== 'finance.payee-question') })
 
 test('a Capture that names no account raises a Review item for its Member alone, and makes no Transaction or Account (TXN-9, APP-12, acceptance 9)', async () => {
   const s = await startWithAlerts()
   const { status } = await captured(s, { identifier: null })
   expect(status).toBe('review')
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [{ id: expect.any(String), kind: 'finance.no-account' }] })
-  expect(await s.get<Items>('/api/review', s.asRavi)).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [{ id: expect.any(String), kind: 'finance.no-account' }] })
+  expect(await reviewOf(s, s.asRavi)).toEqual({ items: [] })
   expect(await s.seen(s.ashaPerson, 'transaction')).toEqual([])
   expect(await s.seen(s.ashaPerson, 'account')).toEqual([])
 })
@@ -124,13 +126,13 @@ test('deciding which Account an alert that names none is about makes its Transac
   const s = await startWithAlerts()
   const account = await shared(s)
   await captured(s, { identifier: null, amountMinor: 99_900, reference: '100000000077' })
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   // Ravi sees the Account, but the item is not his: to him it does not exist.
   expect((await decide(s, item!.id, { accountId: account }, s.asRavi)).status).toBe(404)
   expect((await decide(s, item!.id, { accountId: 'made-up-missing' })).status).toBe(400)
   expect((await decide(s, item!.id, { accountId: account })).status).toBe(200)
   expect((await transactionsOf(s, account)).map((t) => t.amountMinor)).toEqual([99_900, 20_000])
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 /** Two payments of the same amount on one day, then an alert with no reference that could be either: a suspected duplicate. */
@@ -139,7 +141,7 @@ async function duplicate(s: World) {
   await s.arrives(changed({ reference: '100000000002' }))
   const { status, id } = await captured(s, { reference: null })
   expect(status).toBe('review')
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.duplicate' }])
   return { account, item: items[0]!.id, capture: id }
 }
@@ -153,7 +155,7 @@ test('a Capture that two Transactions qualify for goes to Review as a suspected 
   const after = await transactionsOf(s, account)
   expect(after.find((t) => t.id === older!.id)!.captures).toContain(capture)
   expect(after.find((t) => t.id === newer!.id)!.captures).toHaveLength(1)
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 test('or says it is a payment of its own, which makes a new Transaction (TXN-12)', async () => {
@@ -166,10 +168,10 @@ test('or says it is a payment of its own, which makes a new Transaction (TXN-12)
 test('a Member can dismiss an item of theirs: the Capture is kept, set aside, and makes nothing (APP-14)', async () => {
   const s = await startWithAlerts()
   const { id } = await captured(s, { identifier: null })
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   expect((await s.app.request(`/api/review/${item!.id}`, s.asRavi({ method: 'DELETE' }))).status).toBe(404)
   expect((await s.app.request(`/api/review/${item!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
   expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ id, status: 'ignored' })])
 })
 
@@ -219,7 +221,7 @@ test('undoing a merge splits the chosen Capture into a Transaction of its own; e
   expect((await unmerge(merged!.id, { captureId: merged!.captures[0] })).status).toBe(400)
   // Both now carry the alert's reference, so a third copy cannot be told to be either: it waits in Review.
   await s.arrives()
-  expect((await s.get<Items>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.duplicate'])
+  expect((await reviewOf(s)).items.map((item) => item.kind)).toEqual(['finance.duplicate'])
 })
 
 test('merged Captures follow their Account when it is made Private, and come back when it is open again (TXN-8)', async () => {
@@ -254,7 +256,7 @@ test.each(['ABC', 'ACB', 'BAC', 'BCA', 'CAB', 'CBA'])('A, B and C arriving in th
   const on = (await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))
   // Nothing was merged automatically: every Transaction has one Capture. A, first, is a Transaction of its own; later, it waits.
   expect(on.every((refs) => refs.length === 1)).toBe(true)
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items.length).toBeGreaterThan(0)
   expect(items.every((item) => item.kind === 'finance.duplicate')).toBe(true)
 })
@@ -264,12 +266,12 @@ test("a Transaction's reference is the one any of its Captures carries: once a M
   const account = await shared(s)
   await captured(s, { amountMinor: 55_500, reference: null })
   await captured(s, { amountMinor: 55_500, reference: '100000000031' })
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   const [made] = (await transactionsOf(s, account)).filter((t) => t.amountMinor === 55_500)
   expect((await decide(s, item!.id, { transactionId: made!.id })).status).toBe(200)
   await captured(s, { amountMinor: 55_500, reference: '100000000032' })
   expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual(expect.arrayContaining([[null, '100000000031'], ['100000000032']]))
-  expect((await s.get<Items>('/api/review')).items).toEqual([])
+  expect((await reviewOf(s)).items).toEqual([])
 })
 
 test('references written with other spacing, hyphens or case are the same reference (TXN-10)', async () => {
@@ -299,7 +301,7 @@ test('an alert naming two Accounts can be put only in one of those two, not in a
   const cash = await add(s, 'Made-up cash', s.ashaPerson, null)
   for (const account of [one, two]) await named9914(s, account)
   await s.arrives()
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   expect(item!.kind).toBe('finance.two-accounts')
   expect((await s.get<View>(`/api/finance/review/${item!.id}`)).accounts.map((a) => a.id)).toEqual([one, two])
   expect((await decide(s, item!.id, { accountId: cash })).status).toBe(400)
@@ -313,9 +315,9 @@ test('choosing an Account that already holds the payment raises a suspected dupl
   // The same payment could be on her other Account too: only the Account she chose is asked about.
   await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('transaction', { id: 'made-up-other', account_id: other, on_date: '2026-12-05', amount_minor: 20_000, currency: 'INR', direction: 'debit', status: 'provisional' })
   await captured(s, { identifier: null, reference: null })
-  const [first] = (await s.get<Items>('/api/review')).items
+  const [first] = (await reviewOf(s)).items
   expect((await decide(s, first!.id, { accountId: account })).status).toBe(200)
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   expect(item!.kind).toBe('finance.duplicate')
   const view = await s.get<View>(`/api/finance/review/${item!.id}`)
   expect(view.candidates.map((t) => t.accountId)).toEqual([account])
@@ -327,20 +329,20 @@ test('choosing an Account that already holds the payment raises a suspected dupl
 test('a suspected duplicate on an Account the Almirah owns is for any Full Member to decide; on a Member\'s own Account, for that Owner alone (ADR 0003, APP-12)', async () => {
   const s = await startWithAlerts()
   const { item } = await duplicate(s)
-  expect((await s.get<Items>('/api/review', s.asRavi)).items.map((i) => i.id)).toEqual([item])
+  expect((await reviewOf(s, s.asRavi)).items.map((i) => i.id)).toEqual([item])
   expect((await decide(s, item, { transactionId: null }, s.asRavi)).status).toBe(200)
-  expect((await s.get<Items>('/api/review')).items).toEqual([])
+  expect((await reviewOf(s)).items).toEqual([])
 
   // Asha's own Account, open to every Full Member: Ravi sees the Account, but not the item about it.
   const own = await add(s, 'Made-up own savings', s.ashaPerson)
   await captured(s, { identifier: null, amountMinor: 77_700, reference: '100000000041' })
-  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { accountId: own })
+  await decide(s, (await reviewOf(s)).items[0]!.id, { accountId: own })
   await captured(s, { identifier: null, amountMinor: 77_700, reference: null })
-  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { accountId: own })
-  const [held] = (await s.get<Items>('/api/review')).items
+  await decide(s, (await reviewOf(s)).items[0]!.id, { accountId: own })
+  const [held] = (await reviewOf(s)).items
   expect(held!.kind).toBe('finance.duplicate')
   expect((await transactionsOf(s, own, s.asRavi))).toHaveLength(1)
-  expect((await s.get<Items>('/api/review', s.asRavi)).items).toEqual([])
+  expect((await reviewOf(s, s.asRavi)).items).toEqual([])
   expect((await decide(s, held!.id, { transactionId: null }, s.asRavi)).status).toBe(404)
 })
 
@@ -353,11 +355,11 @@ test('undoing a merge leaves the original Transaction as its remaining Captures 
   await captured(s, { amountMinor: 55_500, reference: null })
   const { id: b } = await captured(s, { amountMinor: 55_500, reference: '100000000031' })
   const [t1] = (await transactionsOf(s, account)).filter((t) => t.amountMinor === 55_500)
-  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { transactionId: t1!.id })
+  await decide(s, (await reviewOf(s)).items[0]!.id, { transactionId: t1!.id })
   expect((await unmerge(s, t1!.id, b)).status).toBe(200)
   // B's copy matches the Transaction B now makes alone, by its reference; A's Transaction has none, so it no longer matches it.
   await captured(s, { amountMinor: 55_500, reference: '100000000031' })
-  expect((await s.get<Items>('/api/review')).items).toEqual([])
+  expect((await reviewOf(s)).items).toEqual([])
   expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual(expect.arrayContaining([[null], ['100000000031', '100000000031']]))
 })
 
@@ -374,7 +376,7 @@ test('a Capture split off by undoing a merge, or placed by a Review decision, ha
   const two = await add(s, 'Made-up two', null)
   await named9914(s, two)
   await captured(s, { amountMinor: 66_600, reference: '100000000051' })
-  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { accountId: account })
+  await decide(s, (await reviewOf(s)).items[0]!.id, { accountId: account })
   expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 66_600)!.spenderId).toBe(s.raviPerson)
 })
 
@@ -421,12 +423,12 @@ test('a payment that may be one the Account holds, with no reference to settle i
   const { savings, proposal } = await attaching(s, { reference: null })
   await attach(s, proposal, savings)
   expect(await transactionsOf(s, savings)).toHaveLength(2)
-  const [item] = (await s.get<Items>('/api/review', s.asRavi)).items
+  const [item] = (await reviewOf(s, s.asRavi)).items
   expect(item!.kind).toBe('finance.duplicate')
   expect((await s.get<View>(`/api/finance/review/${item!.id}`, s.asRavi)).candidates.map((t) => t.id)).toEqual(['made-up-held'])
   expect((await decide(s, item!.id, { transactionId: 'made-up-held' }, s.asRavi)).status).toBe(200)
   expect(await transactionsOf(s, savings)).toEqual([expect.objectContaining({ id: 'made-up-held', captures: [expect.any(String)] })])
-  expect((await s.get<Items>('/api/review')).items).toEqual([])
+  expect((await reviewOf(s)).items).toEqual([])
 })
 
 test("a match whose Member edits disagree is not merged but waits in Review; edits on one side only are kept on the merged Transaction (TXN-8, TXN-14)", async () => {
@@ -436,7 +438,7 @@ test("a match whose Member edits disagree is not merged but waits in Review; edi
   await s.app.request(`/api/finance/transactions/${mine!.id}`, s.signedIn(json('PATCH', { notes: 'Made-up: rent' })))
   await attach(s, proposal, savings)
   expect(await transactionsOf(s, savings)).toHaveLength(2)
-  expect((await s.get<Items>('/api/review')).items.map((i) => i.kind)).toEqual(['finance.duplicate'])
+  expect((await reviewOf(s)).items.map((i) => i.kind)).toEqual(['finance.duplicate'])
 
   const other = await startWithAlerts()
   const second = await attaching(other, { reference: '100000000001' })
@@ -461,7 +463,7 @@ test("HDFC's card alert and its e-mandate alert for one payment end as one Trans
   const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
   expect(proposed).toHaveLength(1)
   const [card] = await transactionsOf(s, proposed[0]!.id)
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.duplicate' }])
   expect((await decide(s, items[0]!.id, { transactionId: card!.id })).status).toBe(200)
   expect(await transactionsOf(s, proposed[0]!.id)).toEqual([expect.objectContaining({ id: card!.id, amountMinor: 482_137, date: '2026-12-03', captures: [expect.any(String), expect.any(String)] })])
@@ -473,7 +475,7 @@ test("HDFC's card alert and an e-mandate alert of the same card, amount, day and
   await s.arrives(hdfcEmandatePaid.fixtures[0])
   const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
   expect(await transactionsOf(s, proposed[0]!.id)).toHaveLength(1)
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.duplicate' }])
   expect((await decide(s, items[0]!.id, { transactionId: null })).status).toBe(200)
   expect((await transactionsOf(s, proposed[0]!.id)).map((t) => t.captures.length)).toEqual([1, 1])

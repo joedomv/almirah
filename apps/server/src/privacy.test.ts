@@ -6,6 +6,8 @@ import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
 import { billsDaily } from './areas/finance/bills-daily.ts'
 import { iciciCardPayment } from './areas/finance/parsers/icici-card-payment.ts'
 import { capturing } from './areas/finance/proposed.ts'
+import { questioned } from './areas/finance/questions.ts'
+import { shifted } from './areas/finance/parsers/alert.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -56,7 +58,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[] }; billed: string | undefined }
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[] }; billed: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -76,6 +78,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
   // Asha's two Review items, on the server that has them (APP-12): she decides one and dismisses the other.
   'GET /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: undefined },
+  // CAT-13: Asha's question about her payment to a person, on both servers.
+  'GET /api/finance/review/:id/questions': { path: (here: Here) => `/api/finance/review/${here.asked}/questions`, body: undefined },
   'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.named ?? 'made-up-account' }) },
   'DELETE /api/review/:id': { path: (here: Here) => `/api/review/${here.reviews[1]}`, body: {} },
   'PATCH /api/finance/transactions/:id': { body: { notes: 'Made-up note' } },
@@ -350,6 +354,19 @@ async function world(privateIds?: Record<string, string>) {
       shared: await db.selectFrom('payee').select(['id', 'category_id']).where('id', '=', shared.payee_id).executeTakeFirstOrThrow(),
     }
   }
+  // On both: a payment of today from the Almirah's Account to a person, which asks Asha, its Spender, what it was for (CAT-13).
+  // On the second only: one from her own Private Account, the day before, a day of its own. Each is asked once the batch it came
+  // in ends. Read now, as she sees it: her run ends with her leaving.
+  const { today } = await (await s.app.request('/api/finance/bills', s.signedIn())).json()
+  await routed('9916', '100000000017', 48_000, 'MADE-UP GARDENER', today)
+  if (privateIds) await routed('9917', '100000000016', 64_200, 'MADE-UP NEIGHBOUR', shifted(today, -1))
+  await asAsha.transaction((write: any) => questioned(write, today))
+  let neighbour: { item: string; view: string } | undefined
+  if (privateIds) {
+    const capture = await finance.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').select('capture_id').where('transaction.description', '=', 'MADE-UP NEIGHBOUR').executeTakeFirstOrThrow()
+    const item = await finance.selectFrom('review_item').select('id').where('capture_id', '=', capture.capture_id).where('kind', '=', 'finance.payee-question').executeTakeFirstOrThrow()
+    neighbour = { item: item.id, view: await (await s.app.request(`/api/finance/review/${item.id}/questions`, s.signedIn())).text() }
+  }
   // On the second only: Asha asks Ask, whose answer links her Private Accounts (ASK-12, ASK-18).
   if (privateIds) await s.app.request('/api/ask', s.signedIn(json({ question: 'Made-up question of Asha: what did I spend?' })))
   // On the second only: fetching Asha's own mail failed for good, as the runner leaves it (review of #54 finding 4).
@@ -369,7 +386,8 @@ async function world(privateIds?: Record<string, string>) {
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
   const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
-  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic, bills }
+  const asked = items.find((item) => item.kind === 'finance.payee-question' && item.person_id === asha.personId)?.id
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked }, apart, clinic, bills, neighbour }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -664,6 +682,18 @@ test("a Bill suggested from Asha's Private Account's payments, and her Private B
     expect(counts.with[table], table).toBe(counts.without[table])
     expect(rows.stranger[table]).toEqual([])
   }
+})
+
+test("Asha's question about a Private payment to a person reaches nobody else: not its name, amount or item, by any route, nor in any count, the Notifications badge's included (CAT-13, APP-13)", () => {
+  const { item, view } = withPrivate.neighbour!
+  // It is real: Asha was asked, about that person and that amount.
+  expect(JSON.parse(view)).toMatchObject({ questions: [{ payee: { name: 'Made-Up Neighbour' }, payments: [{ amountMinor: 64_200 }] }] })
+  expect(ashas['GET /api/review']!.raw).toContain(item)
+  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [item, 'Neighbour', 'NEIGHBOUR', '"amountMinor":64200']) expect(answer.raw, key).not.toContain(secret)
+  // The badge is the length of this list: Ravi's is the same on both servers.
+  const badge = (answer: { raw: string }) => JSON.parse(answer.raw).items.length
+  expect(badge(ravis.with['GET /api/review']!)).toBe(badge(ravis.without['GET /api/review']!))
+  expect(counts.with.review_item).toBe(counts.without.review_item)
 })
 
 test("Ravi may not link the Almirah's payment to a Bill of Kavi's, a Limited Member who cannot see it, and the Cycle stays as it was (ADR 0014, review finding 1)", async () => {

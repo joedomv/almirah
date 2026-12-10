@@ -112,6 +112,8 @@ test("a Transfer is made only by a Member who sees both sides, and to one who se
 interface Items {
   items: { id: string; kind: string }[]
 }
+/** The Review items these tests are about. A payment to a person also asks what it was for (CAT-13): payee-questions.test.ts tests that. */
+const reviewOf = async (s: World, as: World['signedIn'] = s.signedIn): Promise<Items> => ({ items: (await s.get<Items>('/api/review', as)).items.filter((item) => item.kind !== 'finance.payee-question') })
 
 test('two debits and one credit of the same amount: the pair the rule made is reopened, and Review pairs the one the Member picks (TXN-18, TXN-20, finding 3)', async () => {
   const s = await startWithAlerts()
@@ -125,7 +127,7 @@ test('two debits and one credit of the same amount: the pair the rule made is re
   expect(first!.transfer).toBeNull()
   expect(second!.transfer).toBeNull()
   expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2 * 2_875_040)
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.transfer' }])
   const view = await s.get<{ candidates: { id: string; accountName: string }[] }>(`/api/finance/review/${items[0]!.id}`)
   expect(view.candidates).toEqual([expect.objectContaining({ id: credit!.id, accountName: 'Made-up card' })])
@@ -137,7 +139,7 @@ test('two debits and one credit of the same amount: the pair the rule made is re
   expect(after.find((t) => t.id === second!.id)!.transfer?.otherId).toBe(credit!.id)
   expect(after.find((t) => t.id === first!.id)!.transfer).toBeNull()
   expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2_875_040)
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 test('or that it is no Transfer: nothing changes, and the item goes (TXN-21)', async () => {
@@ -145,14 +147,14 @@ test('or that it is no Transfer: nothing changes, and the item goes (TXN-21)', a
   const { savings } = await savingsAndCard(s)
   await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
   await s.arrives(paid({ amount: '28,750.40', date: '23-11-26', reference: '100000000303', to: 'MADE-UP FRIEND' }))
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.asRavi(json('POST', { transactionId: null })))).status).toBe(404)
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
   expect((await transactionsOf(s, savings)).filter((t) => t.transfer !== null)).toHaveLength(1)
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
   // The same alert again joins its Transaction, and the Member is not asked again (TXN-14).
   await s.arrives({ ...paid({ amount: '28,750.40', date: '23-11-26', reference: '100000000303', to: 'MADE-UP FRIEND' }), messageId: 'made-up-copy' })
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 const [toClearingCorp] = hdfcNachDebit.fixtures
@@ -223,7 +225,7 @@ test('with two, the Member picks which one in Review (TXN-19)', async () => {
   await added(s, 'Made-up investments', 'investment')
   const other = await added(s, 'Made-up other investments', 'investment')
   await s.arrives(toClearingCorp!)
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   expect(item!.kind).toBe('finance.transfer')
   const view = await s.get<{ accounts: { id: string; name: string }[] }>(`/api/finance/review/${item!.id}`)
   expect(view.accounts.map((a) => a.name)).toEqual(['Made-up investments', 'Made-up other investments'])
@@ -380,7 +382,7 @@ test("a debit and a credit that match only by amount and date are not paired: Re
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
   const [credit] = await transactionsOf(s, wallet)
   expect([debit!.transfer, credit!.transfer]).toEqual([null, null])
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items.map((item) => item.kind)).toEqual(['finance.transfer'])
   expect((await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(json('POST', { transactionId: debit!.id })))).status).toBe(200)
   expect((await transactionsOf(s, wallet))[0]!.transfer).toMatchObject({ otherId: debit!.id })
@@ -394,7 +396,7 @@ test('a debit whose alert names the other Account by its identifier pairs by its
   await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
   expect((await transactionsOf(s, wallet))[0]!.transfer).toMatchObject({ otherId: debit!.id })
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 test("Ravi's salary and Asha's purchase of the same amount, on two Members' Accounts, are never paired, nor offered as a pair (TXN-18, finding 3)", async () => {
@@ -411,7 +413,7 @@ test("Ravi's salary and Asha's purchase of the same amount, on two Members' Acco
   await asRavi.transaction((write: any) => capturing.route({ id: 'made-up-salary', kind: 'finance.alert.made-up', personId: s.raviPerson, fields }, write))
   expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 5_000_000)!.transfer).toBeNull()
   expect((await transactionsOf(s, ravis, s.asRavi))[0]!.transfer).toBeNull()
-  expect([await s.get<Items>('/api/review'), await s.get<Items>('/api/review', s.asRavi)]).toEqual([{ items: [] }, { items: [] }])
+  expect([await reviewOf(s), await reviewOf(s, s.asRavi)]).toEqual([{ items: [] }, { items: [] }])
   expect((await spending(s, 'month=2026-11')).totalMinor).toBe(5_000_000)
 })
 
@@ -428,7 +430,7 @@ test('after a Member unlinks a pair, a new credit of the same amount does not cl
   const credits = await transactionsOf(s, wallet)
   expect(credits).toHaveLength(2)
   expect(credits.map((t) => t.transfer)).toEqual([null, null])
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 test("a Member's answer in Review is theirs as a link by hand is: unlinked later, the rule does not pair it again (TXN-14, finding 4)", async () => {
@@ -437,7 +439,7 @@ test("a Member's answer in Review is theirs as a link by hand is: unlinked later
   const wallet = await another(s, 'Made-up wallet', 'wallet', '7701')
   await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'MADE-UP SHOP' }))
   await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 500_000)
   await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: debit!.id })))
   const [credit] = await transactionsOf(s, wallet)
@@ -445,7 +447,7 @@ test("a Member's answer in Review is theirs as a link by hand is: unlinked later
   // The same credit alert again joins its Transaction; nothing pairs or asks.
   await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
   expect((await transactionsOf(s, wallet)).map((t) => t.transfer)).toEqual([null])
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 test("linking by hand is refused, in the same words, when another Member's hidden Transfer could hold a side, whether or not one does (TXN-20, finding 5)", async () => {
@@ -503,11 +505,11 @@ test('a suspected duplicate the Member says is a payment of its own is classifie
   await captured(s, { amountMinor: 2_875_040, date: '2026-11-21', description: 'MADE-UP SHOP', reference: '100000000321' })
   // The card payment's alert has no reference, so it may be the shop's payment: a suspected duplicate.
   await captured(s, { amountMinor: 2_875_040, date: '2026-11-21', description: 'ICICI CARD PAYMENT', reference: null })
-  const [duplicate] = (await s.get<Items>('/api/review')).items
+  const [duplicate] = (await reviewOf(s)).items
   expect(duplicate!.kind).toBe('finance.duplicate')
   expect((await s.app.request(`/api/finance/review/${duplicate!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
   // Two debits could be the card's credit now: Review asks, and the Capture waits for it.
-  expect((await s.get<Items>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.transfer'])
+  expect((await reviewOf(s)).items.map((item) => item.kind)).toEqual(['finance.transfer'])
   const captures = await s.seen(s.ashaPerson, 'capture')
   expect(captures.filter((capture) => capture.status === 'review')).toHaveLength(1)
 })
@@ -529,7 +531,7 @@ test('a credit is a refund by itself only within 90 days of a payment to the sam
   // ₹5,000 from a party with the same name is more than was paid it: it may be income.
   await captured(s, credited(500_000, '2026-11-15', 'MADE-UP STORE', '100000000305'))
   expect((await spending(s, 'month=2026-11')).totalMinor).toBe(50_000)
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   expect(item!.kind).toBe('finance.refund')
   const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 50_000)!
   const view = await s.get<{ candidates: { id: string }[] }>(`/api/finance/review/${item!.id}`)
@@ -539,7 +541,7 @@ test('a credit is a refund by itself only within 90 days of a payment to the sam
   expect((await spending(s, 'month=2026-11')).totalMinor).toBe(50_000)
   // ₹100 from it four months on is too long after to be sure: Review asks, and the Member says it is the refund.
   await captured(s, credited(10_000, '2027-03-20', 'MADE-UP STORE', '100000000306'))
-  const [later] = (await s.get<Items>('/api/review')).items
+  const [later] = (await reviewOf(s)).items
   expect(later!.kind).toBe('finance.refund')
   expect((await s.app.request(`/api/finance/review/${later!.id}`, s.signedIn(json('POST', { transactionId: purchase.id })))).status).toBe(200)
   expect((await spending(s, 'month=2027-03')).totalMinor).toBe(-10_000)
@@ -551,7 +553,7 @@ test('a payment that was a Transfer is no purchase: a credit from the same name 
   await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
   await captured(s, credited(10_000, '2026-11-25', 'ICICI CARD PAYMENT', '100000000307'))
   expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 10_000)!).toMatchObject({ refundOf: null })
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
 })
 
 test("a refund counts against the Spender of the purchase it refunds, in the refund's own period (TXN-22, TXN-31, finding 10)", async () => {

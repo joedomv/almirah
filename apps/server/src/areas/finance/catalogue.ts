@@ -5,6 +5,7 @@ import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
 import { kept } from './builtin-categories.ts'
 import { categorise, isOn } from './categorising.ts'
+import { thenQuestioned } from './questions.ts'
 import type { Tables } from './schema/tables.ts'
 
 // The Category list (CAT-5, CAT-11) and Payees (CAT-1 to CAT-4), mounted under `/api/finance`.
@@ -139,12 +140,12 @@ export function catalogueRoutes(core: Core) {
         async (c) => {
           const { name, kind } = c.req.valid('json')
           const id = c.req.param('id')
-          const done = await c.var.scoped.transaction(async (write) => {
+          const done = await c.var.scoped.transaction(thenQuestioned(core.today(), async (write) => {
             if (!(await write.update('payee', id, { ...(name && { name, named_by: 'member' as const }), ...(kind && { kind }) }))) return false
             // A person with no rule waits under People; a business does not (CAT-12).
             if (kind) for (const t of await write.selectFrom('transaction').select('id').where('payee_id', '=', id).execute()) await categorise(write, t.id)
             return true
-          })
+          }))
           return done ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Payee with that id.' }, 404)
         },
       )
@@ -158,7 +159,7 @@ export function catalogueRoutes(core: Core) {
         async (c) => {
           const { into } = c.req.valid('json')
           if (into === c.req.param('id')) return c.json({ error: 'A Payee cannot be merged into itself.' }, 400)
-          const merged = await c.var.scoped.transaction((write) => merge(write, c.req.param('id'), into))
+          const merged = await c.var.scoped.transaction(thenQuestioned(core.today(), (write) => merge(write, c.req.param('id'), into)))
           if (merged === 'apart') return c.json({ error: APART }, 400)
           return merged ? c.json({ id: into }, 200) : c.json({ error: 'There is no Payee with that id.' }, 404)
         },

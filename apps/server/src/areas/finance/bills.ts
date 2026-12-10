@@ -107,11 +107,13 @@ export async function payable(write: Writer<Tables>, t: Pick<Tables['transaction
 /**
  * ADR 0014: a payment may mark a Cycle paid only when everyone who sees the Bill sees every leg of the payment: the
  * Transaction, and for a Transfer, each Transfer it is a side of (seen only by who sees its debit, its credit and the Account
- * it went into), whether this Viewer sees that Transfer or not. Otherwise the Cycle stays as it is, for everyone. The one rule
- * for matching, a Member's link and Review.
+ * it went into), whether this Viewer sees that Transfer or not. A payment that is no Transfer must also be seen by nobody who
+ * cannot see the Bill, so that what a Member is asked about it (CAT-13) never tells them of a Bill they cannot see (review
+ * finding 2). Otherwise the Cycle stays as it is, for everyone. The one rule for matching, a Member's link and Review.
  */
 export async function mayPay(write: Writer<Tables>, billId: string, transactionId: string) {
   const transfers = await write.linked('transfer', ['debit_id', 'credit_id'], transactionId)
+  if (!transfers.length && !(await write.alsoSeen('transaction', transactionId, [{ table: 'bill', id: billId }]))) return false
   return write.alsoSeen('bill', billId, [{ table: 'transaction', id: transactionId }, ...transfers.map((id) => ({ table: 'transfer' as const, id }))])
 }
 

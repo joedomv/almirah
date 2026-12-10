@@ -502,3 +502,26 @@ test("a Limited Member reads the Category names, picks one for a Transaction of 
   expect(groups.map((g) => g.name)).toEqual(['Home & Family › Pets'])
   expect((await s.app.request(`/api/finance/categories/${pets.id}`, asKiran(json('PATCH', { name: 'Made-up' })))).status).toBe(403)
 })
+
+test("a name that may be a person's (unknown) reaches no model, a local one included; and a reply about a Payee made a person meanwhile is not applied (CAT-3, CAT-12, review finding 5)", async () => {
+  const { s, model } = await withModel({ payee: 'Sample Cloud Hosting', category: 'Bills & Utilities › Mobile & broadband' })
+  const account = await savings(s)
+  await settingOf(s, true)
+  // A made-up debit that is no UPI payment: nothing says whether "NISHA VERMA" is a person or a shop.
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const fields = { ...hdfcUpiDebit.fixtures[0]!.fields, upi: undefined, vpa: undefined, description: 'NISHA VERMA', amountMinor: 900_00, reference: '100000000851' }
+  await asha.insert('capture', { id: 'made-up-capture-nisha', kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
+  await asha.transaction((write: any) => capturing.route({ id: 'made-up-capture-nisha', kind: 'finance.alert.made-up', personId: s.ashaPerson, fields }, write))
+  // A business name, which a Full Member says is a person while the model is being asked about it.
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '4,821.37', reference: '100000000852' }))
+  const business = await to(s, account, 'CLOUDHOST SERVICES C')
+  model.during = async () => {
+    await s.app.request(`/api/finance/payees/${business.payee!.id}`, s.signedIn(json('PATCH', { kind: 'person' })))
+  }
+  await s.hourly()
+  expect(categorising(model).join()).not.toContain('NISHA')
+  expect((await to(s, account, 'NISHA VERMA')).category).toBeNull()
+  const after = await to(s, account, 'CLOUDHOST SERVICES C')
+  expect(after.payee).toMatchObject({ name: 'Cloudhost Services C', kind: 'person' })
+  expect(after.category).toMatchObject({ name: 'Uncategorised › People', suggested: false })
+})

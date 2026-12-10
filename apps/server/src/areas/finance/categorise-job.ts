@@ -3,6 +3,7 @@ import { Refused, type Writer } from '../../core/visibility/visibility.ts'
 import { categoriesOf } from './catalogue.ts'
 import { categorise, named, onSide } from './categorising.ts'
 import { categorised } from './merging.ts'
+import { questioned } from './questions.ts'
 import type { Tables } from './schema/tables.ts'
 
 // The Categorise job (CAT-2, CAT-7, CAT-8; ADR 0014): what code can settle, then the model step, hourly.
@@ -25,7 +26,7 @@ const CATCH_UP = 200
  * model it may go to (`waiting`); nothing about the Transaction, the Account or the Member goes. The reply is untrusted
  * (`answered`). When the model cannot be asked, `ask` throws and the rest waits for the next run.
  */
-export async function categoriseRun({ scoped, names, localOnly, ask }: ModelRun<Tables>) {
+export const categoriseRun = (today: () => string) => async ({ scoped, names, localOnly, ask }: ModelRun<Tables>) => {
   for (const { id } of await nameless(scoped)) {
     await scoped.transaction(async (write) => {
       await named(write, id)
@@ -33,6 +34,8 @@ export async function categoriseRun({ scoped, names, localOnly, ask }: ModelRun<
     })
   }
   for (const { id } of await lagging(scoped)) await scoped.transaction((write) => categorised(write, id))
+  // CAT-13: the Member's own questions, once, for what other Members changed or saw first since their last write (no model).
+  await scoped.transaction((write) => questioned(write, today()))
   const categories = (await categoriesOf(scoped)).filter((category) => category.parentId !== null)
   for (let page = await waiting(scoped, localOnly); page.length; page = await waiting(scoped, localOnly)) {
     for (const alias of page) {
@@ -65,7 +68,8 @@ const withoutNumbers = (raw: string) =>
 
 /**
  * Raw names waiting for the model, and that it may be sent: those for any model, and for a local one when the job's setting
- * is local-only (ASK-21). Not one whose Payee a Member has named or given a rule, nor a person's (CAT-12).
+ * is local-only (ASK-21). Only a business's: never a person's or a name that may be one, to any model (CAT-12, review finding 5);
+ * not one whose Payee a Member has named or given a rule.
  */
 const waiting = (read: Pick<Writer<Tables>, 'selectFrom'>, localOnly: boolean) =>
   read
@@ -73,7 +77,7 @@ const waiting = (read: Pick<Writer<Tables>, 'selectFrom'>, localOnly: boolean) =
     .innerJoin('payee', 'payee.id', 'payee_alias.payee_id')
     .select(['payee_alias.id', 'payee_alias.raw', 'payee_alias.payee_id', 'payee_alias.waiting'])
     .where('payee_alias.waiting', 'in', localOnly ? ['any', 'local'] : ['any'])
-    .where('payee.kind', '!=', 'person')
+    .where('payee.kind', '=', 'business')
     .where('payee.named_by', '=', 'code')
     .where('payee.category_id', 'is', null)
     .orderBy('payee_alias.id')
@@ -92,10 +96,11 @@ async function answered(write: Writer<Tables>, alias: { id: string; payee_id: st
   const now = await write
     .selectFrom('payee_alias')
     .innerJoin('payee', 'payee.id', 'payee_alias.payee_id')
-    .select(['payee_alias.payee_id', 'payee.category_id', 'payee.suggested_id', 'payee.named_by', 'payee.owner_id', 'payee.private'])
+    .select(['payee_alias.payee_id', 'payee.kind', 'payee.category_id', 'payee.suggested_id', 'payee.named_by', 'payee.owner_id', 'payee.private'])
     .where('payee_alias.id', '=', alias.id)
     .executeTakeFirst()
-  if (!now || now.payee_id !== alias.payee_id || now.category_id || now.named_by !== 'code') return
+  // Made a person, or a name that may be one, meanwhile: no reply is applied to it (review finding 5).
+  if (!now || now.payee_id !== alias.payee_id || now.kind !== 'business' || now.category_id || now.named_by !== 'code') return
   const name = answer.payee?.trim()
   const valid = name !== undefined && PAYEE_NAME.test(name)
   const established = valid
@@ -146,7 +151,8 @@ const nameless = (read: Pick<Writer<Tables>, 'selectFrom'>) =>
 /**
  * Transactions whose Category lags their Payee: a rule it does not carry, or carries as a suggestion (CAT-9, review finding
  * 11), or a suggestion while it has none (CAT-8). Not one whose Category a Member set (TXN-14), a refund (it follows its
- * purchase), or a Transfer (CAT-6).
+ * purchase), a Transfer (CAT-6), or a payment to a person, or a name that may be one, that paid a Bill's Cycle, as the rule
+ * left it when it was set (review finding 4).
  */
 const lagging = (read: Pick<Writer<Tables>, 'selectFrom'>) =>
   read
@@ -161,6 +167,7 @@ const lagging = (read: Pick<Writer<Tables>, 'selectFrom'>) =>
     )
     .where('transaction.member_set', 'not like', '%"category_id"%')
     .where('transaction.refund_of', 'is', null)
+    .where((eb) => eb.or([eb('payee.kind', '=', 'business'), eb('transaction.id', 'not in', read.selectFrom('cycle').select('transaction_id').where('transaction_id', 'is not', null))]))
     .where('transaction.id', 'not in', read.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', read.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
     .limit(500)

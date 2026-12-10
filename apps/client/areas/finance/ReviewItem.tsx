@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, refusal } from '../../core/api'
 import type { ReviewView } from '../../core/review/Review'
 import { Body, Button, Choice, Problem, useNewest, useSubmit } from '../../core/ui'
 import { CategoryPicker, type Category } from './CategoryPicker'
 import { money } from './money'
+import { PayeeQuestionItem } from './PayeeQuestion'
 import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
@@ -16,6 +17,9 @@ interface Loaded {
   categories?: Category[]
   /** CAT-24: the Cycles a payment could pay. */
   cycles?: { id: string; bill: string; dueOn: string; expectedMinor: number }[]
+  /** CAT-15: a "what was this for?" item's date, and how many payments it asks about. */
+  date?: string
+  count?: number
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -48,7 +52,7 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
   const newest = useNewest()
   const { busy, problem: refused, submit } = useSubmit()
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const answer = api()
       .api.finance.review[':id'].$get({ param: { id: item.id } })
       .then(async (res) => {
@@ -57,9 +61,18 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
       })
     newest(answer, setLoaded, () => setProblem('This item could not be loaded.'))
   }, [item.id, newest])
+  useEffect(load, [load])
 
   if (!loaded) return <Problem>{problem}</Problem>
   const { fields, kind } = loaded
+  if (kind === 'finance.payee-question' && loaded.date !== undefined) {
+    // One person answered, the others still asked: the item stays, with what it still asks (CAT-15).
+    const changed = () => {
+      load()
+      onDecided()
+    }
+    return <PayeeQuestionItem itemId={item.id} date={loaded.date} count={loaded.count ?? 0} onChanged={changed} />
+  }
   if (kind === 'finance.category' && loaded.transaction) {
     const { payee, category } = loaded.transaction
     // CAT-10: keep the suggestion or choose another, perhaps always for its Payee (CAT-9).
@@ -125,3 +138,6 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
     </>
   )
 }
+
+// CAT-13: a question is answered, never dismissed: it would only be asked again.
+FinanceReview.answersOnly = ['finance.payee-question']

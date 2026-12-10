@@ -11,6 +11,15 @@ export type ReviewTables = Pick<Database, 'review_item' | 'capture'>
  * How Review items are seen (APP-12): held for the Member they are meant for, who sees one only while they can see its
  * Capture. An item with no Member is seen by whoever sees its Capture.
  */
+/**
+ * Items that take one of their own answers and cannot be dismissed, as they would only come straight back: a suggested sender
+ * (review finding 11), and Finance's "what was this for?" (CAT-13), which is asked for as long as the payment is unexplained.
+ */
+const ANSWERS_ONLY: Record<string, string> = {
+  [NEW_SENDER]: 'Answer this suggestion: Track, Ignore or Ask later.',
+  'finance.payee-question': 'Say what each payment was for.',
+}
+
 export const reviewTables: Record<string, Declaration> = {
   review_item: { inherits: 'capture', via: 'capture_id', heldFor: 'person_id', example: { kind: 'finance.no-account' } },
 }
@@ -27,12 +36,11 @@ export function reviewRoutes(core: Core) {
     .delete('/:id', async (c) => {
       const dismissed = await c.var.scoped.transaction(async (write) => {
         const item = await write.selectFrom('review_item').select(['id', 'capture_id', 'kind']).where('id', '=', c.req.param('id')).executeTakeFirst()
-        // A suggested sender needs its answer, or it would come straight back (review finding 11).
-        if (!item || item.kind === NEW_SENDER) return item && 'answer'
+        if (!item || item.kind in ANSWERS_ONLY) return item && { answer: ANSWERS_ONLY[item.kind]! }
         await settled(write, item, 'ignored')
         return true
       })
-      if (dismissed === 'answer') return c.json({ error: 'Answer this suggestion: Track, Ignore or Ask later.' }, 409)
+      if (typeof dismissed === 'object') return c.json({ error: dismissed.answer }, 409)
       return dismissed ? c.body(null, 204) : c.json({ error: 'There is no Review item of yours with that id.' }, 404)
     })
 }

@@ -4,6 +4,7 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
 import { confirmSuggestion, DUE_BEFORE_DAYS, estimated, firstCycle, settleCycle, statusOf } from './bills.ts'
+import { thenQuestioned } from './questions.ts'
 import { isOn, sideOf } from './categorising.ts'
 import { dated, shifted } from './parsers/alert.ts'
 import { everies, type Every, type Tables } from './schema/tables.ts'
@@ -315,7 +316,7 @@ export function billRoutes(core: Core) {
       }),
       async (c) => {
         const { status, transactionId } = c.req.valid('json')
-        const result = await written(() => c.var.scoped.transaction((write) => settleCycle(write, c.req.param('id'), status, transactionId)))
+        const result = await written(() => c.var.scoped.transaction(thenQuestioned(core.today(), (write) => settleCycle(write, c.req.param('id'), status, transactionId))))
         if ('error' in result) return c.json({ error: result.error }, 403)
         if (result.ok === undefined) return c.json({ error: 'There is no Cycle with that id.' }, 404)
         return result.ok === true ? c.json({ ok: true }, 200) : c.json({ error: result.ok }, 400)

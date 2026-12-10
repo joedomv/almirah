@@ -89,8 +89,8 @@ export const onSide =
 /**
  * CAT-2: the Payee of a raw name, on a side. The alias table first; else code: the built-in merchant list, or the name
  * cleaned, and a Payee of that name if one exists, else a new one held for this Member until their Transaction names it. A
- * raw name code could not place waits for the Categorise job's model: any model, or only a local one for a name that could be
- * a person's (`judged`). A person's waits for none (CAT-12). Returns the Payee and the alias.
+ * raw name code could not place waits for the Categorise job's model: any model, or only a local one for a business named in
+ * plain words (`judged`). A person's, or a name that may be one, waits for none: its Spender is asked (CAT-12, CAT-13). Returns the Payee and the alias.
  */
 export async function payeeFor(write: Writer<Tables>, description: string, how: Channel, side: Side) {
   const raw = rawKey(description)
@@ -103,7 +103,7 @@ export async function payeeFor(write: Writer<Tables>, description: string, how: 
   const payeeId = same?.id ?? newId()
   if (!same) await write.insert('payee', { id: payeeId, name, kind: judgement.kind, named_by: 'code', held_for: write.viewer.personId, ...side })
   const aliasId = newId()
-  await write.insert('payee_alias', { id: aliasId, raw, payee_id: payeeId, decided_by: 'code', waiting: merchant || same || judgement.kind === 'person' ? null : judgement.sendable ? 'any' : 'local' })
+  await write.insert('payee_alias', { id: aliasId, raw, payee_id: payeeId, decided_by: 'code', waiting: merchant || same || judgement.kind !== 'business' ? null : judgement.sendable ? 'any' : 'local' })
   return { payeeId, aliasId }
 }
 
@@ -180,9 +180,10 @@ const builtIn = async (write: Writer<Tables>, key: string) => (await write.selec
 type Chosen = { category_id: string | null; category_suggested: 0 | 1 }
 
 /**
- * CAT-7: a Transaction's Category. A refund takes its purchase's (TXN-22). Otherwise, in order: its Payee's rule; the
- * built-in merchant list; signals in code; for a person with no rule, "Uncategorised › People" (CAT-12); the model's
- * suggestion for the Payee, marked suggested (CAT-8); else none.
+ * CAT-7: a Transaction's Category. A refund takes its purchase's (TXN-22). Otherwise, in order: its Payee's rule; for a
+ * person with no rule, "Uncategorised › People" (CAT-12), whatever the merchant list says of the name (review finding 6); the
+ * built-in merchant list, except for a name that may be a person's; signals in code; the model's suggestion for a business,
+ * marked suggested (CAT-8); else none.
  */
 async function chosen(write: Writer<Tables>, t: { payee_id: string | null; refund_of: string | null; direction: 'debit' | 'credit'; description: string | null }): Promise<Chosen> {
   if (t.refund_of) {
@@ -192,7 +193,8 @@ async function chosen(write: Writer<Tables>, t: { payee_id: string | null; refun
   }
   const payee = t.payee_id ? await write.selectFrom('payee').select(['kind', 'category_id', 'suggested_id']).where('id', '=', t.payee_id).executeTakeFirst() : undefined
   if (payee?.category_id) return { category_id: payee.category_id, category_suggested: 0 }
-  const key = merchantOf(rawKey(t.description ?? ''))?.category ?? signal(t) ?? (payee?.kind === 'person' ? 'uncategorised.people' : undefined)
+  const merchant = payee?.kind === 'person' || payee?.kind === 'unknown' ? undefined : merchantOf(rawKey(t.description ?? ''))?.category
+  const key = payee?.kind === 'person' ? 'uncategorised.people' : (merchant ?? signal(t))
   const id = key && (await builtIn(write, key))
   if (id) return { category_id: id, category_suggested: 0 }
   if (payee?.kind === 'business' && payee.suggested_id) return { category_id: payee.suggested_id, category_suggested: 1 }
