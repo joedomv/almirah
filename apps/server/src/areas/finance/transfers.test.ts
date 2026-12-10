@@ -442,3 +442,35 @@ test("a Member's answer in Review is theirs as a link by hand is: unlinked later
   expect((await transactionsOf(s, wallet)).map((t) => t.transfer)).toEqual([null])
   expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
 })
+
+test("linking by hand is refused, in the same words, when another Member's hidden Transfer could hold a side, whether or not one does (TXN-20, finding 5)", async () => {
+  const s = await startWithAlerts()
+  // The Almirah's card, and Ravi's Private savings, which Asha cannot see.
+  await s.arrives(upi!)
+  const savings = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${savings}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: false })))
+  await s.arrives(cardPayment!)
+  const card = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${card}/confirm`, s.signedIn(json('POST', { name: 'Made-up family card', ownerId: null, private: false })))
+  const ravis = await added(s, "Made-up Ravi's savings", 'savings', s.raviPerson, s.asRavi)
+  await s.app.request(`/api/finance/accounts/${ravis}`, s.asRavi(json('PATCH', { private: true })))
+  await s.arrives(paid({ amount: '28,750.00', date: '21-11-26', reference: '100000000301', to: 'MADE-UP FRIEND' }))
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_000)
+  const [credit] = await transactionsOf(s, card)
+  const asks = async () => {
+    const res = await s.app.request('/api/finance/transfers', s.signedIn(json('POST', { debitId: debit!.id, creditId: credit!.id })))
+    return { status: res.status, body: await res.json() }
+  }
+  const free = await asks()
+  expect(free.status).toBe(403)
+  // Ravi pays the card from his Private savings and links the two; Asha is told exactly what she was told before.
+  const asRavi = s.visibility.scoped<any>({ personId: s.raviPerson, role: 'full', guardianOf: [] })
+  await asRavi.insert('transaction', { id: 'made-up-ravis-payment', account_id: ravis, on_date: '2026-11-22', amount_minor: 2_875_040, currency: 'INR', direction: 'debit', status: 'provisional' })
+  expect((await s.app.request('/api/finance/transfers', s.asRavi(json('POST', { debitId: 'made-up-ravis-payment', creditId: credit!.id })))).status).toBe(201)
+  expect(await asks()).toEqual(free)
+  // Between her own Accounts she may link.
+  const wallet = await added(s, 'Made-up wallet', 'wallet')
+  const asAsha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  await asAsha.insert('transaction', { id: 'made-up-top-up-2', account_id: wallet, on_date: '2026-11-21', amount_minor: 2_875_000, currency: 'INR', direction: 'credit', status: 'provisional' })
+  expect((await s.app.request('/api/finance/transfers', s.signedIn(json('POST', { debitId: debit!.id, creditId: 'made-up-top-up-2' })))).status).toBe(201)
+})
