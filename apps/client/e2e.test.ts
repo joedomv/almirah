@@ -522,6 +522,12 @@ test('a Full Member sets the backup password, adds a target and backs up now, an
   await settled.heading('The Example Family')
   await new Promise((resolve) => setTimeout(resolve, 500))
   expect(settled.text()).not.toContain('Backups are not set up')
+
+  // Manage → Status shows the same Snapshot, with the disk and the version (OPS-35).
+  const status = await asha.open('/manage/status')
+  await status.see(/^Free disk space: /)
+  await status.see(/^Last snapshot: /)
+  await status.see(/^Version \d+\.\d+\.\d+\.$/)
 }, 120_000)
 
 test('a Member asks Ask about spending: the answer comes from the tool, links the Accounts it used, shows how it was got, and is kept until she deletes it (ASK-1, ASK-12, ASK-13, ASK-18)', async () => {
