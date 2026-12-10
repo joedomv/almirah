@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { hdfcNachDebit } from './parsers/hdfc-nach-debit.ts'
+import { capturing } from './proposed.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 
 // Transfers between the Almirah's own Accounts, refunds, and the spending total: TXN-18 to TXN-22, TXN-29 to TXN-31.
@@ -197,4 +198,30 @@ test("an EMI is a Transfer into the Spender's loan Account, and absent from spen
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 3_140_000)
   expect(await transactionsOf(s, loan)).toEqual([expect.objectContaining({ amountMinor: 3_140_000, direction: 'credit', transfer: expect.objectContaining({ otherId: debit!.id }) })])
   expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+})
+
+/** A made-up Capture from Asha's inbox on HDFC savings ending 9914, routed as the fetch job routes one (CAP-16). */
+async function captured(s: World, fields: Record<string, unknown>) {
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const id = `made-up-capture-${Math.random()}`
+  const all = { ...upi!.fields, ...fields }
+  await asha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(all) })
+  await asha.transaction((write: any) => capturing.route({ id, kind: 'finance.alert.made-up', personId: s.ashaPerson, fields: all }, write))
+}
+
+const credited = (amountMinor: number, date: string, from: string, reference: string) => ({ direction: 'credit', amountMinor, date, description: from, reference })
+
+test('a credit from someone the Account has paid before is a refund, and reduces spending in its period (TXN-22, acceptance 7)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  // The same name, written with other spaces and case, is the same other side.
+  await captured(s, credited(15_000, '2026-11-15', 'Made-up  store', '100000000305'))
+  // A credit from someone never paid is income, which spending does not count.
+  await captured(s, credited(900_000, '2026-11-20', 'MADE-UP EMPLOYER', '100000000306'))
+  const november = await spending(s, 'from=2026-11-01&to=2026-11-30')
+  expect(november).toMatchObject({ totalMinor: 30_000, groups: [{ id: savings, amountMinor: 30_000 }] })
+  const refund = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 15_000)
+  const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 45_000)
+  expect(refund).toMatchObject({ refundOf: purchase!.id })
 })

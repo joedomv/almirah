@@ -352,6 +352,7 @@ export function routes(core: Core) {
           originalCurrency: row.original_currency,
           captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
           transfer: transferOf(row.id),
+          refundOf: row.refund_of,
         }))
         return c.json({ transactions }, 200)
       },

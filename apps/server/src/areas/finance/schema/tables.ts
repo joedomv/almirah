@@ -46,6 +46,8 @@ export interface FinanceTables {
     reference: string | null
     /** The columns a Member has set, as a JSON list: a later Capture never changes them (TXN-14). */
     member_set: Generated<string>
+    /** For a refund: the purchase on the same Account it gives money back for (TXN-22). */
+    refund_of: string | null
   }
   transaction_capture: { id: string; transaction_id: string; capture_id: string }
   /** The Account a suspected duplicate is about, while its Review item waits (TXN-12). */

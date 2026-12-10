@@ -57,7 +57,7 @@ export interface Period {
 }
 
 /**
- * TXN-31: the debits in a period on the Accounts the Viewer sees and counts in totals, leaving out every Transfer they see
+ * TXN-31: the debits minus refunds in a period on the Accounts the Viewer sees and counts in totals, leaving out every Transfer they see
  * both sides of (TXN-18). A Transfer whose other side they cannot see is, to them, spending, so nothing about that side shows.
  */
 export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
@@ -65,19 +65,21 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .selectFrom('transaction')
     .innerJoin('account', 'account.id', 'transaction.account_id')
     .leftJoin('person', 'person.id', 'transaction.spender_id')
-    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'person.name as spender_name'])
+    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'person.name as spender_name'])
     .where('account.proposed_for', 'is', null)
     .where('account.in_totals', '=', 1)
-    .where('transaction.direction', '=', 'debit')
+    // Debits, and refunds of them (TXN-22).
+    .where((eb) => eb.or([eb('transaction.direction', '=', 'debit'), eb('transaction.refund_of', 'is not', null)]))
     .where('transaction.on_date', '>=', from)
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
+    .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id'))
     .$if(persons !== undefined, (query) => query.where('transaction.spender_id', 'in', persons!.length ? persons! : ['']))
     .execute()
   const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {
     account: (row) => ({ id: row.account_id, name: row.account_name }),
     spender: (row) => ({ id: row.spender_id, name: row.spender_name ?? 'No Spender' }),
   }
-  const spent = rows.map((row) => ({ amountMinor: row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
+  const spent = rows.map((row) => ({ amountMinor: row.direction === 'debit' ? row.amount_minor : -row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
   return { ...totalled(spent, home, rateOn), asVisibleToYou: await scoped.hidesAny('account') }
 }

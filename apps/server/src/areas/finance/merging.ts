@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { refund } from './refunds.ts'
 import { pair } from './transfers.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
@@ -121,7 +122,11 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
 
 /** TXN-18: the Transaction a Capture is behind is paired as a Transfer if it can be; when the evidence cannot say which pair, it waits in Review. */
 async function paired(write: Writer<Tables>, capture: Readable, transactionId: string) {
-  return (await pair(write, transactionId)) === 'ambiguous' ? raise(write, capture, 'finance.transfer') : ('merged' as const)
+  const paired = await pair(write, transactionId)
+  if (paired === 'ambiguous') return raise(write, capture, 'finance.transfer')
+  // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
+  if (paired === 'none') await refund(write, transactionId)
+  return 'merged' as const
 }
 
 export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })

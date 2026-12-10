@@ -112,8 +112,10 @@ const m0015: Migration = {
 }
 
 const m0017: Migration = {
-  // Transfers between the Almirah's own Accounts (TXN-18 to TXN-20).
+  // Transfers between the Almirah's own Accounts (TXN-18 to TXN-20), and refunds (TXN-22).
   up: async (db: Kysely<unknown>) => {
+    // The purchase a credit refunds, on the same Account. A purchase merged away leaves its refund a plain credit.
+    await sql`alter table "transaction" add column refund_of text references "transaction" (id) on delete set null`.execute(db)
     // A Transaction is one side of one Transfer at most. A side that goes (merged away, or deleted when its Member leaves) takes the Transfer with it.
     await sql`create table transfer (
       id text not null primary key,
