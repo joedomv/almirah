@@ -49,3 +49,51 @@ test('a message in a wording no rule knows is read by no rule on arrival, and be
   expect(JSON.parse(capture.fields)).toMatchObject({ institution: 'HDFC Bank', identifier: { type: 'account', value: '9914' }, amountMinor: 245_000, date: '2026-12-04', direction: 'debit' })
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(2)
 })
+
+const asksForVerdict = (prompt: string) => prompt.includes('Subject: ')
+
+test('an extraction whose amount does not appear in the message becomes a Review item, and makes no Transaction (acceptance 6, CAP-22)', async () => {
+  const s = await startWithAlerts({ model: fakeModel({ extraction: { ...extraction, amount: '2,540.00' } }) })
+  await s.arrives()
+  await s.arrives(unknownWording)
+  await s.hourly()
+  expect(await s.get('/api/review')).toEqual({ items: [{ id: expect.any(String), kind: 'finance.unreadable' }] })
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
+})
+
+test('after one model verdict for a subject, a second message with that subject, in another month, makes no verdict call (acceptance 7, CAP-21, CAP-23)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives({ ...unknownWording, subject: 'Debit alert for November-2026' })
+  await s.hourly()
+  await s.arrives({ ...unknownWording, subject: 'Debit alert for December-2026', text: unknownWording.text.replace('04-12', '05-12') })
+  await s.hourly()
+  expect(model.prompts.filter(asksForVerdict)).toHaveLength(1)
+  expect(model.prompts.filter((p) => !asksForVerdict(p))).toHaveLength(2)
+})
+
+test('with the model switched off, unmatched messages are still waiting after the hourly job, and are handled once it is back (acceptance 8, CAP-25)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  await s.arrives(unknownWording)
+  model.down = true
+  await s.hourly()
+  const waiting = async () => (await s.seen(s.ashaPerson, 'capture')).filter((c) => c.kind === 'unmatched' && c.status === 'new')
+  expect(await waiting()).toHaveLength(1)
+  expect(await s.get('/api/review')).toEqual({ items: [] })
+  expect(s.logs.some((line) => /waits for the next run/.test(line))).toBe(true)
+  model.down = false
+  await s.hourly()
+  expect(await waiting()).toEqual([])
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(2)
+})
+
+test('a subject that is not about money, such as an offer, is ignored by the keyword check, without asking the model; its mail is set aside (CAP-21)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives({ ...unknownWording, subject: 'An exclusive offer just for you' })
+  await s.hourly()
+  expect(model.prompts).toEqual([])
+  expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ kind: 'unmatched', status: 'ignored' })])
+})
