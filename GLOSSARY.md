@@ -93,8 +93,16 @@ The Person who made a Transaction, which can differ from the Account's Owner (an
 _Avoid_: Payer, cardholder, user
 
 **Transfer**:
-A pair of Transactions moving money between two of the Almirah's own Accounts, such as paying the credit card bill or an SIP. It is never spending.
+A pair of Transactions moving money between two of the Almirah's own Accounts, such as paying the credit card bill or an SIP. It is never spending. It is seen only by a Viewer who sees both sides.
 _Avoid_: Internal payment, self-transfer
+
+**Refund**:
+A credit that gives back money an Account paid someone: it reduces spending in its own period.
+_Avoid_: Reversal, cashback, chargeback
+
+**Spending**:
+A period's debits minus Refunds, leaving out Transfers, over the Accounts the Viewer sees and counts in totals.
+_Avoid_: Expenses, outgoings, burn
 
 **Category**:
 The single label a Transaction's spending or income falls under, from the Almirah's editable two-level list.

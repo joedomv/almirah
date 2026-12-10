@@ -55,11 +55,11 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 ### Transfers and refunds
 
-- **TXN-18** A debit in one of the Almirah's Accounts and a credit in another, for the same amount within three days, are paired as a Transfer. A Transfer is never counted as spending or income.
-- **TXN-19** Three patterns are recognised from their counterparty: a credit card bill payment; a debit to a clearing corporation, which is a Transfer into that Person's investment Account; an EMI, which is a Transfer into the loan Account.
-- **TXN-20** A Member can link two Transactions as a Transfer, or unlink them.
-- **TXN-21** A movement whose other side is in no tracked Account is ordinary spending or income.
-- **TXN-22** A credit from a Payee the Account has paid before is treated as a refund: it takes that Payee's Category and reduces that Category's spending. A Member can link it to the original purchase.
+- **TXN-18** A debit in one of the Almirah's Accounts and a credit in another, for the same amount within three days, are paired as a Transfer. A Transfer is never counted as spending or income. (Built as, #44: a Transfer is seen only by a Viewer who sees both sides (`alsoVia` in the visibility declaration), and only a Member who sees both pairs them, when a Capture makes or joins a Transaction or its proposed Account is confirmed. When the evidence cannot tell one pair from another, such as two debits and one credit of the same amount, the Capture goes to Review as `finance.transfer` and nothing is guessed; a pair the rule made earlier stays until the Member decides. To a Viewer who sees one side only, it is no Transfer, and that side counts as spending or income for them, labelled "As visible to you".)
+- **TXN-19** Three patterns are recognised from their counterparty: a credit card bill payment; a debit to a clearing corporation, which is a Transfer into that Person's investment Account; an EMI, which is a Transfer into the loan Account. (Built as, #44: a card bill payment pairs by TXN-18, its card side from `icici.card-payment`. A debit whose other side no alert shows and whose counterparty, as the alert wrote it, names a clearing corporation or an EMI or loan, goes into the Spender's own investment, or loan or Overdraft loan, Account: its credit side is made there, from no alert, and unlinking the Transfer removes it. With several such Accounts, the Member picks one in Review.)
+- **TXN-20** A Member can link two Transactions as a Transfer, or unlink them. (Built as, #44: a Transaction a Member linked, unlinked or said in Review is no Transfer is never paired by the rule again, TXN-14. The screens unlink, and pick a Transfer's other side in Review; linking any two Transactions is in the API only so far.)
+- **TXN-21** A movement whose other side is in no tracked Account is ordinary spending or income. (Built as, #44: so is a clearing-corporation or EMI debit while its Spender has no investment or loan Account; adding that Account later does not pair debits already made, which a Member links by hand.)
+- **TXN-22** A credit from a Payee the Account has paid before is treated as a refund: it takes that Payee's Category and reduces that Category's spending. A Member can link it to the original purchase. (Built as, #44, until Payees and Categories arrive with #50: the Payee is the other side's name as the alert wrote it, compared without case or extra spaces. A credit that is no Transfer and names someone a debit on the same Account named, on or before its day, refunds the latest such debit (`refund_of`); a Member links or unlinks it with `refundOf`, only to a debit on the same Account. A refund reduces spending in its own period.)
 
 ### Balances
 
@@ -76,7 +76,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 ### Money and totals
 
 - **TXN-29** Amounts are whole minor units with an ISO currency code. v1 is built and tested for INR and USD.
-- **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date.
+- **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date. (Built as, #44, until exchange rates arrive with #57: no rate is known, so the spending total lists each foreign currency's amount apart, as not converted, and never guesses it into the total.)
 - **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender.
 
 ## Data
@@ -86,9 +86,9 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | `account` | the fields in TXN-1 and TXN-4, proposed or confirmed (while proposed, its Owner is the Member it is proposed to, and it is Private) | has Owner and Private |
 | `account_limit` | Overdraft loan Account, date, limit, surplus, rate, interest saved, where it came from | inherits from `account` |
 | `account_identifier` | Account, type, value, holder Person | inherits from `account` |
-| `transaction` | the fields in TXN-16, which fields a Member set (the Payee and Category columns arrive with their tables, #50; until then `description` keeps the other side as the Capture wrote it) | inherits from `account` |
+| `transaction` | the fields in TXN-16, which fields a Member set (the Payee and Category columns arrive with their tables, #50; until then `description` keeps the other side as the Capture wrote it), and the purchase a refund gives money back for | inherits from `account` |
 | `transaction_capture` | Transaction, Capture | inherits from `account` |
-| `transfer` | debit Transaction, credit Transaction, how it was linked | visible when both sides are |
+| `transfer` | debit Transaction, credit Transaction, how it was linked (`rule` or `member`); each Transaction is in one Transfer at most | visible when both sides are |
 | `balance_snapshot` | Account, date, amount, where it came from | inherits from `account` |
 
 ## API
@@ -98,19 +98,19 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | `GET /api/finance/accounts`, `POST`, `PATCH /:id` | List, add, edit Accounts |
 | `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts: the Viewer's own. Confirm takes `{ name, ownerId, private }` (and optionally `kind`, `institution`, `inTotals`), or `{ accountId }` to attach the identifier to an Account they have |
 | `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope. (Built so far: `?accountId=`, required.) Each Transaction lists its Captures' ids, oldest first |
-| `PATCH /api/finance/transactions/:id` | A Member's edits, each recorded as set by them (TXN-14). (Built so far: `spenderId`, `notes`.) |
+| `PATCH /api/finance/transactions/:id` | A Member's edits, each recorded as set by them (TXN-14). (Built so far: `spenderId`, `notes`, `refundOf`.) |
 | `POST /api/finance/transactions/:id/unmerge` | Undo a merge: `{ captureId }` leaves for a new Transaction made from its own fields |
-| `GET /api/finance/review/:id`, `POST` | A Finance Review item of the Viewer's: the alert as read, the Accounts it may go to, and the Transactions a suspected duplicate may be. The decision is `{ accountId, transactionId? }`: left out, TXN-10 decides; `null`, a payment of its own |
-| `POST /api/finance/transfers`, `DELETE /:id` | Link and unlink a Transfer |
+| `GET /api/finance/review/:id`, `POST` | A Finance Review item of the Viewer's: the alert as read, the Accounts it may go to, and the Transactions a suspected duplicate may be. The decision is `{ accountId, transactionId? }`: left out, TXN-10 decides; `null`, a payment of its own. For `finance.transfer` (#44): the Transactions that may be its other side, with their Accounts, or the Accounts it may have gone into; the decision is `{ transactionId }` (`null`: no Transfer) or `{ accountId }` |
+| `POST /api/finance/transfers`, `DELETE /:id` | Link and unlink a Transfer: `{ debitId, creditId }` |
 | `POST /api/finance/accounts/:id/snapshots` | Add a Balance snapshot by hand |
-| `GET /api/finance/spending` | Totals by Category, Payee, Spender or Account |
+| `GET /api/finance/spending` | Totals by Category, Payee, Spender or Account. (Built so far: `?from=&to=` days, this month when left out; `by=account` or `spender`; `persons=` Person ids joined by commas. Answers `{ currency, totalMinor, groups, unconverted, asVisibleToYou }`) |
 
 ## Screens
 
 - **Finance → Accounts:** grouped by kind, with a lock on Private ones and each one's last alert date.
 - **Account:** balance, Transactions, identifiers, Owner and Private, "Ask about this".
 - **Transaction:** its fields, and "How we know": the Captures behind it, with undo merge.
-- **Spending:** by Category for a period, with the Household and Person chips.
+- **Spending:** by Category for a period, with the Household and Person chips. (Built so far, #44: a month at a time, by Account or Spender.)
 - **Notifications:** proposed Accounts, suspected duplicates, Captures with no account, balance gaps, unreadable statements.
 
 ## Acceptance
