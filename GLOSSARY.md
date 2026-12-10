@@ -93,7 +93,7 @@ The Person who made a Transaction, which can differ from the Account's Owner (an
 _Avoid_: Payer, cardholder, user
 
 **Transfer**:
-A pair of Transactions moving money between two of the Almirah's own Accounts, such as paying the credit card bill or an SIP. It is never spending. It is seen only by a Viewer who sees both sides.
+Money moved between two of the Almirah's own Accounts, such as paying the credit card bill or an SIP: a debit, and the credit it became in the other Account. Into an investment or loan Account it is one-sided, a debit and the Account it went into, until a real credit is seen there. It is never spending, and is seen only by a Viewer who sees each side and that Account.
 _Avoid_: Internal payment, self-transfer
 
 **Refund**:

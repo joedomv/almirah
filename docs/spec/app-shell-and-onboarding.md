@@ -28,7 +28,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Home
 
-- **APP-8** Home shows scope chips: Household, then each Person the Viewer can see anything of. The chosen scope applies to every card.
+- **APP-8** Home shows scope chips: Household, then each Person the Viewer can see anything of. The chosen scope applies to every card. (Built so far, #44: the chips, and the Finance card's net worth and spending, filtered to the chosen Person's Accounts and Spender.)
 - **APP-9** Home shows one summary card for each registered Area. In v1 that is the Finance card: net worth, spending this month, and Bills due.
 - **APP-10** A total or list that leaves out something the Viewer cannot see is labelled "As visible to you". A Limited Member's are always labelled, so the label never tells them whether anyone else has a record.
 
