@@ -47,10 +47,18 @@ export async function linkTransfer(write: Writer<Tables>, one: Side, other: Side
   return id
 }
 
-/** TXN-18: a new Transaction is paired with the one other side the Viewer can see. */
+/** The Transfer a Transaction is a side of, as the Viewer sees it. */
+export const transferOf = (write: Writer<Tables>, transactionId: string) =>
+  write
+    .selectFrom('transfer')
+    .select(['id', 'debit_id', 'credit_id', 'linked_by'])
+    .where((eb) => eb.or([eb('debit_id', '=', transactionId), eb('credit_id', '=', transactionId)]))
+    .executeTakeFirst()
+
+/** TXN-18: a Transaction in no Transfer is paired with the one other side the Viewer can see. */
 export async function pair(write: Writer<Tables>, transactionId: string) {
   const t = await sideOf(write, transactionId)
-  if (!t) return
+  if (!t || (await transferOf(write, t.id))) return
   const [other, ...more] = await otherSides(write, t)
   if (other && more.length === 0) await linkTransfer(write, t, other, 'rule')
 }

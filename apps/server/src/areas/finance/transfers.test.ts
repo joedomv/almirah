@@ -73,3 +73,32 @@ test('spending for a period is its debits, by Account; a card bill payment leave
   // The ₹200 of 5 December is December's.
   expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
 })
+
+test("a Transfer is made only by a Member who sees both sides, and to one who sees a side alone it is not there: that side is spending, as visible to them (TXN-18, APP-10)", async () => {
+  const s = await startWithAlerts()
+  // The Almirah's savings, from Asha's inbox; Ravi's Private card, from his.
+  await s.arrives(upi!)
+  const [{ id: savings }] = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed as [{ id: string }]
+  await s.app.request(`/api/finance/accounts/${savings}/confirm`, s.signedIn(json('POST', { name: 'Made-up joint savings', ownerId: null, private: false })))
+  await s.connect(s.asRavi, 'ravi@example.test')
+  await s.arrives(cardPayment!, 'ravi@example.test')
+  const [{ id: card }] = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed', s.asRavi)).proposed as [{ id: string }]
+  await s.app.request(`/api/finance/accounts/${card}/confirm`, s.asRavi(json('POST', { name: "Made-up Ravi's card", ownerId: s.raviPerson, private: true })))
+  const billPaid = paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' })
+  const november = 'from=2026-11-01&to=2026-11-30'
+
+  // Asha's inbox: she cannot see the card, so nothing pairs.
+  await s.arrives(billPaid)
+  expect((await transactionsOf(s, savings)).map((t) => t.transfer)).toEqual([null, null])
+  // Ravi's inbox has the same alert: it joins the Transaction, and Ravi, who sees both sides, pairs it.
+  await s.arrives(billPaid, 'ravi@example.test')
+  const [debit] = (await transactionsOf(s, savings, s.asRavi)).filter((t) => t.amountMinor === 2_875_040)
+  expect(debit!.transfer?.otherId).toBe((await transactionsOf(s, card, s.asRavi))[0]!.id)
+  expect((await spending(s, november, s.asRavi)).totalMinor).toBe(0)
+
+  // To Asha it is no Transfer, and nothing she is given names the card.
+  expect((await transactionsOf(s, savings)).map((t) => t.transfer)).toEqual([null, null])
+  const hers = await spending(s, november)
+  expect(hers).toMatchObject({ totalMinor: 2_875_040, asVisibleToYou: true })
+  expect(JSON.stringify([hers, await transactionsOf(s, savings)])).not.toContain(card)
+})

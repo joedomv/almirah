@@ -115,6 +115,8 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
   const changes = { ...(transaction.reference === null && reference !== null && { reference }), ...(holder !== null && !memberSet.includes('spender_id') && { spender_id: holder }) }
   if (Object.keys(changes).length) await write.update('transaction', transactionId, changes)
   await link(write, capture.id, transactionId)
+  // This Capture's Member may see an Account the Transaction's first Member could not: they may pair it (TXN-18).
+  await pair(write, transactionId)
   return 'merged' as const
 }
 
