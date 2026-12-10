@@ -31,7 +31,7 @@ const MONTHS: Record<Exclude<Every, 'days'>, number> = { month: 1, quarter: 3, y
 /** The due date after `date` on a schedule. Months keep the day, or the month's last day when it has fewer (31 January, then 28 February). */
 export function nextDue(date: string, { every, every_days }: Schedule): string {
   if (every === 'days') return shifted(date, every_days ?? 1)
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number]
+  const [y = 0, m = 1, d = 1] = date.split('-').map(Number)
   const months = m - 1 + MONTHS[every]
   const last = new Date(Date.UTC(y, months + 1, 0)).getUTCDate()
   return new Date(Date.UTC(y, months, Math.min(d, last))).toISOString().slice(0, 10)
@@ -153,7 +153,8 @@ async function instructionsOf(write: Writer<Tables>, transactionId: string) {
     .select('capture.fields')
     .where('transaction_capture.transaction_id', '=', transactionId)
     .execute()
-  return [...new Set(rows.flatMap((row) => (row.fields ? [(JSON.parse(row.fields) as AlertFields).instruction] : [])).filter((id) => id !== undefined))]
+  const instructions = rows.map((row): AlertFields | null => (row.fields ? JSON.parse(row.fields) : null)).map((fields) => fields?.instruction)
+  return [...new Set(instructions.filter((id) => id !== undefined))]
 }
 
 /** The Bill on an Account, in any state, a dismissed one too, with this instruction id or for this Payee (CAT-19). */

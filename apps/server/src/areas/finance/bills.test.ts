@@ -38,7 +38,8 @@ const DAY = 24 * 60 * 60_000
 /** An Account Asha adds by hand: the Almirah's unless she makes it hers and Private. */
 async function account(s: World, fields: Record<string, unknown> = {}) {
   const res = await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name: 'Made-up savings', kind: 'savings', ownerId: null, currency: 'INR', ...fields })))
-  return ((await res.json()) as { id: string }).id
+  const { id }: { id: string } = await res.json()
+  return id
 }
 
 const bills = async (s: World, as = s.signedIn) => (await s.get<{ bills: Bill[] }>('/api/finance/bills', as)).bills
@@ -47,7 +48,8 @@ const bills = async (s: World, as = s.signedIn) => (await s.get<{ bills: Bill[] 
 async function added(s: World, accountId: string, fields: Record<string, unknown> = {}) {
   const res = await s.app.request('/api/finance/bills', s.signedIn(json('POST', { accountId, name: 'Made-up broadband', every: 'month', expectedMinor: 99_900, fixed: false, dueOn: '2026-12-20', ...fields })))
   expect(res.status).toBe(201)
-  return ((await res.json()) as { id: string }).id
+  const { id }: { id: string } = await res.json()
+  return id
 }
 
 test('a Member adds a Bill by hand: it is confirmed, with its first Cycle, and seen by whoever sees its Account (CAT-16, CAT-21, CAT-22)', async () => {
