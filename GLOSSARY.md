@@ -147,11 +147,11 @@ An email sender whose messages the Almirah reads, on one list shared by all Memb
 _Avoid_: Filter, whitelist, known sender
 
 **Discovery**:
-The daily job that reads the From and Subject of a Full Member's new mail, never a body, and suggests a likely sender no one Tracks to that Member alone, as a Review item answered Track, Ignore or Ask later. Each Member can turn it off; it never runs for a Limited Member.
+The daily job that reads the From and Subject of a Full Member's new mail, never a body, never sends it to a cloud model, and suggests a likely sender no one Tracks to that Member alone, as a Review item answered Track, Ignore or Ask later. Each Member can turn it off; it never runs for a Limited Member.
 _Avoid_: Scanning, sender detection
 
 **Dismissed sender**:
-A sender a Member answered Ignore (never suggested to them again) or Ask later (not before 30 days, and only on new mail). Their own: no one else sees it, and it changes nothing for others.
+A sender a Member answered Ignore (never suggested to them again) or Ask later (mail received in the next 30 days does not suggest it again). Their own: no one else sees it, and it changes nothing for others.
 _Avoid_: Blocked sender, blacklist
 
 **Verdict**:
