@@ -78,3 +78,9 @@ test('a record governed by more than one link is seen through each: a spelling o
   // Ravi sees the grocer, the spelling his records carry, and one nothing carries; not the one on Asha's Private record.
   expect(await spellings(ravi)).toEqual(['MADE-UP GROCER 1', 'MADE-UP GROCER 3'])
 })
+
+test('"as visible to you" counts a hidden shared record, though some uses name none (APP-10)', async () => {
+  const visibility = await start()
+  // n-private is used only by Asha's Private record; s-none, beside it, names no record at all.
+  expect(await visibility.scoped<Tables>(ravi).hidesAny('name')).toBe(true)
+})

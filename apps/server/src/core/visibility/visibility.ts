@@ -159,7 +159,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     return eb.or([
       // A link column may be null (no Payee yet): `not in` a list holding null is never true, so nulls are left out.
       eb.and([own, ...links.map(({ linking, via }) => eb.not(eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(`${linking}.${via}`, 'is not', null))))]),
-      ...links.map(({ linking, via }) => eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(visible(viewer, linking)))),
+      ...links.map(({ linking, via }) => eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(`${linking}.${via}`, 'is not', null).where(visible(viewer, linking)))),
     ])
   }
   const ownRule = (viewer: Viewer, table: string): Expression<SqlBool> => {

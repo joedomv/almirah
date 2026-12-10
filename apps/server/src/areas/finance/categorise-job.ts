@@ -64,7 +64,7 @@ async function suggest(write: Writer<Tables>, alias: { id: string; payee_id: str
   if (name && PAYEE_NAME.test(name)) {
     await write.update('payee_alias', alias.id, { decided_by: 'model' })
     const same = await write.selectFrom('payee').select(['id', 'kind']).where('name', '=', name).where('id', '!=', payeeId).orderBy('id').executeTakeFirst()
-    if (same?.kind === 'business' && (await merge(write, payeeId, same.id))) payeeId = same.id
+    if (same?.kind === 'business' && (await merge(write, payeeId, same.id)) === true) payeeId = same.id
     else if (!same) await write.update('payee', payeeId, { name, named_by: 'model' })
   }
   const category = categories.find((known) => known.name === answer.category?.trim())

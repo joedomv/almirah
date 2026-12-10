@@ -1,3 +1,4 @@
+import type { ExpressionBuilder } from 'kysely'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { merchantOf } from './builtin-merchants.ts'
@@ -33,28 +34,65 @@ export const looksLikePerson = (raw: string) => {
 }
 
 /**
- * CAT-2: the Payee of a raw name. The alias table first; else code: the built-in merchant list, or the name cleaned, and a
- * Payee of that name if one exists, else a new one held for this Member until their Transaction names it. A raw name code
- * could not place is left for the Categorise job's model (`asked` 0).
+ * The side a Transaction's Payees come from (spec open question 3): its Account's Owner's Private Payees when the Account is
+ * Private; otherwise the Almirah's shared ones. Matching, aliases, rules, the model's answer and merging stay on one side.
  */
-export async function payeeFor(write: Writer<Tables>, description: string, upi: boolean) {
+export interface Side {
+  owner_id: string | null
+  private: number
+}
+
+export async function sideOf(write: Pick<Writer<Tables>, 'selectFrom'>, accountId: string): Promise<Side> {
+  const account = await write.selectFrom('account').select(['owner_id', 'private']).where('id', '=', accountId).executeTakeFirst()
+  return account?.private ? { owner_id: account.owner_id, private: 1 } : { owner_id: null, private: 0 }
+}
+
+/** Whether a Payee is on a side. */
+export const isOn = (payee: Side, side: Side) => payee.owner_id === side.owner_id && payee.private === side.private
+
+/** Payees on one side, for a query that joins `payee`. */
+export const onSide =
+  (side: Side) =>
+  (eb: ExpressionBuilder<Tables, 'payee'>) =>
+    eb.and([side.owner_id === null ? eb('payee.owner_id', 'is', null) : eb('payee.owner_id', '=', side.owner_id), eb('payee.private', '=', side.private)])
+
+/**
+ * CAT-2: the Payee of a raw name, on a side. The alias table first; else code: the built-in merchant list, or the name
+ * cleaned, and a Payee of that name if one exists, else a new one held for this Member until their Transaction names it. A
+ * raw name code could not place is left for the Categorise job's model (`asked` 0). Returns the Payee and the alias.
+ */
+export async function payeeFor(write: Writer<Tables>, description: string, upi: boolean, side: Side) {
   const raw = rawKey(description)
-  const known = await write.selectFrom('payee_alias').select('payee_id').where('raw', '=', raw).orderBy('id').executeTakeFirst()
-  if (known) return known.payee_id
+  const known = await write.selectFrom('payee_alias').innerJoin('payee', 'payee.id', 'payee_alias.payee_id').select(['payee_alias.id', 'payee_alias.payee_id']).where('payee_alias.raw', '=', raw).where(onSide(side)).orderBy('payee_alias.id').executeTakeFirst()
+  if (known) return { payeeId: known.payee_id, aliasId: known.id }
   const merchant = merchantOf(raw)
   const name = merchant?.name ?? cleaned(raw)
   const kind = !merchant && upi && looksLikePerson(raw) ? 'person' : 'business'
-  const same = await write.selectFrom('payee').select('id').where('name', '=', name).orderBy('id').executeTakeFirst()
-  const id = same?.id ?? newId()
-  if (!same) await write.insert('payee', { id, name, kind, named_by: 'code', held_for: write.viewer.personId })
-  await write.insert('payee_alias', { id: newId(), raw, payee_id: id, decided_by: 'code', asked: merchant || same || kind === 'person' ? 1 : 0 })
-  return id
+  const same = await write.selectFrom('payee').select('id').where('name', '=', name).where(onSide(side)).orderBy('id').executeTakeFirst()
+  const payeeId = same?.id ?? newId()
+  if (!same) await write.insert('payee', { id: payeeId, name, kind, named_by: 'code', held_for: write.viewer.personId, ...side })
+  const aliasId = newId()
+  await write.insert('payee_alias', { id: aliasId, raw, payee_id: payeeId, decided_by: 'code', asked: merchant || same || kind === 'person' ? 1 : 0 })
+  return { payeeId, aliasId }
 }
 
-/** TXN-14, CAT-1: a Transaction with no Payee, and none set by a Member, gets the Payee of the name its alert wrote. */
+/**
+ * TXN-14, CAT-1: a Transaction gets the Payee of the name its alert wrote, on its Account's side. One whose Payee is on the
+ * other side (its Account was made Private, or shared, or it moved Account) is named again there; a Payee a Member set
+ * goes with it by name.
+ */
 export async function named(write: Writer<Tables>, transactionId: string) {
-  const t = await write.selectFrom('transaction').select(['payee_id', 'description', 'member_set']).where('id', '=', transactionId).executeTakeFirst()
-  if (!t || t.payee_id !== null || !t.description || JSON.parse(t.member_set).includes('payee_id')) return
+  const t = await write.selectFrom('transaction').select(['account_id', 'payee_id', 'description', 'member_set']).where('id', '=', transactionId).executeTakeFirst()
+  if (!t) return
+  const side = await sideOf(write, t.account_id)
+  const setByMember = JSON.parse(t.member_set).includes('payee_id')
+  const current = t.payee_id ? await write.selectFrom('payee').select(['name', 'kind', 'owner_id', 'private']).where('id', '=', t.payee_id).executeTakeFirst() : undefined
+  if (current && isOn(current, side)) return
+  if (setByMember) {
+    if (current) await write.update('transaction', transactionId, { payee_id: await carried(write, current, side), alias_id: null })
+    return
+  }
+  if (!t.description) return void (t.payee_id && (await write.update('transaction', transactionId, { payee_id: null, alias_id: null })))
   // Whether it was paid by UPI, as the first Capture behind it says (CAT-3).
   const first = await write
     .selectFrom('transaction_capture')
@@ -64,7 +102,17 @@ export async function named(write: Writer<Tables>, transactionId: string) {
     .orderBy('transaction_capture.id')
     .executeTakeFirst()
   const upi = first?.fields ? JSON.parse(first.fields).upi === true : false
-  await write.update('transaction', transactionId, { payee_id: await payeeFor(write, t.description, upi) })
+  const { payeeId, aliasId } = await payeeFor(write, t.description, upi, side)
+  await write.update('transaction', transactionId, { payee_id: payeeId, alias_id: aliasId })
+}
+
+/** A Member's Payee, carried to another side by its name (TXN-14): the Payee of that name there, or a new one. */
+async function carried(write: Writer<Tables>, payee: { name: string; kind: Tables['payee']['kind'] }, side: Side) {
+  const same = await write.selectFrom('payee').select('id').where('name', '=', payee.name).where(onSide(side)).orderBy('id').executeTakeFirst()
+  if (same) return same.id
+  const id = newId()
+  await write.insert('payee', { id, name: payee.name, kind: payee.kind, named_by: 'member', held_for: write.viewer.personId, ...side })
+  return id
 }
 
 /** CAT-7 step 3, signals in code: what the alert's own words say. */

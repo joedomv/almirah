@@ -1,6 +1,8 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { categorise } from './categorising.ts'
+import { APART } from './catalogue.ts'
+import { categorise, isOn, named, sideOf } from './categorising.ts'
+import { categorised } from './merging.ts'
 import type { Tables } from './schema/tables.ts'
 import { transferOf } from './transfers.ts'
 
@@ -16,7 +18,12 @@ export interface CategoryEdit {
 /** Why a Member's edit cannot be made, for a 400; undefined when it can. Only a Payee or Category the Member sees counts. */
 export async function refusal(write: Writer<Tables>, transactionId: string, { payeeId, categoryId, always }: CategoryEdit) {
   if (typeof categoryId === 'string' && !(await write.selectFrom('category').select('id').where('id', '=', categoryId).executeTakeFirst())) return 'There is no Category with that id.'
-  if (payeeId !== undefined && !(await write.selectFrom('payee').select('id').where('id', '=', payeeId).executeTakeFirst())) return 'There is no Payee with that id.'
+  if (payeeId !== undefined) {
+    const payee = await write.selectFrom('payee').select(['owner_id', 'private']).where('id', '=', payeeId).executeTakeFirst()
+    if (!payee) return 'There is no Payee with that id.'
+    const t = await write.selectFrom('transaction').select('account_id').where('id', '=', transactionId).executeTakeFirstOrThrow()
+    if (!isOn(payee, await sideOf(write, t.account_id))) return APART
+  }
   if (categoryId !== undefined && (await transferOf(write, transactionId))) return 'A Transfer has no Category.'
   if (always && typeof categoryId !== 'string') return 'Say which Category is always for this Payee, as categoryId.'
   return undefined
@@ -42,4 +49,12 @@ export async function corrected(write: Writer<Tables>, transactionId: string, al
     .where('review_item.kind', '=', 'finance.category')
     .execute()
   for (const item of waiting) await settled(write, item, 'merged')
+}
+
+/** An Account changed Owner or Private: its Transactions are named again on its side, and categorised (CAT-1, TXN-14). */
+export async function resided(write: Writer<Tables>, accountId: string) {
+  for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', accountId).execute()) {
+    await named(write, id)
+    await categorised(write, id)
+  }
 }

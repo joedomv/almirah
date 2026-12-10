@@ -4,10 +4,13 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
 import { kept } from './builtin-categories.ts'
-import { categorise } from './categorising.ts'
+import { categorise, isOn } from './categorising.ts'
 import type { Tables } from './schema/tables.ts'
 
 // The Category list (CAT-5, CAT-11) and Payees (CAT-1 to CAT-4), mounted under `/api/finance`.
+
+/** Why a Private Payee and a shared one are never one (open question 3). */
+export const APART = "A Private Account's Payees and the shared ones are kept apart: they cannot be merged or swapped."
 
 /** A Category as a Member reads it: "Food & Dining › Groceries", or a group's own name. */
 export const categoryName = (group: string | null, name: string) => (group ? `${group} › ${name}` : name)
@@ -34,9 +37,11 @@ const nameIn = (sent: Record<string, unknown> | null) => (typeof sent?.name === 
  * CAT-4: `from`'s Transactions that the Member sees and its aliases go to `into`, which keeps its rule, or takes `from`'s
  * when it has none; their Categories are chosen again. `from` goes, unless a Transaction the Member cannot see still names it.
  */
-export async function merge(write: Writer<Tables>, fromId: string, intoId: string) {
-  const [from, into] = await Promise.all([fromId, intoId].map((id) => write.selectFrom('payee').select(['id', 'category_id']).where('id', '=', id).executeTakeFirst()))
+export async function merge(write: Writer<Tables>, fromId: string, intoId: string): Promise<boolean | 'apart'> {
+  const [from, into] = await Promise.all([fromId, intoId].map((id) => write.selectFrom('payee').select(['id', 'category_id', 'owner_id', 'private']).where('id', '=', id).executeTakeFirst()))
   if (!from || !into) return false
+  // A Private Payee and a shared one stay apart (open question 3).
+  if (!isOn(from, into)) return 'apart'
   if (!into.category_id && from.category_id) await write.update('payee', into.id, { category_id: from.category_id })
   for (const alias of await write.selectFrom('payee_alias').select('id').where('payee_id', '=', from.id).execute()) await write.update('payee_alias', alias.id, { payee_id: into.id })
   for (const { id } of await write.selectFrom('transaction').select('id').where('payee_id', '=', from.id).execute()) {
@@ -148,6 +153,7 @@ export function catalogueRoutes(core: Core) {
           const { into } = c.req.valid('json')
           if (into === c.req.param('id')) return c.json({ error: 'A Payee cannot be merged into itself.' }, 400)
           const merged = await c.var.scoped.transaction((write) => merge(write, c.req.param('id'), into))
+          if (merged === 'apart') return c.json({ error: APART }, 400)
           return merged ? c.json({ id: into }, 200) : c.json({ error: 'There is no Payee with that id.' }, 404)
         },
       )

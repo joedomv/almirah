@@ -162,16 +162,21 @@ const m0021: Migration = {
       kind text not null check (kind in ('expense', 'income')),
       builtin text unique
     )`.execute(db)
-    // CAT-1, CAT-3, CAT-7: `category_id` is the rule a Member set; `suggested_id` the model's Category (CAT-8). `held_for` is
+    // CAT-1, CAT-3, CAT-7: `category_id` is the rule a Member set; `suggested_id` the model's Category (CAT-8). A Payee is on
+    // one side: the Almirah's shared Payees (no Owner, not Private), or a Person's Private ones, for their Private Accounts'
+    // Transactions. `kind` is `unknown` while the evidence cannot say person or business (CAT-3). `held_for` is
     // the Member whose Transaction made it: while no Transaction names it, they alone see it.
     await sql`create table payee (
       id text not null primary key,
       name text not null,
-      kind text not null check (kind in ('person', 'business')),
+      kind text not null check (kind in ('person', 'business', 'unknown')),
       category_id text references category (id),
       suggested_id text references category (id),
       named_by text not null check (named_by in ('code', 'model', 'member')),
-      held_for text references person (id)
+      held_for text references person (id),
+      owner_id text references person (id),
+      private integer not null default 0 check (private in (0, 1)),
+      check (owner_id is not null or private = 0)
     )`.execute(db)
     // CAT-2: a raw name as an alert wrote it (upper case, spaces collapsed), and the Payee it is. `asked` is 0 until the
     // Categorise job's model has been asked about a raw name code could not place.
@@ -184,6 +189,8 @@ const m0021: Migration = {
     )`.execute(db)
     await sql`create index payee_alias_raw_idx on payee_alias (raw)`.execute(db)
     await sql`alter table "transaction" add column payee_id text references payee (id)`.execute(db)
+    // The alias it was named by: an alias is seen only through the Transactions that carry its raw name.
+    await sql`alter table "transaction" add column alias_id text references payee_alias (id) on delete set null`.execute(db)
     await sql`alter table "transaction" add column category_id text references category (id)`.execute(db)
     // CAT-8: 1 while the Category is the model's suggestion.
     await sql`alter table "transaction" add column category_suggested integer not null default 0 check (category_suggested in (0, 1))`.execute(db)

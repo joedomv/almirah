@@ -6,7 +6,7 @@ import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
-import { corrected, refusal, type CategoryEdit } from './payees.ts'
+import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
@@ -280,7 +280,15 @@ export function routes(core: Core) {
         if (await c.var.scoped.selectFrom('account').select('id').where('id', '=', c.req.param('id')).where('proposed_for', 'is not', null).executeTakeFirst()) {
           return c.json({ error: 'Confirm this proposed Account first.' }, 409)
         }
-        const result = await written(c.var.scoped, edit, () => c.var.scoped.update('account', c.req.param('id'), columns(edit)))
+        const id = c.req.param('id')
+        const result = await written(c.var.scoped, edit, () =>
+          c.var.scoped.transaction(async (write) => {
+            if (!(await write.update('account', id, columns(edit)))) return false
+            // Its Transactions' Payees are on the side its Owner and Private now say (open question 3).
+            if (edit.ownerId !== undefined || edit.private !== undefined) await resided(write, id)
+            return true
+          }),
+        )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
       },

@@ -253,3 +253,46 @@ test('spending is grouped by Category and by Payee (TXN-31)', async () => {
     ['Ravi Kumar', 200_00],
   ])
 })
+
+/** Asha's HDFC account ending `digits`, from a first payment to it, confirmed as hers, Private or shared. Returns its id. */
+async function accountEnding(s: World, digits: string, isPrivate: boolean) {
+  await s.arrives({ ...upi!, text: upi!.text!.replace('ending 9914', `ending ${digits}`).replace('no.: 100000000001', `no.: 10000000${digits}`) })
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: `Made-up ${digits}`, ownerId: s.ashaPerson, private: isPrivate })))
+  return proposed[0]!.id
+}
+const paidFrom = (digits: string, to: string, reference: string, amount = '200.00') => ({ ...paid({ to, reference, amount }), text: paid({ to, reference, amount }).text.replace('ending 9914', `ending ${digits}`) })
+
+test("a Private payment and a shared one to the same shop get a Payee each: a Private alias, rule or merge never reaches the shared side (CAT-1, open question 3)", async () => {
+  const s = await startWithAlerts()
+  const own = await accountEnding(s, '2201', true)
+  const family = await accountEnding(s, '2202', false)
+  await s.arrives(paidFrom('2201', 'MADE-UP CLINIC 123456789012', '100000000701'))
+  const mine = await to(s, own, 'MADE-UP CLINIC 123456789012')
+  await s.app.request(`/api/finance/transactions/${mine.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Health › Doctors & hospitals'), always: true })))
+  await s.arrives(paidFrom('2202', 'MADE-UP CLINIC', '100000000702'))
+  const shared = await to(s, family, 'MADE-UP CLINIC')
+  expect(shared.payee!.id).not.toBe(mine.payee!.id)
+  // Asha's Private rule does not categorise the shared payment.
+  expect(shared.category).toBeNull()
+  const forRavi = JSON.stringify(await s.get('/api/finance/payees', s.asRavi))
+  expect(forRavi).toContain(shared.payee!.id)
+  for (const hidden of [mine.payee!.id, '123456789012']) expect(forRavi).not.toContain(hidden)
+  // Neither side merges into the other.
+  expect((await s.app.request(`/api/finance/payees/${mine.payee!.id}/merge`, s.signedIn(json('POST', { into: shared.payee!.id })))).status).toBe(400)
+  expect((await s.app.request(`/api/finance/payees/${shared.payee!.id}/merge`, s.signedIn(json('POST', { into: mine.payee!.id })))).status).toBe(400)
+})
+
+test("an Account made Private moves its Transactions to Payees on its Owner's Private side, keeping a Category a Member set (CAT-1, TXN-14)", async () => {
+  const s = await startWithAlerts()
+  const family = await accountEnding(s, '2203', false)
+  await s.arrives(paidFrom('2203', 'SAMPLE GARMENTS', '100000000703'))
+  const before = await to(s, family, 'SAMPLE GARMENTS')
+  await s.app.request(`/api/finance/transactions/${before.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Clothing & footwear') })))
+  expect((await s.app.request(`/api/finance/accounts/${family}`, s.signedIn(json('PATCH', { private: true })))).status).toBe(200)
+  const after = await to(s, family, 'SAMPLE GARMENTS')
+  expect(after.payee).toMatchObject({ name: 'Sample Garments' })
+  expect(after.payee!.id).not.toBe(before.payee!.id)
+  expect(after.category).toMatchObject({ name: 'Shopping › Clothing & footwear' })
+  expect(JSON.stringify(await s.get('/api/finance/payees', s.asRavi))).not.toContain(after.payee!.id)
+})

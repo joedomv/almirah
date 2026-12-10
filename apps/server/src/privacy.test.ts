@@ -267,14 +267,29 @@ async function world(privateIds?: Record<string, string>) {
   // Spares for the requests that delete a Category or merge a Payee away: one for each sender.
   const spares = { category: [newId(), newId()], payee: [newId(), newId()] }
   for (const id of spares.category) await db.insertInto('category').values({ id, name: 'Made-up spare', parent_id: null, kind: 'expense', builtin: null }).execute()
-  for (const id of spares.payee) await db.insertInto('payee').values({ id, name: 'Made-up spare payee', kind: 'business', named_by: 'code', held_for: null }).execute()
+  // On the example Payee's side, so merging one into it is allowed.
+  for (const id of spares.payee) await db.insertInto('payee').values({ id, name: 'Made-up spare payee', kind: 'business', named_by: 'code', held_for: null, owner_id: asha.personId, private: 0 }).execute()
+  // On both: a payment from the Almirah's Account to a clinic (open question 3).
+  await routed('9916', '100000000016', 31_600, 'MADE-UP CLINIC')
+  let apart: number | undefined
+  let clinic: { payee: Row; alias: Row; shared: Row } | undefined
   if (privateIds) {
-    // A payment on Asha's own Private Account to a Payee nobody else pays, and her rule for it (CAT-1, CAT-9, spec open question 3).
-    await routed('9917', '100000000015', 31_500, 'MADE-UP PRIVATE CLINIC 77')
-    const t = await finance.selectFrom('transaction').select('id').where('description', '=', 'MADE-UP PRIVATE CLINIC 77').executeTakeFirstOrThrow()
+    // On the second only: a payment to the same clinic from Asha's own Private Account, its bill reference in the name, and
+    // her rule for it (CAT-1, CAT-9). It is a Payee of her Private side, which she cannot merge into the shared one.
+    await routed('9917', '100000000015', 31_500, 'MADE-UP CLINIC 123456789012')
+    const t = await finance.selectFrom('transaction').select(['id', 'payee_id']).where('description', '=', 'MADE-UP CLINIC 123456789012').executeTakeFirstOrThrow()
+    const shared = await finance.selectFrom('transaction').select('payee_id').where('description', '=', 'MADE-UP CLINIC').executeTakeFirstOrThrow()
     const { categories } = await (await s.app.request('/api/finance/categories', s.signedIn())).json()
-    const clinic = categories.find((c: { name: string }) => c.name === 'Health › Doctors & hospitals').id
-    await s.app.request(`/api/finance/transactions/${t.id}`, s.signedIn(json({ categoryId: clinic, always: true }, 'PATCH')))
+    const doctors = categories.find((c: { name: string }) => c.name === 'Health › Doctors & hospitals').id
+    await s.app.request(`/api/finance/transactions/${t.id}`, s.signedIn(json({ categoryId: doctors, always: true }, 'PATCH')))
+    apart = (await s.app.request(`/api/finance/payees/${t.payee_id}/merge`, s.signedIn(json({ into: shared.payee_id })))).status
+    // Read now: Asha's run ends with her leaving, which deletes her Private Payees (HH-28).
+    const alias = await db.selectFrom('payee_alias').select(['id', 'raw', 'payee_id']).where('raw', '=', 'MADE-UP CLINIC 123456789012').executeTakeFirstOrThrow()
+    clinic = {
+      alias,
+      payee: await db.selectFrom('payee').select(['id', 'name', 'category_id']).where('id', '=', alias.payee_id).executeTakeFirstOrThrow(),
+      shared: await db.selectFrom('payee').select(['id', 'category_id']).where('id', '=', shared.payee_id).executeTakeFirstOrThrow(),
+    }
   }
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
@@ -290,7 +305,7 @@ async function world(privateIds?: Record<string, string>) {
   const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares } }
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares }, apart, clinic }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -528,15 +543,16 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
 })
 
-test("a Payee only Asha's Private Account uses, its alias and its rule reach nobody else, by any route, list, search or count (CAT-1, spec Data)", async () => {
-  const db: Kysely<any> = withPrivate.db
-  const alias = await db.selectFrom('payee_alias').select(['id', 'raw', 'payee_id']).where('raw', '=', 'MADE-UP PRIVATE CLINIC 77').executeTakeFirstOrThrow()
-  const payee = await db.selectFrom('payee').select(['id', 'name', 'category_id']).where('id', '=', alias.payee_id).executeTakeFirstOrThrow()
-  expect(payee.name).toBe('Made-Up Private Clinic')
-  // It is real: Asha has it, with her rule.
+test("a Private payment's Payee, alias and rule reach nobody else, by any route, list, search or count, though the shared side has a Payee of the same name; the two never merge (CAT-1, open question 3)", async () => {
+  const { payee, alias, shared } = withPrivate.clinic!
+  // It is real: Asha has it, with her rule; the shared clinic has none, and the merge was refused.
+  expect(payee.name).toBe('Made-Up Clinic')
   expect(payee.category_id).toEqual(expect.any(String))
+  expect(shared.category_id).toBeNull()
+  expect(withPrivate.apart).toBe(400)
   expect(ashas['GET /api/finance/payees']!.raw).toContain(payee.id)
-  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [payee.id, payee.name, alias.id, alias.raw]) expect(answer.raw, key).not.toContain(secret)
+  expect(ravis.with['GET /api/finance/payees']!.raw).toContain(shared.id)
+  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [payee.id, alias.id, alias.raw, '123456789012']) expect(answer.raw, key).not.toContain(secret)
   for (const table of ['payee', 'payee_alias']) {
     expect(comparable(rows.with[table]), table).toEqual(comparable(rows.without[table]))
     expect(rows.stranger[table]).toEqual([])
