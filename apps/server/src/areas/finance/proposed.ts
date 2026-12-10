@@ -1,4 +1,4 @@
-import type { Capturing, NewCapture } from '../../core/core.ts'
+import type { Capturing, NewCapture, Step } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { extraction } from './extraction.ts'
@@ -107,4 +107,19 @@ export async function settle(write: Writer<Tables>, account: Placed) {
     await respend(write, id, account)
     await classify(write, id)
   }
+}
+
+/**
+ * APP-24, APP-29: "Confirm Accounts" on the Member's "Get started" card. Proposals are held for the Member alone, so the
+ * count is only ever their own. Done whenever none waits for them; a new proposal makes it "to do" again.
+ */
+export const confirmAccounts: Step<Tables> = {
+  key: 'accounts',
+  title: 'Confirm Accounts',
+  href: '/notifications',
+  async state(scoped, viewer) {
+    const waiting = (await scoped.selectFrom('account').select('id').where('proposed_for', '=', viewer.personId).execute()).length
+    if (waiting) return { done: false, detail: `${waiting === 1 ? '1 Account is' : `${waiting} Accounts are`} waiting for you to name them and set Owner and Private.` }
+    return { done: true, detail: 'No Account is waiting for you.' }
+  },
 }

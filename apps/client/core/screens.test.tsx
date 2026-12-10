@@ -190,13 +190,13 @@ const member = { name: 'Kavi Example', email: 'kavi@example.test', personId: 'p3
 
 test('Manage shows a Limited Member only the sections they can use, and who their Guardians are (APP-15, HH-19)', () => {
   render(<Sections member={{ ...member, role: 'limited', guardians: ['Asha Example'] }} />)
-  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Accounts', 'Sources', 'Documents', 'Devices and sign-in'])
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Get started', 'Accounts', 'Sources', 'Documents', 'Devices and sign-in'])
   expect(screen.getByText('Your Guardians: Asha Example.')).toBeTruthy()
 })
 
 test('Manage shows a Full Member every section (APP-15)', () => {
   render(<Sections member={{ ...member, role: 'full', guardians: [] }} />)
-  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['People', 'Accounts', 'Sources', 'Documents', 'Devices and sign-in', 'Categories', 'AI models', 'Backups', 'Status'])
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Get started', 'People', 'Accounts', 'Sources', 'Documents', 'Devices and sign-in', 'Categories', 'AI models', 'Backups', 'Status'])
   expect(screen.queryByText(/Guardians/)).toBeNull()
 })
 

@@ -70,10 +70,16 @@ export interface Saved {
   newOwners: { id: string; name: string }[]
 }
 
+/** A refused answer's words, and whether it was refused until backups are set up (APP-26): the app then says where to go. */
+export async function refusalOf(res: { json(): Promise<unknown> }): Promise<{ error: string | undefined; backups: boolean }> {
+  const body = await res.json().catch(() => null)
+  if (typeof body !== 'object' || body === null) return { error: undefined, backups: false }
+  return { error: 'error' in body && typeof body.error === 'string' ? body.error : undefined, backups: 'needs' in body && body.needs === 'backups' }
+}
+
 /** What the server said when it refused a request: the `error` of its JSON answer, if it sent one. */
 export async function refusal(res: { json(): Promise<unknown> }): Promise<string | undefined> {
-  const body = await res.json().catch(() => null)
-  return typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : undefined
+  return (await refusalOf(res)).error
 }
 
 /** True when the app knows its server. */
@@ -297,4 +303,24 @@ export const backupCalls: BackupCalls = {
   addTarget: async (target) => done(await api().api.backups.targets.$post({ json: target }), 'Could not add the target. Try again.'),
   removeTarget: async (id) => done(await api().api.backups.targets[':id'].$delete({ param: { id } }), 'Could not remove the target. Try again.'),
   runNow: async () => done(await api().api.backups.run.$post(), 'Could not start a backup. Try again.'),
+}
+
+/** The "Get started" card (APP-24, APP-25): each step's state, worked out by the server from the Member's records. */
+export type Onboarding = { show: boolean; dismissed: boolean; steps: { key: string; title: string; href: string; state: 'to do' | 'done' | 'skipped'; detail: string }[] }
+export interface OnboardingCalls {
+  load(): Promise<Onboarding>
+  /** Dismisses or reopens the card, or skips or un-skips one step; resolves to the card as it now stands. */
+  change(patch: { dismissed?: boolean } | { skip: string } | { unskip: string }): Promise<Onboarding>
+}
+export const onboardingCalls: OnboardingCalls = {
+  load: async () => {
+    const res = await api().api.onboarding.$get()
+    if (!res.ok) throw new Error()
+    return res.json()
+  },
+  change: async (patch) => {
+    const res = await api().api.onboarding.$patch({ json: patch })
+    if (!res.ok) throw new Error((await refusal(res)) ?? 'Could not save that. Try again.')
+    return res.json()
+  },
 }

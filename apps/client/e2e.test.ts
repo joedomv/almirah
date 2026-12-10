@@ -78,6 +78,10 @@ function browser() {
       type: async (label: string, value: string) => fireEvent.change(await page.findByLabelText(label, {}, find), { target: { value } }),
       press: async (role: string, name: string) => fireEvent.click(await page.findByRole(role, { name }, find)),
       labelled: async (label: string) => (await page.findByLabelText(label, {}, find)).textContent ?? '',
+      /** How many elements match a CSS selector, such as a chart's svg or canvas. */
+      count: (selector: string) => dom.window.document.querySelectorAll(selector).length,
+      /** Every list on the page, by its label, with how many items it holds. */
+      lists: () => [...dom.window.document.querySelectorAll('[role=list]')].map((list: Element) => [list.getAttribute('aria-label') ?? '', list.querySelectorAll('[role=listitem]').length] as const),
       /** Drops a file on the page, as dragging one from the desktop does. */
       drop: (bytes: Uint8Array, name: string) => {
         const event = new dom.window.Event('drop', { cancelable: true })
@@ -99,6 +103,51 @@ async function signIn(as: ReturnType<typeof browser>, email: string, password: s
   await page.press('button', 'Sign in')
   await page.heading('The Example Family')
 }
+
+
+// Acceptance 8, first: the server stays fresh until the tests below add data.
+test('a fresh Almirah shows no sample data: every screen on the bar and in Manage says in words what will appear, with no row, figure or chart (acceptance 8, APP-24, APP-31, #55 review finding 11)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+
+  const home = await asha.open('/')
+  await home.see('Connect Gmail to begin.')
+  // The Get started card, from backups on, for the first Member (APP-24).
+  expect((await home.list('Get started'))[0]).toMatch(/^○ Set up backups \(to do\)/)
+
+  // Lists that hold something real on a fresh Almirah: the card itself, Ask's example questions, the shipped Categories
+  // (CAT-5), the Google guide's steps, and Asha herself. Any other list holding a row is sample data.
+  const real = ['Get started', 'Suggested questions', 'Categories', 'Google setup guide', 'Members']
+  // Each screen, with the words that say what will appear there.
+  const screens = [
+    ['/', 'The Example Family', 'Connect Gmail to begin.'],
+    ['/ask', 'Ask', 'No conversations yet.'],
+    ['/notifications', 'Notifications', 'Nothing needs a decision.'],
+    ['/manage', 'Manage', 'Get started'],
+    ['/manage/accounts', 'Accounts', 'No Accounts yet.'],
+    ['/spending', 'Spending', 'No spending in this month.'],
+    ['/bills', 'Bills', /^No Bills yet\./],
+    ['/manage/documents', 'Documents', 'No Documents yet.'],
+    ['/manage/sources', 'Sources', 'No senders are Tracked yet.'],
+    ['/manage/people', 'People', 'No Dependents.'],
+    ['/manage/categories', 'Categories', /^Deleting a Category/],
+    ['/manage/backups', 'Backups', 'No target yet.'],
+    ['/manage/status', 'Status', 'No job has failed recently.'],
+    // No Account exists to open: its screen says so, with no Transaction rows.
+    ['/manage/account?id=made-up-missing', 'Account', /The Account could not be loaded/],
+  ] as const
+  for (const [path, title, empty] of screens) {
+    const page = await asha.open(path)
+    await page.heading(title)
+    await page.see(empty)
+    for (const [name, items] of page.lists()) if (!real.includes(name)) expect(items, `${path}: the list "${name}"`).toBe(0)
+    // No amount in any currency, no percentage, no lone zero standing for a figure. Status's free disk space is a real measure.
+    const text = path === '/manage/status' ? page.text().replace(/Free disk space: [\d.]+ [KMGT]?B/, '') : page.text()
+    expect(text, path).not.toMatch(/[₹$€£]|\b(?:INR|USD|EUR)\b|\d\s?%|\d\.\d\d|(?<![\d.])0(?![\d.])/)
+    // No chart: no drawing, image or bar of any kind.
+    expect(page.count('svg, canvas, [role=img], [role=progressbar], [role=meter]'), path).toBe(0)
+  }
+}, 180_000)
 
 test('two Members: one adds a Private Account, and the other\'s Home total leaves it out and says "As visible to you"', async () => {
   const asha = browser()
@@ -123,6 +172,9 @@ test('two Members: one adds a Private Account, and the other\'s Home total leave
   await joining.type('Password, at least 12 characters', 'made-up correct staple')
   await joining.press('button', 'Join')
   await joining.heading('The Example Family')
+  // An invited Member's Get started card starts at "connect Gmail" (APP-27), and Asha's invite step is done.
+  expect((await joining.list('Get started'))[0]).toMatch(/^○ Connect Gmail \(to do\)/)
+  expect((await (await asha.open('/')).list('Get started'))[1]).toMatch(/^✓ Invite the other Member \(done\)/)
 
   // Asha adds an Account the family shares, and one of her own that she marks Private.
   const accounts = await asha.open('/manage/accounts')
@@ -221,7 +273,7 @@ test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirm
 
   // Asha's Notifications propose the Account; Ravi's say nothing of it (TXN-7).
   const notices = await asha.open('/notifications')
-  await notices.see('HDFC Bank account ending 9914, found in your Gmail, with 1 Transaction. Only you can see it until you confirm it.')
+  await notices.see('HDFC Bank account ending 9914, found in 1 email in your Gmail, with 1 Transaction. Only you can see it until you confirm it.')
   const ravisNotices = await ravi.open('/notifications')
   await ravisNotices.see('Nothing is waiting for you.')
   expect(ravisNotices.text()).not.toContain('9914')

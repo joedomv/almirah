@@ -1,6 +1,8 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
-import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { jsonInit as json, madeUpPdf, startWithAlerts } from '../../test-support.ts'
 import { spenderOf } from './merging.ts'
+import { hdfcNachDebit } from './parsers/hdfc-nach-debit.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import type { FinanceTables } from './schema/tables.ts'
 
@@ -11,7 +13,7 @@ const [upi] = hdfcUpiDebit.fixtures
 const start = startWithAlerts
 
 interface Proposed {
-  proposed: { id: string; institution: string; kind: string; currency: string; identifiers: { type: string; value: string }[]; transactions: number }[]
+  proposed: { id: string; institution: string; kind: string; currency: string; identifiers: { type: string; value: string }[]; transactions: number; emails: number }[]
 }
 
 test("an HDFC UPI debit alert becomes a Capture of its kind, with the fields its rule read, and who and what produced it (CAP-15 to CAP-17)", async () => {
@@ -36,7 +38,7 @@ test('an alert for an account the Almirah does not know proposes one, seen only 
   const s = await start()
   await s.arrives()
   const ashas = await s.get<Proposed>('/api/finance/accounts/proposed')
-  expect(ashas.proposed).toEqual([{ id: expect.any(String), name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 1 }])
+  expect(ashas.proposed).toEqual([{ id: expect.any(String), name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 1, emails: 1 }])
   // Not among the Accounts until it is confirmed, for her either.
   expect((await s.get<{ accounts: unknown[] }>('/api/finance/accounts')).accounts).toEqual([])
   // Ravi, a Full Member too, sees nothing of it anywhere.
@@ -286,4 +288,69 @@ test('an alert sent as HTML only is read from its words, and its Capture keeps t
   const [capture] = await s.seen(s.ashaPerson, 'capture')
   expect(capture).toMatchObject({ kind: 'finance.alert.hdfc.upi-debit', status: 'merged', raw_text: expect.stringContaining('Rs.<span style="font-weight:bold">350.00</span>') })
   expect(JSON.parse(capture.fields)).toEqual(html.fields)
+})
+
+test('each proposed Account says how many emails it was proposed from: two alerts for one payment are one Transaction and two emails (APP-29)', async () => {
+  const s = await start()
+  await s.arrives({ ...upi!, messageId: '<made-up-first@example.test>' })
+  await s.arrives({ ...upi!, messageId: '<made-up-second@example.test>' })
+  const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  expect([proposed!.transactions, proposed!.emails]).toEqual([1, 2])
+})
+
+test("each Account shows its last alert email's own date, and warns from the 30th day with statement rows but no alert (APP-32, #55 review finding 9)", async () => {
+  const s = await start()
+  await s.arrives()
+  const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  await s.app.request(`/api/finance/accounts/${proposed!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: null, private: false })))
+  const account = async () => (await s.get<{ accounts: { lastAlertOn: string | null; alertsMissing: boolean }[] }>('/api/finance/accounts')).accounts[0]!
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: false })
+  // The same payment's alert again, dated two days on: it joins the Transaction of the 5th, and is the last alert, of the 7th.
+  await s.arrives({ ...upi!, text: upi!.text!.replace('on 05-12-26', 'on 07-12-26'), messageId: '<made-up-later-copy@example.test>' })
+  expect((await s.get<{ transactions: unknown[] }>(`/api/finance/transactions?accountId=${proposed!.id}`)).transactions).toHaveLength(1)
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-07', alertsMissing: false })
+
+  // Long after, with alerts only: nothing to compare them with.
+  s.clock.now = Date.parse('2027-01-20T10:00:00Z')
+  expect(await account()).toMatchObject({ alertsMissing: false })
+
+  // A statement row: a Transaction from a Capture that came from a Document (#48 writes these).
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(await madeUpPdf('Made-up statement'))], 'statement.pdf', { type: 'application/pdf' }))
+  form.set('private', 'false')
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
+  const db: Kysely<any> = s.db // Finance's tables, which the core's Database type does not name
+  const capture = await s.db.selectFrom('capture').select('id').where('document_id', 'is not', null).executeTakeFirstOrThrow()
+  const transactionId = 'made-up-statement-row'
+  await db.insertInto('transaction').values({ id: transactionId, account_id: proposed!.id, on_date: '2027-01-02', at_time: null, amount_minor: 10_000, currency: 'INR', direction: 'debit', description: 'MADE-UP SHOP', spender_id: null, notes: null, status: 'confirmed', original_amount_minor: null, original_currency: null, reference: null, refund_of: null, payee_id: null, alias_id: null, category_id: null }).execute()
+  await db.insertInto('transaction_capture').values({ id: 'made-up-link', transaction_id: transactionId, capture_id: capture.id }).execute()
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-07', alertsMissing: true })
+
+  // The 29th day after the last alert: no warning yet. The 30th: the warning.
+  s.clock.now = Date.parse('2027-01-05T10:00:00Z')
+  expect(await account()).toMatchObject({ alertsMissing: false })
+  s.clock.now = Date.parse('2027-01-06T10:00:00Z')
+  expect(await account()).toMatchObject({ alertsMissing: true })
+})
+
+test('an email waiting in duplicate Review on a proposal counts among its emails; a Document does not (APP-29, #55 review finding 8)', async () => {
+  const s = await start()
+  // A NACH alert names a mandate, not a payment, so the same alert twice cannot be told apart: the second waits in Review.
+  const [nach] = hdfcNachDebit.fixtures
+  await s.arrives({ ...nach!, messageId: '<made-up-nach-1@example.test>' })
+  await s.arrives({ ...nach!, messageId: '<made-up-nach-2@example.test>' })
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.duplicate'])
+  const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  expect([proposed!.transactions, proposed!.emails]).toEqual([1, 2])
+
+  // A statement row behind the same Transaction is no email.
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(await madeUpPdf('Made-up statement'))], 'statement.pdf', { type: 'application/pdf' }))
+  form.set('private', 'true')
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
+  const db: Kysely<any> = s.db // Finance's tables, which the core's Database type does not name
+  const capture = await db.selectFrom('capture').select('id').where('document_id', 'is not', null).executeTakeFirstOrThrow()
+  const transaction = await db.selectFrom('transaction').select('id').where('account_id', '=', proposed!.id).executeTakeFirstOrThrow()
+  await db.insertInto('transaction_capture').values({ id: 'made-up-statement-link', transaction_id: transaction.id, capture_id: capture.id }).execute()
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed[0]!.emails).toBe(2)
 })

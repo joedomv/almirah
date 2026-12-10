@@ -100,6 +100,7 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `GET /api/sources/gmail/callback` | Google's redirect. Needs no session: a one-use `state`, ten minutes long, says who started. Holds the agreed account for that Member and redirects to Manage → Sources with `?gmail=confirm`, or `?gmail=failed` |
 | `POST /api/sources/gmail/confirm` | The signed-in Member connects the account waiting for them (404 when none is) |
 | `DELETE /api/sources/gmail/pending` | The signed-in Member discards the account waiting for them |
+| `GET /api/sources/gmail/found` | A Full Member's own inbox searched for the built-in senders not yet Tracked: each with how many emails and the earliest one's time (APP-28). Nothing is kept |
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
 | `GET /api/sources/senders` | Lists Tracked senders, each with the subjects the Viewer's own inbox had (`{ id, subject, verdict, decidedBy, needsRule }`) and `fromOthers`, how many more other Members' inboxes had |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
@@ -108,7 +109,7 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `GET /api/sources/discovered/:id` | A sender suggested to the Viewer, by its Review item: `{ id, address, area, subjects, canTrack }`; 404 for anyone else's |
 | `POST /api/sources/discovered/:id` | The Viewer answers it: `{ answer: "track" \| "ignore" \| "later" }`, 204, and the suggestion's Capture is deleted; Track is 403 for a Limited Member; 404 for anyone else's |
 | `PATCH /api/sources/verdicts/:id` | A Full Member sets the verdict of a subject their own inbox had: `{ verdict: "read" \| "ignore" }`; 404 for any other |
-| `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims |
+| `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims, 409 `{ error, needs: "backups" }` before backups are chosen (APP-26) |
 | `GET /api/documents` | Lists the Documents visible to the Viewer |
 | `GET /api/documents/:id/file` | A Document's file, as a download (404 for a Document the Viewer cannot see) |
 | `POST /api/documents/passwords` | Gives a password for the Viewer's locked PDFs: `{ opened }`, or 422 when it opens none, and then nothing is stored. A body over 4 KB is refused (413) before it is read; after five wrong passwords in 15 minutes, or while one of theirs is being checked, the Person gets 429. A Person's password checks and uploads are worked on one at a time |

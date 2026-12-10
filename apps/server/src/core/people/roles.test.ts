@@ -58,6 +58,7 @@ const ownThings: Record<string, string> = {
   'PUT /api/ask/ai': 'their own AI switch (ASK-17)',
   'DELETE /api/ask/conversations/:id': 'their own conversations (ASK-18)',
   'DELETE /api/ask/conversations': 'their own conversations (ASK-18)',
+  'PATCH /api/onboarding': 'their own "Get started" card (APP-25)',
 }
 
 test("a Limited Member's request to every endpoint that changes something shared is refused (HH-30, acceptance 12)", async () => {

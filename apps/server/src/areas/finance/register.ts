@@ -2,7 +2,7 @@ import type { Core } from '../../core/core.ts'
 import { billsDaily, BILLS_EVERY_MS } from './bills-daily.ts'
 import { asking } from './ask-tools.ts'
 import { categoriseRun } from './categorise-job.ts'
-import { capturing } from './proposed.ts'
+import { capturing, confirmAccounts } from './proposed.ts'
 import { questioned } from './questions.ts'
 import { routes } from './routes.ts'
 import { tables } from './schema/tables.ts'
@@ -20,5 +20,7 @@ export function register(core: Core) {
   core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily(core.today))
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
   core.ask(asking(core))
+  // APP-24: "Confirm Accounts" on the Get started card.
+  core.gettingStarted(confirmAccounts)
   return routes(core)
 }

@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { ExpressionBuilder } from 'kysely'
+import { sql, type ExpressionBuilder } from 'kysely'
 import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
@@ -194,24 +194,50 @@ const columns = (input: AccountEdit) => ({
   ...(input.inTotals !== undefined && { in_totals: input.inTotals ? 1 : 0 }),
 })
 
-/** The Accounts the Viewer can see, each with its newest Balance snapshot. */
-async function accounts(scoped: Scoped<Tables>) {
-  // The newest snapshot of the Account in the outer query; the caller picks its column.
-  const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
-    eb
-      .selectFrom('balance_snapshot')
-      .whereRef('balance_snapshot.account_id', '=', 'account.id')
-      .orderBy('balance_snapshot.on_date', 'desc')
-      .orderBy('balance_snapshot.id', 'desc')
-      .limit(1)
+/** APP-32: an Account with statement rows but no alert for this many days may not be getting its alerts in this inbox. */
+const ALERTS_MISSING_DAYS = 30
+
+/**
+ * The Captures of the Account in the outer query: those behind its Transactions, and those waiting in duplicate Review on
+ * it (`capture_account`). With `fromDocuments` false, its emails (an alert is a Capture from no Document); true, its
+ * statement rows (#48). APP-29, APP-32.
+ */
+const capturesOf = (eb: ExpressionBuilder<Tables, 'account'>, fromDocuments: boolean) =>
+  eb
+    .selectFrom('capture')
+    .where('capture.document_id', fromDocuments ? 'is not' : 'is', null)
+    .where((or) =>
+      or.or([
+        or('capture.id', 'in', or.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').whereRef('transaction.account_id', '=', 'account.id').select('transaction_capture.capture_id')),
+        or('capture.id', 'in', or.selectFrom('capture_account').whereRef('capture_account.account_id', '=', 'account.id').select('capture_account.capture_id')),
+      ]),
+    )
+
+/** The newest Balance snapshot of the Account in the outer query; the caller picks its column. */
+const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
+  eb.selectFrom('balance_snapshot').whereRef('balance_snapshot.account_id', '=', 'account.id').orderBy('balance_snapshot.on_date', 'desc').orderBy('balance_snapshot.id', 'desc').limit(1)
+
+/** The Accounts the Viewer can see, each with its newest Balance snapshot and its last alert email (APP-32). */
+async function accounts(scoped: Scoped<Tables>, today: string) {
   const rows = await scoped
     .selectFrom('account')
     .selectAll('account')
-    .select((eb) => [newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'), newest(eb).select('balance_snapshot.on_date').as('balance_on')])
+    .select((eb) => [
+      newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'),
+      newest(eb).select('balance_snapshot.on_date').as('balance_on'),
+      // The day the alert itself gave: a backfilled alert counts from when it was sent, not when it was fetched, and an
+      // alert that joined an earlier Transaction keeps its own day (#55 review finding 9).
+      capturesOf(eb, false)
+        .select((m) => m.fn.max(sql<string>`json_extract(capture.fields, '$.date')`).as('on'))
+        .as('last_alert_on'),
+      eb.exists(capturesOf(eb, true).select('capture.id')).as('has_statement_rows'),
+    ])
     .where('account.proposed_for', 'is', null)
     .orderBy('account.id')
     .execute()
   const identifiers = await identifiersOf(scoped, rows.map((row) => row.id))
+  // The day ALERTS_MISSING_DAYS before today: an alert on it or before is that many days old or more.
+  const quietSince = new Date(Date.parse(today) - ALERTS_MISSING_DAYS * 86_400_000).toISOString().slice(0, 10)
   return rows.map((row) => ({
     id: row.id,
     name: row.name,
@@ -224,6 +250,8 @@ async function accounts(scoped: Scoped<Tables>) {
     balanceMinor: row.balance_minor,
     balanceOn: row.balance_on,
     identifiers: identifiers(row.id),
+    lastAlertOn: row.last_alert_on ?? null,
+    alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') <= quietSince,
   }))
 }
 
@@ -254,7 +282,7 @@ export function routes(core: Core) {
     .use(core.signedIn<Tables>())
     .route('/', catalogueRoutes(core))
     .route('/', billRoutes(core))
-    .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
+    .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped, core.today()), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
     // TXN-5: an Account added by hand, with its balance today if given.
     .post(
       '/accounts',
@@ -314,11 +342,13 @@ export function routes(core: Core) {
         .selectFrom('account')
         .select(['account.id', 'account.name', 'account.institution', 'account.kind', 'account.currency'])
         .select((eb) => eb.selectFrom('transaction').whereRef('transaction.account_id', '=', 'account.id').select((count) => count.fn.countAll<number>().as('n')).as('transactions'))
+        // APP-29: the emails it was proposed from, waiting in Review on it too; never a Document's (#55 review finding 8).
+        .select((eb) => capturesOf(eb, false).select((count) => count.fn.countAll<number>().as('n')).as('emails'))
         .where('account.proposed_for', 'is not', null)
         .orderBy('account.id')
         .execute()
       const identifiers = await identifiersOf(c.var.scoped, rows.map((row) => row.id))
-      return c.json({ proposed: rows.map((row) => ({ ...row, transactions: Number(row.transactions ?? 0), identifiers: identifiers(row.id) })) }, 200)
+      return c.json({ proposed: rows.map((row) => ({ ...row, transactions: Number(row.transactions ?? 0), emails: Number(row.emails ?? 0), identifiers: identifiers(row.id) })) }, 200)
     })
     // TXN-8: the Member names it, gives it an Owner and a Private setting; or it is one of their Accounts already, which takes its identifier and Transactions.
     .post(
@@ -559,15 +589,27 @@ export function routes(core: Core) {
     .get('/net-worth', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
       const { persons } = c.req.valid('query')
       const scope = persons?.split(',').filter(Boolean)
+      // Only what a total needs: no identifiers or alert lookups, which the Accounts list alone shows (#55 review finding 12).
+      const rows = await c.var.scoped
+        .selectFrom('account')
+        .select(['account.kind', 'account.currency', 'account.owner_id', 'account.in_totals'])
+        .select((eb) => newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'))
+        .where('account.proposed_for', 'is', null)
+        .execute()
       const totals = new Map<string, number>()
-      for (const account of await accounts(c.var.scoped)) {
-        if (!account.inTotals || account.balanceMinor === null) continue
-        if (scope && !scope.includes(account.ownerId ?? '')) continue
-        const signed = debts.includes(account.kind) ? -account.balanceMinor : account.balanceMinor
+      for (const account of rows) {
+        if (!account.in_totals || account.balance_minor === null) continue
+        if (scope && !scope.includes(account.owner_id ?? '')) continue
+        const signed = debts.includes(account.kind) ? -account.balance_minor : account.balance_minor
         totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
       }
       return c.json(
-        { totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })), asVisibleToYou: await c.var.scoped.hidesAny('account') },
+        {
+          totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
+          asVisibleToYou: await c.var.scoped.hidesAny('account'),
+          // APP-31: whether the Viewer sees any Account at all, whatever the scope, so Home says how to begin until one exists.
+          hasAccounts: rows.length > 0,
+        },
         200,
       )
     })

@@ -141,6 +141,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PUT /api/ask/ai': { body: { on: true } },
   'DELETE /api/ask/conversations/:id': { body: {} },
   'DELETE /api/ask/conversations': { body: {} },
+  // Each Member's own card (APP-25): skipping a step every Member has.
+  'PATCH /api/onboarding': { body: { skip: 'pdf-passwords' } },
   // Status (OPS-35): the disk's free space changes by itself between the two servers' reads; nothing else may differ.
   'GET /api/status': { body: undefined, ignore: ['freeBytes'] },
 }
@@ -276,6 +278,8 @@ async function world(privateIds?: Record<string, string>) {
       if (table === 'guardian') row.guardian_id = asha.personId
       // One setting per Member, and one choice per sender: Asha's Private ones are other rows.
       if (table === 'member_ai' && !isPrivate) row.person_id = meera
+      // A card is held for its Member alone, like a conversation: the open one is Ravi's (APP-25).
+      if (table === 'onboarding' && !isPrivate) row.person_id = ravi.personId
       if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
       // A conversation is held for its Member alone: the open one is Ravi's, so he has one to see (ASK-18).
       if (table === 'conversation' && !isPrivate) row.person_id = ravi.personId
@@ -591,7 +595,7 @@ test('Status tells a Limited Member nothing, not even how many connections, targ
 })
 
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
-  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true })
+  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
 })
 
@@ -641,9 +645,9 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
   const last = 'GET /api/finance/net-worth (again, after the changes)'
   // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
-  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true })
-  expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
-  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
+  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
+  expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
+  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
 })
 
 test("a Private payment's Payee, alias and rule reach nobody else, by any route, list, search or count, though the shared side has a Payee of the same name; the two never merge (CAT-1, open question 3)", async () => {

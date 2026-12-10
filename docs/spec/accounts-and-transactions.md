@@ -96,7 +96,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | Endpoint | Does |
 |---|---|
 | `GET /api/finance/accounts`, `POST`, `PATCH /:id` | List, add, edit Accounts |
-| `GET /api/finance/net-worth` | What the Viewer's Accounts are worth, one total per currency until #57. `persons=` counts only those Persons' Accounts (APP-8) |
+| `GET /api/finance/net-worth` | What the Viewer's Accounts are worth, one total per currency until #57. `persons=` counts only those Persons' Accounts (APP-8). `hasAccounts`: whether the Viewer sees any Account at all, whatever `persons`, so Home says how to begin until one exists (APP-31) |
 | `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts: the Viewer's own. Confirm takes `{ name, ownerId, private }` (and optionally `kind`, `institution`, `inTotals`), or `{ accountId }` to attach the identifier to an Account they have |
 | `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope. (Built so far: `?accountId=`, required.) Each Transaction lists its Captures' ids, oldest first |
 | `PATCH /api/finance/transactions/:id` | A Member's edits, each recorded as set by them (TXN-14). (Built so far: `spenderId`, `notes`, `refundOf`, `payeeId`, `categoryId`, and `always`, which makes the Category its Payee's rule, CAT-9.) |

@@ -20,7 +20,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true, found = [] as (typeof hdfc & { count: number; earliest: number })[], backupsFirst = false } = {}) {
   const calls: string[] = []
   fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -30,6 +30,10 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
     if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
+    if (request.method === 'GET' && path === '/api/sources/gmail/found') return Response.json({ found: found.filter((f) => builtIn.some((b) => b.address === f.address)) })
+    // APP-26: the server's refusal until backups are chosen.
+    const notYet = { error: 'No Source can be connected, and nothing uploaded, before backups are set up: a Full Member must choose a backup target in Manage → Backups, or choose "later" there.', needs: 'backups' }
+    if (backupsFirst && (path === '/api/sources/gmail/connect' || path === '/api/sources/gmail/confirm')) return Response.json(notYet, { status: 409 })
     if (path === '/api/sources/gmail/connect') return Response.json({ url: consent })
     if (path === '/api/sources/discovery') {
       if (request.method === 'PUT') discovery = JSON.parse(body).on
@@ -289,4 +293,37 @@ test('a Member who may not Track is offered Ignore and Ask later only (review fi
   await settled()
   screen.getByRole('button', { name: 'Ignore statements@samplecard.example' })
   expect(screen.queryByRole('button', { name: 'Track statements@samplecard.example' })).toBeNull()
+})
+
+test("the built-in senders found in the Member's own Gmail are listed with a count and the earliest date, until Tracked (APP-28)", async () => {
+  server({ found: [{ ...hdfc, count: 3, earliest: Date.parse('2025-01-15T12:00:00Z') }] })
+  render(<Sources personId="p1" full open={() => {}} />)
+  await settled()
+  const list = screen.getByRole('list', { name: 'Found in your Gmail' })
+  expect(within(list).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['HDFC Bank (hdfcbank.net): 3 emails, the earliest from 2025-01-15.'])
+  fireEvent.click(screen.getByRole('button', { name: 'Track HDFC Bank (hdfcbank.net)' }))
+  await settled()
+  screen.getByText('hdfcbank.net, finance, built in, added by Asha Example')
+  await settled()
+  expect(screen.queryByRole('list', { name: 'Found in your Gmail' })).toBeNull()
+})
+
+test.each([
+  ['a Full Member is sent to Backups', true],
+  ['a Limited Member is told to ask a Full Member', false],
+])("refused until backups are set up, Sources says the server's reason: %s (APP-26, #55 review finding 3)", async (_who, full) => {
+  server({ connections: [], pending: 'asha@example.test', backupsFirst: true })
+  render(<Sources personId="p1" full={full} open={() => {}} outcome="confirm" />)
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Connect asha@example.test' }))
+  await settled()
+  expect(screen.getByText(/before backups are set up: a Full Member must choose a backup target in Manage → Backups/)).toBeTruthy()
+  if (full) expect(screen.getByRole('link', { name: 'Set up backups' }).getAttribute('href')).toBe('/manage/backups')
+  else {
+    expect(screen.getByText('Ask a Full Member to set up backups.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Set up backups' })).toBeNull()
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Connect my Gmail' }))
+  await settled()
+  expect(screen.getAllByText(/before backups are set up/)).toHaveLength(1)
 })

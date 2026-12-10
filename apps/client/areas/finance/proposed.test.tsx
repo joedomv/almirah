@@ -19,7 +19,7 @@ const people = [
   { id: 'p1', name: 'Asha Example' },
   { id: 'p2', name: 'Ravi Example' },
 ]
-const proposal = { id: 'a1', name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 2 }
+const proposal = { id: 'a1', name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 2, emails: 3 }
 const joint = { id: 'a2', name: 'Made-up joint savings', kind: 'savings', institution: 'HDFC Bank', currency: 'INR', ownerId: null, private: false, inTotals: true, balanceMinor: null, balanceOn: null, identifiers: [] }
 const paid = { id: 't1', accountId: 'a2', date: '2026-12-05', time: null, amountMinor: 20_000, currency: 'INR', direction: 'debit', description: 'RAVI KUMAR', spenderId: 'p1', notes: null, status: 'provisional', originalAmountMinor: null, originalCurrency: null, captures: ['c1'] }
 
@@ -51,11 +51,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('a proposed Account says where it came from and how many Transactions wait in it (TXN-6, TXN-7)', async () => {
+test('a proposed Account says where it came from and how many emails and Transactions wait in it (TXN-6, TXN-7, APP-29)', async () => {
   server()
   show(<ProposedAccounts />)
   await settled()
-  expect(screen.getByText('HDFC Bank account ending 9914, found in your Gmail, with 2 Transactions. Only you can see it until you confirm it.')).toBeTruthy()
+  expect(screen.getByText('HDFC Bank account ending 9914, found in 3 emails in your Gmail, with 2 Transactions. Only you can see it until you confirm it.')).toBeTruthy()
 })
 
 test('the Member confirms it with a name, an Owner and a Private setting, Private and their own unless they choose otherwise (TXN-8)', async () => {

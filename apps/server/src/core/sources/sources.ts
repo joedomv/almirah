@@ -8,6 +8,7 @@ import { MAX_FILE, Unfit, type Checked, type Documents, type DocumentTables } fr
 import type { Database, Db } from '../db/open.ts'
 import type { Models } from '../ai/models.ts'
 import type { Jobs } from '../jobs/jobs.ts'
+import { backupsFirst } from '../backups/first.ts'
 import { anyone } from '../people/roles.ts'
 import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
@@ -87,10 +88,17 @@ interface Fetch {
   ids?: string[]
 }
 
+/** Whether a Member's history is still loading (APP-30): a fetch for chosen senders, the backfill, is still queued for them. */
+/**
+ * Whether a Member's history is still loading on their current connection (APP-30): a fetch for chosen senders, a
+ * backfill, is queued for that connection. Only that Member's jobs are read (review finding 1).
+ */
+export const historyLoading = (jobs: Jobs) => async (personId: string, connectionId: string) =>
+  (await jobs.queuedFor('gmail-fetch', personId)).some((job) => typeof job === 'object' && job !== null && 'connectionId' in job && job.connectionId === connectionId && 'senders' in job)
+
 /** The connection a fetch started with is gone, or its Member has left: the work stops, and nothing is written. */
 class Gone extends SafeError {}
 
-const notChosen = 'No Source can be connected before backups are set up: a Full Member must choose a backup target in Manage → Backups, or choose "later" there.'
 
 export interface SourcesOptions {
   db: Db
@@ -256,6 +264,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         const live = await write.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
         if (!live || !(await activeMember(job.personId, trx))) throw new Gone('The Gmail connection is gone.')
         await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
+        // APP-30: the progress the Member is shown, counted with the message, in the same transaction.
+        await trx.updateTable('gmail_connection').set((eb) => ({ handled: eb('handled', '+', 1) })).where('id', '=', job.connectionId).execute()
         // Private, like the message's Capture, until its Owner shares it.
         for (const file of files) await documents.record(visibility.writerIn<DocumentTables>(viewer, trx), file, { ownerId: job.personId, isPrivate: true, source: 'gmail' }, now())
         // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.
@@ -330,6 +340,11 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       await scoped.update('gmail_connection', connection.id, { status: 'rejected', rejected_at: now() })
       log('A Gmail connection was refused by Google; its Member is asked to reconnect.')
     }
+  },
+  // A backfill that failed for good (OPS-32): its connection's history is not all loaded, and the card says so (APP-30).
+  // Bookkeeping, like `handled`: written for the connection by id, read only through the Member's scope.
+  async (job) => {
+    if (job.senders) await db.updateTable('gmail_connection').set({ history_failed: 1 }).where('id', '=', job.connectionId).execute()
   })
 
   const originOf = (requestUrl: string) => publicUrl ?? new URL(requestUrl).origin
@@ -364,7 +379,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       })
       // CAP-1: where to send the Member to agree. Google sends them back to the callback below.
       .post('/gmail/connect', core.signedIn<SourcesTables>(), async (c) => {
-        if (!(await backupsChosen())) return c.json({ error: notChosen }, 409)
+        if (!(await backupsChosen())) return c.json(backupsFirst, 409)
         const client = await googleClient()
         if (!client) return c.json({ error: 'Gmail cannot be connected yet: a Full Member must first follow the Google setup guide in Manage → Sources.' }, 409)
         if (!googleAccepts(originOf(c.req.url))) {
@@ -401,7 +416,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       // CAP-1: the Member confirms the account waiting for them. Only this keeps the token and starts fetching.
       .post('/gmail/confirm', core.signedIn<SourcesTables>(), async (c) => {
         const { viewer } = c.var
-        if (!(await backupsChosen())) return c.json({ error: notChosen }, 409)
+        if (!(await backupsChosen())) return c.json(backupsFirst, 409)
         const waiting = pendingFor(viewer.personId)
         pending.delete(viewer.personId)
         if (!waiting) return c.json({ error: 'No Gmail account is waiting to be connected. Connect Gmail again.' }, 404)
@@ -442,6 +457,35 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         })
         if (mine) accessTokens.delete(mine)
         return c.body(null, 204)
+      })
+      // APP-28: the built-in senders not yet Tracked that the Member's own inbox has mail from, for a Full Member to confirm
+      // (CAP-6, CAP-33). Asked of Gmail on each read, nothing kept: ids, then each message's From and date, never a body.
+      .get('/gmail/found', core.signedIn<SourcesTables>('full'), async (c) => {
+        const { personId } = c.var.viewer
+        const connection = await c.var.scoped.selectFrom('gmail_connection').select('id').where('person_id', '=', personId).where('status', '=', 'connected').executeTakeFirst()
+        if (!connection) return c.json({ found: [] }, 200)
+        // Read as this Full Member sees the list, not under its internal use (#55 review finding 1).
+        const tracked = (await c.var.scoped.selectFrom('tracked_sender').select('address').execute()).map((s) => s.address)
+        const box = mailbox(connection.id, personId)
+        try {
+          const found = []
+          for (const sender of builtInSenders.filter((b) => !tracked.includes(b.address)).sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))) {
+            // The search only narrows: each hit's From is checked as the fetch job checks it, and the earliest is taken
+            // over every match, whatever order Gmail lists them in (#55 review finding 7).
+            // shortcut: one headers request per hit, ten at a time, on every read; for an inbox with years of alerts, keep the result from a job instead.
+            const ids = await box.search(`from:${sender.address}`)
+            const dates: number[] = []
+            for (let i = 0; i < ids.length; i += 10) {
+              const heads = await Promise.all(ids.slice(i, i + 10).map((id) => box.headers(id)))
+              for (const head of heads) if (isFrom(addressOf(header(head.payload, 'From') ?? ''), sender.address)) dates.push(Number(head.internalDate))
+            }
+            if (dates.length) found.push({ ...sender, count: dates.length, earliest: dates.reduce((a, b) => Math.min(a, b)) })
+          }
+          return c.json({ found }, 200)
+        } catch (e) {
+          log(`Searching Gmail for built-in senders failed: ${safeMessage(e)}`)
+          return c.json({ error: 'Gmail could not be searched just now. Try again later.' }, 502)
+        }
       })
       .get('/senders', core.signedIn<SourcesTables>(), async (c) => {
         const rows = await c.var.scoped

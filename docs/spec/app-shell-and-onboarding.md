@@ -41,7 +41,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Manage
 
-- **APP-15** Manage lists: People, Accounts, Sources, Documents, Categories, Areas, AI models, Backups, Devices and sign-in, and Status. A Limited Member sees only the sections they can use: Accounts, Sources, Documents, and Devices and sign-in.
+- **APP-15** Manage lists: Get started, People, Accounts, Sources, Documents, Categories, Areas, AI models, Backups, Devices and sign-in, and Status. A Limited Member sees only the sections they can use: Get started, Accounts, Sources, Documents, and Devices and sign-in.
 
 ### Private
 
@@ -65,21 +65,21 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Onboarding
 
-- **APP-24** After the first Member signs in, Home shows a "Get started" card with these steps: set up backups; invite the other Member; add Dependents and their Guardians; connect Gmail; confirm Tracked senders; confirm Accounts; PDF passwords; load history; connect INDmoney.
-- **APP-25** Steps can be done in any order or skipped, except backups. The card goes when every step is done or the Member dismisses it. It can be reopened from Manage.
-- **APP-26** Before any Source can be connected, a Full Member must choose a backup target and confirm they saved the backup password. Choosing "later" is allowed, and leaves a warning on Home until it is done. The warning is shown to Full Members, who can act on it. Until then, connecting Gmail is refused with a message pointing to Manage → Backups.
+- **APP-24** After the first Member signs in, Home shows a "Get started" card with these steps: set up backups; invite the other Member; add Dependents and their Guardians; connect Gmail; confirm Tracked senders; confirm Accounts; PDF passwords; load history; connect INDmoney. (Built in #55.) Each step links to the screen that does it, and its state (done, to do, skipped) is worked out from records that already exist, on every read: backups from the target and "later" (the Almirah's own fact); invite, when another Member has joined; Dependents, when a Dependent (a Person who is no Member) has a Guardian; Gmail, the Member's own connection; Tracked senders, when any sender is Tracked; Accounts, whenever no Proposed Account is held for the Member, so a new proposal makes it "to do" again; PDF passwords, when none of the Member's own Documents is locked; history, when no backfill of their current Gmail connection is queued and none failed for good. A step's counts are only ever the Member's own, and the card reads every record through the Member's scope and no other Member's jobs. Only a Member's skips and dismissal are kept; a skip or its undo changes that one step. A Limited Member's card has only what they can do: connect Gmail, confirm Accounts, PDF passwords and load history. The INDmoney step arrives with INDmoney (#59) and is not shown before.
+- **APP-25** Steps can be done in any order or skipped, except backups. The card goes when every step is done or skipped, or the Member dismisses it. It can be reopened from Manage → Get started, which always shows the checklist.
+- **APP-26** Before any Source can be connected, a Full Member must choose a backup target and confirm they saved the backup password. Choosing "later" is allowed, and leaves a warning on Home until it is done. The warning is shown to Full Members, who can act on it. Until then, connecting Gmail and uploading a Document (a Source too) are refused, before anything is kept, with a message pointing to Manage → Backups. Sources shows that message, with a link to Backups for a Full Member and "ask a Full Member" for a Limited Member.
 - **APP-27** An invited Member's card starts at "connect Gmail".
-- **APP-28** After Gmail connects, the Almirah lists the built-in senders it found mail from, with a count and the earliest date, for the Member to confirm.
+- **APP-28** After Gmail connects, the Almirah lists the built-in senders it found mail from, with a count and the earliest date, for the Member to confirm. (In Manage → Sources, for Full Members, who alone change the Tracked senders (CAP-33): the Member's own inbox is searched when they open it, and nothing is kept.)
 - **APP-29** It then lists proposed Accounts, each with its email count, for the Member to name and to set Owner and Private.
-- **APP-30** Loading history runs in the background and shows progress as a count of messages handled.
-- **APP-31** Before any data exists, Home shows the "Get started" card and a Finance card that says "Connect Gmail to begin". No sample data is shown.
-- **APP-32** Each Account shows the date of its last alert email. An Account with statement rows but no alert for 30 days shows a warning that alerts may not be reaching this inbox.
+- **APP-30** Loading history runs in the background and shows progress as a count of messages handled. (On the "load history" step: the messages the Member's Gmail connection has handled since it was made. A backfill that fails for good is said as such, not as loaded; connecting Gmail again starts over.)
+- **APP-31** Before any data exists, Home shows the "Get started" card and a Finance card that says "Connect Gmail to begin". No sample data is shown. (The Finance card shows no figure until the Viewer sees an Account; with nothing spent, Spending says "nothing" rather than a zero.)
+- **APP-32** Each Account shows the date of its last alert email. An Account with statement rows but no alert for 30 days shows a warning that alerts may not be reaching this inbox. (An alert is a Capture of the Account, behind its Transactions or waiting in duplicate Review on it, that came from no Document, and its date is the day that alert itself gave, even when it joined an earlier Transaction; a statement row is one whose Capture came from a Document, which #48 writes. The warning shows from the 30th day after the last alert.) A Proposed Account's email count (APP-29) counts the same alert Captures.
 
 ## Data
 
 | Table | Holds | Visibility |
 |---|---|---|
-| `onboarding` | Member, each step's state, dismissed or not | visible to that Member |
+| `onboarding` | Member, the steps they skipped, dismissed or not. Each step's state is worked out on read, not stored | held for that Member alone; goes when they leave |
 | `notification_item` | Area, kind, the record it is about, for which Member, state ("Needs you" items; not built yet) | to its Member, and only if they can see the record |
 | `review_item` | kind (starting with the Area's name, such as `finance.duplicate`), the Capture it is about, the Member it is meant for (none: anyone who sees the Capture). Deleted when decided or dismissed | held for its Member, and only while they can see its Capture. As ADR 0003 says, a Finance item about a confirmed Account is for its Owner, or for any Full Member when the Almirah owns it; one about a proposed Account, or a Capture on no Account yet, for the inbox's Member (built in #43) |
 | `pinned_document` | Member, Document | visible to that Member |
@@ -92,7 +92,8 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 | `GET /api/notifications`, `PATCH /:id` | "Needs you" items, and marking one done or dismissed |
 | `GET /api/review` | The Viewer's own Review items (`id`, `kind`), for Notifications and the badge on the bar |
 | `DELETE /api/review/:id` | Dismisses an item: its Capture is kept with status `ignored`. The Area's own route decides it (APP-14) |
-| `GET /api/onboarding`, `PATCH` | The checklist |
+| `GET /api/onboarding`, `PATCH` | The Member's own checklist: `{ show, dismissed, steps: [{ key, title, href, state, detail }] }`. `PATCH` takes one change: `{ dismissed }`, `{ skip }` or `{ unskip }`, a step key (400 for skipping backups) |
+| `GET /api/sources/gmail/found` | APP-28: the built-in senders not yet Tracked that the Full Member's own Gmail has mail from, each with `count` and `earliest` |
 | `PUT /api/documents/:id/pin`, `DELETE` | Pin and unpin |
 | `GET /api/sync` | What changed since a given time, for the offline copy |
 

@@ -9,6 +9,8 @@ interface Proposal {
   name: string
   institution: string | null
   transactions: number
+  /** APP-29: how many emails it was proposed from. */
+  emails: number
   identifiers: { type: string; value: string }[]
 }
 type Person = { id: string; name: string }
@@ -67,6 +69,7 @@ function Proposed({ proposal, people, accounts, onConfirmed }: { proposal: Propo
   const { busy, problem, submit } = useSubmit()
   const where = proposal.identifiers.map(identifierText).join(', ')
   const count = proposal.transactions === 1 ? '1 Transaction' : `${proposal.transactions} Transactions`
+  const emails = proposal.emails === 1 ? '1 email' : `${proposal.emails} emails`
 
   const confirm = () =>
     submit(async () => {
@@ -81,7 +84,7 @@ function Proposed({ proposal, people, accounts, onConfirmed }: { proposal: Propo
   return (
     <View style={{ gap: 8, borderWidth: 1, borderRadius: 8, padding: 12 }}>
       <Body>
-        {proposal.institution} {where}, found in your Gmail, with {count}. Only you can see it until you confirm it.
+        {proposal.institution} {where}, found in {emails} in your Gmail, with {count}. Only you can see it until you confirm it.
       </Body>
       {accounts.length > 0 && (
         <Choice

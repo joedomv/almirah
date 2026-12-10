@@ -31,6 +31,9 @@ interface Account {
   private: boolean
   inTotals: boolean
   balanceMinor: number | null
+  /** APP-32: the date its last alert email gave, and whether statement rows arrive without alerts. */
+  lastAlertOn?: string | null
+  alertsMissing?: boolean
 }
 
 // The Almirah as an Owner, in the Owner choice.
@@ -109,6 +112,8 @@ export function Accounts() {
                 {account.inTotals ? '' : '. Not in household totals'}
               </Text>
             </View>
+            <Body>{account.lastAlertOn ? `Last alert email: ${account.lastAlertOn}.` : 'No alert email yet.'}</Body>
+            {account.alertsMissing && <Body>{`Warning: ${account.name} has statement rows but no alert email for 30 days. Its alerts may not be reaching this inbox.`}</Body>}
             <Link href={{ pathname: '/manage/account', params: { id: account.id } }} accessibilityLabel={`Transactions of ${account.name}`}>
               <Body>Transactions</Body>
             </Link>

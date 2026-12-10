@@ -42,7 +42,7 @@ export interface Database {
   guardian: { id: string; person_id: string; guardian_id: string }
   job: { id: string; name: string; payload: string; run_at: number; attempts: Generated<number>; lease_until: number | null; status: Generated<'pending' | 'running' | 'failed'>; error: string | null }
   job_schedule: { id: string; every_ms: number; next_run_at: number }
-  gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null; discovery_after?: number | null; discovery_before?: number | null; discovery_page?: string | null }
+  gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null; discovery_after?: number | null; discovery_before?: number | null; discovery_page?: string | null; handled?: Generated<number>; history_failed?: Generated<number> }
   /** A sender a Member answered Ignore (until null) or Ask later (CAP-28). */
   dismissed_sender: { id: string; person_id: string; private: Generated<number>; address: string; until: number | null }
   /** A Member's AI settings: whether discovery runs for them (CAP-28), and whether Ask may send anything (ASK-17). */
@@ -84,6 +84,8 @@ export interface Database {
   /** A Document's file, by hash, already on a target (OPS-17). */
   document_copy: { id: string; target_id: string; hash: string; copied_at: number }
   /** A Member's conversation with Ask, held for them alone (ASK-18). */
+  /** A Member's "Get started" card: dismissed or not, and the steps they skipped, as a JSON list (APP-25). */
+  onboarding: { id: string; person_id: string; private: Generated<number>; dismissed: Generated<number>; skipped: Generated<string> }
   conversation: { id: string; person_id: string; private: Generated<number>; title: string; created_at: number }
   /** One question and its answer, with its links and withheld names as JSON (ASK-19). */
   message: { id: string; conversation_id: string; question: string; answer: string; links: string; used: string; withheld: string; as_visible: Generated<number>; local: Generated<number>; asked_at: number }

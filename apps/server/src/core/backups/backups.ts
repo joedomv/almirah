@@ -11,7 +11,7 @@ import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
-import type { Declaration, Visibility } from '../visibility/visibility.ts'
+import type { Declaration, Scoped, Visibility } from '../visibility/visibility.ts'
 import { checkTarget, createRclone, inSafe } from './rclone.ts'
 
 /** The backup password's secret (OPS-15, OPS-16), owned by the Almirah. */
@@ -34,6 +34,17 @@ export const backupTables: Record<string, Declaration> = {
 
 /** Where backups stand (APP-26): set up, put off by a Full Member, or not yet chosen. */
 export type BackupState = 'ready' | 'later' | 'none'
+
+/** Whether the backup password is set (OPS-16): a secret's name, never its value. */
+export const backupPasswordSet = async (secrets: Secrets) => (await secrets.names(ALMIRAH)).includes(PASSWORD)
+
+/** Where backups stand, as a Full Member reads it through their scope (APP-26): Manage → Backups and the Get started card agree. */
+export async function backupStateOf(scoped: Pick<Scoped<BackupTables>, 'selectFrom'>, passwordSet: boolean): Promise<BackupState> {
+  const target = await scoped.selectFrom('backup_target').select('id').executeTakeFirst()
+  if (target && passwordSet) return 'ready'
+  const almirah = await scoped.selectFrom('almirah').select('backups_later').executeTakeFirst()
+  return almirah?.backups_later ? 'later' : 'none'
+}
 
 /** Written last into a Snapshot's folder: without it the Snapshot is unfinished. */
 const COMPLETE = 'complete'
@@ -337,7 +348,7 @@ const fieldsOf = (body: unknown): Record<string, unknown> | undefined => (typeof
 
 /** `/api/backups`: Manage → Backups (OPS-14 to OPS-16, APP-26). Only a Full Member manages backups (HH-29). */
 export function backupsRoutes({ core, db, visibility, secrets, backups, timeZone }: { core: Core; db: Db; visibility: Visibility; secrets: Secrets; backups: Backups; timeZone: string }) {
-  const passwordSet = async () => (await secrets.names(ALMIRAH)).includes(PASSWORD)
+  const passwordSet = () => backupPasswordSet(secrets)
   return (
     new Hono<SignedIn<BackupTables>>()
       .use(core.signedIn<BackupTables>('full'))
@@ -356,8 +367,7 @@ export function backupsRoutes({ core, db, visibility, secrets, backups, timeZone
         }))
         // Where backups stand, from what this Viewer reads, so it always agrees with the list above.
         const isSet = await passwordSet()
-        const almirah = await c.var.scoped.selectFrom('almirah').select('backups_later').executeTakeFirst()
-        const state: BackupState = rows.length && isSet ? 'ready' : almirah?.backups_later ? 'later' : 'none'
+        const state = await backupStateOf(c.var.scoped, isSet)
         return c.json({ state, passwordSet: isSet, targets, timeZone }, 200)
       })
       // APP-26: "later". Connecting a Source is allowed, and Home warns until backups are set up.
