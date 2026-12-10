@@ -344,6 +344,15 @@ async function world(privateIds?: Record<string, string>) {
       shared: await db.selectFrom('payee').select(['id', 'category_id']).where('id', '=', shared.payee_id).executeTakeFirstOrThrow(),
     }
   }
+  // On the second only: a UPI payment from Asha's own Private Account to a person, on a day of its own, which asks her, its
+  // Spender, what it was for (CAT-13). Read now, as she sees it: her run ends with her leaving.
+  let neighbour: { item: string; view: string } | undefined
+  if (privateIds) {
+    await routed('9917', '100000000016', 64_200, 'MADE-UP NEIGHBOUR', '2026-02-10')
+    const capture = await finance.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').select('capture_id').where('transaction.description', '=', 'MADE-UP NEIGHBOUR').executeTakeFirstOrThrow()
+    const item = await finance.selectFrom('review_item').select('id').where('capture_id', '=', capture.capture_id).where('kind', '=', 'finance.payee-question').executeTakeFirstOrThrow()
+    neighbour = { item: item.id, view: await (await s.app.request(`/api/finance/review/${item.id}`, s.signedIn())).text() }
+  }
   // On the second only: Asha asks Ask, whose answer links her Private Accounts (ASK-12, ASK-18).
   if (privateIds) await s.app.request('/api/ask', s.signedIn(json({ question: 'Made-up question of Asha: what did I spend?' })))
   const kavi = await personOf('kavi@example.test')
@@ -361,7 +370,7 @@ async function world(privateIds?: Record<string, string>) {
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
   const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
-  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic, bills }
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic, bills, neighbour }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -648,6 +657,18 @@ test("a Bill suggested from Asha's Private Account's payments, and her Private B
     expect(counts.with[table], table).toBe(counts.without[table])
     expect(rows.stranger[table]).toEqual([])
   }
+})
+
+test("Asha's question about a Private payment to a person reaches nobody else: not its name, amount or item, by any route, nor in any count, the Notifications badge's included (CAT-13, APP-13)", () => {
+  const { item, view } = withPrivate.neighbour!
+  // It is real: Asha was asked, about that person and that amount.
+  expect(JSON.parse(view)).toMatchObject({ kind: 'finance.payee-question', questions: [{ payee: { name: 'Made-Up Neighbour' }, payments: [{ amountMinor: 64_200 }] }] })
+  expect(ashas['GET /api/review']!.raw).toContain(item)
+  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [item, 'Neighbour', 'NEIGHBOUR', '642']) expect(answer.raw, key).not.toContain(secret)
+  // The badge is the length of this list: Ravi's is the same on both servers.
+  const badge = (answer: { raw: string }) => JSON.parse(answer.raw).items.length
+  expect(badge(ravis.with['GET /api/review']!)).toBe(badge(ravis.without['GET /api/review']!))
+  expect(counts.with.review_item).toBe(counts.without.review_item)
 })
 
 test("Ravi may not link the Almirah's payment to a Bill of Kavi's, a Limited Member who cannot see it, and the Cycle stays as it was (ADR 0014, review finding 1)", async () => {
