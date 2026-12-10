@@ -527,3 +527,28 @@ test('a notice that moves one Cycle moves that one only: the next keeps to the s
   await daily(s)
   expect((await bills(s)).find((b) => b.id === suggested!.id)!.cycles.map((c) => c.dueOn)).toEqual(['2026-12-29', '2027-01-27'])
 })
+
+test('a notice for the day of a Cycle already paid moves no other Cycle onto it (review finding 10)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  const [suggested] = await suggestions(s)
+  await confirm(s, suggested!.id, { dueOn: '2026-12-07' })
+  await s.app.request(`/api/finance/bills/${suggested!.id}`, s.signedIn(json('PATCH', { every: 'days', everyDays: 7 })))
+  await patchCycle(s, (await cycleOf(s, suggested!.id))!.id, { status: 'paid' })
+  s.clock.now = Date.parse('2026-12-08T10:00:00Z')
+  await daily(s)
+  await s.arrives({ ...iciciSiUpcoming.fixtures[0]!, text: iciciSiUpcoming.fixtures[0]!.text!.replace('29/11/2026', '07/12/2026') })
+  expect((await bills(s)).find((b) => b.id === suggested!.id)!.cycles.map((c) => [c.dueOn, c.status])).toEqual([['2026-12-07', 'paid'], ['2026-12-14', 'upcoming']])
+})
+
+test('a notice under a new instruction id for the same Payee is a Bill of its own, not the old one\'s (review finding 10)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  const [first] = await suggestions(s)
+  await confirm(s, first!.id, { dueOn: '2026-12-27' })
+  await s.arrives({ ...iciciSiUpcoming.fixtures[0]!, text: iciciSiUpcoming.fixtures[0]!.text!.replace('29/11/2026', '28/12/2026').replace('Qw3rTy7UiO', 'Zx9cVb8NmL') })
+  expect((await bills(s)).find((b) => b.id === first!.id)!.cycles.map((c) => c.dueOn)).toEqual(['2026-12-27'])
+  expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([expect.objectContaining({ instruction: 'Zx9cVb8NmL', dueOn: '2026-12-28' })])
+})

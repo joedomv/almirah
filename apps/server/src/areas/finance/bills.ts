@@ -203,13 +203,22 @@ async function instructionsOf(write: Writer<Tables>, transactionId: string) {
   return [...new Set(instructions.filter((id) => id !== undefined))]
 }
 
-/** The Bill on an Account, in any state, a dismissed one too, with this instruction id or for this Payee (CAT-19). */
+/**
+ * The Bill on an Account, in any state, a dismissed one too (CAT-19): the one with this instruction id; else one for this
+ * Payee, but never one under another known instruction id, which is a Bill of its own (review finding 10).
+ */
 const billFor = (write: Writer<Tables>, accountId: string, match: { instruction?: string | null; payeeId?: string | null }) =>
   write
     .selectFrom('bill')
     .select(['id', 'status', 'expected_minor'])
     .where('account_id', '=', accountId)
-    .where((eb) => eb.or([...(match.instruction ? [eb('instruction', '=', match.instruction)] : []), ...(match.payeeId ? [eb('payee_id', '=', match.payeeId)] : []), eb.lit(false)]))
+    .where((eb) =>
+      eb.or([
+        ...(match.instruction ? [eb('instruction', '=', match.instruction)] : []),
+        ...(match.payeeId ? [eb.and([eb('payee_id', '=', match.payeeId), ...(match.instruction ? [eb('instruction', 'is', null)] : [])])] : []),
+        eb.lit(false),
+      ]),
+    )
     .orderBy('id')
     .executeTakeFirst()
 
@@ -250,6 +259,12 @@ export async function upcoming(write: Writer<Tables>, accountId: string, fields:
   } else if (bill.status === 'suggested') {
     await write.update('bill', bill.id, { expected_minor: amountMinor, first_due: date })
   } else if (bill.status !== 'dismissed') {
+    // A Cycle on that very day is the one it is about, paid or not: only its amount, while open, can change (review finding 10).
+    const same = await write.selectFrom('cycle').select(['id', 'status', 'set_by']).where('bill_id', '=', bill.id).where('due_on', '=', date).executeTakeFirst()
+    if (same) {
+      if (same.status === 'open' && same.set_by === 'code') await write.update('cycle', same.id, { expected_minor: amountMinor })
+      return 'merged'
+    }
     const near = await write
       .selectFrom('cycle')
       .select(['id', 'due_on'])
@@ -261,7 +276,7 @@ export async function upcoming(write: Writer<Tables>, accountId: string, fields:
       .execute()
     const cycle = near.sort((a, b) => Math.abs(Date.parse(a.due_on) - Date.parse(date)) - Math.abs(Date.parse(b.due_on) - Date.parse(date)))[0]
     if (cycle) await write.update('cycle', cycle.id, { due_on: date, expected_minor: amountMinor })
-    else if (!(await write.selectFrom('cycle').select('id').where('bill_id', '=', bill.id).where('due_on', '=', date).executeTakeFirst())) {
+    else if (!(await write.selectFrom('cycle').select('id').where('bill_id', '=', bill.id).where('scheduled_on', '=', date).executeTakeFirst())) {
       await firstCycle(write, { id: bill.id, expected_minor: amountMinor }, date)
     }
   }
