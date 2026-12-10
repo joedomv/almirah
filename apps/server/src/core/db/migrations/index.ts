@@ -33,6 +33,6 @@ export const migrations: Record<string, Migration> = {
   '0016_documents': m0016,
   '0019_hourly_job': m0019,
   '0020_backups': m0020,
-  // 0021 is Finance's.
+  // 0021 is left for #50's Finance migration, finished beside this one.
   '0022_discovery': m0022,
 }
