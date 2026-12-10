@@ -438,3 +438,21 @@ test("merging Payees leaves a Transaction whose Payee a Member chose where it is
   expect((await to(s, account, 'SAMPLE GARMENTS')).payee!.id).toBe(widgets.payee!.id)
   expect((await to(s, account, 'SAMPLE WIDGETS LTD')).payee!.id).toBe(garments.payee!.id)
 })
+
+test('linking a Transfer clears a Category either side had, with no Review item, and nobody gives it one again, not even a Member who cannot see the link (CAT-6, acceptance 11, review findings 5, 15)', async () => {
+  const s = await startWithAlerts()
+  const family = await accountEnding(s, '2204', false)
+  const own = await accountEnding(s, '2205', true)
+  await s.arrives(paidFrom('2204', 'SAMPLE GARMENTS', '100000000871', '15,000.00'))
+  const debit = await to(s, family, 'SAMPLE GARMENTS')
+  await s.app.request(`/api/finance/transactions/${debit.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Clothing & footwear') })))
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  await asha.insert('transaction', { id: 'made-up-credit', account_id: own, on_date: '2026-12-05', amount_minor: 1_500_000, currency: 'INR', direction: 'credit', status: 'provisional' })
+  expect((await s.app.request('/api/finance/transfers', s.signedIn(json('POST', { debitId: debit.id, creditId: 'made-up-credit' })))).status).toBe(201)
+  expect((await to(s, family, 'SAMPLE GARMENTS')).category).toBeNull()
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.category')).toEqual([])
+  // Asha sees the link and is told; Ravi, who cannot see her Private side, gets no Category on it either.
+  expect((await s.app.request(`/api/finance/transactions/${debit.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Electronics') })))).status).toBe(400)
+  await s.app.request(`/api/finance/transactions/${debit.id}`, s.asRavi(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Electronics') })))
+  expect((await to(s, family, 'SAMPLE GARMENTS')).category).toBeNull()
+})
