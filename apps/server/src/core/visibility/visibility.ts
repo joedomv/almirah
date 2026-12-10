@@ -85,6 +85,17 @@ export interface Writer<DB> {
   update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
   /** Deletes a record by id. False when the Viewer can see no such record. Throws `Refused` while another record refers to it. */
   delete<T extends keyof DB & string>(table: T, id: string): Promise<boolean>
+  /**
+   * Whether every Member who has not left and sees record `id` of `table` also sees each of `others`, as each of them
+   * would. For a rule that must tell nobody of a record they cannot see (ADR 0014: a Bill shown paid by a payment). False
+   * when one of `others` does not exist.
+   */
+  alsoSeen(table: keyof DB & string, id: string, others: readonly { table: keyof DB & string; id: string }[]): Promise<boolean>
+  /**
+   * The ids of the records of `table` whose `columns` name `id`, whether this Viewer sees them or not: for such a rule
+   * (the legs of a Transfer), never for an answer.
+   */
+  linked(table: keyof DB & string, columns: readonly string[], id: string): Promise<string[]>
 }
 
 /** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
@@ -319,8 +330,31 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         throw e
       }
     }
+    // Every Member who has not left, as the Viewer each is (`viewerOf` in core/people), read on this connection.
+    const everyone = async (): Promise<Viewer[]> => {
+      const members: { personId: string; role: string }[] = await conn.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).execute()
+      const guardians: { person_id: string; guardian_id: string }[] = await conn.selectFrom('guardian').select(['person_id', 'guardian_id']).execute()
+      return members.map(({ personId, role }) => (role === 'full' ? { personId, role, guardianOf: guardians.filter((g) => g.guardian_id === personId).map((g) => g.person_id) } : { personId, role: 'limited', guardianOf: [] }))
+    }
+    const sees = async (who: Viewer, table: string, id: string) => (await conn.selectFrom(table).select(`${table}.id`).where(`${table}.id`, '=', id).where(visible(who, table)).executeTakeFirst()) !== undefined
     return {
       viewer,
+      async alsoSeen(table: string, id: string, others: readonly { table: string; id: string }[]) {
+        for (const other of others) {
+          declarationOf(other.table)
+          if (!(await conn.selectFrom(other.table).select('id').where('id', '=', other.id).executeTakeFirst())) return false
+        }
+        for (const who of await everyone()) {
+          if (!(await sees(who, table, id))) continue
+          for (const other of others) if (!(await sees(who, other.table, other.id))) return false
+        }
+        return true
+      },
+      async linked(table: string, columns: readonly string[], id: string) {
+        declarationOf(table)
+        const rows: { id: string }[] = await conn.selectFrom(table).select('id').where((eb: Any) => eb.or(columns.map((column) => eb(column, '=', id)))).orderBy('id').execute()
+        return rows.map((row) => row.id)
+      },
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
       selectFrom: ((from: Any) => reader.selectFrom(from)) as Writer<Any>['selectFrom'],
       async insert(table: string, row: { id: string }) {
@@ -383,6 +417,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
           const row = await db.selectFrom(table).select('id').where((eb) => eb.and([eb.not(visible(viewer, table)), eb.not(held(table))])).limit(1).executeTakeFirst()
           return row !== undefined
         },
+        alsoSeen: (table: string, id: string, others: readonly { table: string; id: string }[]) => transaction((write) => write.alsoSeen(table, id, others)),
+        linked: (table: string, columns: readonly string[], id: string) => transaction((write) => write.linked(table, columns, id)),
         insert: (table: string, row: { id: string }) => transaction((write) => write.insert(table, row)),
         update: (table: string, id: string, patch: object) => transaction((write) => write.update(table, id, patch)),
         delete: (table: string, id: string) => transaction((write) => write.delete(table, id)),
