@@ -663,16 +663,18 @@ test('an attachment Gmail delivers inline, in the part itself, is kept like one 
   expect(documents).toEqual([{ name: 'inline.pdf', state: 'open' }])
 })
 
-test("after Gmail connects, the built-in senders found in the Member's own inbox are listed with a count and the earliest date, until Tracked (APP-28)", async () => {
+test("after Gmail connects, the built-in senders found in the Member's own inbox are listed with a count and the earliest date, until Tracked; a search hit from another sender is not counted, and the earliest is found wherever it is in the list (APP-28, #55 review finding 7)", async () => {
   const s = await start()
   const asRavi = await s.join()
   await s.connect(s.signedIn, ASHA)
   const earliest = Date.parse('2025-01-15T09:00:00Z')
-  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in', date: earliest })
+  // The earliest in the middle of the list, whatever order the search gives.
   s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in', date: Date.parse('2026-02-01T09:00:00Z') })
+  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in', date: earliest })
   s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in' })
   s.deliver(ASHA, { from: 'statements@cdslindia.com' })
-  s.deliver(ASHA, { from: 'a-friend@example.test' })
+  // Gmail's search only narrows: a friend's mail it returns for every search is no bank's.
+  s.google.alsoFind(ASHA, s.deliver(ASHA, { from: 'a-friend@example.test' }))
   const found = async (as = s.signedIn) => (await s.app.request('/api/sources/gmail/found', as())).json()
   expect(await found()).toEqual({
     found: [

@@ -459,20 +459,27 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         return c.body(null, 204)
       })
       // APP-28: the built-in senders not yet Tracked that the Member's own inbox has mail from, for a Full Member to confirm
-      // (CAP-6, CAP-33). Asked of Gmail on each read, nothing kept: only ids and one message's date, never a body.
+      // (CAP-6, CAP-33). Asked of Gmail on each read, nothing kept: ids, then each message's From and date, never a body.
       .get('/gmail/found', core.signedIn<SourcesTables>('full'), async (c) => {
         const { personId } = c.var.viewer
         const connection = await c.var.scoped.selectFrom('gmail_connection').select('id').where('person_id', '=', personId).where('status', '=', 'connected').executeTakeFirst()
         if (!connection) return c.json({ found: [] }, 200)
-        const tracked = await trackedAddresses()
+        // Read as this Full Member sees the list, not under its internal use (#55 review finding 1).
+        const tracked = (await c.var.scoped.selectFrom('tracked_sender').select('address').execute()).map((s) => s.address)
         const box = mailbox(connection.id, personId)
         try {
           const found = []
           for (const sender of builtInSenders.filter((b) => !tracked.includes(b.address)).sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))) {
+            // The search only narrows: each hit's From is checked as the fetch job checks it, and the earliest is taken
+            // over every match, whatever order Gmail lists them in (#55 review finding 7).
+            // shortcut: one headers request per hit, ten at a time, on every read; for an inbox with years of alerts, keep the result from a job instead.
             const ids = await box.search(`from:${sender.address}`)
-            // Gmail lists the newest first; the ends of the list are read, so the order it uses does not matter.
-            const dateOf = async (id: string) => Number((await box.headers(id)).internalDate)
-            if (ids.length) found.push({ ...sender, count: ids.length, earliest: Math.min(await dateOf(ids[0]!), await dateOf(ids.at(-1)!)) })
+            const dates: number[] = []
+            for (let i = 0; i < ids.length; i += 10) {
+              const heads = await Promise.all(ids.slice(i, i + 10).map((id) => box.headers(id)))
+              for (const head of heads) if (isFrom(addressOf(header(head.payload, 'From') ?? ''), sender.address)) dates.push(Number(head.internalDate))
+            }
+            if (dates.length) found.push({ ...sender, count: dates.length, earliest: dates.reduce((a, b) => Math.min(a, b)) })
           }
           return c.json({ found }, 200)
         } catch (e) {
