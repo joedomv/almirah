@@ -70,7 +70,7 @@ test("another Member's progress and Private records never change a Member's card
   const ravis = await cardOf(s, s.asRavi)
   // Asha's proposal, her history, a locked PDF of hers, and her own card's choices.
   await s.arrives()
-  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form(await madeUpPdf('Made-up statement', { password: 'made-up-pw' })) }))
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form(await madeUpPdf('Made-up statement', { password: 'made-up-pw', cipher: 'AES-256' })) }))
   await s.app.request('/api/onboarding', s.signedIn(jsonInit('PATCH', { dismissed: true, skipped: ['dependents'] })))
   expect(stateOf(await cardOf(s), 'pdf-passwords')).toBe('to do: 1 PDF needs a password.')
   expect(await cardOf(s, s.asRavi)).toEqual(ravis)

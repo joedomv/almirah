@@ -1,5 +1,6 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
-import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { jsonInit as json, madeUpPdf, startWithAlerts } from '../../test-support.ts'
 import { spenderOf } from './merging.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import type { FinanceTables } from './schema/tables.ts'
@@ -294,4 +295,33 @@ test('each proposed Account says how many emails it was proposed from: two alert
   await s.arrives({ ...upi!, messageId: '<made-up-second@example.test>' })
   const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
   expect([proposed!.transactions, proposed!.emails]).toEqual([1, 2])
+})
+
+test('each Account shows the date of its last alert email, and warns once it has statement rows but no alert for 30 days (APP-32)', async () => {
+  const s = await start()
+  await s.arrives()
+  const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  await s.app.request(`/api/finance/accounts/${proposed!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: null, private: false })))
+  const account = async () => (await s.get<{ accounts: { lastAlertOn: string | null; alertsMissing: boolean }[] }>('/api/finance/accounts')).accounts[0]!
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: false })
+
+  // 36 days on, with alerts only: nothing to compare them with.
+  s.clock.now = Date.parse('2027-01-10T10:00:00Z')
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: false })
+
+  // A statement row: a Transaction from a Capture that came from a Document (#48 writes these).
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(await madeUpPdf('Made-up statement'))], 'statement.pdf', { type: 'application/pdf' }))
+  form.set('private', 'false')
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
+  const db: Kysely<any> = s.db // Finance's tables, which the core's Database type does not name
+  const capture = await s.db.selectFrom('capture').select('id').where('document_id', 'is not', null).executeTakeFirstOrThrow()
+  const transactionId = 'made-up-statement-row'
+  await db.insertInto('transaction').values({ id: transactionId, account_id: proposed!.id, on_date: '2027-01-02', at_time: null, amount_minor: 10_000, currency: 'INR', direction: 'debit', description: 'MADE-UP SHOP', spender_id: null, notes: null, status: 'confirmed', original_amount_minor: null, original_currency: null, reference: null, refund_of: null, payee_id: null, alias_id: null, category_id: null }).execute()
+  await db.insertInto('transaction_capture').values({ id: 'made-up-link', transaction_id: transactionId, capture_id: capture.id }).execute()
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: true })
+
+  // Within 30 days of the last alert, no warning.
+  s.clock.now = Date.parse('2027-01-03T10:00:00Z')
+  expect(await account()).toMatchObject({ alertsMissing: false })
 })

@@ -187,8 +187,11 @@ const columns = (input: AccountEdit) => ({
   ...(input.inTotals !== undefined && { in_totals: input.inTotals ? 1 : 0 }),
 })
 
-/** The Accounts the Viewer can see, each with its newest Balance snapshot. */
-async function accounts(scoped: Scoped<Tables>) {
+/** APP-32: an Account with statement rows but no alert for this many days may not be getting its alerts in this inbox. */
+const ALERTS_MISSING_DAYS = 30
+
+/** The Accounts the Viewer can see, each with its newest Balance snapshot and its last alert email (APP-32). */
+async function accounts(scoped: Scoped<Tables>, today: string) {
   // The newest snapshot of the Account in the outer query; the caller picks its column.
   const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
     eb
@@ -197,14 +200,30 @@ async function accounts(scoped: Scoped<Tables>) {
       .orderBy('balance_snapshot.on_date', 'desc')
       .orderBy('balance_snapshot.id', 'desc')
       .limit(1)
+  // The Account's Transactions by where their Captures came from: an alert email is a Capture from no Document; a
+  // statement row is one from a Document (#48).
+  const fromCaptures = (eb: ExpressionBuilder<Tables, 'account'>, statement: boolean) =>
+    eb
+      .selectFrom('transaction')
+      .innerJoin('transaction_capture', 'transaction_capture.transaction_id', 'transaction.id')
+      .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+      .whereRef('transaction.account_id', '=', 'account.id')
+      .where('capture.document_id', statement ? 'is not' : 'is', null)
   const rows = await scoped
     .selectFrom('account')
     .selectAll('account')
-    .select((eb) => [newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'), newest(eb).select('balance_snapshot.on_date').as('balance_on')])
+    .select((eb) => [
+      newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'),
+      newest(eb).select('balance_snapshot.on_date').as('balance_on'),
+      // The date the alert gave: a backfilled alert counts from when it was sent, not when it was fetched.
+      fromCaptures(eb, false).select((m) => m.fn.max('transaction.on_date').as('on')).as('last_alert_on'),
+      eb.exists(fromCaptures(eb, true).select('transaction.id')).as('has_statement_rows'),
+    ])
     .where('account.proposed_for', 'is', null)
     .orderBy('account.id')
     .execute()
   const identifiers = await identifiersOf(scoped, rows.map((row) => row.id))
+  const quietSince = new Date(Date.parse(today) - ALERTS_MISSING_DAYS * 86_400_000).toISOString().slice(0, 10)
   return rows.map((row) => ({
     id: row.id,
     name: row.name,
@@ -217,6 +236,8 @@ async function accounts(scoped: Scoped<Tables>) {
     balanceMinor: row.balance_minor,
     balanceOn: row.balance_on,
     identifiers: identifiers(row.id),
+    lastAlertOn: row.last_alert_on ?? null,
+    alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') < quietSince,
   }))
 }
 
@@ -247,7 +268,7 @@ export function routes(core: Core) {
     .use(core.signedIn<Tables>())
     .route('/', catalogueRoutes(core))
     .route('/', billRoutes(core))
-    .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
+    .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped, core.today()), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
     // TXN-5: an Account added by hand, with its balance today if given.
     .post(
       '/accounts',
@@ -557,7 +578,7 @@ export function routes(core: Core) {
       const { persons } = c.req.valid('query')
       const scope = persons?.split(',').filter(Boolean)
       const totals = new Map<string, number>()
-      for (const account of await accounts(c.var.scoped)) {
+      for (const account of await accounts(c.var.scoped, core.today())) {
         if (!account.inTotals || account.balanceMinor === null) continue
         if (scope && !scope.includes(account.ownerId ?? '')) continue
         const signed = debts.includes(account.kind) ? -account.balanceMinor : account.balanceMinor

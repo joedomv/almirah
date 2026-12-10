@@ -113,7 +113,7 @@ export function onboardingRoutes({ core, backups, loadingHistory, areaSteps }: O
       async state(scoped, viewer) {
         const connection = await ownConnection(scoped, viewer)
         if (connection?.status !== 'connected') return { done: false, detail: 'Starts when you connect Gmail.' }
-        const handled = plural(connection.handled, 'message', 'messages')
+        const handled = plural(connection.handled ?? 0, 'message', 'messages')
         return (await loadingHistory(viewer.personId)) ? { done: false, detail: `Loading in the background: ${handled} handled so far.` } : { done: true, detail: `Loaded: ${handled} handled.` }
       },
     },
