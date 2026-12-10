@@ -113,3 +113,60 @@ test.each([
   expect(cycle!.status).toBe(status)
   expect(cycle!.transactionId === null).toBe(status !== 'paid')
 })
+
+const patchCycle = (s: World, id: string, body: unknown, as = s.signedIn) => s.app.request(`/api/finance/cycles/${id}`, as(json('PATCH', body)))
+
+test('a Member skips a Cycle, and a payment that fits it later leaves it skipped (CAT-26)', async () => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  await added(s, accountId, { payeeId, expectedMinor: 100_000 })
+  const cycle = (await bills(s))[0]!.cycles[0]!
+  expect((await patchCycle(s, cycle.id, { status: 'skipped' })).status).toBe(200)
+  await captured(s, { amountMinor: 100_000, date: '2026-12-20' })
+  expect((await bills(s))[0]!.cycles[0]).toMatchObject({ status: 'skipped', transactionId: null })
+})
+
+test('a Member links a Cycle to a Transaction, or marks it paid with none; code never changes either (CAT-26)', async () => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  await added(s, accountId, { payeeId, expectedMinor: 100_000 })
+  await added(s, accountId, { payeeId, expectedMinor: 500_000, name: 'Made-up rent' })
+  const [broadband, rent] = await bills(s)
+  // A payment that fits the broadband Bill; the Member says it paid the rent.
+  await captured(s, { amountMinor: 100_000, date: '2026-12-20' })
+  const paid = (await bills(s))[0]!.cycles[0]!.transactionId!
+  expect((await patchCycle(s, rent!.cycles[0]!.id, { status: 'paid', transactionId: paid })).status).toBe(200)
+  expect((await patchCycle(s, broadband!.cycles[0]!.id, { status: 'paid', transactionId: null })).status).toBe(200)
+  const after = await bills(s)
+  expect(after[0]!.cycles[0]).toMatchObject({ status: 'paid', transactionId: null })
+  expect(after[1]!.cycles[0]).toMatchObject({ status: 'paid', transactionId: paid })
+  // Its Captures may change it again (TXN-15): the Member's link stays.
+  await captured(s, { amountMinor: 100_000, date: '2026-12-20', reference: '100000000299' })
+  expect((await bills(s))[1]!.cycles[0]).toMatchObject({ status: 'paid', transactionId: paid })
+})
+
+test('a Cycle of a Bill the Member cannot see is answered as missing, and a Transaction they cannot see cannot be linked (CAT-26)', async () => {
+  const s = await startWithAlerts()
+  const own = await account(s, { ownerId: s.ashaPerson, private: true })
+  await added(s, own)
+  const [bill] = await bills(s)
+  expect((await patchCycle(s, bill!.cycles[0]!.id, { status: 'skipped' }, s.asRavi)).status).toBe(404)
+  expect((await patchCycle(s, bill!.cycles[0]!.id, { status: 'paid', transactionId: 'made-up-transaction' })).status).toBe(400)
+  expect((await patchCycle(s, bill!.cycles[0]!.id, { status: 'late' })).status).toBe(400)
+})
+
+test('a Member edits, pauses and deletes a Bill (CAT-21)', async () => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  const id = await added(s, accountId, { payeeId, expectedMinor: 100_000 })
+  const patch = (body: unknown) => s.app.request(`/api/finance/bills/${id}`, s.signedIn(json('PATCH', body)))
+  expect((await patch({ name: 'Made-up fibre', expectedMinor: 120_000, every: 'quarter' })).status).toBe(200)
+  expect((await bills(s))[0]).toMatchObject({ name: 'Made-up fibre', expectedMinor: 120_000, every: 'quarter', status: 'confirmed' })
+  expect((await patch({ paused: true })).status).toBe(200)
+  // A paused Bill's Cycles are paid by nothing.
+  await captured(s, { amountMinor: 100_000, date: '2026-12-20' })
+  expect((await bills(s))[0]).toMatchObject({ status: 'paused', cycles: [{ transactionId: null }] })
+  expect((await s.app.request(`/api/finance/bills/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await bills(s)).toEqual([])
+  expect((await s.app.request(`/api/finance/bills/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
+})

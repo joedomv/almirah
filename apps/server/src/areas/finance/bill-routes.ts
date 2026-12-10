@@ -3,7 +3,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
-import { firstCycle, statusOf } from './bills.ts'
+import { firstCycle, settleCycle, statusOf } from './bills.ts'
 import { isOn, sideOf } from './categorising.ts'
 import { dated } from './parsers/alert.ts'
 import { everies, type Every, type Tables } from './schema/tables.ts'
@@ -180,6 +180,62 @@ export function billRoutes(core: Core) {
         )
         if ('error' in result) return c.json({ error: result.error }, 403)
         return result.ok ? c.json({ error: result.ok }, 400) : c.json({ id }, 201)
+      },
+    )
+    .patch(
+      '/bills/:id',
+      validator('json', (body: unknown, c) => {
+        const sent = fieldsOf(body)
+        const edit = sent ? checkedEdit(sent) : 'Send the changes as a JSON object.'
+        return typeof edit === 'string' ? c.json({ error: edit }, 400) : edit
+      }),
+      async (c) => {
+        const edit = c.req.valid('json')
+        const id = c.req.param('id')
+        const result = await written(() =>
+          c.var.scoped.transaction(async (write) => {
+            const bill = await write.selectFrom('bill').select(['account_id', 'status', 'every']).where('id', '=', id).executeTakeFirst()
+            if (!bill) return 404 as const
+            if (edit.paused !== undefined && (bill.status === 'suggested' || bill.status === 'dismissed')) return 'Confirm this suggestion first.'
+            if ((edit.every ?? bill.every) === 'days' && edit.everyDays === null) return 'A custom schedule needs everyDays.'
+            const refused = await payeeRefusal(write, bill.account_id, edit.payeeId)
+            if (refused) return refused
+            const status = edit.paused === undefined ? {} : { status: edit.paused ? ('paused' as const) : ('confirmed' as const) }
+            await write.update('bill', id, { ...columns(edit), ...status })
+            return undefined
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, 403)
+        if (result.ok === 404) return c.json({ error: 'There is no Bill with that id.' }, 404)
+        return result.ok ? c.json({ error: result.ok }, 400) : c.json({ ok: true }, 200)
+      },
+    )
+    .delete('/bills/:id', async (c) => {
+      const id = c.req.param('id')
+      const result = await written(() =>
+        c.var.scoped.transaction(async (write) => {
+          for (const cycle of await write.selectFrom('cycle').select('id').where('bill_id', '=', id).execute()) await write.delete('cycle', cycle.id)
+          return write.delete('bill', id)
+        }),
+      )
+      if ('error' in result) return c.json({ error: result.error }, 403)
+      return result.ok ? c.body(null, 204) : c.json({ error: 'There is no Bill with that id.' }, 404)
+    })
+    // CAT-26: mark a Cycle paid, by a Transaction or none; skip it; or open it again.
+    .patch(
+      '/cycles/:id',
+      validator('json', (body: unknown, c) => {
+        const { status, transactionId = null } = fieldsOf(body) ?? {}
+        if (status !== 'paid' && status !== 'skipped' && status !== 'open') return c.json({ error: 'status must be paid, skipped or open.' }, 400)
+        if (transactionId !== null && typeof transactionId !== 'string') return c.json({ error: 'transactionId must be a Transaction, or null.' }, 400)
+        return { status, transactionId }
+      }),
+      async (c) => {
+        const { status, transactionId } = c.req.valid('json')
+        const result = await written(() => c.var.scoped.transaction((write) => settleCycle(write, c.req.param('id'), status, transactionId)))
+        if ('error' in result) return c.json({ error: result.error }, 403)
+        if (result.ok === undefined) return c.json({ error: 'There is no Cycle with that id.' }, 404)
+        return result.ok === true ? c.json({ ok: true }, 200) : c.json({ error: result.ok }, 400)
       },
     )
 }

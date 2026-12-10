@@ -60,6 +60,7 @@ async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'ac
     .where('bill.status', '=', 'confirmed')
     .where('bill.account_id', '=', t.account_id)
     .where('cycle.status', '=', 'open')
+    .where('cycle.set_by', '=', 'code')
     .where('cycle.due_on', '>=', shifted(t.on_date, -MATCH_DAYS))
     .where('cycle.due_on', '<=', shifted(t.on_date, MATCH_DAYS))
     .orderBy('cycle.due_on')
@@ -83,4 +84,39 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
   if (!fits[0]) return 'none'
   await write.update('cycle', fits[0].id, { status: 'paid', transaction_id: t.id })
   return 'paid'
+}
+
+/** An Account's Owner and Private, as seeing it needs. */
+type Seen = { owner_id: string | null; private: number }
+
+/**
+ * Whether everyone who sees a Bill's Account sees the Account a payment came from, so marking a Cycle paid tells nobody of a
+ * payment they cannot see (ADR 0003): a shared Account, or the Bill's own Owner's Private one when the Bill is Private too.
+ */
+export const covers = (paidFrom: Seen, billAccount: Seen) => paidFrom.private === 0 || (billAccount.private === 1 && billAccount.owner_id === paidFrom.owner_id)
+
+/**
+ * CAT-26: a Member marks a Cycle paid, by a Transaction or by none, skips it, or opens it again. Code never changes it after.
+ * Undefined when the Viewer sees no such Cycle; a string says why not.
+ */
+export async function settleCycle(write: Writer<Tables>, cycleId: string, status: 'paid' | 'skipped' | 'open', transactionId: string | null): Promise<string | undefined | true> {
+  const cycle = await write
+    .selectFrom('cycle')
+    .innerJoin('bill', 'bill.id', 'cycle.bill_id')
+    .innerJoin('account', 'account.id', 'bill.account_id')
+    .select(['cycle.id', 'account.owner_id', 'account.private'])
+    .where('cycle.id', '=', cycleId)
+    .executeTakeFirst()
+  if (!cycle) return undefined
+  if (transactionId !== null) {
+    const paidFrom = await write.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select(['account.owner_id', 'account.private']).where('transaction.id', '=', transactionId).executeTakeFirst()
+    if (!paidFrom) return 'There is no Transaction with that id.'
+    if (!covers(paidFrom, cycle)) return 'A payment from a Private Account can only pay a Bill of that Account\'s Owner that is Private too.'
+    // What code had marked paid by it is not, now that a Member says which Cycle it paid.
+    for (const other of await write.selectFrom('cycle').select('id').where('transaction_id', '=', transactionId).where('set_by', '=', 'code').execute()) {
+      await write.update('cycle', other.id, { status: 'open', transaction_id: null })
+    }
+  }
+  await write.update('cycle', cycle.id, { status, transaction_id: status === 'paid' ? transactionId : null, set_by: 'member' })
+  return true
 }
