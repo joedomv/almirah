@@ -244,7 +244,11 @@ export async function suggestRepeated(write: Writer<Tables>) {
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()
-  const byPayee = Map.groupBy(payments, (p) => `${p.account_id} ${p.payee_id}`)
+  const byPayee = new Map<string, typeof payments>()
+  for (const p of payments) {
+    const key = `${p.account_id} ${p.payee_id}`
+    byPayee.set(key, [...(byPayee.get(key) ?? []), p])
+  }
   for (const group of byPayee.values()) {
     const run = steadyRun(group)
     const last = run.at(-1)
