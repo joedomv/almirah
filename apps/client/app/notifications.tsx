@@ -1,3 +1,4 @@
+import { BillNotices } from '../areas/finance/Bills'
 import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
 import { DocumentReview } from '../core/manage/Documents'
@@ -8,7 +9,7 @@ import { Review } from '../core/review/Review'
 import { useMe } from '../core/shell/session'
 import { Screen } from '../core/ui'
 
-/** APP-11: what needs the Member (Gmail to reconnect, proposed Accounts), then Review, each item in its Area's view (APP-14). */
+/** APP-11: what needs the Member (Gmail to reconnect, proposed Accounts, Bills to confirm and Cycles due, CAT-28), then Review, each item in its Area's view (APP-14). */
 export default function Notifications() {
   const { member } = useMe()
   return (
@@ -17,6 +18,7 @@ export default function Notifications() {
       {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
       <GmailNotice personId={member.personId} />
       <ProposedAccounts />
+      <BillNotices />
       <Review views={{ finance: FinanceReview, document: DocumentReview, sources: SenderReview }} />
     </Screen>
   )

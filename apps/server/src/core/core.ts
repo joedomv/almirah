@@ -34,6 +34,8 @@ export interface Core {
   homeCurrency(): Promise<string>
   /** Today in the Almirah's time zone (`TZ` in `.env`, OPS-6), as `YYYY-MM-DD`: periods such as "this month" start from it. */
   today(): string
+  /** The instant a day's `hour` o'clock begins in the Almirah's time zone, as milliseconds: such as a reminder's morning (CAT-27). */
+  at(day: string, hour: number): number
   /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
   captures<F, DB>(area: Capturing<F, DB>): void
   /**
@@ -49,6 +51,11 @@ export interface Core {
    */
   modelJob<DB>(job: Job, work: (run: ModelRun<DB>) => Promise<void>): void
   /**
+   * A job of the Area's own that asks no model, on the one jobs table: every `everyMs` (first at the first tick after start),
+   * `work` runs once for each Member, as them.
+   */
+  memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>): void
+  /**
    * The Area's read-only Ask tools and the records "Ask about this" starts from (ASK-2, ASK-5, `core/ask/ask.ts`). A tool
    * reads only through the `scoped` it is given, and returns nothing a model must not see: no ids, full numbers or raw text.
    */
@@ -62,8 +69,19 @@ export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const clock = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
   return {
     today: () => day.format(now()),
+    at: (date, hour) => {
+      // The zone's offset at an instant, from how that instant reads there.
+      const offset = (instant: number) => {
+        const parts = Object.fromEntries(clock.formatToParts(instant).map((part) => [part.type, Number(part.value)]))
+        return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour! % 24, parts.minute!, parts.second!) - instant
+      }
+      const wall = Date.parse(`${date}T${String(hour).padStart(2, '0')}:00:00Z`)
+      // Twice, so an offset that changes near the hour (daylight saving) settles.
+      return wall - offset(wall - offset(wall))
+    },
     captures: capturing.add,
     document: async (read, id) => {
       if (!visibility.issued(read)) throw new Error('core.document reads only through a reader from scoped(viewer), so a Document is seen only as its Viewer may see it (HH-23).')
@@ -74,6 +92,10 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
     modelJob: (job, work) => {
       if (!modelJobs) throw new Error('This core was made without model jobs.')
       modelJobs.define(job, work)
+    },
+    memberJob: (name, everyMs, work) => {
+      if (!modelJobs) throw new Error('This core was made without jobs.')
+      modelJobs.each(name, everyMs, work)
     },
     ask: (tools) => {
       if (!asking) throw new Error('This core was made without Ask.')

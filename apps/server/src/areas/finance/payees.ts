@@ -1,7 +1,7 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { APART } from './catalogue.ts'
-import { categorise, isOn, named, sideOf } from './categorising.ts'
+import { carried, categorise, isOn, named, sideOf } from './categorising.ts'
 import { categorised } from './merging.ts'
 import type { Tables } from './schema/tables.ts'
 import { transferOf } from './transfers.ts'
@@ -51,8 +51,16 @@ export async function corrected(write: Writer<Tables>, transactionId: string, al
   for (const item of waiting) await settled(write, item, 'merged')
 }
 
-/** An Account changed Owner or Private: its Transactions are named again on its side, and categorised (CAT-1, TXN-14). */
+/**
+ * An Account changed Owner or Private: its Bills' Payees go to its side by name, first, so a Payee its Transactions leave
+ * behind is never one a Bill still names (review finding 4); then its Transactions are named again there, and categorised
+ * (CAT-1, TXN-14).
+ */
 export async function resided(write: Writer<Tables>, accountId: string) {
+  const side = await sideOf(write, accountId)
+  for (const bill of await write.selectFrom('bill').innerJoin('payee', 'payee.id', 'bill.payee_id').select(['bill.id', 'payee.name', 'payee.kind', 'payee.owner_id', 'payee.private']).where('bill.account_id', '=', accountId).execute()) {
+    if (!isOn(bill, side)) await write.update('bill', bill.id, { payee_id: await carried(write, bill, side) })
+  }
   for (const { id } of await write.selectFrom('transaction').select('id').where('account_id', '=', accountId).execute()) {
     await named(write, id)
     await categorised(write, id)

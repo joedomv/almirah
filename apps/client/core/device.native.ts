@@ -2,6 +2,7 @@ import { expoClient } from '@better-auth/expo/client'
 import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 import * as DocumentPicker from 'expo-document-picker'
+import * as Notifications from 'expo-notifications'
 import { File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
 import { Share } from 'react-native'
@@ -70,3 +71,28 @@ export const onDroppedFile = (_take: unknown): (() => void) => () => {}
 // shortcut: the iOS app cannot download a Document's file yet; it needs the Keychain session on a file download
 // (expo-file-system). Add it with pinned Documents (APP-21).
 export const downloadFile: ((url: string) => void) | null = null
+
+// iOS keeps at most 64 pending local notifications for an app: the earliest are kept.
+const MOST_REMINDERS = 60
+
+// One replacement at a time, in the order asked for, so an older list never lands after a newer one (review finding 3).
+let replacing: Promise<void> = Promise.resolve()
+
+/**
+ * CAT-27: replaces the local notifications this app scheduled with these, each at its instant. The words are the caller's:
+ * generic, so a lock screen shows nothing of a Bill. Nothing leaves the phone: no push service is involved. An empty list
+ * clears them, without asking for permission. Asks once; refused, it schedules nothing.
+ */
+export const scheduleReminders = (reminders: readonly { id: string; at: string; title: string }[]): Promise<void> => {
+  const run = replacing.then(async () => {
+    await Notifications.cancelAllScheduledNotificationsAsync()
+    if (!reminders.length) return
+    const { granted } = (await Notifications.getPermissionsAsync()).granted ? { granted: true } : await Notifications.requestPermissionsAsync()
+    if (!granted) return
+    for (const reminder of [...reminders].sort((a, b) => a.at.localeCompare(b.at)).slice(0, MOST_REMINDERS)) {
+      await Notifications.scheduleNotificationAsync({ identifier: reminder.id, content: { title: reminder.title }, trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(reminder.at) } })
+    }
+  })
+  replacing = run.catch(() => undefined)
+  return run
+}

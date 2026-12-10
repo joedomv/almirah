@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { acceptInvite, changesServer, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
+import { BillReminders } from '../areas/finance/BillReminders'
 import { Bar } from '../core/shell/Bar'
 import { SessionProvider } from '../core/shell/session'
 import { AcceptInvite } from '../core/sign-in/AcceptInvite'
@@ -89,6 +90,8 @@ export default function Root() {
         {state.at === 'home' && (
           <SessionProvider value={{ me: state.me, refresh }}>
             <Bar wide={wide} />
+            {/* CAT-27: the phone reminds the Member of what is due, again on every move between sections. */}
+            <BillReminders />
             <View style={{ flex: 1 }}>
               <Slot />
             </View>

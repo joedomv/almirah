@@ -85,7 +85,46 @@ export interface FinanceTables {
   }
   /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `waiting`: for the Categorise job's model, `any` or a `local` one only. */
   payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; waiting: 'any' | 'local' | null }
+  /** CAT-16: an expected recurring payment, about one Account: the one it is paid from, or the card or loan it pays (CAT-20, CAT-29). */
+  bill: {
+    id: string
+    account_id: string
+    kind: BillKind
+    name: string
+    payee_id: string | null
+    instruction: string | null
+    every: Every
+    every_days: number | null
+    expected_minor: number
+    fixed: number
+    status: BillStatus
+    /** The due date a suggestion carries (CAT-17), used for its first Cycle when it is confirmed. */
+    first_due: string | null
+    /** An Overdraft loan's yearly interest rate, in basis points (CAT-29). */
+    rate_bp: number | null
+  }
+  /** CAT-22: one occurrence of a Bill. Upcoming, due and overdue are worked out from `due_on` and today (CAT-25). */
+  cycle: {
+    id: string
+    bill_id: string
+    due_on: string
+    /** The day its Bill's schedule gives it, counted from the Bill's first due date; `due_on` differs once a notice moves it (CAT-23). */
+    scheduled_on: string
+    expected_minor: number
+    status: 'open' | 'paid' | 'skipped'
+    transaction_id: string | null
+    /** A Member's choice is never changed by code (CAT-26). */
+    set_by: Generated<'code' | 'member'>
+  }
 }
+
+// CAT-16, CAT-20, CAT-29: a Payee's Bill; a credit card's or a loan's own; an Overdraft loan's monthly interest.
+export type BillKind = 'payee' | 'card' | 'loan' | 'interest'
+// CAT-16: monthly, quarterly, yearly, or every so many days.
+export const everies = ['month', 'quarter', 'year', 'days'] as const
+export type Every = (typeof everies)[number]
+// CAT-19: a suggestion until a Member confirms or dismisses it; a confirmed Bill may be paused (CAT-21).
+export type BillStatus = 'suggested' | 'confirmed' | 'paused' | 'dismissed'
 
 // Finance's tables, the People it names, and the Captures and Review items it reads and raises.
 export type Tables = FinanceTables & ReviewTables & { person: { id: string; name: string } }
@@ -137,4 +176,9 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // whose Transaction made it while that is held.
   payee: { owner: 'owner_id', private: 'private', heldFor: 'held_for', example: { name: 'Made-up payee', kind: 'business', named_by: 'code' } },
   payee_alias: { inherits: 'payee', via: 'payee_id', example: { raw: 'MADE-UP PAYEE 42', decided_by: 'code' } },
+  // A Bill, its suggestion and its Cycles are seen exactly as the Account they are about (ADR 0003): a Private Account's
+  // Bills reach nobody who cannot see it, nor does any count of them.
+  bill: { inherits: 'account', via: 'account_id', example: { kind: 'payee', name: 'Made-up bill', every: 'month', expected_minor: 49_900, fixed: 1, status: 'confirmed' } },
+  // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
+  cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

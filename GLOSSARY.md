@@ -125,12 +125,16 @@ The single label a Transaction's spending or income falls under, from the Almira
 _Avoid_: Tag, bucket, envelope
 
 **Bill**:
-An expected recurring payment with a schedule and an expected amount, matched to the Transaction that pays each Cycle.
+An expected recurring payment with a schedule and an expected amount, matched to the Transaction that pays each Cycle. A Bill is about one Account, the one it is paid from, or the credit card or loan it pays, and is seen exactly as that Account is. Until a Member confirms it, it is a suggestion.
 _Avoid_: Subscription, recurring transaction, standing instruction
 
 **Cycle**:
 One occurrence of a Bill, with a due date, an expected amount and a status: upcoming, due, paid, overdue or skipped.
 _Avoid_: Instance, installment, period
+
+**Instruction id**:
+The id of a standing instruction, e-mandate or NACH mandate (an SI id, a Mandate ID, a UMRN), which names every payment made under it. It suggests a Bill and matches its Cycles; it is never a payment's reference.
+_Avoid_: Mandate reference, SI number
 
 **Payee**:
 The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees. A Payee is a person, a business, or not yet known. Payees are kept apart by privacy: a Private Account's Transactions use their Owner's Private Payees, all others the Almirah's shared ones, so one shop can be a Payee on each side.

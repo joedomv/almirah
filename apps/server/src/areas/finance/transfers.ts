@@ -1,5 +1,6 @@
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { repaid } from './bills.ts'
 import { counterpartyOf } from './counterparty.ts'
 import { shifted } from './parsers/alert.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
@@ -254,6 +255,8 @@ export async function linkByMember(write: Writer<Tables>, linker: Linker, debitI
   }
   const id = await linked(write, debit, credit ?? null, into.id, 'member')
   await decidedBy(write, sides)
+  // CAT-24: the payment it now is may pay a Cycle, or stop paying one.
+  await repaid(write, [debit.id])
   return { id, freed }
 }
 
@@ -272,6 +275,8 @@ export async function unlink(write: Writer<Tables>, id: string) {
   if (!transfer) return false
   await write.delete('transfer', id)
   await decidedBy(write, [{ id: transfer.debit_id }, ...(transfer.credit_id ? [{ id: transfer.credit_id }] : [])])
+  // CAT-24: two payments now, each matched again.
+  await repaid(write, [transfer.debit_id, ...(transfer.credit_id ? [transfer.credit_id] : [])])
   return true
 }
 

@@ -157,7 +157,7 @@ function channelOf(capture: { fields: string | null; kind: string } | undefined)
 }
 
 /** A Member's Payee, carried to another side by its name (TXN-14): the Payee of that name there, or a new one. */
-async function carried(write: Writer<Tables>, payee: { name: string; kind: Tables['payee']['kind'] }, side: Side) {
+export async function carried(write: Writer<Tables>, payee: { name: string; kind: Tables['payee']['kind'] }, side: Side) {
   const same = await write.selectFrom('payee').select('id').where('name', '=', payee.name).where(onSide(side)).orderBy('id').executeTakeFirst()
   if (same) return same.id
   const id = newId()

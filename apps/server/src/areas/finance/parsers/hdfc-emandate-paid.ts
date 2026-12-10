@@ -20,6 +20,7 @@ const fields = (id: string, description: string, amountMinor: number, date: stri
   date,
   description,
   reference: null,
+  instruction: 'AbCdEfGh1J',
 })
 
 /**
@@ -34,7 +35,7 @@ export const hdfcEmandatePaid: Rule<AlertFields> = {
     [
       String.raw`Dear Customer, Greetings from HDFC Bank! Your (?<description>[^©]{1,100}?) bill, set up through E-mandate \(Auto payment\), `,
       String.raw`has been successfully paid using your HDFC Bank Credit Card ending (?<card>\d{4})\. `,
-      String.raw`Transaction Details: Amount: INR (?<amount>[\d,.]{1,20}) Date: (?<day>\d{2})/(?<month>\d{2})/(?<year>\d{4}) Mandate ID: \w{1,40} `,
+      String.raw`Transaction Details: Amount: INR (?<amount>[\d,.]{1,20}) Date: (?<day>\d{2})/(?<month>\d{2})/(?<year>\d{4}) Mandate ID: (?<instruction>\w{1,40}) `,
       String.raw`To manage your e-Mandates, please visit: [^©]{0,400}? Thank you for banking with us\. Warm regards, HDFC Bank`,
     ].join(''),
   ),
@@ -48,6 +49,7 @@ export const hdfcEmandatePaid: Rule<AlertFields> = {
     date: dated(g.day!, g.month!, g.year!),
     description: g.description!,
     reference: null,
+    instruction: g.instruction!,
   }),
   fixtures: [
     { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('7302', 'CLOUDHOST SERVICES', '4821.37', '03/12/2026'), fields: fields('7302', 'CLOUDHOST SERVICES', 482_137, '2026-12-03') },

@@ -530,6 +530,32 @@ test('a Full Member sets the backup password, adds a target and backs up now, an
   await status.see(/^Version \d+\.\d+\.\d+\.$/)
 }, 120_000)
 
+test('Asha adds a Bill by hand, due in two days: it shows as due on Bills, on Home and in Notifications, and Ravi marks it paid (CAT-21, CAT-25, CAT-26, CAT-28, APP-9)', async () => {
+  const asha = browser()
+  const ravi = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  await signIn(ravi, 'ravi@example.test', 'made-up correct staple')
+  // Two days from the server's today, in the Almirah's time zone (OPS-6).
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(server.clock.now)
+  const dueOn = new Date(Date.parse(`${today}T00:00:00Z`) + 2 * 24 * 60 * 60_000).toISOString().slice(0, 10)
+
+  const bills = await asha.open('/bills')
+  await bills.type('Bill name', 'Made-up broadband')
+  await bills.type('Expected amount', '999')
+  await bills.type('First due date, such as 2026-12-20', dueOn)
+  await bills.press('radio', 'Made-up joint savings')
+  await bills.press('button', 'Add the Bill')
+  await bills.see(`Made-up broadband: Due. INR 999.00, due ${dueOn}.`)
+
+  const home = await ravi.open('/')
+  await home.see('1 Bill due')
+  const notifications = await ravi.open('/notifications')
+  await notifications.see(`Made-up broadband: Due. INR 999.00, due ${dueOn}.`)
+  await notifications.press('button', `Mark Made-up broadband due ${dueOn} paid`)
+  const after = await asha.open('/bills')
+  await after.see(`Made-up broadband: Paid. INR 999.00, due ${dueOn}.`)
+}, 120_000)
+
 test('a Member asks Ask about spending: the answer comes from the tool, links the Accounts it used, shows how it was got, and is kept until she deletes it (ASK-1, ASK-12, ASK-13, ASK-18)', async () => {
   const asha = browser()
   await signIn(asha, 'asha@example.test', 'made-up horse battery')

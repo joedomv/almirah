@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
@@ -12,10 +13,10 @@ import { pair, reopened, transferOf } from './transfers.ts'
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
  * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); whether a
- * large Transaction's suggested Category is right (CAT-10); or only to look at an alert whose amount
+ * large Transaction's suggested Category is right (CAT-10); which Bill's Cycle a payment paid, when it could be several (CAT-24); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -136,7 +137,11 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
   // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
   const refunded = paired === 'none' ? await refund(write, transactionId) : 'none'
-  return categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
+  const status = await categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
+  // CAT-24: the Cycle it pays, if any, or which one a Member says when it could pay several; CAT-17: the Bill its instruction suggests.
+  const billed = await paying(write, transactionId)
+  await suggestedBy(write, transactionId)
+  return billed === 'ambiguous' && about ? ask(write, about, 'finance.bill-payment') : status
 }
 
 /** CAT-7 to CAT-10: its Category is chosen again; a large suggestion waits in Review, once. Returns the status for its Capture. */
@@ -297,6 +302,8 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
   if (moving && !(await transferOf(write, into.id))) await write.update('transfer', moving.id, moving.debit_id === from.id ? { debit_id: into.id } : { credit_id: into.id })
   // A refund of `from` refunds the one payment both now are (TXN-22).
   for (const { id } of await write.selectFrom('transaction').select('id').where('refund_of', '=', from.id).execute()) await write.update('transaction', id, { refund_of: into.id })
+  // What `from` paid goes with the one payment both now are (CAT-24, CAT-26).
+  await handedOn(write, from.id, into.id)
   await write.delete('transaction', from.id)
   // What the rule paired `into` on may no longer hold for the one payment (TXN-18).
   await reclassify(write, [into.id])

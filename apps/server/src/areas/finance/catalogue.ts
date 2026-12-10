@@ -51,6 +51,8 @@ export async function merge(write: Writer<Tables>, fromId: string, intoId: strin
     await write.update('transaction', t.id, { payee_id: into.id })
     await categorise(write, t.id)
   }
+  // A Bill, a dismissed suggestion too, goes with its Payee, so it keeps matching and is not suggested again (review finding 4).
+  for (const bill of await write.selectFrom('bill').select('id').where('payee_id', '=', from.id).execute()) await write.update('bill', bill.id, { payee_id: into.id })
   try {
     await write.delete('payee', from.id)
   } catch (e) {

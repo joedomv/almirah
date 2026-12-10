@@ -232,6 +232,48 @@ const m0021: Migration = {
   },
 }
 
+const m0024: Migration = {
+  // Bills and their Cycles (CAT-16 to CAT-29). A Bill is about one Account, the one it is paid from or, for a credit card or a
+  // loan, the Account it pays (CAT-20, CAT-29), and is seen exactly as that Account is.
+  up: async (db: Kysely<unknown>) => {
+    // `kind`: a Payee's Bill, an Account's own (card, loan), or an Overdraft loan's interest. `every`: the schedule (CAT-16),
+    // `days` with `every_days` for a custom interval. `first_due`: the due date a suggestion carries (CAT-17). `rate_bp`: an
+    // Overdraft loan's yearly rate in basis points (CAT-29). A dismissed suggestion stays, so it is not made again (CAT-19).
+    await sql`create table bill (
+      id text not null primary key,
+      account_id text not null references account (id) on delete cascade,
+      kind text not null check (kind in ('payee', 'card', 'loan', 'interest')),
+      name text not null,
+      payee_id text references payee (id) on delete set null,
+      instruction text,
+      every text not null check (every in ('month', 'quarter', 'year', 'days')),
+      every_days integer check (every_days is null or every_days > 0),
+      expected_minor integer not null check (expected_minor >= 0),
+      fixed integer not null default 0 check (fixed in (0, 1)),
+      status text not null check (status in ('suggested', 'confirmed', 'paused', 'dismissed')),
+      first_due text,
+      rate_bp integer check (rate_bp is null or rate_bp >= 0),
+      check (every <> 'days' or every_days is not null)
+    )`.execute(db)
+    await sql`create index bill_account_idx on bill (account_id)`.execute(db)
+    // CAT-22: upcoming, due and overdue are worked out from the due date and today (CAT-25); only paid and skipped are kept.
+    // `scheduled_on`: the day the Bill's schedule gives it, from the Bill's first due date; `due_on` differs once a notice moves it (CAT-23).
+    // `set_by`: a Member's choice is never changed by code (CAT-26).
+    await sql`create table cycle (
+      id text not null primary key,
+      bill_id text not null references bill (id) on delete cascade,
+      due_on text not null,
+      scheduled_on text not null,
+      expected_minor integer not null check (expected_minor >= 0),
+      status text not null check (status in ('open', 'paid', 'skipped')),
+      transaction_id text references "transaction" (id) on delete set null,
+      set_by text not null default 'code' check (set_by in ('code', 'member')),
+      unique (bill_id, scheduled_on)
+    )`.execute(db)
+    await sql`create index cycle_transaction_idx on cycle (transaction_id)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -240,4 +282,5 @@ export const migrations: Record<string, Migration> = {
   '0017_finance_transfers': m0017,
   '0018_finance_one_sided_transfers': m0018,
   '0021_finance_payees_and_categories': m0021,
+  '0024_finance_bills': m0024,
 }

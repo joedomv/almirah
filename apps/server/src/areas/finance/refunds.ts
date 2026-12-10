@@ -1,4 +1,5 @@
 import type { Writer } from '../../core/visibility/visibility.ts'
+import { repaid } from './bills.ts'
 import { shifted } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
 import { transferOf } from './transfers.ts'
@@ -39,12 +40,16 @@ export async function refund(write: Writer<Tables>, transactionId: string): Prom
   if (!latest) return 'none'
   if (latest.on_date < shifted(credit.on_date, -REFUND_DAYS) || credit.amount_minor > latest.amount_minor) return 'review'
   await write.update('transaction', credit.id, { refund_of: latest.id })
+  // A purchase refunded in full pays no Cycle any more (review finding 7).
+  await repaid(write, [latest.id])
   return 'refund'
 }
 
 /** TXN-14, TXN-22: a Member says which purchase a credit refunds, or that it refunds none (null); no Capture changes it later. */
 export async function refunds(write: Writer<Tables>, creditId: string, purchaseId: string | null) {
-  const credit = await write.selectFrom('transaction').select('member_set').where('id', '=', creditId).executeTakeFirstOrThrow()
+  const credit = await write.selectFrom('transaction').select(['member_set', 'refund_of']).where('id', '=', creditId).executeTakeFirstOrThrow()
   const set = new Set([...JSON.parse(credit.member_set), 'refund_of'])
   await write.update('transaction', creditId, { refund_of: purchaseId, member_set: JSON.stringify([...set]) })
+  // What it refunds changed: the purchases it left and joined, and the credit itself, are matched again (review finding 7).
+  await repaid(write, [creditId, ...[credit.refund_of, purchaseId].filter((id): id is string => id !== null)])
 }

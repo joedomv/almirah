@@ -4,6 +4,8 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { billRoutes } from './bill-routes.ts'
+import { rechecked, repaid } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
@@ -108,9 +110,10 @@ function checkedDecision(body: unknown): string | Decision {
     if (sent.always !== undefined && typeof sent.always !== 'boolean') return 'always must be true or false.'
     return { categoryId: sent.categoryId, ...(sent.always !== undefined && { always: sent.always }) }
   }
+  if (sent && 'cycleId' in sent) return sent.cycleId === null || typeof sent.cycleId === 'string' ? { cycleId: sent.cycleId } : 'cycleId must be a Cycle, or null.'
   const { transactionId } = sent ?? {}
   if (transactionId === null || typeof transactionId === 'string') return { transactionId }
-  return 'Send accountId; or transactionId: a Transaction, or null for a payment of its own; or categoryId.'
+  return 'Send accountId; or transactionId: a Transaction, or null for a payment of its own; or categoryId; or cycleId.'
 }
 
 /** TXN-14: what a Member may set on a Transaction. A Transfer is linked at /transfers. */
@@ -243,6 +246,7 @@ export function routes(core: Core) {
   return new Hono<SignedIn<Tables>>()
     .use(core.signedIn<Tables>())
     .route('/', catalogueRoutes(core))
+    .route('/', billRoutes(core))
     .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
     // TXN-5: an Account added by hand, with its balance today if given.
     .post(
@@ -285,7 +289,11 @@ export function routes(core: Core) {
           c.var.scoped.transaction(async (write) => {
             if (!(await write.update('account', id, columns(edit)))) return false
             // Its Transactions' Payees are on the side its Owner and Private now say (open question 3).
-            if (edit.ownerId !== undefined || edit.private !== undefined) await resided(write, id)
+            if (edit.ownerId !== undefined || edit.private !== undefined) {
+              await resided(write, id)
+              // ADR 0014: a Cycle its payments paid stays paid only while everyone who sees the Bill sees them.
+              await rechecked(write)
+            }
             return true
           }),
         )
@@ -440,8 +448,11 @@ export function routes(core: Core) {
             if (!(await write.selectFrom('transaction').select('id').where('id', '=', id).executeTakeFirst())) return false
             const refused = await refusal(write, id, edit)
             if (refused) return { refused }
+            const before = await write.selectFrom('transaction').select('refund_of').where('id', '=', id).executeTakeFirstOrThrow()
             const set = new Set([...(await memberSet(write, id)), ...Object.keys(changes).filter((column) => column !== 'category_suggested')])
             await write.update('transaction', id, { ...changes, member_set: JSON.stringify([...set]) })
+            // A refund pays no Bill, and a purchase refunded in full no Cycle (review finding 7); a new Payee may pay one (CAT-24).
+            if (edit.refundOf !== undefined || edit.payeeId !== undefined) await repaid(write, [id, ...[before.refund_of, edit.refundOf].filter((t): t is string => typeof t === 'string')])
             // A new Payee, Category or purchase refunded: its Category is worked out again (TXN-22, review finding 6).
             if (edit.payeeId !== undefined || edit.categoryId !== undefined || edit.refundOf !== undefined) await corrected(write, id, edit.always === true)
             return true
