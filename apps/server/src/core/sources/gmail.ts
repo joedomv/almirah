@@ -10,6 +10,15 @@ const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 /** No call to Google may hold the job runner longer than this. */
 const TIMEOUT = 30_000
 
+/** Gmail answered with an error status, which the caller may act on (a message gone, a page token it no longer knows). */
+export class GmailError extends SafeError {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 /** Google refused the token: the Member must connect again (CAP-4). */
 export class Rejected extends SafeError {}
 
@@ -78,7 +87,7 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
     if (res.status === 401) throw new Rejected('Gmail no longer accepts this connection.')
     // Only the status and our own path go in an error, so no message text reaches a log (OPS-12).
     const what = path.split(/[/?]/)[0]
-    if (!res.ok) throw new SafeError(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${what}.`)
+    if (!res.ok) throw new GmailError(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${what}.`, res.status)
     try {
       const body: T = await res.json()
       return body

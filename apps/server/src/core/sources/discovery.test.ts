@@ -290,3 +290,158 @@ test("a Limited Member is told discovery is off for them; a suggestion left from
   expect((await answer(s, item!.id, 'track')).status).toBe(403)
   expect((await answer(s, item!.id, 'ignore')).status).toBe(204)
 })
+
+/** The header reads made for a mailbox, in order. */
+const headerReads = (s: Awaited<ReturnType<typeof start>>, address = 'asha@example.test') => s.google.callsOf(address).filter((call) => call.includes('metadataHeaders=Subject'))
+const likelySenders = (s: Awaited<ReturnType<typeof start>>, n: number, to = 'asha@example.test') => {
+  for (let i = 0; i < n; i++) s.lands({ from: `statements@samplecard${i}.example`, subject: `Your Sample Card ${i} statement for November-2026 is ready` }, to)
+}
+/** Runs `change` once, just before the first header read in Asha's inbox. */
+const onFirstRead = (s: Awaited<ReturnType<typeof start>>, change: () => Promise<unknown>) => {
+  let done = false
+  s.google.intercept(async (call) => {
+    if (!done && call.address === 'asha@example.test' && call.query?.includes('metadataHeaders=Subject')) {
+      done = true
+      await change()
+    }
+    return undefined
+  })
+}
+
+test('a Member made Limited while discovery reads their inbox: no further header is read, and nothing is suggested (review findings 2, 15)', async () => {
+  const s = await start()
+  await s.daily()
+  likelySenders(s, 3)
+  onFirstRead(s, () => s.app.request(`/api/members/${s.ashaPerson}/role`, s.signedIn(jsonInit('PATCH', { role: 'limited' }))))
+  await s.daily()
+  expect(headerReads(s)).toHaveLength(1)
+  expect(await s.items()).toEqual([])
+})
+
+test('a Member who turns discovery off while it reads their inbox: no further header is read, and nothing is suggested (review finding 2)', async () => {
+  const s = await start()
+  await s.daily()
+  likelySenders(s, 3)
+  onFirstRead(s, () => s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: false }))))
+  await s.daily()
+  expect(headerReads(s)).toHaveLength(1)
+  expect(await s.items()).toEqual([])
+})
+
+test('a run that was reading when the Member turned discovery off and on again never writes over where the new scan starts (review finding 2)', async () => {
+  const s = await start()
+  await s.daily()
+  likelySenders(s, 1)
+  const startedAt = s.clock.now + 24 * 60 * 60_000
+  // Turned off and on an hour into the run: the new scan starts then. Mail received in between is never read.
+  onFirstRead(s, async () => {
+    s.clock.now += 60 * 60_000
+    await s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: false })))
+    await s.app.request('/api/sources/discovery', s.signedIn(jsonInit('PUT', { on: true })))
+  })
+  s.google.deliver('asha@example.test', { ...newCard, text: 'Made-up body', date: startedAt + 30 * 60_000 })
+  await s.daily()
+  await s.daily()
+  expect(await s.items()).toEqual([])
+})
+
+test('a message deleted between the list and its header read is skipped, and the rest are read (review finding 6)', async () => {
+  const s = await start()
+  await s.daily()
+  const gone = s.lands({ from: 'alerts@samplegone.example', subject: 'Payment received' })
+  s.lands(newCard)
+  s.google.intercept((call) => (call.path === `messages/${gone}` ? Response.json({ error: { code: 404, message: 'Requested entity was not found.' } }, { status: 404 }) : undefined))
+  await s.daily()
+  const items = await s.items()
+  expect(items).toHaveLength(1)
+  expect(await s.get(`/api/sources/discovered/${items[0]!.id}`)).toMatchObject({ address: newCard.from })
+})
+
+test("one inbox Gmail refuses, rate-limits or whose saved page it no longer knows never stops another inbox's discovery (review finding 6)", async () => {
+  const s = await start()
+  await s.connect(s.asRavi, 'ravi@example.test')
+  await s.daily()
+  for (let i = 0; i < 520; i++) s.lands({ from: `friend${i}@mail.example`, subject: `Photos from the trip, part ${i}` })
+  s.lands(newCard)
+  await s.daily()
+  // Asha's saved page is now refused, once; and Ravi has a likely sender waiting.
+  let refused = false
+  s.google.intercept((call) => {
+    if (call.address === 'asha@example.test' && call.path === 'messages' && call.query?.includes('pageToken') && !refused) {
+      refused = true
+      return Response.json({ error: { code: 400, message: 'Invalid pageToken' } }, { status: 400 })
+    }
+    return undefined
+  })
+  likelySenders(s, 1, 'ravi@example.test')
+  await s.daily()
+  expect(await s.items(s.asRavi)).toHaveLength(1)
+  // Asha's scan started her window again, and goes on to the end of it.
+  for (let i = 0; i < 2; i++) await s.daily()
+  expect(await s.items()).toHaveLength(1)
+  // Rate-limited from now on: her discovery waits; Ravi's goes on.
+  s.google.intercept((call) => (call.address === 'asha@example.test' && call.path === 'messages' ? Response.json({ error: { code: 429, message: 'Rate limit exceeded' } }, { status: 429 }) : undefined))
+  s.lands({ from: 'alerts@samplewallet.example', subject: 'Payment received in your wallet' }, 'ravi@example.test')
+  await s.daily()
+  expect(await s.items(s.asRavi)).toHaveLength(2)
+  expect(s.logs.some((line) => /Discovery could not read an inbox/.test(line))).toBe(true)
+})
+
+test('a run stops at its deadline, before the next request, and the rest waits for the next run (review finding 7)', async () => {
+  const model = fakeModel({ extraction: { area: 'finance' } })
+  const s = await start({ model })
+  await s.models.set('discovery', { model: 'fake:model', localOnly: true, fallback: null })
+  await s.daily()
+  likelySenders(s, 10)
+  // Each answer takes two minutes.
+  model.during = () => {
+    s.clock.now += 2 * 60_000
+  }
+  await s.daily()
+  expect(model.prompts).toHaveLength(3)
+  expect(await s.items()).toHaveLength(3)
+  model.during = undefined
+  await s.daily()
+  expect(await s.items()).toHaveLength(10)
+})
+
+test('a short page from Gmail is counted: one run asks for at most 500 messages in all (review finding 7)', async () => {
+  const s = await start()
+  await s.daily()
+  for (let i = 0; i < 600; i++) s.lands({ from: `friend${i}@mail.example`, subject: `Photos from the trip, part ${i}` })
+  const before = s.google.callsOf('asha@example.test').length
+  let short = true
+  s.google.intercept((call) => {
+    if (call.address !== 'asha@example.test' || call.path !== 'messages' || !short) return undefined
+    short = false
+    return Response.json({ messages: Array.from({ length: 30 }, (_, i) => ({ id: `fake${i + 1}`, threadId: `fake${i + 1}` })), nextPageToken: '30' })
+  })
+  await s.daily()
+  const asked = s.google.callsOf('asha@example.test').slice(before).filter((call) => call.startsWith('GET messages?') && call.includes('before')).map((call) => Number(new URLSearchParams(call.split('?')[1]).get('maxResults')))
+  expect(asked).toEqual([100, 100, 100, 100, 100, 70])
+  expect(headerReads(s).length).toBe(500)
+})
+
+test('when the run has made all its model calls, the senders left are not suggested on keywords alone: they wait for the next run (review finding 8)', async () => {
+  const model = fakeModel({ extraction: { area: 'finance' } })
+  const s = await start({ model })
+  await s.models.set('discovery', { model: 'fake:model', localOnly: true, fallback: null })
+  await s.daily()
+  likelySenders(s, 51)
+  await s.daily()
+  expect(model.prompts).toHaveLength(50)
+  expect(await s.items()).toHaveLength(50)
+  await s.daily()
+  expect(await s.items()).toHaveLength(51)
+})
+
+test("every subject of a sender is checked, not only the first three; the ones that made it likely are those shown (review finding 9)", async () => {
+  const s = await start()
+  await s.daily()
+  for (const subject of ['Welcome to Sample', 'Sample tips for the week', 'Meet the Sample team', 'Your statement for November-2026 is ready']) s.lands({ from: newCard.from, subject })
+  await s.daily()
+  const [item] = await s.items()
+  const shown = await s.get<{ subjects: string[] }>(`/api/sources/discovered/${item!.id}`)
+  expect(shown.subjects[0]).toBe('Your statement for November-2026 is ready')
+  expect(shown.subjects).toHaveLength(3)
+})

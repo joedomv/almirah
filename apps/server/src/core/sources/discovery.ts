@@ -7,11 +7,12 @@ import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
+import { safeMessage } from '../safe-error.ts'
 import { viewerOf } from '../people/viewer.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
 import { addressOf, isFrom, NEW_SENDER, validSender, type Captures } from './capturing.ts'
 import { aboutMoney, answerOf, normalised, RUN_CALLS } from './hourly.ts'
-import { Rejected, type gmail } from './gmail.ts'
+import { GmailError, type gmail } from './gmail.ts'
 
 // Sender discovery (CAP-26 to CAP-28, CAP-33, ADR 0005): once a day, each Full Member's new mail is read by From and Subject
 // only, never a body, and a likely sender no one Tracks becomes a Review item held for that Member: Track, Ignore, Ask later.
@@ -26,6 +27,27 @@ export const SCAN = 500
 const PAGE = 100
 /** The subject lines kept to show the Member why a sender was suggested. */
 const SAMPLES = 3
+/** How long one run may take: well inside the job runner's 10-minute lease (review finding 7). */
+const RUN_MS = 5 * 60_000
+
+/** The run reached its deadline or made all its model calls: what is left waits for the next run. */
+class RunOver extends Error {}
+
+interface Run {
+  until: number
+  budget: { calls: number }
+  /** No local model may be asked: the keyword and domain check decides alone (review finding 1). */
+  keywordsOnly: boolean
+  tracked: readonly string[]
+}
+
+/** Where an inbox's scan stands: the window, in epoch seconds, and the Gmail page to go on from. */
+type Position = { discovery_after: number | null; discovery_before: number | null; discovery_page: string | null }
+const positionOf = (c: { discovery_after?: number | null; discovery_before?: number | null; discovery_page?: string | null }): Position => ({
+  discovery_after: c.discovery_after ?? null,
+  discovery_before: c.discovery_before ?? null,
+  discovery_page: c.discovery_page ?? null,
+})
 
 type Tables = Pick<Database, 'gmail_connection' | 'capture' | 'review_item' | 'dismissed_sender' | 'member_ai' | 'person' | 'tracked_sender'>
 
@@ -85,36 +107,20 @@ export interface DiscoveryOptions {
 
 export async function discovery({ db, core, visibility, jobs, models, capturing, mailbox, trackedAddresses, track, log, now }: DiscoveryOptions) {
   /**
-   * The senders of one inbox's new mail, with up to SAMPLES subject lines each: headers only (format=metadata), at most SCAN
-   * messages, and where the scan stands kept on the connection, so a full inbox is read over several days.
+   * Whether this Member's inbox may still be read, as the scan found it: a Full Member who has not left, discovery on, the
+   * same connection, and the scan where this run last saw it (review finding 2). Checked before every Gmail and model
+   * request, and inside every write. Pass a transaction to check inside it.
    */
-  const scan = async (viewer: Viewer, connection: Pick<Database['gmail_connection'], 'id' | 'connected_at' | 'discovery_after' | 'discovery_before' | 'discovery_page'>, dismissed: readonly { address: string; until: number | null }[]) => {
-    const box = mailbox(connection.id, viewer.personId)
-    const after = connection.discovery_after ?? Math.floor((connection.connected_at - LOOK_BACK) / 1000)
-    const before = connection.discovery_before ?? Math.floor(now() / 1000)
-    const senders = new Map<string, string[]>()
-    let page = connection.discovery_page ?? undefined
-    let read = 0
-    do {
-      // A fixed window, so a page token stays good from one day to the next. Mail the Member marked Skip is left alone.
-      const found = await box.page(`after:${after} before:${before} -label:almirah-skip`, page, PAGE)
-      for (const id of found.ids) {
-        const { payload, internalDate } = await box.headers(id)
-        const sender = oneMailbox(payload?.headers)
-        if (!sender) continue
-        // Ask later holds back what arrived before it ends, by when Gmail received it, whenever the scan reaches it (review finding 10).
-        const received = Number(internalDate ?? 0)
-        if (dismissed.some((d) => d.address === sender && (d.until === null || d.until > received))) continue
-        const subject = payload?.headers?.find((h) => h.name.toLowerCase() === 'subject')?.value ?? ''
-        const subjects = senders.get(sender) ?? []
-        if (subjects.length < SAMPLES && subject && !subjects.includes(subject)) subjects.push(subject)
-        senders.set(sender, subjects)
-      }
-      read += found.ids.length
-      page = found.next
-    } while (page && read < SCAN)
-    const position = page ? { discovery_after: after, discovery_before: before, discovery_page: page } : { discovery_after: before, discovery_before: null, discovery_page: null }
-    return { senders, position }
+  const still = async (viewer: Viewer, connectionId: string, at: Position, trx?: Kysely<Database>) => {
+    const read = trx ? visibility.writerIn<Tables>(viewer, trx) : visibility.scoped<Tables>(viewer)
+    const member = await (trx ?? db).selectFrom('member').select('role').where('personId', '=', viewer.personId).where('left_at', 'is', null).executeTakeFirst()
+    if (member?.role !== 'full') return false
+    const setting = await read.selectFrom('member_ai').select('discovery').where('person_id', '=', viewer.personId).executeTakeFirst()
+    if (setting?.discovery === 0) return false
+    const current = await read.selectFrom('gmail_connection').select(['discovery_after', 'discovery_before', 'discovery_page']).where('id', '=', connectionId).where('status', '=', 'connected').executeTakeFirst()
+    if (!current) return false
+    const found = positionOf(current)
+    return found.discovery_after === at.discovery_after && found.discovery_before === at.discovery_before && found.discovery_page === at.discovery_page
   }
 
   /**
@@ -129,11 +135,14 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
     return area && capturing.area(area) ? { area, model: reply.model } : undefined
   }
 
-  /** One Full Member's inbox: scanned, and each likely sender no one Tracks, and they have not dismissed, suggested to them. */
-  const discover = async (viewer: Viewer, tracked: readonly string[], budget: { calls: number; keywordsOnly: boolean }) => {
+  /**
+   * One Full Member's inbox, a page at a time: the From and Subject headers of each message (never a body), then each likely
+   * sender no one Tracks and they have not dismissed suggested to them, then where the scan stands saved, so a full inbox
+   * is read over several days. At most SCAN messages a run. Stops quietly once the inbox may no longer be read.
+   */
+  const discover = async (run: Run, member: { personId: string; role: string }) => {
+    const viewer = await viewerOf(db, member)
     const scoped = visibility.scoped<Tables>(viewer)
-    const setting = await scoped.selectFrom('member_ai').select('discovery').where('person_id', '=', viewer.personId).executeTakeFirst()
-    if (setting?.discovery === 0) return
     const connection = await scoped
       .selectFrom('gmail_connection')
       .select(['id', 'connected_at', 'discovery_after', 'discovery_before', 'discovery_page'])
@@ -141,63 +150,134 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
       .where('status', '=', 'connected')
       .executeTakeFirst()
     if (!connection) return
+    let at = positionOf(connection)
+    /** Before each request: the run's deadline, then whether the inbox may still be read. */
+    const go = async () => {
+      if (now() > run.until) throw new RunOver()
+      return still(viewer, connection.id, at)
+    }
+    if (!(await go())) return
+    const box = mailbox(connection.id, viewer.personId)
+    const after = at.discovery_after ?? Math.floor((connection.connected_at - LOOK_BACK) / 1000)
+    const before = at.discovery_before ?? Math.floor(now() / 1000)
     const dismissed = await scoped.selectFrom('dismissed_sender').select(['address', 'until']).where('person_id', '=', viewer.personId).execute()
-    const { senders, position } = await scan(viewer, connection, dismissed)
     const waiting = new Set(
-      (await scoped.selectFrom('capture').select('fields').where('kind', '=', NEW_SENDER).where('status', '=', 'review').where('person_id', '=', viewer.personId).execute()).map(
-        (c) => addressOf(String(JSON.parse(c.fields ?? '{}').address ?? '')),
+      (await scoped.selectFrom('capture').select('fields').where('kind', '=', NEW_SENDER).where('person_id', '=', viewer.personId).execute()).map((c) =>
+        addressOf(String(JSON.parse(c.fields ?? '{}').address ?? '')),
       ),
     )
     const names = (await scoped.selectFrom('person').select('name').execute()).map((p) => p.name)
-    for (const [sender, subjects] of senders) {
-      if (personal(sender) || tracked.some((t) => isFrom(sender, t)) || waiting.has(sender)) continue
-      if (!likely(sender, subjects)) continue
-      // A local model, when the job has one; never a cloud one, as this is personal mail (review finding 1). Else the keyword
-      // and domain check alone decides, and the Member still chooses.
-      let said: Awaited<ReturnType<typeof classify>> = { area: 'finance', model: '' }
-      if (!budget.keywordsOnly) {
-        try {
-          said = await classify(sender, subjects, names, budget)
-        } catch (e) {
-          if (!(e instanceof Unavailable)) throw e
-          budget.keywordsOnly = true
-        }
+    let page = at.discovery_page ?? undefined
+    for (let read = 0; read < SCAN; ) {
+      if (!(await go())) return
+      let found: { ids: string[]; next?: string }
+      try {
+        // A fixed window, so a page token stays good from one day to the next. Mail the Member marked Skip is left alone.
+        // Never more than the run may still read, whatever size Gmail's last page was (review finding 7).
+        found = await box.page(`after:${after} before:${before} -label:almirah-skip`, page, Math.min(PAGE, SCAN - read))
+      } catch (e) {
+        // A saved page Gmail no longer knows: the window is read again from its start; what was suggested stays (review finding 6).
+        if (page === undefined || !(e instanceof GmailError) || e.status !== 400) throw e
+        page = undefined
+        continue
       }
-      if (!said) continue
-      await scoped.transaction(async (write) => {
-        const old = await write.selectFrom('dismissed_sender').select('id').where('person_id', '=', viewer.personId).where('address', '=', sender).executeTakeFirst()
-        if (old) await write.delete('dismissed_sender', old.id)
-        if (said.area === null) return void (await write.insert('dismissed_sender', { id: newId(), person_id: viewer.personId, address: sender, until: now() + LATER }))
-        const captureId = newId()
-        await write.insert('capture', {
-          id: captureId,
-          kind: NEW_SENDER,
-          person_id: viewer.personId,
-          private: 1,
-          source: 'gmail',
-          raw_text: [`From: ${sender}`, ...subjects.map((subject) => `Subject: ${subject}`)].join('\n'),
-          fields: JSON.stringify({ address: sender, area: said.area, subjects }),
-          produced_by: said.model ? `model:${said.model}` : null,
-          status: 'review',
+      // Each sender of the page: whether any subject is about money (every one is checked), and a few subjects, those first (review finding 9).
+      const senders = new Map<string, { likely: boolean; money: string[]; other: string[] }>()
+      for (const id of found.ids) {
+        if (!(await go())) return
+        let message: Awaited<ReturnType<typeof box.headers>>
+        try {
+          message = await box.headers(id)
+        } catch (e) {
+          // Deleted since the list was made (review finding 6).
+          if (e instanceof GmailError && e.status === 404) continue
+          throw e
+        }
+        const sender = oneMailbox(message.payload?.headers)
+        if (!sender) continue
+        // Ask later holds back what arrived before it ends, by when Gmail received it, whenever the scan reaches it (review finding 10).
+        const received = Number(message.internalDate ?? 0)
+        if (dismissed.some((d) => d.address === sender && (d.until === null || d.until > received))) continue
+        const subject = message.payload?.headers?.find((h) => h.name.toLowerCase() === 'subject')?.value ?? ''
+        const seen = senders.get(sender) ?? { likely: sender.endsWith('.bank.in'), money: [], other: [] }
+        const money = aboutMoney(subject)
+        seen.likely ||= money
+        const samples = money ? seen.money : seen.other
+        if (subject && samples.length < SAMPLES && !samples.includes(subject)) samples.push(subject)
+        senders.set(sender, seen)
+      }
+      read += found.ids.length
+      for (const [sender, seen] of senders) {
+        if (!seen.likely || personal(sender) || run.tracked.some((t) => isFrom(sender, t)) || waiting.has(sender)) continue
+        const subjects = [...seen.money, ...seen.other].slice(0, SAMPLES)
+        // A local model, when the job has one; never a cloud one, as this is personal mail (review finding 1). Else the keyword
+        // and domain check alone decides, and the Member still chooses.
+        let said: Awaited<ReturnType<typeof classify>> = { area: 'finance', model: '' }
+        if (!run.keywordsOnly) {
+          // Out of calls: what is left waits for the next run, never decided by keywords instead (review finding 8).
+          if (run.budget.calls <= 0) throw new RunOver()
+          if (!(await go())) return
+          try {
+            said = await classify(sender, subjects, names, run.budget)
+          } catch (e) {
+            if (!(e instanceof Unavailable)) throw e
+            if (run.budget.calls <= 0) throw new RunOver()
+            run.keywordsOnly = true
+          }
+        }
+        if (!said) continue
+        const answer = said
+        const kept = await db.transaction().execute(async (trx) => {
+          if (!(await still(viewer, connection.id, at, trx))) return false
+          const write = visibility.writerIn<Tables>(viewer, trx)
+          const old = await write.selectFrom('dismissed_sender').select('id').where('person_id', '=', viewer.personId).where('address', '=', sender).executeTakeFirst()
+          if (old) await write.delete('dismissed_sender', old.id)
+          if (answer.area === null) {
+            await write.insert('dismissed_sender', { id: newId(), person_id: viewer.personId, address: sender, until: now() + LATER })
+            return true
+          }
+          const captureId = newId()
+          await write.insert('capture', {
+            id: captureId,
+            kind: NEW_SENDER,
+            person_id: viewer.personId,
+            private: 1,
+            source: 'gmail',
+            raw_text: [`From: ${sender}`, ...subjects.map((subject) => `Subject: ${subject}`)].join('\n'),
+            fields: JSON.stringify({ address: sender, area: answer.area, subjects }),
+            produced_by: answer.model ? `model:${answer.model}` : null,
+            status: 'review',
+          })
+          await write.insert('review_item', { id: newId(), capture_id: captureId, person_id: viewer.personId, kind: NEW_SENDER })
+          return true
         })
-        await write.insert('review_item', { id: newId(), capture_id: captureId, person_id: viewer.personId, kind: NEW_SENDER })
+        if (!kept) return
+        waiting.add(sender)
+      }
+      // The page is done: where the scan stands is saved, unless the Member changed it meanwhile (review finding 2).
+      const next: Position = found.next ? { discovery_after: after, discovery_before: before, discovery_page: found.next } : { discovery_after: before, discovery_before: null, discovery_page: null }
+      const saved = await db.transaction().execute(async (trx) => {
+        if (!(await still(viewer, connection.id, at, trx))) return false
+        await visibility.writerIn<Tables>(viewer, trx).update('gmail_connection', connection.id, next)
+        return true
       })
+      if (!saved || !found.next) return
+      at = next
+      page = found.next
     }
-    await scoped.update('gmail_connection', connection.id, position)
   }
 
   jobs.define('sender-discovery', async () => {
-    const tracked = await trackedAddresses()
-    const budget = { calls: RUN_CALLS, keywordsOnly: !(await models.local('discovery')) }
-    // CAP-33: never a Limited Member's inbox.
+    const run: Run = { until: now() + RUN_MS, budget: { calls: RUN_CALLS }, keywordsOnly: !(await models.local('discovery')), tracked: await trackedAddresses() }
+    // CAP-33: never a Limited Member's inbox; and each is checked again before every request.
     const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).where('role', '=', 'full').execute()
     for (const member of members) {
       try {
-        await discover(await viewerOf(db, member), tracked, budget)
+        await discover(run, member)
       } catch (e) {
-        // The fetch job marks a refused connection; discovery tries again tomorrow.
-        if (!(e instanceof Rejected)) throw e
-        log('Discovery skipped an inbox Google refused.')
+        if (e instanceof RunOver) return log('Discovery reached its limit for one run; the rest of the mail waits for the next run.')
+        // One inbox Google refuses or rate-limits waits for tomorrow; the others go on (review finding 6).
+        log(`Discovery could not read an inbox; it tries again tomorrow. ${safeMessage(e)}`)
       }
     }
   })
