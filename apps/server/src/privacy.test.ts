@@ -129,6 +129,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PUT /api/ask/ai': { body: { on: true } },
   'DELETE /api/ask/conversations/:id': { body: {} },
   'DELETE /api/ask/conversations': { body: {} },
+  // Status (OPS-35): the disk's free space changes by itself between the two servers' reads; nothing else may differ.
+  'GET /api/status': { body: undefined, ignore: ['freeBytes'] },
 }
 
 // Made once, so both servers get the same bytes: each new one is encrypted with fresh random keys.
@@ -529,6 +531,12 @@ test.each(sequence.slice(0, reads.length).map((request) => request.key))('%s giv
   const { raw, status } = kavis[key]!
   for (const id of notKavis.flat().filter((id) => id.length > 1)) expect(raw, `${key} (${status})`).not.toContain(id)
   expect(raw).not.toContain('The Example Family')
+})
+
+test('Status tells a Limited Member nothing, not even how many connections, targets or failed jobs there are (APP-15, OPS-35)', () => {
+  const { raw, status } = kavis['GET /api/status']!
+  expect(status).toBe(403)
+  expect(Object.keys(JSON.parse(raw))).toEqual(['error'])
 })
 
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
