@@ -100,6 +100,13 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   // The password of the locked PDF Asha uploaded on both servers.
   'POST /api/documents/passwords': { body: { password: 'made-up-pass' } },
   'POST /api/backups/later': { body: {} },
+  // The backup password is set once (OPS-16), so Ravi, who goes first, leaves out saying he saved it and is refused;
+  // Asha's request then sets it.
+  'POST /api/backups/password': { body: async (_here: Here, get: (path: string) => Promise<any>) => ({ password: 'made-up backup words', saved: (await get('/api/me')).member.email === 'asha@example.test' }) },
+  'POST /api/backups/targets': { body: { name: 'Made-up USB disk', folder: '/made-up/folder', config: 'type = local' }, ignore: ['id'] },
+  'DELETE /api/backups/targets/:id': { path: (here: Here) => `/api/backups/targets/${here.ids.backup_target}`, body: {} },
+  // Started in the background, where it fails: the test servers have no rclone.
+  'POST /api/backups/run': { body: {} },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
 }
 

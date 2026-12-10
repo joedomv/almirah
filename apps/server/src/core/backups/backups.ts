@@ -1,11 +1,25 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import { sql } from 'kysely'
 import type { Core, SignedIn } from '../core.ts'
+import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
+import type { Jobs } from '../jobs/jobs.ts'
+import { safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
-import type { Declaration } from '../visibility/visibility.ts'
+import type { Declaration, Visibility } from '../visibility/visibility.ts'
+import { createRclone, inSafe, parseConfig } from './rclone.ts'
 
 /** The backup password's secret (OPS-15, OPS-16), owned by the Almirah. */
 export const PASSWORD = 'backup-password'
+/** Each target's rclone configuration is the secret named this and its id (ADR 0007). */
+const CONFIG = 'backup-target:'
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
 export type BackupTables = Pick<Database, 'backup_target' | 'almirah'>
 
@@ -16,8 +30,157 @@ export const backupTables: Record<string, Declaration> = {
 /** Where backups stand (APP-26): set up, put off by a Full Member, or not yet chosen. */
 export type BackupState = 'ready' | 'later' | 'none'
 
-export function createBackups({ db, secrets }: { db: Db; secrets: Secrets }) {
+/** A Document's file on disk and on every target: `documents/<first two hex>/<hash>`, as it is kept (ADR 0001). */
+export const documentPath = (hash: string) => `${hash.slice(0, 2)}/${hash}`
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+/**
+ * The snapshots to keep, of those named (OPS-19): the newest of each of the last 7 days, 4 weeks and 12 months that
+ * have one. A snapshot is named by when it was taken in the Almirah's time zone, `YYYY-MM-DDTHHmm`.
+ */
+export function snapshotsToKeep(names: string[]): Set<string> {
+  const newestFirst = [...names].sort().reverse()
+  const keep = new Set<string>()
+  const newestOf = (periodOf: (day: string) => string, count: number) => {
+    const seen = new Set<string>()
+    for (const name of newestFirst) {
+      const period = periodOf(name.slice(0, 10))
+      if (seen.has(period)) continue
+      if (seen.size === count) break
+      seen.add(period)
+      keep.add(name)
+    }
+  }
+  // The Monday of a day's week, worked out on the calendar alone.
+  const weekOf = (day: string) => {
+    const date = new Date(`${day}T00:00:00Z`)
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+    return date.toISOString().slice(0, 10)
+  }
+  newestOf((day) => day, 7)
+  newestOf(weekOf, 4)
+  newestOf((day) => day.slice(0, 7), 12)
+  return keep
+}
+
+export interface BackupsOptions {
+  db: Db
+  secrets: Secrets
+  /** `DATA_DIR`: Documents are in `documents/`, and snapshots are written to `backup-staging/` before they are sent. */
+  dataDir: string
+  /** Sent inside every encrypted snapshot (OPS-18), so a restore needs only the backup password (ADR 0007). */
+  masterKey?: Buffer
+  /** The rclone binary (`RCLONE`, else `rclone`). */
+  rclone?: string
+  /** How long one rclone run may take before it is killed. */
+  timeoutMs?: number
+  /** The Almirah's time zone (OPS-6): snapshots are named by its days. */
+  timeZone?: string
+  now: () => number
+  log: (line: string) => void
+}
+
+/**
+ * Backups (OPS-14 to OPS-23): Documents and nightly snapshots sent to every target through rclone crypt. The work runs
+ * beside the job runner, never inside a job: a job only starts it, so a target that hangs holds up neither the runner nor
+ * any other target. Each target does one piece of work at a time, and each rclone run is killed after `timeoutMs`.
+ */
+export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = 'rclone', timeoutMs = 30 * MINUTE, timeZone = 'Asia/Kolkata', now, log }: BackupsOptions) {
+  const rclone = createRclone({ bin, timeoutMs })
+  const documentsDir = join(dataDir, 'documents')
+  const staging = join(dataDir, 'backup-staging')
+  const busy = new Map<string, Promise<void>>()
+  const stamp = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const nameOf = (at: number) => {
+    const part = Object.fromEntries(stamp.formatToParts(at).map((p) => [p.type, p.value]))
+    return `${part.year}-${part.month}-${part.day}T${part.hour}${part.minute}`
+  }
+
+  type Target = { id: string; name: string; folder: string }
+  const targets = (): Promise<Target[]> => db.selectFrom('backup_target').select(['id', 'name', 'folder']).orderBy('added_at').execute()
+
+  /** The rclone environment of a target, or undefined while the backup password is not set. */
+  const envOf = async (target: Target) => {
+    const [password, config] = await Promise.all([secrets.get(PASSWORD, ALMIRAH), secrets.get(`${CONFIG}${target.id}`, ALMIRAH)])
+    const parsed = config === undefined ? undefined : parseConfig(config)
+    if (!password || !parsed) return undefined
+    return rclone.target(parsed, target.folder, password)
+  }
+
+  /** Runs `work` for each target that is free, in the background. A failure is recorded; one lasting a day is shown to every Full Member (OPS-23). */
+  const forEachTarget = async (work: (target: Target, env: Record<string, string>) => Promise<Partial<Database['backup_target']>>) => {
+    const started: Promise<void>[] = []
+    for (const target of await targets()) {
+      if (busy.has(target.id)) continue
+      const done = (async () => {
+        try {
+          const env = await envOf(target)
+          if (!env) throw new Error('This target cannot be used before the backup password is set.')
+          const patch = await work(target, env)
+          await db.updateTable('backup_target').set({ ...patch, failing_since: null }).where('id', '=', target.id).execute()
+        } catch (e) {
+          log(`Backing up to "${target.name}" failed: ${safeMessage(e)}`)
+          await db.updateTable('backup_target').set({ failing_since: sql`coalesce(failing_since, ${now()})` }).where('id', '=', target.id).execute()
+        }
+      })()
+        .catch((e: unknown) => log(`Backing up could not record its outcome: ${safeMessage(e)}`))
+        .finally(() => busy.delete(target.id))
+      busy.set(target.id, done)
+      started.push(done)
+    }
+    return started
+  }
+
+  /** A Document's file as kept, if it is whole. */
+  const local = (hash: string) => {
+    try {
+      const bytes = readFileSync(join(documentsDir, documentPath(hash)))
+      return sha256(bytes) === hash ? bytes : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** OPS-17: every Document's file not yet on a target, sent in one rclone run. Damaged files are never sent. */
+  const copyDocuments = async (target: Target, env: Record<string, string>) => {
+    const unsent = await db
+      .selectFrom('document')
+      .select('hash')
+      .distinct()
+      .where('hash', 'not in', db.selectFrom('document_copy').select('hash').where('target_id', '=', target.id))
+      .execute()
+    const whole = unsent.map((row) => row.hash).filter((hash) => local(hash))
+    if (!whole.length) return {}
+    await rclone.run(['copy', '--files-from-raw', '-', documentsDir, inSafe('documents')], env, whole.map(documentPath).join('\n'))
+    const at = now()
+    for (const hash of whole) await db.insertInto('document_copy').values({ id: newId(), target_id: target.id, hash, copied_at: at }).onConflict((c) => c.doNothing()).execute()
+    return { last_copy_at: at }
+  }
+
+  /**
+   * OPS-21: a Document's file fetched from the first target that has it whole, put back on disk, and returned.
+   * Undefined when no target has it. It waits for no other backup work.
+   */
+  const fetch = async (hash: string): Promise<Buffer | undefined> => {
+    if (!/^[0-9a-f]{64}$/.test(hash)) return undefined
+    for (const target of await targets()) {
+      const env = await envOf(target)
+      if (!env) continue
+      const bytes = await rclone.run(['cat', inSafe(`documents/${documentPath(hash)}`)], env).catch(() => undefined)
+      if (!bytes || sha256(bytes) !== hash) continue
+      const path = join(documentsDir, documentPath(hash))
+      mkdirSync(join(documentsDir, hash.slice(0, 2)), { recursive: true })
+      const aside = `${path}.${newId()}.part`
+      writeFileSync(aside, bytes, { flag: 'wx' })
+      renameSync(aside, path)
+      log(`A Document's file was damaged or missing, and was restored from "${target.name}".`)
+      return bytes
+    }
+    return undefined
+  }
+
   return {
+    fetch,
     /** Server bookkeeping, never an answer: whether a Source may be connected yet (APP-26). */
     async state(): Promise<BackupState> {
       const target = await db.selectFrom('backup_target').select('id').executeTakeFirst()
@@ -25,22 +188,161 @@ export function createBackups({ db, secrets }: { db: Db; secrets: Secrets }) {
       const almirah = await db.selectFrom('almirah').select('backups_later').executeTakeFirst()
       return almirah?.backups_later ? 'later' : 'none'
     },
+
+    /** Starts sending new Documents to every target (OPS-17). */
+    copyDocuments: () => forEachTarget(copyDocuments),
+
+    /**
+     * Starts a snapshot (OPS-18): the database copied with `VACUUM INTO`, consistent while the server runs, and the master
+     * key beside it, both inside the crypt remote. Old snapshots are then pruned (OPS-19). New Documents go first, so the
+     * snapshot never names a file the target lacks.
+     */
+    async snapshot() {
+      if (!masterKey) throw new Error('Snapshots need the master key.')
+      const name = nameOf(now())
+      mkdirSync(staging, { recursive: true })
+      const file = join(staging, `${newId()}.db`)
+      await sql`vacuum into ${file}`.execute(db)
+      const started = await forEachTarget(async (target, env) => {
+        const copied = await copyDocuments(target, env)
+        // The key first: a snapshot is complete, and restorable, only once its database is there too.
+        await rclone.run(['rcat', inSafe(`snapshots/${name}/master.key`)], env, masterKey)
+        await rclone.run(['copyto', file, inSafe(`snapshots/${name}/almirah.db`)], env)
+        const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '--dirs-only', inSafe('snapshots')], env)).toString())
+        const keep = snapshotsToKeep(listed.map((entry) => entry.Name))
+        for (const old of listed) if (!keep.has(old.Name)) await rclone.run(['purge', inSafe(`snapshots/${old.Name}`)], env)
+        return { ...copied, last_snapshot_at: now() }
+      })
+      Promise.allSettled(started).then(() => rmSync(file, { force: true })).catch(() => {})
+      return started
+    },
+
+    /**
+     * Starts the weekly check (OPS-22): every Document's file on disk against its hash, repaired from a target when it is
+     * not whole, and its presence on each target. What a target lacks is sent again by the next copy, and counted for
+     * Manage → Backups and the Full Members' notice until then.
+     */
+    async check() {
+      const hashes = (await db.selectFrom('document').select('hash').distinct().execute()).map((row) => row.hash)
+      for (const hash of hashes) if (!local(hash)) await fetch(hash)
+      return forEachTarget(async (target, env) => {
+        const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '-R', '--files-only', inSafe('documents')], env).catch(() => Buffer.from('[]'))).toString())
+        const there = new Set(listed.map((entry) => entry.Name))
+        const missing = hashes.filter((hash) => !there.has(hash))
+        if (missing.length) await db.deleteFrom('document_copy').where('target_id', '=', target.id).where('hash', 'in', missing).execute()
+        return { checked_at: now(), missing: missing.length }
+      })
+    },
+
+    /** Resolves once every piece of backup work started so far has finished. */
+    async idle() {
+      while (busy.size) await Promise.allSettled([...busy.values()])
+    },
+
+    /** Whether a target's failures have lasted a day (OPS-23). */
+    failing: (failingSince: number | null) => failingSince !== null && now() - failingSince >= DAY,
   }
 }
 
 export type Backups = ReturnType<typeof createBackups>
 
+/**
+ * The backup jobs (OPS-17 to OPS-22). Each only starts its work and returns at once (see `createBackups`). Snapshots are
+ * nightly when Litestream streams the database, hourly when it does not (OPS-20).
+ */
+export async function scheduleBackups(jobs: Jobs, backups: Backups, { litestream = false } = {}) {
+  jobs.define('backup-documents', async () => void (await backups.copyDocuments()))
+  jobs.define('backup-snapshot', async () => void (await backups.snapshot()))
+  jobs.define('backup-check', async () => void (await backups.check()))
+  await jobs.every('backup-documents', 5 * MINUTE)
+  await jobs.every('backup-snapshot', litestream ? DAY : HOUR)
+  await jobs.every('backup-check', 7 * DAY)
+}
+
+/** A JSON body's fields, or undefined when it is not an object. */
+const fieldsOf = (body: unknown): Record<string, unknown> | undefined => (typeof body === 'object' && body !== null ? { ...body } : undefined)
+
 /** `/api/backups`: Manage → Backups (OPS-14 to OPS-16, APP-26). Only a Full Member manages backups (HH-29). */
-export function backupsRoutes({ core, backups }: { core: Core; backups: Backups }) {
-  return new Hono<SignedIn<BackupTables>>()
-    .use(core.signedIn<BackupTables>('full'))
-    .get('/targets', async (c) => {
-      const rows = await c.var.scoped.selectFrom('backup_target').selectAll().orderBy('added_at').execute()
-      return c.json({ state: await backups.state(), targets: rows }, 200)
-    })
-    // APP-26: "later". Connecting a Source is allowed, and Home warns until backups are set up.
-    .post('/later', async (c) => {
-      await c.var.scoped.update('almirah', '1', { backups_later: 1 })
-      return c.body(null, 204)
-    })
+export function backupsRoutes({ core, db, visibility, secrets, backups }: { core: Core; db: Db; visibility: Visibility; secrets: Secrets; backups: Backups }) {
+  const passwordSet = async () => (await secrets.names(ALMIRAH)).includes(PASSWORD)
+  return (
+    new Hono<SignedIn<BackupTables>>()
+      .use(core.signedIn<BackupTables>('full'))
+      // Each target and how it is doing. Never its configuration, nor the password (OPS-11).
+      .get('/targets', async (c) => {
+        const rows = await c.var.scoped.selectFrom('backup_target').selectAll().orderBy('added_at').execute()
+        const targets = rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          folder: row.folder,
+          lastSnapshotAt: row.last_snapshot_at,
+          lastCopyAt: row.last_copy_at,
+          failingSince: row.failing_since,
+          failing: backups.failing(row.failing_since),
+          checkedAt: row.checked_at,
+          missing: row.missing,
+        }))
+        return c.json({ state: await backups.state(), passwordSet: await passwordSet(), targets }, 200)
+      })
+      // APP-26: "later". Connecting a Source is allowed, and Home warns until backups are set up.
+      .post('/later', async (c) => {
+        await c.var.scoped.update('almirah', '1', { backups_later: 1 })
+        return c.body(null, 204)
+      })
+      // OPS-16: set once, after the Member has said they saved it. The app showed it to them; nothing here returns it.
+      .post(
+        '/password',
+        validator('json', (body: unknown, c) => {
+          const sent = fieldsOf(body)
+          const password = sent && typeof sent.password === 'string' ? sent.password : ''
+          if (password.length < 12 || password.length > 200) return c.json({ error: 'The backup password must be 12 to 200 characters long.' }, 400)
+          if (sent?.saved !== true) return c.json({ error: 'Save the backup password somewhere safe first, and say so: without it no backup can be restored.' }, 400)
+          return { password, saved: true }
+        }),
+        async (c) => {
+          if (await passwordSet()) return c.json({ error: 'The backup password is set already, and cannot be changed.' }, 409)
+          await secrets.set(PASSWORD, ALMIRAH, c.req.valid('json').password)
+          return c.body(null, 204)
+        },
+      )
+      // OPS-14: a target is one rclone remote, as `rclone config` writes it, and the folder on it to keep backups in.
+      .post(
+        '/targets',
+        validator('json', (body: unknown, c) => {
+          const sent = fieldsOf(body) ?? {}
+          const name = typeof sent.name === 'string' ? sent.name.trim() : ''
+          const folder = typeof sent.folder === 'string' ? sent.folder.trim() : ''
+          const config = typeof sent.config === 'string' && sent.config.length <= 16_384 ? sent.config : ''
+          if (!name || name.length > 100) return c.json({ error: 'Name the target, in up to 100 characters.' }, 400)
+          if (!folder || folder.length > 500) return c.json({ error: 'Say which folder on the target to keep backups in.' }, 400)
+          if (!parseConfig(config)) return c.json({ error: 'Paste the remote as `rclone config` shows it: "key = value" lines, with its type, which cannot be crypt.' }, 400)
+          return { name, folder, config }
+        }),
+        async (c) => {
+          if (!(await passwordSet())) return c.json({ error: 'Set the backup password first: everything sent to a target is encrypted with it.' }, 409)
+          const { name, folder, config } = c.req.valid('json')
+          const id = newId()
+          await db.transaction().execute(async (trx) => {
+            await visibility.writerIn<BackupTables>(c.var.viewer, trx).insert('backup_target', { id, name, folder, added_at: core.now() })
+            await secrets.set(`${CONFIG}${id}`, ALMIRAH, config, trx)
+          })
+          return c.json({ id }, 201)
+        },
+      )
+      .delete('/targets/:id', async (c) => {
+        const id = c.req.param('id')
+        await db.transaction().execute(async (trx) => {
+          await visibility.writerIn<BackupTables>(c.var.viewer, trx).delete('backup_target', id)
+          await secrets.delete(`${CONFIG}${id}`, ALMIRAH, trx)
+        })
+        // One already gone is gone: a delete retried after a lost answer succeeds. Every Full Member sees every target.
+        return c.body(null, 204)
+      })
+      // "Back up now": a snapshot, with any new Documents, to every target. It runs in the background.
+      .post('/run', async (c) => {
+        if ((await backups.state()) !== 'ready') return c.json({ error: 'Add a backup target first.' }, 409)
+        await backups.snapshot()
+        return c.body(null, 202)
+      })
+  )
 }

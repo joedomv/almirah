@@ -1,7 +1,10 @@
+import { parseArgs } from 'node:util'
 import pkg from '../package.json' with { type: 'json' }
 import { migrations } from './app.ts'
+import { restore } from './core/backups/restore.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createResetLink } from './core/people/reset-link.ts'
+import { safeMessage } from './core/safe-error.ts'
 
 // The operator's commands, run on the server itself: `almirah <command>` in the container.
 const fail = (message: string): never => {
@@ -9,12 +12,55 @@ const fail = (message: string): never => {
   process.exit(1)
 }
 
-const [command, email] = process.argv.slice(2)
-if (command !== 'reset-password' || !email) fail('Usage: almirah reset-password <email>')
+const USAGE = `Usage:
+  almirah reset-password <email>
+  almirah restore --from <remote:folder> [--config <rclone.conf>] [--date YYYY-MM-DD] [--force]`
 
-// HH-12: for a Member who forgot their password when no other Member can help.
-const db = await openDatabase({ dataDir: process.env.DATA_DIR ?? 'data', version: pkg.version, migrations })
-const path = await createResetLink(db, email!)
-await db.destroy()
-if (!path) fail(`No Member signs in with ${email}.`)
-console.log(`Add this to your server's address and open it. It works once, for one hour:\n${path}`)
+const [command, ...rest] = process.argv.slice(2)
+const dataDir = process.env.DATA_DIR ?? 'data'
+
+if (command === 'reset-password') {
+  const email = rest[0] ?? fail(USAGE)
+  // HH-12: for a Member who forgot their password when no other Member can help.
+  const db = await openDatabase({ dataDir, version: pkg.version, migrations })
+  const path = await createResetLink(db, email)
+  await db.destroy()
+  if (!path) fail(`No Member signs in with ${email}.`)
+  console.log(`Add this to your server's address and open it. It works once, for one hour:\n${path}`)
+} else if (command === 'restore') {
+  // OPS-24: run with the server stopped, as `docker compose run --rm almirah almirah restore …`.
+  const { values } = parseArgs({ args: rest, options: { from: { type: 'string' }, config: { type: 'string' }, date: { type: 'string' }, force: { type: 'boolean' } } })
+  if (!values.from || (values.date && !/^\d{4}-\d{2}-\d{2}$/.test(values.date))) fail(USAGE)
+  // Asked for, never an argument: a command line is readable by every process on the host (ADR 0007).
+  const password = await ask('The backup password: ')
+  try {
+    await restore({ dataDir, keysDir: process.env.KEYS_DIR ?? 'keys', from: values.from!, rcloneConfig: values.config, date: values.date, force: values.force, password, rclone: process.env.RCLONE || 'rclone', log: console.log })
+  } catch (e) {
+    fail(`Nothing was changed. ${safeMessage(e)}`)
+  }
+} else {
+  fail(USAGE)
+}
+
+/** One line from stdin. On a terminal it is not echoed. */
+async function ask(prompt: string): Promise<string> {
+  const input = process.stdin
+  if (input.isTTY) {
+    process.stdout.write(prompt)
+    input.setRawMode(true)
+  }
+  let line = ''
+  for await (const chunk of input) {
+    const text = String(chunk)
+    if (text.includes('\u0003')) process.exit(130)
+    const end = text.search(/[\r\n]/)
+    line += end === -1 ? text : text.slice(0, end)
+    if (end !== -1) break
+  }
+  if (input.isTTY) {
+    input.setRawMode(false)
+    process.stdout.write('\n')
+  }
+  input.pause()
+  return line
+}

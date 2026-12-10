@@ -1,0 +1,91 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import pkg from '../../../package.json' with { type: 'json' }
+import { createApp, migrations } from '../../app.ts'
+import { madeUpPdf, jsonInit, startWithAlerts, testRclone } from '../../test-support.ts'
+import { openDatabase } from '../db/open.ts'
+import { loadMasterKey } from '../secrets/master-key.ts'
+import { createSecrets } from '../secrets/secrets.ts'
+
+const PASSWORD = 'made-up backup words, kept in a password manager'
+const CLI = join(import.meta.dirname, '../../cli.ts')
+
+/** `almirah restore …`, as the operator runs it, typing the backup password. */
+function restore(args: string[], { dataDir, keysDir, rclone, password = PASSWORD }: { dataDir: string; keysDir: string; rclone: string; password?: string }) {
+  const run = spawnSync(process.execPath, [CLI, 'restore', ...args], { input: `${password}\n`, encoding: 'utf8', env: { PATH: process.env.PATH, DATA_DIR: dataDir, KEYS_DIR: keysDir, RCLONE: rclone, TZ: 'Asia/Kolkata' }, timeout: 60_000 })
+  return { status: run.status, out: run.stdout + run.stderr }
+}
+
+/** An Almirah with Members, Accounts, Captures, a connected Gmail and a Document, backed up to a local folder through rclone crypt. */
+async function backedUp() {
+  const rclone = await testRclone()
+  const s = await startWithAlerts()
+  await s.arrives()
+  await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up family savings', kind: 'savings', currency: 'INR', ownerId: null, balanceMinor: 123_400 })))
+  const pdf = await madeUpPdf('Made-up statement to restore')
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(pdf)], 'made-up-statement.pdf'))
+  const { id: documentId }: { id: string } = await (await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))).json()
+  const remote = mkdtempSync(join(tmpdir(), 'almirah-remote-'))
+  expect((await s.app.request('/api/backups/password', s.signedIn(jsonInit('POST', { password: PASSWORD, saved: true })))).status).toBe(204)
+  expect((await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up USB disk', config: 'type = local', folder: remote })))).status).toBe(201)
+  expect((await s.app.request('/api/backups/run', s.signedIn(jsonInit('POST')))).status).toBe(202)
+  await s.backups.idle()
+  const refreshToken = await s.secrets.get('gmail-refresh-token', s.ashaPerson)
+  expect(refreshToken).toBeTruthy()
+  return { s, rclone, remote, pdf, documentId, refreshToken }
+}
+
+/** The rclone config the operator gives restore: the target as a remote of their own, named `usb`. */
+function operatorConfig() {
+  const file = join(mkdtempSync(join(tmpdir(), 'almirah-rclone-')), 'rclone.conf')
+  writeFileSync(file, '[usb]\ntype = local\n')
+  return file
+}
+
+test('a restore onto an empty host, from the latest snapshot, signs a Member in to their data with Gmail still connected (OPS-18, OPS-24, OPS-26, acceptance 7)', async () => {
+  const { s, rclone, remote, pdf, documentId, refreshToken } = await backedUp()
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(s.clock.now)
+  const accountsBefore = await s.get<unknown>('/api/finance/accounts')
+  // OPS-15: nothing on the target can be read without the backup password.
+  const sent = readdirSync(remote, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+  expect(sent.length).toBeGreaterThan(2)
+  for (const entry of sent) {
+    const bytes = readFileSync(join(entry.parentPath, entry.name))
+    expect(bytes.includes('SQLite format')).toBe(false)
+    expect(bytes.includes('Made-up')).toBe(false)
+  }
+
+  // The host is lost: its data and its key are gone.
+  await s.db.destroy()
+  rmSync(s.dataDir, { recursive: true, force: true })
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-restored-'))
+  const keysDir = join(mkdtempSync(join(tmpdir(), 'almirah-keys-')), 'keys')
+  const restored = restore(['--from', `usb:${remote}`, '--config', operatorConfig(), '--date', today], { dataDir, keysDir, rclone })
+  expect(restored.out).not.toContain(PASSWORD)
+  expect(restored.status, restored.out).toBe(0)
+
+  // A server started as main.ts starts it, on what restore rebuilt.
+  const masterKey = loadMasterKey({ keysDir, dataDir })
+  expect(masterKey.equals(s.masterKey)).toBe(true)
+  const db = await openDatabase({ dataDir, version: pkg.version, migrations })
+  const secrets = createSecrets({ db, masterKey })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), now: () => s.clock.now, log: () => {} })
+  const origin = 'http://almirah.example.test'
+  const signIn = await app.request(`${origin}/api/auth/sign-in/email`, { ...jsonInit('POST', { email: 'asha@example.test', password: 'made-up horse battery' }), headers: { 'content-type': 'application/json', origin } })
+  expect(signIn.status).toBe(200)
+  const asAsha = { headers: { cookie: signIn.headers.get('set-cookie')!.split(';')[0]! } }
+
+  expect(await (await app.request('/api/finance/accounts', asAsha)).json()).toEqual(accountsBefore)
+  const file = await app.request(`/api/documents/${documentId}/file`, asAsha)
+  expect(file.status).toBe(200)
+  expect(Buffer.from(await file.arrayBuffer()).equals(Buffer.from(pdf))).toBe(true)
+  const gmail: { connections: { address: string; status: string }[] } = await (await app.request('/api/sources/gmail', asAsha)).json()
+  expect(gmail.connections).toEqual([expect.objectContaining({ address: 'asha@example.test', status: 'connected' })])
+  // The Gmail token is still readable under the restored key (OPS-26).
+  expect(await secrets.get('gmail-refresh-token', s.ashaPerson)).toBe(refreshToken)
+  await db.destroy()
+}, 60_000)

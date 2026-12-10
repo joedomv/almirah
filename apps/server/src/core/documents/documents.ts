@@ -34,7 +34,8 @@ const reviewKind = { locked: NEEDS_PASSWORD, unreadable: UNREADABLE } as const
 export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'member' | 'review_item'>
 
 export const documentTables: Record<string, Declaration> = {
-  document: { owner: 'owner_id', private: 'private', example: { hash: 'e'.repeat(64), type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
+  // The hash is the made-up bytes' (`made-up document bytes`), which the privacy suite writes as its file.
+  document: { owner: 'owner_id', private: 'private', example: { hash: '1cca631d4d6b16d3c679de2f43c11bca8258ad3be02957c7ccbe7d5e7ac74551', type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
 }
 
 const startsWith = (bytes: Uint8Array, at: number, expected: number[]) => expected.every((byte, i) => bytes[at + i] === byte)
@@ -101,10 +102,19 @@ const nameOf = (sent: string, type: string) => {
  * Documents (CAP-29 to CAP-32, ADR 0008): files kept once by content hash in `dir`, each recorded with an Owner and a
  * Private flag. The bytes are only ever handed out after the record is read through `scoped(viewer)`.
  */
-export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir: string; secrets: Secrets; pdfs?: PdfWork }) {
+export function createDocuments({ dir, secrets, pdfs = createPdfWork(), recover = async () => undefined }: { dir: string; secrets: Secrets; pdfs?: PdfWork; recover?: (hash: string) => Promise<Buffer | undefined> }) {
   const pathOf = (hash: string) => {
     if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Not a content hash.')
     return join(dir, hash.slice(0, 2), hash)
+  }
+
+  /** A kept file's bytes. Missing, or not what its hash says, it is fetched back from a backup target (OPS-21). */
+  const fileOf = async (hash: string) => {
+    const bytes = await readFile(pathOf(hash)).catch(() => undefined)
+    if (bytes && createHash('sha256').update(bytes).digest('hex') === hash) return bytes
+    const recovered = await recover(hash)
+    if (!recovered) throw new Error('A Document\'s file is missing or damaged, and no backup target has it.')
+    return recovered
   }
 
   /** The PDF passwords a Person has stored. For opening files only: never in an answer or a log. */
@@ -142,7 +152,7 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
     exclusive,
 
     /** A Document's bytes, by the hash of a record already read through `scoped`. */
-    bytes: (hash: string) => readFile(pathOf(hash)),
+    bytes: fileOf,
 
     /**
      * A Document's file, for an Area that reads it (#48, #56): read through `read`, which `core.document` has checked is a
@@ -152,7 +162,7 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
     async read(read: Pick<Writer<DocumentTables>, 'selectFrom'>, id: string): Promise<DocumentFile | undefined> {
       const document = await read.selectFrom('document').select(['hash', 'type', 'owner_id']).where('id', '=', id).executeTakeFirst()
       if (!document) return undefined
-      const bytes = await readFile(pathOf(document.hash))
+      const bytes = await fileOf(document.hash)
       if (document.type !== 'application/pdf') return { type: document.type, bytes, state: 'open' }
       const opened = await pdfs.open(bytes, document.owner_id ? await passwordsOf(document.owner_id) : [], { text: true })
       return opened.state === 'open' ? { type: document.type, bytes, state: 'open', text: opened.text ?? '' } : { type: document.type, bytes, state: opened.state }
@@ -160,7 +170,7 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
 
     /** The state a kept PDF would have for `ownerId` (null: the Almirah, with no passwords): opened in a child process. */
     async stateFor(hash: string, ownerId: string | null): Promise<State> {
-      return (await pdfs.open(await readFile(pathOf(hash)), ownerId ? await passwordsOf(ownerId) : [])).state
+      return (await pdfs.open(await fileOf(hash), ownerId ? await passwordsOf(ownerId) : [])).state
     },
 
     /**

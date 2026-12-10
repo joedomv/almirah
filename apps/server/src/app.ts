@@ -21,7 +21,8 @@ import type { Secrets } from './core/secrets/secrets.ts'
 import { createCapturing } from './core/sources/capturing.ts'
 import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
-import { backupsRoutes, backupTables, createBackups } from './core/backups/backups.ts'
+import { backupsRoutes, backupTables, createBackups, scheduleBackups, type Backups } from './core/backups/backups.ts'
+import { dirname } from 'node:path'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -48,22 +49,27 @@ export interface AppOptions {
   jobs?: Jobs
   /** How Google is reached (Gmail, OAuth). Tests pass a fake's. */
   googleFetch?: typeof fetch
+  /** Backups (OPS-14 to OPS-23). Left out, the app makes one with no master key, whose snapshots fail. */
+  backups?: Backups
+  /** Whether Litestream streams the database (`LITESTREAM` in `.env`): snapshots are then nightly, else hourly (OPS-20). */
+  litestream?: boolean
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), timeZone, now, log }), litestream }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
   const capturing = createCapturing()
-  const documents = createDocuments({ dir: documentsDir, secrets })
+  // A Document's file that is missing or damaged is fetched back from a backup target (OPS-21).
+  const documents = createDocuments({ dir: documentsDir, secrets, recover: backups.fetch })
   const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(reviewTables)
   core.declare(documentTables)
   core.declare(backupTables)
-  const backups = createBackups({ db, secrets })
+  await scheduleBackups(jobs, backups, { litestream })
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
@@ -92,7 +98,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
     .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
-    .route('/api/backups', backupsRoutes({ core, backups }))
+    .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
