@@ -448,6 +448,37 @@ test('mail no rule reads waits for the hourly job; Asha sees its subject ignored
   expect(model.prompts.some((prompt) => prompt.includes('Rs 100.00 debited from a made-up account'))).toBe(true)
 }, 120_000)
 
+test('discovery suggests a likely sender from Asha\'s new mail in Notifications, read by its headers alone; she tracks it, and its mail is fetched (CAP-26, CAP-27)', async () => {
+  // Its own setup, so it runs alone too: the Google client and Asha's Gmail connected, unless an earlier test did it.
+  const asAsha = server.signedIn
+  for (const [name, value] of [['google-client-id', google.clientId], ['google-client-secret', google.clientSecret]]) await server.app.request(`/api/secrets/${name}`, asAsha(jsonInit('PUT', { value })))
+  const { connections }: { connections: { personId: string; status: string }[] } = await (await server.app.request('/api/sources/gmail', asAsha())).json()
+  if (!connections.some((c) => c.status === 'connected')) {
+    const started: { url: string } = await (await server.app.request('/api/sources/gmail/connect', asAsha(jsonInit('POST')))).json()
+    const state = new URL(started.url).searchParams.get('state') ?? ''
+    await server.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent('asha@example.test', started.url) })}`)
+    await server.app.request('/api/sources/gmail/confirm', asAsha(jsonInit('POST')))
+  }
+  const day = async () => {
+    server.clock.now += 24 * 60 * 60_000
+    for (let i = 0; i < 5; i++) await server.jobs.tick()
+  }
+  // A run first, so the schedule's first firing is spent; then the mail, and the next day's run.
+  await day()
+  const mail = google.deliver('asha@example.test', { from: 'statements@samplecard.example', subject: 'Your Sample Card statement for November-2026 is ready', text: 'A made-up body', date: server.clock.now + 60_000 })
+  await day()
+  expect(google.fetched()).not.toContain(mail)
+
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const notifications = await asha.open('/notifications')
+  await notifications.see(/statements@samplecard\.example may send finance mail/)
+  await notifications.press('button', 'Track statements@samplecard.example')
+  await expect.poll(async () => JSON.stringify(await (await server.app.request('/api/sources/senders', asAsha())).json()), { timeout: 20_000 }).toContain('statements@samplecard.example')
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  expect(google.fetched()).toContain(mail)
+}, 120_000)
+
 test('a Full Member sets the backup password, adds a target and backs up now, and Home stops warning (OPS-14 to OPS-18, APP-26)', async () => {
   const asha = browser()
   await signIn(asha, 'asha@example.test', 'made-up horse battery')
