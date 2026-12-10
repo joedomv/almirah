@@ -5,6 +5,7 @@ import { generateText, type LanguageModel } from 'ai'
 import type { Db } from '../db/open.ts'
 import { SafeError } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
+import { localOnly, pinned, type Fetch, type Lookup } from './transport.ts'
 
 /** The AI jobs (ASK-20). Ask, Discovery and Categorise join this list when they are built. */
 export type Job = 'parse-fallback'
@@ -31,8 +32,10 @@ export class Unavailable extends SafeError {}
 export interface ModelsOptions {
   db: Db
   secrets: Secrets
-  /** How providers are reached: tests pass a recording one. */
-  fetch?: typeof globalThis.fetch
+  /** How providers are reached, under the guards in `transport.ts`: tests pass a recording one. */
+  fetch?: Fetch
+  /** How a local model's host name is resolved, to check it is local. Tests pass made-up answers. */
+  lookup?: Lookup
   /** Ollama's OpenAI-compatible address, from OLLAMA_URL. */
   ollamaUrl?: string
   /** More providers by name, such as a fake model in tests. */
@@ -45,19 +48,23 @@ export interface ModelsOptions {
  * job falls back to its second model only when one is set.
  * shortcut: no other OpenAI-compatible service yet (it needs an address and key setting); add it with #62's settings screen.
  */
-export function createModels({ db, secrets, fetch = globalThis.fetch, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {} }: ModelsOptions) {
-  /** A cloud provider, made with its key only once a Full Member has set one. */
-  const cloud = (secret: string, create: (options: { apiKey: string; fetch: typeof globalThis.fetch }) => { languageModel(id: string): LanguageModel }): Provider => ({
+export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {} }: ModelsOptions) {
+  /**
+   * A cloud provider, made with its key only once a Full Member has set one, pinned to its own API origin: the address is
+   * given here, so an environment override (ANTHROPIC_BASE_URL, OPENAI_BASE_URL) is never used, and the key goes nowhere else.
+   */
+  const cloud = (secret: string, origin: string, create: (options: { apiKey: string; baseURL: string; fetch: Fetch }) => { languageModel(id: string): LanguageModel }): Provider => ({
     local: false,
     make: async () => {
       const apiKey = await secrets.get(secret, ALMIRAH)
-      return apiKey ? create({ apiKey, fetch }) : undefined
+      return apiKey ? create({ apiKey, baseURL: `${origin}/v1`, fetch: pinned(origin, fetch) }) : undefined
     },
   })
   const providers: Record<string, Provider> = {
-    anthropic: cloud('anthropic-api-key', createAnthropic),
-    openai: cloud('openai-api-key', createOpenAI),
-    ollama: { local: true, make: async () => createOpenAICompatible({ name: 'ollama', baseURL: ollamaUrl, fetch }) },
+    anthropic: cloud('anthropic-api-key', 'https://api.anthropic.com', createAnthropic),
+    openai: cloud('openai-api-key', 'https://api.openai.com', createOpenAI),
+    // Local by where its requests go, whatever OLLAMA_URL says (ASK-21).
+    ollama: { local: true, make: async () => createOpenAICompatible({ name: 'ollama', baseURL: ollamaUrl, fetch: localOnly(fetch, lookup) }) },
     ...extra,
   }
 
@@ -84,7 +91,8 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, ollamaUrl 
         const made = await provider.make()
         if (!made) continue
         try {
-          const { text } = await generateText({ model: made.languageModel(id.join(':')), system, prompt, maxRetries: 0 })
+          // OpenAI keeps a response for later unless told not to (review finding 3).
+          const { text } = await generateText({ model: made.languageModel(id.join(':')), system, prompt, maxRetries: 0, providerOptions: { openai: { store: false } } })
           return { text, model: name }
         } catch {
           // Down, refused or over its limits: the next model, if any.
