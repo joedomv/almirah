@@ -30,8 +30,9 @@ export interface Core {
   /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
   captures<F, DB>(area: Capturing<F, DB>): void
   /**
-   * A Document's file and, for a PDF, its text opened with its Owner's stored passwords (or 'locked'), read through `read`
-   * (`c.var.scoped`, or a `Writer`), so undefined for a Document that Viewer cannot see (CAP-31, #48, #56).
+   * A Document's file, its state, and for an open PDF its text (CAP-31, #48, #56). `read` must be a reader the visibility
+   * layer issued (`c.var.scoped`, a `Writer` from `scoped(viewer)` or `writerIn`): anything else, the database included,
+   * throws. Undefined for a Document that Viewer cannot see. No password is ever returned.
    */
   document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string): Promise<DocumentFile | undefined>
 }
@@ -41,6 +42,7 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
   return {
     captures: capturing.add,
     document: async (read, id) => {
+      if (!visibility.issued(read)) throw new Error('core.document reads only through a reader from scoped(viewer), so a Document is seen only as its Viewer may see it (HH-23).')
       if (!documents) throw new Error('This core was made without Documents.')
       return documents.read(read, id)
     },

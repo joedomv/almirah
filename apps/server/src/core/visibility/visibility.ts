@@ -99,6 +99,8 @@ export interface Visibility {
    * Tracked senders they cannot see (CAP-33). Only a table whose declaration names its `internalUse`; never for an answer.
    */
   internal<DB>(): { selectFrom: QueryCreator<DB>['selectFrom'] }
+  /** True only for a reader this layer handed out (`scoped`, `writerIn`, `internal`): for code that must refuse any other, such as the database. */
+  issued(reader: unknown): boolean
 }
 
 // The tables a query names are known only when it runs, so the builders here are untyped.
@@ -106,6 +108,12 @@ type Any = any
 
 export function createVisibility(db: Kysely<Any>): Visibility {
   const declarations: Record<string, Declaration> = {}
+  // Every reader handed out, so a boundary can tell one from a look-alike built on the database.
+  const handedOut = new WeakSet<object>()
+  const issue = <T extends object>(reader: T): T => {
+    handedOut.add(reader)
+    return reader
+  }
   const declarationOf = (table: string): Declaration => {
     const declaration = declarations[table]
     if (!declaration) throw new Error(`Table "${table}" has no visibility declaration, so it cannot be used through scoped(viewer) (HH-24).`)
@@ -322,7 +330,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
   return {
     declare: (tables) => void Object.assign(declarations, tables),
     declared: () => declarations,
-    writerIn: (viewer, trx) => writer(viewer, trx),
+    writerIn: (viewer, trx) => issue(writer(viewer, trx)),
+    issued: (reader) => typeof reader === 'object' && reader !== null && handedOut.has(reader),
     internal<DB>() {
       const selectFrom = (from: Any) => {
         const declaration = typeof from === 'string' ? declarationOf(from) : undefined
@@ -330,13 +339,13 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         return db.selectFrom(from)
       }
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
-      return { selectFrom: selectFrom as QueryCreator<DB>['selectFrom'] }
+      return issue({ selectFrom: selectFrom as QueryCreator<DB>['selectFrom'] })
     },
     scoped<DB>(viewer: Viewer): Scoped<DB> {
       const reader = readerOn(viewer, db)
       // Every write is a transaction, so a refusal after the write leaves nothing behind.
-      const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(writer(viewer, trx)))
-      return {
+      const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(issue(writer(viewer, trx))))
+      return issue({
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {
@@ -350,7 +359,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         update: (table: string, id: string, patch: object) => transaction((write) => write.update(table, id, patch)),
         delete: (table: string, id: string) => transaction((write) => write.delete(table, id)),
         transaction,
-      }
+      })
     },
   }
 }

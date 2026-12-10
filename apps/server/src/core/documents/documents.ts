@@ -41,11 +41,12 @@ const KINDS = [
   { type: 'image/jpeg', extensions: ['jpg', 'jpeg'], magic: [0xff, 0xd8, 0xff] },
 ]
 
-/** A Document's file as an Area reads it. `pdf` only for a PDF. */
+/** A Document's file as an Area reads it: its bytes as kept, its state, and for an open PDF its text. Never a password. */
 export interface DocumentFile {
   type: string
   bytes: Buffer
-  pdf?: { text: string; password: string | undefined } | 'locked' | 'unreadable'
+  state: State
+  text?: string
 }
 
 /** A file that is not kept, and why, in words fit to show, with the status to answer. */
@@ -98,17 +99,17 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
     bytes: (hash: string) => readFile(pathOf(hash)),
 
     /**
-     * A Document's file, for an Area that reads it (#48, #56): read through `read` (a Viewer's `scoped` or `Writer`), so
-     * undefined for one they cannot see. A PDF is opened with its Owner's stored passwords: its text and the password
-     * that opened it, or 'locked'. Never log or answer with the password.
+     * A Document's file, for an Area that reads it (#48, #56): read through `read`, which `core.document` has checked is a
+     * reader the visibility layer issued, so undefined for one its Viewer cannot see. A PDF's text is read in a child
+     * process, opened with its Owner's stored passwords, which stay in this module.
      */
     async read(read: Pick<Writer<DocumentTables>, 'selectFrom'>, id: string): Promise<DocumentFile | undefined> {
       const document = await read.selectFrom('document').select(['hash', 'type', 'owner_id']).where('id', '=', id).executeTakeFirst()
       if (!document) return undefined
       const bytes = await readFile(pathOf(document.hash))
-      if (document.type !== 'application/pdf') return { type: document.type, bytes }
+      if (document.type !== 'application/pdf') return { type: document.type, bytes, state: 'open' }
       const opened = await pdfs.open(bytes, document.owner_id ? await passwordsOf(document.owner_id) : [], { text: true })
-      return { type: document.type, bytes, pdf: opened.state === 'open' ? { text: opened.text ?? '', password: opened.password } : opened.state }
+      return opened.state === 'open' ? { type: document.type, bytes, state: 'open', text: opened.text ?? '' } : { type: document.type, bytes, state: opened.state }
     },
 
     /** Deletes a file no Document names any more. */

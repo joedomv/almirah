@@ -2,7 +2,10 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { startSignedIn } from '../../test-support.ts'
-import { createDocuments } from './documents.ts'
+import { Hono } from 'hono'
+import { createCore, type SignedIn } from '../core.ts'
+import { createAuth } from '../people/auth.ts'
+import { createDocuments, type DocumentTables } from './documents.ts'
 import { inflatingPdf, madeUpPdf } from './made-up-pdf.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
@@ -120,17 +123,31 @@ test('a locked PDF waits for its password, which opens it and every other it fit
 
 const personOf = async (s: Awaited<ReturnType<typeof start>>, email: string) => (await s.db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
 
-test("an Area reads a Document's file and text through a Viewer's scope, opened with its Owner's stored password, and nothing it cannot see (for #48, #56)", async () => {
+test("an Area reads a Document's file and text with core.document, through its Viewer's scope only, and is never given a password (#48, #56; review findings 6, 7, 15)", async () => {
   const s = await start()
   const documents = createDocuments({ dir: join(s.dataDir, 'documents'), secrets: s.secrets })
-  const asha = { personId: await personOf(s, 'asha@example.test'), role: 'full' as const, guardianOf: [] }
-  const ravi = { personId: await personOf(s, 'ravi@example.test'), role: 'full' as const, guardianOf: [] }
+  const core = createCore({ db: s.db, auth: await createAuth(s.db, s.secrets), visibility: s.visibility, now: Date.now, documents })
+  // A made-up Area's route, as an Area registers one.
+  const area = new Hono<SignedIn<DocumentTables>>().get('/made-up-area/:id', core.signedIn<DocumentTables>(), async (c) => {
+    const file = await core.document(c.var.scoped, c.req.param('id'))
+    return file ? c.json({ ...file, bytes: Buffer.from(file.bytes).toString('base64') }, 200) : c.json({ error: 'none' }, 404)
+  })
   const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-256' })
   const { id }: { id: string } = await (await s.upload(s.signedIn, locked, 'locked.pdf', { isPrivate: true })).json()
-  expect(await documents.read(s.visibility.scoped(asha), id)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked), pdf: 'locked' })
+  const read = async (as: As) => {
+    const res = await area.request(`/made-up-area/${id}`, as())
+    return { status: res.status, raw: await res.text() }
+  }
+  expect(JSON.parse((await read(s.signedIn)).raw)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked).toString('base64'), state: 'locked' })
   await s.givePassword(s.signedIn, 'made-up-pass')
-  expect(await documents.read(s.visibility.scoped(asha), id)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked), pdf: { text: expect.stringContaining('Made-up locked statement'), password: 'made-up-pass' } })
-  expect(await documents.read(s.visibility.scoped(ravi), id)).toBeUndefined()
+  const opened = await read(s.signedIn)
+  expect(JSON.parse(opened.raw)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked).toString('base64'), state: 'open', text: expect.stringContaining('Made-up locked statement') })
+  expect(opened.raw).not.toContain('made-up-pass')
+  // Ravi cannot see Asha's Private Document, so for his Area request it does not exist.
+  expect((await read(s.asRavi)).status).toBe(404)
+  // A reader the visibility layer did not issue is refused, even one shaped like it.
+  await expect(core.document(s.db, id)).rejects.toThrow(/scoped/)
+  await expect(core.document({ selectFrom: s.db.selectFrom.bind(s.db) }, id)).rejects.toThrow(/scoped/)
 })
 
 test('a PDF that cannot be read, or that is killed for its memory, is kept as a Document marked not readable, with a Review item saying so; the server answers meanwhile (CAP-30)', async () => {
