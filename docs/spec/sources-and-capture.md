@@ -100,6 +100,7 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `GET /api/sources/gmail/callback` | Google's redirect. Needs no session: a one-use `state`, ten minutes long, says who started. Holds the agreed account for that Member and redirects to Manage → Sources with `?gmail=confirm`, or `?gmail=failed` |
 | `POST /api/sources/gmail/confirm` | The signed-in Member connects the account waiting for them (404 when none is) |
 | `DELETE /api/sources/gmail/pending` | The signed-in Member discards the account waiting for them |
+| `GET /api/sources/gmail/found` | A Full Member's own inbox searched for the built-in senders not yet Tracked: each with how many emails and the earliest one's time (APP-28). Nothing is kept |
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
 | `GET /api/sources/senders` | Lists Tracked senders, each with the subjects the Viewer's own inbox had (`{ id, subject, verdict, decidedBy, needsRule }`) and `fromOthers`, how many more other Members' inboxes had |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |

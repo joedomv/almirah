@@ -76,6 +76,10 @@ _Avoid_: Handle, alias (a Payee's raw name), pseudonym, placeholder
 A number in an Ask answer: an amount, a count, a percentage or a date. Only a figure a tool result declared, as the server wrote it, may be shown.
 _Avoid_: Number, value, stat
 
+**Get started card**:
+The checklist on a Member's Home that takes them from sign-in to a useful Almirah. Each step links to the screen that does it and is done, to do or skipped, worked out from that Member's own records; only their dismissing it and the steps they skipped are kept. The first Member's starts at backups; an invited Member's at connecting Gmail.
+_Avoid_: Onboarding wizard, setup flow, tour
+
 ## Areas
 
 **Area**:
