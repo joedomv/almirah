@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { hdfcCardDebit } from './parsers/hdfc-card-debit.ts'
+import { hdfcEmandatePaid } from './parsers/hdfc-emandate-paid.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { capturing } from './proposed.ts'
 
@@ -450,4 +452,17 @@ test("a proposed Account attaches only to the Member's own Account or the Almira
   await s.arrives()
   const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
   expect((await attach(s, proposed[0]!.id, ravis)).status).toBe(400)
+})
+
+test("HDFC's card alert and its e-mandate alert for one payment end as one Transaction: the second, which no reference settles, waits in Review as a suspected duplicate, and the Member's answer merges them (TXN-10, TXN-12, ADR 0013)", async () => {
+  const s = await startWithAlerts()
+  await s.arrives(hdfcCardDebit.fixtures[0])
+  await s.arrives(hdfcEmandatePaid.fixtures[0])
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  expect(proposed).toHaveLength(1)
+  const [card] = await transactionsOf(s, proposed[0]!.id)
+  const { items } = await s.get<Items>('/api/review')
+  expect(items).toEqual([{ id: expect.any(String), kind: 'finance.duplicate' }])
+  expect((await decide(s, items[0]!.id, { transactionId: card!.id })).status).toBe(200)
+  expect(await transactionsOf(s, proposed[0]!.id)).toEqual([expect.objectContaining({ id: card!.id, amountMinor: 482_137, date: '2026-12-03', captures: [expect.any(String), expect.any(String)] })])
 })

@@ -1,7 +1,8 @@
 import type { Rule } from '../../../core/core.ts'
 import type { AlertFields } from './alert.ts'
 import { hdfcCardDebit } from './hdfc-card-debit.ts'
+import { hdfcEmandatePaid } from './hdfc-emandate-paid.ts'
 import { hdfcUpiDebit } from './hdfc-upi-debit.ts'
 
 /** Finance's parsing rules (ADR 0013). A new rule is a file beside this one, with its fixtures, listed here. */
-export const rules: readonly Rule<AlertFields>[] = [hdfcUpiDebit, hdfcCardDebit]
+export const rules: readonly Rule<AlertFields>[] = [hdfcUpiDebit, hdfcCardDebit, hdfcEmandatePaid]
