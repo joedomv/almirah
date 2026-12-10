@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { fakeAsker, jsonInit as json, startWithAlerts, type AskTurn } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { NO_ANSWER, NOT_VERIFIED } from '../../core/ask/ask.ts'
 
 // Ask with one tool, `spending_summary` (ASK-1 to ASK-4, ASK-6 to ASK-19; acceptance 2 to 6 and 10). Every name and amount is made up.
 
@@ -72,4 +73,57 @@ test('a Member asks a spending question; the tool sums it in code, the answer li
   // The model was offered the one tool, and given the question.
   expect(asker.requests[0]).toContain('spending_summary')
   expect(asker.requests[0]).toContain('What did we spend on food in December?')
+})
+
+test('an answer with a number that is in no tool result is not shown, and is kept as not shown (ASK-11, acceptance 4)', async () => {
+  // ₹1,050.00 is in no result: the model added something up itself.
+  const s = await startWithAlerts({ asker: fakeAsker(summingThen('You spent ₹1,050.00 in December 2026.')) })
+  await december(s)
+  const { body } = await ask(s, 'How much did we spend in December?')
+  expect(body).toMatchObject({ answer: NOT_VERIFIED, verified: false })
+  const { conversations } = await s.get<{ conversations: { messages: { answer: string }[] }[] }>('/api/ask/conversations')
+  expect(conversations[0]!.messages[0]!.answer).toBe(NOT_VERIFIED)
+})
+
+test('a question that needs more than five steps ends with a message that it could not be answered (ASK-3, acceptance 5)', async () => {
+  const asker = fakeAsker(() => ({ calls: [{ name: 'spending_summary', input: decemberByCategory }] }))
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  const { body } = await ask(s, 'Keep looking until you find it.')
+  expect(body).toMatchObject({ answer: NO_ANSWER, verified: false })
+  expect(asker.requests).toHaveLength(5)
+})
+
+test('with AI off for a Member, Ask sends no request, and says so; turned on again, it asks (ASK-17, acceptance 6)', async () => {
+  const asker = fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.'))
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  expect((await s.app.request('/api/ask/ai', s.signedIn(json('PUT', { on: false })))).status).toBe(200)
+  expect(await s.get('/api/ask/ai')).toEqual({ on: false })
+  const { status, body } = await ask(s, 'How much did we spend in December?')
+  expect(status).toBe(409)
+  expect(body).toMatchObject({ error: expect.stringContaining('AI is off') })
+  expect(asker.requests).toHaveLength(0)
+  // Ravi's switch is his own.
+  expect(await s.get('/api/ask/ai', s.asRavi)).toEqual({ on: true })
+  await s.app.request('/api/ask/ai', s.signedIn(json('PUT', { on: true })))
+  expect((await ask(s, 'How much did we spend in December?')).status).toBe(200)
+})
+
+test('deleting a conversation removes it for good; deleting all removes every one (ASK-18, acceptance 10)', async () => {
+  const s = await startWithAlerts({ asker: fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.')) })
+  await december(s)
+  const first = (await ask(s, 'How much did we spend in December?')).body.conversationId
+  await ask(s, 'And by category?', s.signedIn, { conversationId: first })
+  const second = (await ask(s, 'A made-up second question?')).body.conversationId
+  expect((await s.app.request(`/api/ask/conversations/${first}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  const { conversations } = await s.get<{ conversations: { id: string }[] }>('/api/ask/conversations')
+  expect(conversations.map((c) => c.id)).toEqual([second])
+  // Gone from the database itself, its messages too.
+  expect(await s.db.selectFrom('conversation').select('id').where('id', '=', first).execute()).toEqual([])
+  expect(await s.db.selectFrom('message').select('id').where('conversation_id', '=', first).execute()).toEqual([])
+  expect((await s.app.request(`/api/ask/conversations/${first}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
+  expect((await s.app.request('/api/ask/conversations', s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await s.db.selectFrom('message').select('id').execute()).toEqual([])
+  expect((await s.get<{ conversations: unknown[] }>('/api/ask/conversations')).conversations).toEqual([])
 })
