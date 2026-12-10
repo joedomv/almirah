@@ -89,3 +89,41 @@ test('a restore onto an empty host, from the latest snapshot, signs a Member in 
   expect(await secrets.get('gmail-refresh-token', s.ashaPerson)).toBe(refreshToken)
   await db.destroy()
 }, 60_000)
+
+/** Every file under a folder, with its bytes: what a restore must leave alone. */
+const contents = (dir: string) =>
+  Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => [join(entry.parentPath, entry.name).slice(dir.length), readFileSync(join(entry.parentPath, entry.name)).toString('base64')]),
+  )
+
+test('restore refuses to replace a database without --force, and a restore that fails leaves the data folder as it was (OPS-25)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  const keysDir = join(mkdtempSync(join(tmpdir(), 'almirah-keys-')), 'keys')
+  const from = ['--from', `usb:${remote}`, '--config', operatorConfig()]
+  const before = contents(s.dataDir)
+
+  const refused = restore(from, { dataDir: s.dataDir, keysDir, rclone })
+  expect(refused.status).toBe(1)
+  expect(refused.out).toContain('--force')
+
+  // A wrong password finds no snapshot; a day with none finds none either. Nothing is changed, nothing left behind.
+  for (const [args, password] of [[[...from, '--force'], 'made-up wrong words'], [[...from, '--force', '--date', '2020-01-01'], PASSWORD]] as const) {
+    const failed = restore([...args], { dataDir: s.dataDir, keysDir, rclone, password })
+    expect(failed.status, failed.out).toBe(1)
+    expect(failed.out).toContain('Nothing was changed')
+    expect(contents(s.dataDir)).toEqual(before)
+    expect(existsSync(keysDir)).toBe(false)
+  }
+
+  // With --force it replaces them, and keeps what was there aside.
+  writeFileSync(join(s.dataDir, 'almirah.db'), 'made-up newer database')
+  const forced = restore([...from, '--force'], { dataDir: s.dataDir, keysDir, rclone })
+  expect(forced.status, forced.out).toBe(0)
+  const aside = readdirSync(s.dataDir).find((entry) => entry.startsWith('.before-restore-'))!
+  expect(readFileSync(join(s.dataDir, aside, 'almirah.db'), 'utf8')).toBe('made-up newer database')
+  expect(readFileSync(join(s.dataDir, 'almirah.db')).subarray(0, 15).toString()).toBe('SQLite format 3')
+  expect(readdirSync(s.dataDir).filter((entry) => entry.startsWith('.restore-'))).toEqual([])
+}, 60_000)
