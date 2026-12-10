@@ -3,8 +3,9 @@ import { ALMIRAH } from '../../core/secrets/secrets.ts'
 import { addressOf } from '../../core/sources/capturing.ts'
 import { createFakeGoogle, startSignedIn } from '../../test-support.ts'
 import { viewerOf } from '../../core/people/viewer.ts'
-import { spenderOf } from './proposed.ts'
+import { capturing, spenderOf } from './proposed.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import type { FinanceTables } from './schema/tables.ts'
 
 // From an alert in a Member's Gmail to a Transaction on a confirmed Account: CAP-15 to CAP-17, TXN-6 to TXN-8, TXN-16, TXN-17.
 
@@ -247,4 +248,56 @@ test('a Member whose Captures stand behind a shared Transaction can still leave;
   expect(left.status).toBe(200)
   const { transactions } = await s.get<{ transactions: unknown[] }>(`/api/finance/transactions?accountId=${proposal!.id}`, s.asRavi)
   expect(transactions).toHaveLength(2)
+})
+
+test("an alert never goes to another Member's Account, however visible it is: it proposes one of the inbox's own (TXN-8)", async () => {
+  const s = await start()
+  // Ravi's own HDFC account ending 9914, confirmed and open to every Full Member.
+  await s.connect(s.asRavi, 'ravi@example.test')
+  await s.arrives(upi, 'ravi@example.test')
+  const [his] = (await s.get<Proposed>('/api/finance/accounts/proposed', s.asRavi)).proposed
+  await s.app.request(`/api/finance/accounts/${his!.id}/confirm`, s.asRavi(json('POST', { name: "Made-up Ravi's savings", ownerId: s.raviPerson, private: false })))
+  await s.arrives()
+  expect((await s.get<Transactions>(`/api/finance/transactions?accountId=${his!.id}`)).transactions).toHaveLength(1)
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([expect.objectContaining({ transactions: 1 })])
+})
+
+test('an alert that matches two of the inbox\'s Accounts goes to Review, and makes no Transaction (TXN-8, TXN-12)', async () => {
+  const s = await start()
+  const add = async (name: string, ownerId: string | null) => {
+    const { id } = await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', ownerId })))).json()
+    // Set up directly: no screen yet gives an Account a second identifier.
+    await s.visibility.scoped<FinanceTables>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('account_identifier', { id: `made-up-${name}`, account_id: id, type: 'account', value: '9914' })
+    return id as string
+  }
+  const accounts = [await add('one', s.ashaPerson), await add('two', null)]
+  await s.arrives()
+  expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ status: 'review' })])
+  for (const id of accounts) expect((await s.get<Transactions>(`/api/finance/transactions?accountId=${id}`)).transactions).toEqual([])
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([])
+})
+
+test("attaching to an Account with no institution gives it the proposal's, so later alerts find it; a different institution is refused (TXN-8)", async () => {
+  const s = await start()
+  const add = async (institution: string | null) => (await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name: `Made-up ${institution}`, kind: 'savings', institution, currency: 'INR', ownerId: null })))).json()).id as string
+  const icici = await add('ICICI Bank')
+  const blank = await add(null)
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const [proposal] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  expect((await confirm(s, proposal!.id, { accountId: icici })).status).toBe(400)
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toHaveLength(1)
+  expect((await confirm(s, proposal!.id, { accountId: blank })).status).toBe(200)
+  await s.arrives(hdfcUpiDebit.fixtures[1])
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([])
+  const { accounts } = await s.get<{ accounts: { id: string; institution: string | null }[] }>('/api/finance/accounts')
+  expect(accounts.find((a) => a.id === blank)?.institution).toBe('HDFC Bank')
+  expect((await s.get<Transactions>(`/api/finance/transactions?accountId=${blank}`)).transactions).toHaveLength(2)
+})
+
+test('a Capture that names no account goes to Review before anything is written (TXN-9)', async () => {
+  const s = await start()
+  const fields = { ...upi!.fields, identifier: null }
+  const status = await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).transaction((write) => capturing.route({ id: 'made-up-capture', kind: 'finance.alert.made-up', personId: s.ashaPerson, fields }, write))
+  expect(status).toBe('review')
+  expect(await s.seen(s.ashaPerson, 'account')).toEqual([])
 })

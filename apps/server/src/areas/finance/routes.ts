@@ -229,14 +229,20 @@ export function routes(core: Core) {
         const result = await written(scoped, 'accountId' in input ? {} : input, () =>
           scoped.transaction(async (write) => {
             const proposed = await proposal(write, c.req.param('id'))
-            if (!proposed) return { status: 404 as const }
+            // Someone else's proposal is held for them, so it is answered as one that does not exist (TXN-7).
+            if (!proposed) return { refused: 404 as const, error: 'There is no proposed Account of yours with that id.' }
             if (!('accountId' in input)) {
               await write.update('account', proposed.id, { ...columns(input), proposed_for: null })
               await settle(write, { id: proposed.id, owner_id: input.ownerId }, proposed.id)
               return { id: proposed.id }
             }
-            const target = await write.selectFrom('account').select(['id', 'owner_id', 'private']).where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst()
-            if (!target) return { status: 400 as const }
+            const target = await write.selectFrom('account').select(['id', 'owner_id', 'institution']).where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst()
+            if (!target) return { refused: 400 as const, error: 'There is no Account of yours with that id to add it to.' }
+            // Later alerts find the Account by its institution and identifier together (TXN-6).
+            if (target.institution && target.institution !== proposed.institution) {
+              return { refused: 400 as const, error: `That Account is at ${target.institution}, and this one is at ${proposed.institution}.` }
+            }
+            if (!target.institution) await write.update('account', target.id, { institution: proposed.institution })
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
               await write.update('account_identifier', id, { account_id: target.id })
             }
@@ -246,9 +252,7 @@ export function routes(core: Core) {
           }),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
-        if ('status' in result.ok) {
-          return result.ok.status === 404 ? c.json({ error: 'There is no proposed Account of yours with that id.' }, 404) : c.json({ error: 'There is no Account of yours with that id to add it to.' }, 400)
-        }
+        if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ id: result.ok.id }, 200)
       },
     )

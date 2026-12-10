@@ -1,10 +1,16 @@
 import type { AccountKind, IdentifierType } from '../schema/tables.ts'
 
+export interface Identifier {
+  type: IdentifierType
+  value: string
+}
+
 /** What Finance reads from an alert: the fields of a Capture of a `finance.alert.*` kind (CAP-17). */
 export interface AlertFields {
   /** The institution, as Accounts name it: with the identifier, it says which Account the alert is about (TXN-6). */
   institution: string
-  identifier: { type: IdentifierType; value: string }
+  /** Null when the alert names no account (TXN-9). */
+  identifier: Identifier | null
   /** The kind a proposed Account starts as, until its Member confirms it (TXN-8). */
   accountKind: AccountKind
   direction: 'debit' | 'credit'
