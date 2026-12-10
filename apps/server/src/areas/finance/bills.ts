@@ -375,3 +375,15 @@ export async function estimated(write: Writer<Tables>, accountId: string) {
     }
   }
 }
+
+/**
+ * CAT-24, CAT-26: a Transaction absorbed into another (TXN-12) hands on what it paid. A Member's link goes to the survivor,
+ * unless the survivor holds one already; code's opens, for the survivor to be matched again (review finding 6).
+ */
+export async function handedOn(write: Writer<Tables>, fromId: string, intoId: string) {
+  const intoHolds = (await write.selectFrom('cycle').select('id').where('transaction_id', '=', intoId).where('set_by', '=', 'member').executeTakeFirst()) !== undefined
+  for (const cycle of await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', '=', fromId).execute()) {
+    if (cycle.set_by === 'member' && !intoHolds) await write.update('cycle', cycle.id, { transaction_id: intoId })
+    else await write.update('cycle', cycle.id, { status: 'open', transaction_id: null, set_by: 'code' })
+  }
+}

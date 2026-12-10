@@ -6,6 +6,7 @@ import { iciciCardDebit } from './parsers/icici-card-debit.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { iciciSiPaid } from './parsers/icici-si-paid.ts'
 import { iciciSiUpcoming } from './parsers/icici-si-upcoming.ts'
+import { absorb } from './merging.ts'
 import { capturing } from './proposed.ts'
 
 // Bills and their Cycles: CAT-16 to CAT-29, acceptance 7 to 10 and 12 of the Categories spec.
@@ -450,4 +451,19 @@ test('an Overdraft withdrawal first taken for interest stops paying the interest
   expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'paid' })
   await captured(s, { direction: 'credit', amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP FROM OVERDRAFT' })
   expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'upcoming', transactionId: null })
+})
+
+test.each([['code', false], ['a Member', true]])('a Transaction absorbed into another hands on the Cycle it paid, marked by %s (review finding 6)', async (_who, byMember) => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  const billId = await added(s, accountId, { payeeId, expectedMinor: 100_000 })
+  await captured(s, { amountMinor: 100_000, date: '2026-12-20' })
+  await captured(s, { amountMinor: 100_000, date: '2026-12-21' })
+  const cycle = (await cycleOf(s, billId))!
+  if (byMember) await patchCycle(s, cycle.id, { status: 'paid', transactionId: cycle.transactionId })
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const columns = ['id', 'reference', 'spender_id', 'notes', 'refund_of', 'payee_id', 'category_id', 'member_set'] as const
+  const [from, into] = await asha.selectFrom('transaction').select(columns).where('amount_minor', '=', 100_000).orderBy('on_date').execute()
+  await asha.transaction((write) => absorb(write, from, into))
+  expect(await cycleOf(s, billId)).toMatchObject({ status: 'paid', transactionId: into.id })
 })

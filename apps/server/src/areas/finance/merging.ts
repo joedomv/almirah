@@ -2,7 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
-import { paying, suggestedBy } from './bills.ts'
+import { handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
@@ -302,6 +302,8 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
   if (moving && !(await transferOf(write, into.id))) await write.update('transfer', moving.id, moving.debit_id === from.id ? { debit_id: into.id } : { credit_id: into.id })
   // A refund of `from` refunds the one payment both now are (TXN-22).
   for (const { id } of await write.selectFrom('transaction').select('id').where('refund_of', '=', from.id).execute()) await write.update('transaction', id, { refund_of: into.id })
+  // What `from` paid goes with the one payment both now are (CAT-24, CAT-26).
+  await handedOn(write, from.id, into.id)
   await write.delete('transaction', from.id)
   // What the rule paired `into` on may no longer hold for the one payment (TXN-18).
   await reclassify(write, [into.id])
