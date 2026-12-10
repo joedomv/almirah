@@ -54,7 +54,6 @@ export interface Checked {
 /** The name a Member sees: the last part of what they sent, printable, never a path. */
 const nameOf = (sent: string, type: string) => {
   const last = sent.split(/[/\\]/).pop() ?? ''
-  // eslint-disable-next-line no-control-regex -- control characters are exactly what is stripped
   const clean = last.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 200)
   return clean || `document.${KINDS.find((k) => k.type === type)?.extensions[0] ?? 'bin'}`
 }
