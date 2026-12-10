@@ -3,8 +3,8 @@ import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { ICICI } from './banks.ts'
 
 // The real wording, seen 2026-12-06; every amount, limit, merchant, card, date and phone number here is made up.
-const message = (amount: string, date: string, merchant: string, available: string, total: string) =>
-  `Dear Customer, Your ICICI Bank Credit Card XX5521 has been used for a transaction of INR ${amount} on ${date} at 03:52:29. Info: ${merchant}. The Available Credit Limit on your card is INR ${available} and Total Credit Limit is INR ${total}. The above limits are a total of the limits of all the Credit Cards issued to the primary card holder, including any supplementary cards. In case you have not done this transaction, to report it please call on 18002662 or SMS BLOCK space 5521 to 9215676766 from your registered mobile number. Sincerely, Team ICICI Bank`
+const message = (id: string, amount: string, date: string, merchant: string, available: string, total: string) =>
+  `Dear Customer, Your ICICI Bank Credit Card XX${id} has been used for a transaction of INR ${amount} on ${date} at 03:52:29. Info: ${merchant}. The Available Credit Limit on your card is INR ${available} and Total Credit Limit is INR ${total}. The above limits are a total of the limits of all the Credit Cards issued to the primary card holder, including any supplementary cards. In case you have not done this transaction, to report it please call on 18002662 or SMS BLOCK space ${id} to 9215676766 from your registered mobile number. Sincerely, Team ICICI Bank`
 
 // Gmail's plain text of the alert: the message in a table, under the bank's name.
 const alert = (...parts: Parameters<typeof message>) => ` ICICI Bank Online\n\n| |\n| ${message(...parts)} |\n| This is an auto-generated e-mail. Please do not reply. |`
@@ -15,9 +15,9 @@ const inHtml = (...parts: Parameters<typeof message>) =>
 
 const SUBJECT = 'Transaction alert for your ICICI Bank Credit Card'
 
-const fields = (amountMinor: number, date: string, description: string): AlertFields => ({
+const fields = (id: string, amountMinor: number, date: string, description: string): AlertFields => ({
   institution: 'ICICI Bank',
-  identifier: { type: 'card', value: '5521' },
+  identifier: { type: 'card', value: id },
   accountKind: 'credit_card',
   direction: 'debit',
   amountMinor,
@@ -58,28 +58,28 @@ export const iciciCardDebit: Rule<AlertFields> = {
     {
       from: 'ICICI Bank <credit_cards@icici.bank.in>',
       subject: SUBJECT,
-      text: alert('5,568.00', 'Dec 04, 2026', 'SHOPMART PAY IN E COMMERCE', '2,11,432.10', '2,50,000.00'),
-      fields: fields(556_800, '2026-12-04', 'SHOPMART PAY IN E COMMERCE'),
+      text: alert('5521', '5,568.00', 'Dec 04, 2026', 'SHOPMART PAY IN E COMMERCE', '2,11,432.10', '2,50,000.00'),
+      fields: fields('5521', 556_800, '2026-12-04', 'SHOPMART PAY IN E COMMERCE'),
     },
     {
       // The amount is the transaction's, never a limit, even when a limit is the smaller number; a merchant may have a full stop.
       from: 'credit_cards@icicibank.com',
       subject: SUBJECT,
-      text: alert('1,20,000.00', 'Nov 30, 2026', 'SAMPLE.COM TRAVEL', '9,500.25', '1,50,000.00'),
-      fields: fields(12_000_000, '2026-11-30', 'SAMPLE.COM TRAVEL'),
+      text: alert('6632', '1,20,000.00', 'Nov 30, 2026', 'SAMPLE.COM TRAVEL', '9,500.25', '1,50,000.00'),
+      fields: fields('6632', 12_000_000, '2026-11-30', 'SAMPLE.COM TRAVEL'),
     },
     {
       from: 'credit_cards@icici.bank.in',
       subject: SUBJECT,
-      html: inHtml('<b>799.00</b>', 'Dec 01, 2026', 'SAMPLE BOOKS', '2,10,633.10', '2,50,000.00'),
-      fields: fields(79_900, '2026-12-01', 'SAMPLE BOOKS'),
+      html: inHtml('5521', '<b>799.00</b>', 'Dec 01, 2026', 'SAMPLE BOOKS', '2,10,633.10', '2,50,000.00'),
+      fields: fields('5521', 79_900, '2026-12-01', 'SAMPLE BOOKS'),
     },
   ],
   mustNotRead: [
     {
       from: 'credit_cards@icici.bank.in',
       subject: 'Your ICICI Bank Credit Card summary',
-      text: `Dear Customer, your recent card activity: ${alert('5,568.00', 'Dec 04, 2026', 'SHOPMART PAY IN E COMMERCE', '2,11,432.10', '2,50,000.00')} Pay your bill on time.`,
+      text: `Dear Customer, your recent card activity: ${alert('5521', '5,568.00', 'Dec 04, 2026', 'SHOPMART PAY IN E COMMERCE', '2,11,432.10', '2,50,000.00')} Pay your bill on time.`,
     },
   ],
 }

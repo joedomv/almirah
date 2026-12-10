@@ -46,8 +46,8 @@ export const hdfcCardDebit: Rule<AlertFields> = {
       // A merchant name with a full stop in it, and a day that is written with one digit.
       from: 'alerts@hdfcbank.net',
       subject: SUBJECT,
-      text: alert('1,05,000.00', '7302', 'SAMPLE.IN RETAIL', '7 Nov, 2026'),
-      fields: { institution: 'HDFC Bank', identifier: { type: 'card', value: '7302' }, accountKind: 'credit_card', direction: 'debit', amountMinor: 10_500_000, currency: 'INR', date: '2026-11-07', description: 'SAMPLE.IN RETAIL', reference: null },
+      text: alert('1,05,000.00', '4410', 'SAMPLE.IN RETAIL', '7 Nov, 2026'),
+      fields: { institution: 'HDFC Bank', identifier: { type: 'card', value: '4410' }, accountKind: 'credit_card', direction: 'debit', amountMinor: 10_500_000, currency: 'INR', date: '2026-11-07', description: 'SAMPLE.IN RETAIL', reference: null },
     },
     {
       // A day that does not exist: read, with no date, so the Capture goes to Review (CAP-16).

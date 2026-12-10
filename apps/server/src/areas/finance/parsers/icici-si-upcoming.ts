@@ -3,16 +3,16 @@ import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { ICICI, inIciciNoticeLayout } from './banks.ts'
 
 // The real wording, seen 2026-12-06; every amount, merchant, standing instruction id, date and card here is made up.
-const alert = (amount: string, merchant: string, date: string) =>
+const alert = (id: string, amount: string, merchant: string, date: string) =>
   inIciciNoticeLayout(
-    `Your payment of INR ${amount} towards ${merchant} through Standing Instruction Qw3rTy7UiO is due on ${date} and will be debited from your ICICI Bank Credit Card 5521. [Click here](https://example.invalid/si) to cancel this Debit or your Standing Instruction.`,
+    `Your payment of INR ${amount} towards ${merchant} through Standing Instruction Qw3rTy7UiO is due on ${date} and will be debited from your ICICI Bank Credit Card ${id}. [Click here](https://example.invalid/si) to cancel this Debit or your Standing Instruction.`,
   )
 
 const SUBJECT = 'Upcoming payment notification: Standing Instructions on your ICICI Bank Credit Card'
 
-const fields = (amountMinor: number, description: string, date: string): AlertFields => ({
+const fields = (id: string, amountMinor: number, description: string, date: string): AlertFields => ({
   institution: 'ICICI Bank',
-  identifier: { type: 'card', value: '5521' },
+  identifier: { type: 'card', value: id },
   accountKind: 'credit_card',
   direction: 'debit',
   amountMinor,
@@ -49,14 +49,14 @@ export const iciciSiUpcoming: Rule<AlertFields> = {
     reference: null,
   }),
   fixtures: [
-    { from: 'ICICI Bank <cards@icici.bank.in>', subject: SUBJECT, text: alert('274.55', 'Shopmart', '29/11/2026'), fields: fields(27_455, 'Shopmart', '2026-11-29') },
-    { from: 'cards@icicibank.com', subject: SUBJECT, text: alert('1,499.00', 'Sample Music', '02/12/2026'), fields: fields(149_900, 'Sample Music', '2026-12-02') },
+    { from: 'ICICI Bank <cards@icici.bank.in>', subject: SUBJECT, text: alert('5521', '274.55', 'Shopmart', '29/11/2026'), fields: fields('5521', 27_455, 'Shopmart', '2026-11-29') },
+    { from: 'cards@icicibank.com', subject: SUBJECT, text: alert('6632', '1,499.00', 'Sample Music', '02/12/2026'), fields: fields('6632', 149_900, 'Sample Music', '2026-12-02') },
   ],
   mustNotRead: [
     {
       from: 'cards@icici.bank.in',
       subject: 'Your Standing Instructions',
-      text: `Dear Customer, coming up: ${alert('274.55', 'Shopmart', '29/11/2026')} Thank you.`,
+      text: `Dear Customer, coming up: ${alert('5521', '274.55', 'Shopmart', '29/11/2026')} Thank you.`,
     },
   ],
 }

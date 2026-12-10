@@ -3,16 +3,16 @@ import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { HDFC, hdfcLayout, inHdfcLayout } from './banks.ts'
 
 // The real wording, seen 2026-12-06; every biller, amount, card, date and mandate id here is made up.
-const alert = (biller: string, amount: string, date: string) =>
+const alert = (id: string, biller: string, amount: string, date: string) =>
   inHdfcLayout(
-    `Dear Customer, Greetings from HDFC Bank! Your ${biller} bill, set up through E-mandate (Auto payment), has been successfully paid using your HDFC Bank Credit Card ending 7302. Transaction Details: Amount: INR ${amount} Date: ${date} Mandate ID: AbCdEfGh1J To manage your e-Mandates, please visit: https://example.invalid/mandate For queries/to Block and Reissue, Call 18002586161/SMS BLOCK CC 7302 to 7308080808 through your registered Mobile Number. Thank you for banking with us. Warm regards, HDFC Bank`,
+    `Dear Customer, Greetings from HDFC Bank! Your ${biller} bill, set up through E-mandate (Auto payment), has been successfully paid using your HDFC Bank Credit Card ending ${id}. Transaction Details: Amount: INR ${amount} Date: ${date} Mandate ID: AbCdEfGh1J To manage your e-Mandates, please visit: https://example.invalid/mandate For queries/to Block and Reissue, Call 18002586161/SMS BLOCK CC ${id} to 7308080808 through your registered Mobile Number. Thank you for banking with us. Warm regards, HDFC Bank`,
   )
 
 const SUBJECT = 'View: Account update for your HDFC Bank A/c'
 
-const fields = (description: string, amountMinor: number, date: string): AlertFields => ({
+const fields = (id: string, description: string, amountMinor: number, date: string): AlertFields => ({
   institution: 'HDFC Bank',
-  identifier: { type: 'card', value: '7302' },
+  identifier: { type: 'card', value: id },
   accountKind: 'credit_card',
   direction: 'debit',
   amountMinor,
@@ -50,14 +50,14 @@ export const hdfcEmandatePaid: Rule<AlertFields> = {
     reference: null,
   }),
   fixtures: [
-    { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('CLOUDHOST SERVICES', '4821.37', '03/12/2026'), fields: fields('CLOUDHOST SERVICES', 482_137, '2026-12-03') },
-    { from: 'alerts@hdfcbank.net', subject: SUBJECT, text: alert('SAMPLE MOBILE POSTPAID', '1,299.00', '28/11/2026'), fields: fields('SAMPLE MOBILE POSTPAID', 129_900, '2026-11-28') },
+    { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('7302', 'CLOUDHOST SERVICES', '4821.37', '03/12/2026'), fields: fields('7302', 'CLOUDHOST SERVICES', 482_137, '2026-12-03') },
+    { from: 'alerts@hdfcbank.net', subject: SUBJECT, text: alert('4410', 'SAMPLE MOBILE POSTPAID', '1,299.00', '28/11/2026'), fields: fields('4410', 'SAMPLE MOBILE POSTPAID', 129_900, '2026-11-28') },
   ],
   mustNotRead: [
     {
       from: 'alerts@hdfcbank.bank.in',
       subject: 'Your e-mandates this month',
-      text: `Dear Customer, here are your e-mandate payments. ${alert('CLOUDHOST SERVICES', '4821.37', '03/12/2026')} Manage them online.`,
+      text: `Dear Customer, here are your e-mandate payments. ${alert('7302', 'CLOUDHOST SERVICES', '4821.37', '03/12/2026')} Manage them online.`,
     },
   ],
 }

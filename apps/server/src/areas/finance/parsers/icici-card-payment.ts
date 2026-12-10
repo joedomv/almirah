@@ -3,14 +3,14 @@ import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { ICICI } from './banks.ts'
 
 // The real wording and layout, seen 2026-12-06; every amount, card number and date here is made up.
-const alert = (sent: string, amount: string, date: string) =>
-  `| |\n| Dear Customer, | * ${sent}* |\n| | |\n\n| Greetings from ICICI Bank! We have received payment of INR ${amount} on your ICICI Bank Credit Card account 4000 XXXX XXXX 5521 on ${date}. Looking forward to more opportunities to be of service to you. Thank you. Sincerely, ICICI Bank Credit Cards Team. |`
+const alert = (id: string, sent: string, amount: string, date: string) =>
+  `| |\n| Dear Customer, | * ${sent}* |\n| | |\n\n| Greetings from ICICI Bank! We have received payment of INR ${amount} on your ICICI Bank Credit Card account 4000 XXXX XXXX ${id} on ${date}. Looking forward to more opportunities to be of service to you. Thank you. Sincerely, ICICI Bank Credit Cards Team. |`
 
 const SUBJECT = 'Payment received on your ICICI Bank Credit Card.'
 
-const fields = (amountMinor: number, date: string): AlertFields => ({
+const fields = (id: string, amountMinor: number, date: string): AlertFields => ({
   institution: 'ICICI Bank',
-  identifier: { type: 'card', value: '5521' },
+  identifier: { type: 'card', value: id },
   accountKind: 'credit_card',
   direction: 'credit',
   amountMinor,
@@ -49,14 +49,14 @@ export const iciciCardPayment: Rule<AlertFields> = {
     reference: null,
   }),
   fixtures: [
-    { from: 'ICICI Bank <credit_cards@icici.bank.in>', subject: SUBJECT, text: alert('Nov 22,2026', '28,750.40', '22-Nov-2026'), fields: fields(2_875_040, '2026-11-22') },
-    { from: 'credit_cards@icicibank.com', subject: SUBJECT, text: alert('Dec 1,2026', '500', '30-Nov-2026'), fields: fields(50_000, '2026-11-30') },
+    { from: 'ICICI Bank <credit_cards@icici.bank.in>', subject: SUBJECT, text: alert('5521', 'Nov 22,2026', '28,750.40', '22-Nov-2026'), fields: fields('5521', 2_875_040, '2026-11-22') },
+    { from: 'credit_cards@icicibank.com', subject: SUBJECT, text: alert('6632', 'Dec 1,2026', '500', '30-Nov-2026'), fields: fields('6632', 50_000, '2026-11-30') },
   ],
   mustNotRead: [
     {
       from: 'credit_cards@icici.bank.in',
       subject: 'Your ICICI Bank Credit Card statement',
-      text: `Dear Customer, payments this month: ${alert('Nov 22,2026', '28,750.40', '22-Nov-2026')} Your statement is attached.`,
+      text: `Dear Customer, payments this month: ${alert('5521', 'Nov 22,2026', '28,750.40', '22-Nov-2026')} Your statement is attached.`,
     },
   ],
 }

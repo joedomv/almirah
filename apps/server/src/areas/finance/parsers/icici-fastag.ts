@@ -3,14 +3,14 @@ import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { ICICI } from './banks.ts'
 
 // The real wording and layout, seen 2026-12-06; every amount, tag number, vehicle, date, time and toll plaza here is made up.
-const alert = (amount: string, date: string, plaza: string, balance: string) =>
-  `| |\n\n| |\n| Transaction of |\n| ₹ ${amount} |\n| |\n\n| |\n| ICICI Bank FASTag 12345678 |\n\n| |\n| Linked to vehicle: XX00XX0000 |\n\n| |\n| On: ${date} |\n\n| | |\n| At: 11:05:31 a.m |\n\n| |\n| Toll Plaza: ${plaza} |\n\n| |\n| Available balance: ₹ ${balance} |\n\n| |\n| To recharge your FASTag, [click here](https://example.invalid/fastag) |\n| Or through UPI: netc.<vehicle registration number>@icici |`
+const alert = (id: string, amount: string, date: string, plaza: string, balance: string) =>
+  `| |\n\n| |\n| Transaction of |\n| ₹ ${amount} |\n| |\n\n| |\n| ICICI Bank FASTag ${id} |\n\n| |\n| Linked to vehicle: XX00XX0000 |\n\n| |\n| On: ${date} |\n\n| | |\n| At: 11:05:31 a.m |\n\n| |\n| Toll Plaza: ${plaza} |\n\n| |\n| Available balance: ₹ ${balance} |\n\n| |\n| To recharge your FASTag, [click here](https://example.invalid/fastag) |\n| Or through UPI: netc.<vehicle registration number>@icici |`
 
 const SUBJECT = 'ICICI Bank FASTag transaction alert'
 
-const fields = (amountMinor: number, date: string, description: string): AlertFields => ({
+const fields = (id: string, amountMinor: number, date: string, description: string): AlertFields => ({
   institution: 'ICICI Bank',
-  identifier: { type: 'tag', value: '12345678' },
+  identifier: { type: 'tag', value: id },
   accountKind: 'wallet',
   direction: 'debit',
   amountMinor,
@@ -46,14 +46,14 @@ export const iciciFastag: Rule<AlertFields> = {
     reference: null,
   }),
   fixtures: [
-    { from: 'ICICI Bank <services@icici.bank.in>', subject: SUBJECT, text: alert('100.00', 'Nov 28, 2026', 'Sample Toll Plaza', '558.00'), fields: fields(10_000, '2026-11-28', 'Sample Toll Plaza') },
-    { from: 'services@icicibank.com', subject: SUBJECT, text: alert('1,045.00', 'Dec 02, 2026', 'Made-up Expressway Plaza', '2,310.50'), fields: fields(104_500, '2026-12-02', 'Made-up Expressway Plaza') },
+    { from: 'ICICI Bank <services@icici.bank.in>', subject: SUBJECT, text: alert('12345678', '100.00', 'Nov 28, 2026', 'Sample Toll Plaza', '558.00'), fields: fields('12345678', 10_000, '2026-11-28', 'Sample Toll Plaza') },
+    { from: 'services@icicibank.com', subject: SUBJECT, text: alert('87654321', '1,045.00', 'Dec 02, 2026', 'Made-up Expressway Plaza', '2,310.50'), fields: fields('87654321', 104_500, '2026-12-02', 'Made-up Expressway Plaza') },
   ],
   mustNotRead: [
     {
       from: 'services@icici.bank.in',
       subject: 'Your FASTag statement',
-      text: `Your FASTag trips this month: ${alert('100.00', 'Nov 28, 2026', 'Sample Toll Plaza', '558.00')} Drive safe.`,
+      text: `Your FASTag trips this month: ${alert('12345678', '100.00', 'Nov 28, 2026', 'Sample Toll Plaza', '558.00')} Drive safe.`,
     },
   ],
 }

@@ -3,14 +3,14 @@ import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { HDFC } from './banks.ts'
 
 // The real wording and layout, seen 2026-12-06, plain text; every amount, biller, account, UMRN and date here is made up.
-const alert = (amount: string, biller: string, date: string) =>
-  `Dear Customer,\n\nRs.${amount} has been debited from HDFC Bank Account Number XXXXXXXXXX9914 towards ${biller} with UMRN HDFC0000000000012345 on ${date}.\n\nAssuring you of our best services at all times.\n\nIf you have not done above transaction, please immediately call on 18002586161 to report such transaction.\n\nWarm Regards,\nHDFC Bank.`
+const alert = (id: string, amount: string, biller: string, date: string) =>
+  `Dear Customer,\n\nRs.${amount} has been debited from HDFC Bank Account Number XXXXXXXXXX${id} towards ${biller} with UMRN HDFC0000000000012345 on ${date}.\n\nAssuring you of our best services at all times.\n\nIf you have not done above transaction, please immediately call on 18002586161 to report such transaction.\n\nWarm Regards,\nHDFC Bank.`
 
 const SUBJECT = 'Account update for your HDFC Bank A / c'
 
-const fields = (amountMinor: number, description: string, date: string): AlertFields => ({
+const fields = (id: string, amountMinor: number, description: string, date: string): AlertFields => ({
   institution: 'HDFC Bank',
-  identifier: { type: 'account', value: '9914' },
+  identifier: { type: 'account', value: id },
   accountKind: 'savings',
   direction: 'debit',
   amountMinor,
@@ -48,14 +48,14 @@ export const hdfcNachDebit: Rule<AlertFields> = {
     reference: null,
   }),
   fixtures: [
-    { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('50000.00', 'Sample Clearing Corp Ltd/0012345678', '06-Dec-2026'), fields: fields(5_000_000, 'Sample Clearing Corp Ltd/0012345678', '2026-12-06') },
-    { from: 'alerts@hdfcbank.net', subject: SUBJECT, text: alert('2,500.00', 'Sample Mutual Fund', '01-Nov-2026'), fields: fields(250_000, 'Sample Mutual Fund', '2026-11-01') },
+    { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('9914', '50000.00', 'Sample Clearing Corp Ltd/0012345678', '06-Dec-2026'), fields: fields('9914', 5_000_000, 'Sample Clearing Corp Ltd/0012345678', '2026-12-06') },
+    { from: 'alerts@hdfcbank.net', subject: SUBJECT, text: alert('2207', '2,500.00', 'Sample Mutual Fund', '01-Nov-2026'), fields: fields('2207', 250_000, 'Sample Mutual Fund', '2026-11-01') },
   ],
   mustNotRead: [
     {
       from: 'alerts@hdfcbank.bank.in',
       subject: 'Your NACH mandates',
-      text: `Dear Customer, your mandate was used:\n\n${alert('50000.00', 'Sample Clearing Corp Ltd/0012345678', '06-Dec-2026')}\n\nView all mandates online.`,
+      text: `Dear Customer, your mandate was used:\n\n${alert('9914', '50000.00', 'Sample Clearing Corp Ltd/0012345678', '06-Dec-2026')}\n\nView all mandates online.`,
     },
   ],
 }
