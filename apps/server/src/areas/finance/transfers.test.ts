@@ -1,3 +1,4 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
@@ -294,7 +295,8 @@ test('a Member links two Transactions as a Transfer and unlinks it; unlinking ne
   // A credit whose Capture is gone (its Member left) is a real Transaction still: unlinking keeps it (finding 2).
   const again = await link({ debitId: debit!.id, creditId: credit!.id })
   const { id: relinked }: { id: string } = await again.json()
-  await s.db.deleteFrom('transaction_capture' as never).where('transaction_id' as never, '=', credit!.id as never).execute()
+  const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+  await finance.deleteFrom('transaction_capture').where('transaction_id', '=', credit!.id).execute()
   expect((await s.app.request(`/api/finance/transfers/${relinked}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   expect((await transactionsOf(s, card)).map((t) => t.id)).toEqual([credit!.id])
 
