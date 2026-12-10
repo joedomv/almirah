@@ -1,4 +1,4 @@
-import { createFakeGoogle, hdfcUpiDebit, madeUpPdf, startSignedIn } from '@almirah/server/test-support'
+import { createFakeGoogle, fakeModel, hdfcUpiDebit, madeUpPdf, startSignedIn } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -17,13 +17,16 @@ let close = () => {}
 // Google, as far as Gmail goes: the server reaches it, and the test plays the person on its consent screen.
 const google = createFakeGoogle()
 let server: Awaited<ReturnType<typeof startSignedIn>>
+// The model of the hourly job (CAP-21): asked to extract, it names no account, so its reading waits in Review.
+const model = fakeModel({ extraction: { amount: '100.00', last4: null, date: null, direction: 'debit', description: null } })
 
 beforeAll(async () => {
   const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
   const build = spawnSync('pnpm', ['exec', 'expo', 'export', '--platform', 'web', '--output-dir', clientDir], { cwd: import.meta.dirname, encoding: 'utf8' })
   if (build.status !== 0) throw new Error(`The web app did not build:\n${build.stdout}\n${build.stderr}`)
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
-  server = await startSignedIn(undefined, clientDir, undefined, google.fetch)
+  server = await startSignedIn(undefined, clientDir, undefined, google.fetch, { fake: model.provider })
+  await server.models.set('parse-fallback', { model: 'fake:model', localOnly: false, fallback: null })
   ;({ origin, close } = await server.listen())
   google.register(`${origin}/api/sources/gmail/callback`)
 }, 300_000)
@@ -345,3 +348,21 @@ test('a Member drops a locked PDF, is asked for its password, gives it, and sees
   expect(document.textContent).toContain('Uploaded')
   await documents.see('Download made-up-locked.pdf')
 })
+
+test('mail no rule reads waits for the hourly job; Asha sees its subject ignored in Manage → Sources, has it read, and the next run sends the model its body (CAP-21, CAP-24)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  // The "Made-up alert" fetched in the Gmail test above: no rule reads it, and its subject names no money, so it is set aside.
+  const hour = async () => {
+    server.clock.now += 60 * 60_000
+    for (let i = 0; i < 5; i++) await server.jobs.tick()
+  }
+  await hour()
+  const sources = await asha.open('/manage/sources')
+  await expect.poll(async () => (await sources.list('Subjects from hdfcbank.bank.in')).join(' '), { timeout: 20_000 }).toContain('made-up alert: ignored.')
+  expect(model.prompts).toEqual([])
+  await sources.press('button', 'Read "made-up alert"')
+  await sources.see(/made-up alert: read, set by a Member\./)
+  await hour()
+  expect(model.prompts.some((prompt) => prompt.includes('Rs 100.00 debited from a made-up account'))).toBe(true)
+}, 120_000)
