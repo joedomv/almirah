@@ -1,0 +1,185 @@
+import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import type { Core, SignedIn } from '../../core/core.ts'
+import { newId } from '../../core/db/id.ts'
+import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
+import { firstCycle, statusOf } from './bills.ts'
+import { isOn, sideOf } from './categorising.ts'
+import { dated } from './parsers/alert.ts'
+import { everies, type Every, type Tables } from './schema/tables.ts'
+
+// Bills (CAT-16 to CAT-21, CAT-29) and their Cycles (CAT-22 to CAT-26), mounted under `/api/finance`. Any Member may keep
+// Bills on Accounts they see: a Bill is seen, and changed, exactly as its Account is.
+
+const fieldsOf = (body: unknown): Record<string, unknown> | null => (typeof body === 'object' && body !== null && !Array.isArray(body) ? { ...body } : null)
+
+/** A `YYYY-MM-DD` day that exists, or undefined. */
+const day = (value: unknown) => {
+  const match = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null
+  return (match && dated(match[3]!, match[2]!, match[1]!)) ?? undefined
+}
+
+/** What a Member may change on a Bill (CAT-16, CAT-21, CAT-29). */
+export interface BillEdit {
+  name?: string
+  payeeId?: string | null
+  instruction?: string | null
+  every?: Every
+  everyDays?: number | null
+  expectedMinor?: number
+  fixed?: boolean
+  /** Paused: no new Cycles, and payments mark none paid (CAT-21). */
+  paused?: boolean
+  /** An Overdraft loan's yearly interest rate, in basis points (CAT-29). */
+  rateBp?: number | null
+}
+
+/** Checks the fields of a Bill that were sent. Returns what is wrong, as a string. */
+function checkedEdit(sent: Record<string, unknown>): string | BillEdit {
+  const edit: BillEdit = {}
+  if (sent.name !== undefined) {
+    if (typeof sent.name !== 'string' || !sent.name.trim()) return 'Give the Bill a name.'
+    edit.name = sent.name.trim().slice(0, 80)
+  }
+  for (const key of ['payeeId', 'instruction'] as const) {
+    const value = sent[key]
+    if (value === undefined) continue
+    if (value !== null && (typeof value !== 'string' || !value.trim())) return `${key} must be text, or null.`
+    edit[key] = value?.trim() ?? null
+  }
+  if (sent.every !== undefined) {
+    const every = everies.find((known) => known === sent.every)
+    if (!every) return `every must be one of: ${everies.join(', ')}.`
+    edit.every = every
+  }
+  for (const key of ['everyDays', 'rateBp'] as const) {
+    const value = sent[key]
+    if (value === undefined) continue
+    if (value !== null && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < (key === 'everyDays' ? 1 : 0))) return `${key} must be a whole number, or null.`
+    edit[key] = value
+  }
+  if (sent.expectedMinor !== undefined) {
+    if (typeof sent.expectedMinor !== 'number' || !Number.isSafeInteger(sent.expectedMinor) || sent.expectedMinor < 0) return 'The expected amount must be whole minor units, such as paise.'
+    edit.expectedMinor = sent.expectedMinor
+  }
+  for (const key of ['fixed', 'paused'] as const) {
+    const value = sent[key]
+    if (value === undefined) continue
+    if (typeof value !== 'boolean') return `${key} must be true or false.`
+    edit[key] = value
+  }
+  if (edit.every === 'days' && !edit.everyDays) return 'A custom schedule needs everyDays.'
+  return edit
+}
+
+/** A new Bill by hand (CAT-21): the Account it is about, and its first due date. */
+type BillInput = BillEdit & { accountId: string; name: string; every: Every; expectedMinor: number; dueOn: string }
+
+function checkedNew(body: unknown): string | BillInput {
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the Bill as a JSON object.'
+  const edit = checkedEdit(sent)
+  if (typeof edit === 'string') return edit
+  const { name, every, expectedMinor } = edit
+  if (typeof sent.accountId !== 'string') return 'Say which Account the Bill is paid from, as accountId.'
+  if (name === undefined) return 'Give the Bill a name.'
+  if (every === undefined) return `every must be one of: ${everies.join(', ')}.`
+  if (expectedMinor === undefined) return 'Give the expected amount, as expectedMinor.'
+  const dueOn = day(sent.dueOn)
+  if (!dueOn) return 'Give the first due date, as dueOn: a day such as 2026-12-20.'
+  return { ...edit, accountId: sent.accountId, name, every, expectedMinor, dueOn }
+}
+
+/** The columns an edit sets. */
+const columns = (edit: BillEdit) => ({
+  ...(edit.name !== undefined && { name: edit.name }),
+  ...(edit.payeeId !== undefined && { payee_id: edit.payeeId }),
+  ...(edit.instruction !== undefined && { instruction: edit.instruction }),
+  ...(edit.every !== undefined && { every: edit.every, every_days: edit.every === 'days' ? (edit.everyDays ?? null) : null }),
+  ...(edit.every === undefined && edit.everyDays !== undefined && { every_days: edit.everyDays }),
+  ...(edit.expectedMinor !== undefined && { expected_minor: edit.expectedMinor }),
+  ...(edit.fixed !== undefined && { fixed: edit.fixed ? 1 : 0 }),
+  ...(edit.rateBp !== undefined && { rate_bp: edit.rateBp }),
+})
+
+/** Why a Payee cannot be a Bill's: it must be one the Member sees, on its Account's side (open question 3). Undefined when it can. */
+async function payeeRefusal(write: Writer<Tables>, accountId: string, payeeId: string | null | undefined) {
+  if (!payeeId) return undefined
+  const payee = await write.selectFrom('payee').select(['owner_id', 'private']).where('id', '=', payeeId).executeTakeFirst()
+  return payee && isOn(payee, await sideOf(write, accountId)) ? undefined : "The Payee must be one of this Account's Payees."
+}
+
+/** The Bills the Viewer sees, but dismissed suggestions, each with its Cycles, oldest first, as they stand today. */
+async function billsOf(scoped: Scoped<Tables>, today: string) {
+  const rows = await scoped.selectFrom('bill').selectAll().where('status', '!=', 'dismissed').orderBy('id').execute()
+  const ids = rows.map((row) => row.id)
+  const cycles = ids.length
+    ? await scoped
+        .selectFrom('cycle')
+        // The paying Transaction is named only to a Viewer who sees it.
+        .leftJoin('transaction', 'transaction.id', 'cycle.transaction_id')
+        .select(['cycle.id', 'cycle.bill_id', 'cycle.due_on', 'cycle.expected_minor', 'cycle.status', 'transaction.id as paid_by'])
+        .where('cycle.bill_id', 'in', ids)
+        .orderBy('cycle.due_on')
+        .execute()
+    : []
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    accountId: row.account_id,
+    payeeId: row.payee_id,
+    instruction: row.instruction,
+    every: row.every,
+    everyDays: row.every_days,
+    expectedMinor: row.expected_minor,
+    fixed: row.fixed === 1,
+    status: row.status,
+    dueOn: row.first_due,
+    rateBp: row.rate_bp,
+    cycles: cycles
+      .filter((cycle) => cycle.bill_id === row.id)
+      .map((cycle) => ({ id: cycle.id, dueOn: cycle.due_on, expectedMinor: cycle.expected_minor, status: statusOf(cycle, today), transactionId: cycle.paid_by })),
+  }))
+}
+
+/** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
+async function written<T>(write: () => Promise<T>): Promise<{ ok: T } | { error: string }> {
+  try {
+    return { ok: await write() }
+  } catch (e) {
+    if (e instanceof Refused) return { error: e.message }
+    throw e
+  }
+}
+
+export function billRoutes(core: Core) {
+  return new Hono<SignedIn<Tables>>()
+    .use(core.signedIn<Tables>())
+    .get('/bills', async (c) => c.json({ bills: await billsOf(c.var.scoped, core.today()) }, 200))
+    // CAT-21: a Bill added by hand is confirmed, with its first Cycle.
+    .post(
+      '/bills',
+      validator('json', (body: unknown, c) => {
+        const input = checkedNew(body)
+        return typeof input === 'string' ? c.json({ error: input }, 400) : input
+      }),
+      async (c) => {
+        const input = c.req.valid('json')
+        const id = newId()
+        const result = await written(() =>
+          c.var.scoped.transaction(async (write) => {
+            if (!(await write.selectFrom('account').select('id').where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst())) return 'There is no Account with that id.'
+            const refused = await payeeRefusal(write, input.accountId, input.payeeId)
+            if (refused) return refused
+            const bill = { id, account_id: input.accountId, kind: 'payee' as const, payee_id: null, instruction: null, every_days: null, fixed: 0, status: input.paused ? ('paused' as const) : ('confirmed' as const), first_due: input.dueOn, rate_bp: null, ...columns(input), name: input.name, every: input.every, expected_minor: input.expectedMinor }
+            await write.insert('bill', bill)
+            await firstCycle(write, bill, input.dueOn)
+            return undefined
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, 403)
+        return result.ok ? c.json({ error: result.ok }, 400) : c.json({ id }, 201)
+      },
+    )
+}

@@ -4,6 +4,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { billRoutes } from './bill-routes.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
@@ -243,6 +244,7 @@ export function routes(core: Core) {
   return new Hono<SignedIn<Tables>>()
     .use(core.signedIn<Tables>())
     .route('/', catalogueRoutes(core))
+    .route('/', billRoutes(core))
     .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
     // TXN-5: an Account added by hand, with its balance today if given.
     .post(
