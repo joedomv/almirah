@@ -13,5 +13,5 @@ Finance ships first, but Health (lab reports, medications, ABHA/ABDM FHIR record
 - **Document is a core concept:** a file with an Owner, a Private flag, a Source, a content hash and the Captures read from it, used by every Area.
 - **Person holds only** a name, a date of birth and their relationship within the family. Area details belong to the Area: PAN to Finance (as a secret), blood group and allergies to Health.
 - **When a Dependent gets a login,** they keep their records and ownership. Guardians lose access to their Private records once the person is a Full Member (ADR 0004).
-- **Every record has a UUIDv7 that is unique across all tables,** so cross-Area links (a pharmacy Transaction ↔ its prescription, a premium Bill ↔ its policy) can be added after v1 without a migration.
+- **Every record has a UUIDv7 that is unique across all tables,** so cross-Area links (a pharmacy Transaction ↔ its prescription, a premium Bill ↔ its policy) can be added after v1 without a migration. Ids made in the same millisecond sort in the order they were made (RFC 9562 method 3: each adds one to the last), so records and jobs made together keep their order (amended 2026-12-10, #41).
 - **The shared core owns:** Sources, discovery, Review, Captures, Documents and the visibility filter, all tagged by Area. Health alone owns measurements over time and their units.

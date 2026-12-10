@@ -262,7 +262,7 @@ test("an alert never goes to another Member's Account, however visible it is: it
   expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([expect.objectContaining({ transactions: 1 })])
 })
 
-test('an alert that matches two of the inbox\'s Accounts goes to Review, and makes no Transaction (TXN-8, TXN-12)', async () => {
+test('an alert that matches two of the inbox\'s Accounts goes to Review, and makes no Transaction (TXN-8)', async () => {
   const s = await start()
   const add = async (name: string, ownerId: string | null) => {
     const { id } = await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', ownerId })))).json()
