@@ -359,6 +359,46 @@ test('a card bill payment, seen in a savings Account and on the card, is one Tra
   expect(await november()).toBe(before)
 }, 120_000)
 
+test('a UPI payment to a person asks Asha, its Spender, in Notifications what it was for; one tap answers it always for that person; Ravi is never asked (CAT-12 to CAT-14, acceptance 4, 5)', async () => {
+  const asha = browser()
+  const ravi = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  await signIn(ravi, 'ravi@example.test', 'made-up correct staple')
+  const upi = hdfcUpiDebit.fixtures[0]!
+  /** A UPI payment from HDFC account ending 9919 arrives in Asha's Gmail, and the regular fetch takes it (CAP-9). */
+  const paid = async (amount: string, to: string, reference: string) => {
+    const text = upi.text!.replace('ending 9914', 'ending 9919').replace('Rs.200.00', `Rs.${amount}`).replace('(RAVI KUMAR)', `(${to})`).replace('no.: 100000000001', `no.: ${reference}`)
+    google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: upi.subject, text, date: Date.now() - 60_000 })
+    server.clock.now += 5 * 60_000
+    for (let i = 0; i < 3; i++) await server.jobs.tick()
+  }
+  // Too small to ask about: it only proposes the Account, which she confirms as the family's (CAT-15).
+  await paid('150.00', 'MADE-UP TEA STALL', '100000000040')
+  const notices = await asha.open('/notifications')
+  await notices.press('radio', 'A new Account')
+  await notices.type('Name for HDFC Bank ending 9919', 'Made-up HDFC household')
+  await notices.press('radio', 'The Example Family')
+  await notices.press('button', 'Confirm HDFC Bank ending 9919')
+  await notices.see('Nothing is waiting for you.')
+
+  await paid('500.00', 'AARAV MEHTA', '100000000041')
+  const asked = await asha.open('/notifications')
+  await asked.see('What were these payments to people for?')
+  await asked.see('To Aarav Mehta: INR 500.00 on 2026-12-05.')
+  // Ravi sees the Account, but is not asked, and his count does not change (APP-13).
+  const ravis = await ravi.open('/notifications')
+  await ravis.see('Nothing needs a decision.')
+  expect(ravis.text()).not.toContain('Aarav')
+  await asked.press('radio', 'Always for Aarav Mehta')
+  await asked.press('button', 'Aarav Mehta: Home & Family › Household help')
+  await asked.see('Nothing needs a decision.')
+
+  // The next payment to him takes his rule, and asks nothing (acceptance 5).
+  await paid('600.00', 'AARAV MEHTA', '100000000042')
+  const after = await asha.open('/notifications')
+  await after.see('Nothing needs a decision.')
+}, 120_000)
+
 test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {
   const asha = browser()
   const mira = browser()
