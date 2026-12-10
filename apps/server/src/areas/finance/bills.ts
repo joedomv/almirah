@@ -143,7 +143,7 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
   if (marked.some((cycle) => cycle.set_by === 'member')) return 'paid'
   for (const cycle of marked) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null })
   // A Member said it pays no Cycle (review finding 8).
-  if (rows.some((leg) => (JSON.parse(leg.member_set) as unknown[]).includes(PAYS_NONE))) return 'none'
+  if (rows.some((leg) => { const set: string[] = JSON.parse(leg.member_set); return set.includes(PAYS_NONE) })) return 'none'
   const fits = new Map<string, string>()
   for (const leg of rows) for (const cycle of await payable(write, leg)) if (!fits.has(cycle.id)) fits.set(cycle.id, leg.id)
   if (fits.size > 1) return 'ambiguous'

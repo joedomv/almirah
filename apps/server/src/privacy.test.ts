@@ -653,7 +653,8 @@ test("a Bill suggested from Asha's Private Account's payments, and her Private B
 test("Ravi may not link the Almirah's payment to a Bill of Kavi's, a Limited Member who cannot see it, and the Cycle stays as it was (ADR 0014, review finding 1)", async () => {
   const { kavis, linkedForKavi } = withPrivate.bills
   expect(linkedForKavi).toBe(400)
-  expect(await withPrivate.db.selectFrom('cycle' as any).select('status' as any).where('bill_id' as any, '=', kavis).execute()).toEqual([{ status: 'open' }])
+  const finance: Kysely<any> = withPrivate.db // Finance's tables are not in the core's type
+  expect(await finance.selectFrom('cycle').select('status').where('bill_id', '=', kavis).execute()).toEqual([{ status: 'open' }])
 })
 
 test("a shared card Bill is never shown paid, by any route, by a payment Ravi cannot see: a Transfer from Asha's Private Account, credit leg and all, or one from an Account she made Private after it paid (ADR 0014, review findings 1 and 2)", async () => {
