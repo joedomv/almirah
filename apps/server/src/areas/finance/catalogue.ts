@@ -35,7 +35,8 @@ const nameIn = (sent: Record<string, unknown> | null) => (typeof sent?.name === 
 
 /**
  * CAT-4: `from`'s Transactions that the Member sees and its aliases go to `into`, which keeps its rule, or takes `from`'s
- * when it has none; their Categories are chosen again. `from` goes, unless a Transaction the Member cannot see still names it.
+ * when it has none; their Categories are chosen again. A Transaction whose Payee a Member chose keeps it. `from` goes,
+ * unless a Transaction still names it (that one, or one the Member cannot see).
  */
 export async function merge(write: Writer<Tables>, fromId: string, intoId: string): Promise<boolean | 'apart'> {
   const [from, into] = await Promise.all([fromId, intoId].map((id) => write.selectFrom('payee').select(['id', 'category_id', 'owner_id', 'private']).where('id', '=', id).executeTakeFirst()))
@@ -44,9 +45,11 @@ export async function merge(write: Writer<Tables>, fromId: string, intoId: strin
   if (!isOn(from, into)) return 'apart'
   if (!into.category_id && from.category_id) await write.update('payee', into.id, { category_id: from.category_id })
   for (const alias of await write.selectFrom('payee_alias').select('id').where('payee_id', '=', from.id).execute()) await write.update('payee_alias', alias.id, { payee_id: into.id })
-  for (const { id } of await write.selectFrom('transaction').select('id').where('payee_id', '=', from.id).execute()) {
-    await write.update('transaction', id, { payee_id: into.id })
-    await categorise(write, id)
+  for (const t of await write.selectFrom('transaction').select(['id', 'member_set']).where('payee_id', '=', from.id).execute()) {
+    // A Payee a Member chose for a Transaction stays (TXN-14, review finding 4); `from` then stays while it names it.
+    if (JSON.parse(t.member_set).includes('payee_id')) continue
+    await write.update('transaction', t.id, { payee_id: into.id })
+    await categorise(write, t.id)
   }
   try {
     await write.delete('payee', from.id)

@@ -424,3 +424,17 @@ test('when "always" settles what was suggested, every waiting Review item about 
   expect(await waiting()).toEqual([])
   expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 1_350_000)!.category).toMatchObject({ suggested: false })
 })
+
+test("merging Payees leaves a Transaction whose Payee a Member chose where it is (TXN-14, review finding 4)", async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'SAMPLE GARMENTS', reference: '100000000861' }))
+  await s.arrives(paid({ to: 'SAMPLE WIDGETS LTD', amount: '90.00', reference: '100000000862' }))
+  const garments = await to(s, account, 'SAMPLE GARMENTS')
+  const widgets = await to(s, account, 'SAMPLE WIDGETS LTD')
+  // Asha says the widgets payment was to the garment shop, by hand; then the garment shop is merged into the widget maker.
+  await s.app.request(`/api/finance/transactions/${widgets.id}`, s.signedIn(json('PATCH', { payeeId: garments.payee!.id })))
+  expect((await s.app.request(`/api/finance/payees/${garments.payee!.id}/merge`, s.signedIn(json('POST', { into: widgets.payee!.id })))).status).toBe(200)
+  expect((await to(s, account, 'SAMPLE GARMENTS')).payee!.id).toBe(widgets.payee!.id)
+  expect((await to(s, account, 'SAMPLE WIDGETS LTD')).payee!.id).toBe(garments.payee!.id)
+})
