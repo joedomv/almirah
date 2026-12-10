@@ -75,3 +75,24 @@ test("another Member's progress and Private records never change a Member's card
   expect(stateOf(await cardOf(s), 'pdf-passwords')).toBe('to do: 1 PDF needs a password.')
   expect(await cardOf(s, s.asRavi)).toEqual(ravis)
 })
+
+test('steps can be skipped, except backups; the card goes when dismissed or when nothing is left to do, and comes back when reopened (APP-25)', async () => {
+  const s = await startSignedIn()
+  const patch = async (body: unknown, as: As = s.signedIn) => s.app.request('/api/onboarding', as(jsonInit('PATCH', body)))
+  expect((await patch({ skipped: ['backups'] })).status).toBe(400)
+  expect((await patch({ skipped: ['made-up-step'] })).status).toBe(400)
+  expect((await patch({ dismissed: 'yes' })).status).toBe(400)
+
+  const skipped: Card = await (await patch({ skipped: ['invite', 'dependents'] })).json()
+  expect(stateOf(skipped, 'invite')).toMatch(/^skipped: /)
+  expect(skipped.show).toBe(true)
+  // An invited Member has no backups step; skipping every one of theirs that is left to do takes the card away.
+  const asRavi = await s.join()
+  const ravis: Card = await (await patch({ skipped: ['gmail', 'senders', 'accounts', 'history'] }, asRavi)).json()
+  expect(ravis.show).toBe(false)
+
+  const dismissed: Card = await (await patch({ dismissed: true })).json()
+  expect([dismissed.show, dismissed.dismissed]).toEqual([false, true])
+  // Reopened from Manage.
+  expect((await (await patch({ dismissed: false })).json()).show).toBe(true)
+})
