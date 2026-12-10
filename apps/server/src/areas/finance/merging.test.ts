@@ -466,3 +466,15 @@ test("HDFC's card alert and its e-mandate alert for one payment end as one Trans
   expect((await decide(s, items[0]!.id, { transactionId: card!.id })).status).toBe(200)
   expect(await transactionsOf(s, proposed[0]!.id)).toEqual([expect.objectContaining({ id: card!.id, amountMinor: 482_137, date: '2026-12-03', captures: [expect.any(String), expect.any(String)] })])
 })
+
+test("HDFC's card alert and an e-mandate alert of the same card, amount, day and payee may be two payments: the second is never merged by itself, and the Member's answer that it is a payment of its own keeps two Transactions (TXN-10, TXN-12)", async () => {
+  const s = await startWithAlerts()
+  await s.arrives(hdfcCardDebit.fixtures[0])
+  await s.arrives(hdfcEmandatePaid.fixtures[0])
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  expect(await transactionsOf(s, proposed[0]!.id)).toHaveLength(1)
+  const { items } = await s.get<Items>('/api/review')
+  expect(items).toEqual([{ id: expect.any(String), kind: 'finance.duplicate' }])
+  expect((await decide(s, items[0]!.id, { transactionId: null })).status).toBe(200)
+  expect((await transactionsOf(s, proposed[0]!.id)).map((t) => t.captures.length)).toEqual([1, 1])
+})
