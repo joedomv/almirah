@@ -22,6 +22,17 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
   const newestWorth = useNewest()
   const newestSpent = useNewest()
   const due = useBillsDue(personId)
+  // APP-31: until the Viewer sees any Account, the card says how to begin, and shows no figures at all.
+  const [anyAccount, setAnyAccount] = useState<boolean>()
+  useEffect(() => {
+    api()
+      .api.finance.accounts.$get()
+      .then(async (res) => {
+        if (!res.ok) throw new Error()
+        setAnyAccount((await res.json()).accounts.length > 0)
+      })
+      .catch(() => setProblem('Accounts could not be loaded.'))
+  }, [])
   useEffect(() => {
     // Another scope: the last one's figures go at once, and only this one's are shown (APP-8).
     setSpent(undefined)
@@ -50,19 +61,32 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
       <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
         Finance
       </Text>
-      <Body>Net worth</Body>
-      {worth?.totals.length === 0 && <Body>No Accounts with a balance yet.</Body>}
-      <View role="list" aria-label="Net worth">
-        {worth?.totals.map((total) => (
-          <View role="listitem" key={total.currency}>
-            <Text style={{ fontSize: size(1.5), fontWeight: 'bold' }}>{money(total.amountMinor, total.currency)}</Text>
+      {anyAccount === false && (
+        <>
+          <Body>Connect Gmail to begin.</Body>
+          <Body>Accounts are proposed from your bank alert emails, for you to confirm. Net worth, spending and Bills appear here once there are Accounts. Accounts with no alerts, such as cash, can be added in Manage → Accounts.</Body>
+          <Link href="/manage/sources" accessibilityLabel="Connect Gmail">
+            <Body>Connect Gmail</Body>
+          </Link>
+        </>
+      )}
+      {anyAccount && (
+        <>
+          <Body>Net worth</Body>
+          {worth?.totals.length === 0 && <Body>No Accounts with a balance yet.</Body>}
+          <View role="list" aria-label="Net worth">
+            {worth?.totals.map((total) => (
+              <View role="listitem" key={total.currency}>
+                <Text style={{ fontSize: size(1.5), fontWeight: 'bold' }}>{money(total.amountMinor, total.currency)}</Text>
+              </View>
+            ))}
           </View>
-        ))}
-      </View>
-      <AsVisibleToYou when={worth?.asVisibleToYou === true} />
-      {spent && <Body>{`Spent this month: ${money(spent.totalMinor, spent.currency)}`}</Body>}
-      <AsVisibleToYou when={spent?.asVisibleToYou === true} />
-      {due !== undefined && <Body>{due === 1 ? '1 Bill due' : `${due} Bills due`}</Body>}
+          <AsVisibleToYou when={worth?.asVisibleToYou === true} />
+          {spent && <Body>{`Spent this month: ${money(spent.totalMinor, spent.currency)}`}</Body>}
+          <AsVisibleToYou when={spent?.asVisibleToYou === true} />
+          {due !== undefined && <Body>{due === 1 ? '1 Bill due' : `${due} Bills due`}</Body>}
+        </>
+      )}
       <Problem>{problem}</Problem>
       <Link href="/manage/accounts" accessibilityLabel="Accounts">
         <Body>Accounts</Body>

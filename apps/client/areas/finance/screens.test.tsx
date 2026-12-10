@@ -198,7 +198,7 @@ test('every control on the Accounts screen has a screen-reader label (APP-23)', 
 })
 
 test('the Finance card on Home shows net worth, one total for each currency (APP-9)', async () => {
-  server({ totals: [{ currency: 'INR', amountMinor: 6_300_000 }, { currency: 'USD', amountMinor: 50_000 }] })
+  server({ accounts: [account], totals: [{ currency: 'INR', amountMinor: 6_300_000 }, { currency: 'USD', amountMinor: 50_000 }] })
   show(<FinanceCard />)
   const totals = within(await screen.findByRole('list', { name: 'Net worth' })).getAllByRole('listitem')
   expect(totals.map((total) => total.textContent)).toEqual(['INR 63,000.00', 'USD 500.00'])
@@ -207,22 +207,22 @@ test('the Finance card on Home shows net worth, one total for each currency (APP
 })
 
 test('a net worth that leaves out a hidden Account is labelled "As visible to you" (APP-10)', async () => {
-  server({ totals: [{ currency: 'INR', amountMinor: 100 }], asVisibleToYou: true })
+  server({ accounts: [account], totals: [{ currency: 'INR', amountMinor: 100 }], asVisibleToYou: true })
   show(<FinanceCard />)
   // Net worth and this month's spending each leave out the hidden Account.
   expect(await screen.findAllByText('As visible to you')).toHaveLength(2)
 })
 
 test("the card shows this month's spending, as visible to the Viewer, and opens Spending (APP-9, TXN-31)", async () => {
-  server({ asVisibleToYou: true })
+  server({ accounts: [account], asVisibleToYou: true })
   show(<FinanceCard />)
   expect(await screen.findByText('Spent this month: INR 650.00')).toBeTruthy()
   expect(screen.getAllByText('As visible to you')).toHaveLength(2)
   expect(screen.getByRole('link', { name: 'Spending' }).getAttribute('href')).toBe('/spending')
 })
 
-test('with no Account to count, the card says so', async () => {
-  server()
+test('with Accounts but no balance to count, the card says so', async () => {
+  server({ accounts: [{ ...account, balanceMinor: null }] })
   show(<FinanceCard />)
   expect(await screen.findByText('No Accounts with a balance yet.')).toBeTruthy()
 })
@@ -232,6 +232,7 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     asked.push(`${url.pathname}${url.search}`)
+    if (url.pathname === '/api/finance/accounts') return Response.json({ accounts: [account], asVisibleToYou: false })
     if (url.pathname === '/api/finance/net-worth') return Response.json({ totals: [{ currency: 'INR', amountMinor: 2_000 }], asVisibleToYou: false })
     // A Bill with one Cycle overdue and the next due, and one paid; a suggestion with one due, which is no Bill yet: one Bill due (review finding 15).
     const cycles = [{ status: 'paid' }, { status: 'overdue' }, { status: 'due' }]
@@ -242,5 +243,15 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
   expect(await screen.findByText('Spent this month: INR 450.00')).toBeTruthy()
   expect(await screen.findByText('1 Bill due')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Bills' }).getAttribute('href')).toBe('/bills')
-  expect(asked.sort()).toEqual(['/api/finance/bills?persons=p2', '/api/finance/net-worth?persons=p2', '/api/finance/spending?by=account&persons=p2'])
+  expect(asked.sort()).toEqual(['/api/finance/accounts', '/api/finance/bills?persons=p2', '/api/finance/net-worth?persons=p2', '/api/finance/spending?by=account&persons=p2'])
+})
+
+test('before any data exists, the card says "Connect Gmail to begin" and shows no figures (APP-31, acceptance 8)', async () => {
+  server()
+  show(<FinanceCard />)
+  expect(await screen.findByText('Connect Gmail to begin.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Connect Gmail' }).getAttribute('href')).toBe('/manage/sources')
+  // Its figures come once there are Accounts: no zero, no made-up total, no empty list.
+  expect(screen.queryByRole('list', { name: 'Net worth' })).toBeNull()
+  expect(screen.queryByText(/INR|Spent this month|Bills? due/)).toBeNull()
 })
