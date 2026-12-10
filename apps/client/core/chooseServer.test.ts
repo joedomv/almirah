@@ -13,6 +13,9 @@ vi.mock('./device', () => ({
   pickFile: async () => null,
   onDroppedFile: () => () => {},
   downloadFile: null,
+  loadCopy: async () => null,
+  saveCopy: async () => {},
+  eraseCopy: async () => {},
   savedServer: async () => null,
   saveServer: async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))

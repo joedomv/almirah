@@ -93,6 +93,7 @@ export async function loadServer(): Promise<boolean> {
 
 /** Points the app at a server. The address is used only once it is saved and the old session cleared, so no request carries one to the other. */
 export async function chooseServer(link: ServerLink): Promise<void> {
+  await dropCopy()
   await saveServer(link)
   server = link.server
 }
@@ -164,7 +165,11 @@ export const safety: Safety = {
     const body = await res.json()
     return 'link' in body ? { link: body.link } : { problem: body.error }
   },
-  signOut: async () => void (await auth(server).signOut()),
+  // The copy goes first, so it is gone even when the server cannot be told (APP-22).
+  signOut: async () => {
+    await dropCopy()
+    await auth(server).signOut()
+  },
   changePassword: async (current, next) => {
     const { error } = await auth(server).changePassword({ currentPassword: current, newPassword: next })
     return error?.status === 400 && /password/i.test(error.message ?? '') ? 'That is not your current password, or the new one is too short.' : said(error)
