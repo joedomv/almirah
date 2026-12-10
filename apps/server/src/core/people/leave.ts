@@ -4,6 +4,7 @@ import { validator } from 'hono/validator'
 import type { Kysely } from 'kysely'
 import type { Core, SignedIn } from '../core.ts'
 import type { Db } from '../db/open.ts'
+import type { Documents } from '../documents/documents.ts'
 import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
 import { Refusal, stopBeingFull } from './routes.ts'
 
@@ -59,7 +60,10 @@ const digestOf = (records: Record<string, Row[]>) => createHash('sha256').update
  * then, in one transaction, the records are handed over and deleted and the login ends.
  * It holds the database because ending a login is sign-in code (HH-23): the records themselves go through the Viewer's Writer.
  */
-export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visibility: Visibility }) {
+export function leaveRoutes({ core, db, visibility, documents }: { core: Core; db: Db; visibility: Visibility; documents: Documents }) {
+  /** The hashes of the Private Documents among a Member's records. */
+  const hashesIn = (records: Record<string, Row[]>) => [...new Set((records.document ?? []).map((row) => String(row.hash)))]
+
   return new Hono<SignedIn<Any>>()
     .get('/me/archive', core.signedIn<Any>(), async (c) => {
       const { scoped, viewer } = c.var
@@ -74,8 +78,10 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
         .where('member.left_at', 'is', null)
         .orderBy('person.name')
         .execute()
-      // shortcut: the archive is JSON only; Documents join it when they exist (#47).
-      return c.json({ archive: { records }, digest: digestOf(records), shared, newOwners }, 200)
+      // Each Private Document's file, base64, by its hash. The digest covers the files too: each record names its file by content hash.
+      // shortcut: the whole archive is one JSON answer held in memory; stream a zip if Members' Documents grow past a few hundred MB.
+      const files = Object.fromEntries(await Promise.all(hashesIn(records).map(async (hash) => [hash, (await documents.bytes(hash)).toString('base64')])))
+      return c.json({ archive: { records, documents: files }, digest: digestOf(records), shared, newOwners }, 200)
     })
     .post(
       '/me/leave',
@@ -96,12 +102,14 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
         const { viewer } = c.var
         const { digest, owners } = c.req.valid('json')
         const leftAt = new Date(core.now()).toISOString()
+        let deleted: string[] = []
         try {
           await db.transaction().execute(async (trx) => {
             const write = visibility.writerIn<Any>(viewer, trx)
             const member = await trx.selectFrom('member').select(['id', 'role']).where('personId', '=', viewer.personId).where('left_at', 'is', null).executeTakeFirstOrThrow()
             if (member.role === 'full') await stopBeingFull(write, viewer.personId)
             const records = await privateRecordsOf(core.declared(), write, viewer.personId)
+            deleted = hashesIn(records)
             if (digestOf(records) !== digest) throw new Refusal(409, 'Your Private records have changed since you saved them. Save them again, then leave.')
             for (const record of await sharedRecordsOf(core.declared(), write, viewer.personId)) {
               const owner = owners[record.id]
@@ -130,6 +138,8 @@ export function leaveRoutes({ core, db, visibility }: { core: Core; db: Db; visi
           if (e instanceof Refusal) return c.json({ error: e.message }, e.status)
           throw e
         }
+        // After the commit: a deleted Document's file goes too, unless another Document still names it (CAP-32).
+        for (const hash of deleted) if (!(await db.selectFrom('document').select('id').where('hash', '=', hash).executeTakeFirst())) documents.drop(hash)
         return c.json({ leftAt }, 200)
       },
     )

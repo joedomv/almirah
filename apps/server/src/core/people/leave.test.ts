@@ -1,7 +1,9 @@
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from '../db/id.ts'
-import { startSignedIn } from '../../test-support.ts'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { madeUpPdf, startSignedIn } from '../../test-support.ts'
 
 type As = (init?: RequestInit) => RequestInit
 const send = (method: string, body: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -131,4 +133,41 @@ test('two Full Members leaving at once leave one Full Member (HH-13)', async () 
   const statuses = (await Promise.all([f.leave(f.asAsha, { digest: a.body.digest, owners: {} }), f.leave(f.asRavi, { digest: r.body.digest, owners })])).map((x) => x.status)
   expect(statuses.sort()).toEqual([200, 409])
   expect(await f.db.selectFrom('member').select('id').where('role', '=', 'full').where('left_at', 'is', null).execute()).toHaveLength(1)
+})
+
+/** Uploads a file as `as`; returns the Document's id. */
+async function upload(f: Awaited<ReturnType<typeof family>>, as: As, bytes: Uint8Array, name: string, isPrivate: boolean): Promise<string> {
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(bytes)], name))
+  form.set('private', String(isPrivate))
+  return (await f.call(as, '/api/documents', { method: 'POST', body: form })).body.id
+}
+const fileOf = (f: Awaited<ReturnType<typeof family>>, hash: string) => join(f.dataDir, 'documents', hash.slice(0, 2), hash)
+
+test("the archive carries the Member's Private Documents, bytes and all, and shared ones are handed over (HH-27, HH-28)", async () => {
+  const f = await family()
+  const letter = await madeUpPdf('Made-up private letter')
+  const doc = await upload(f, f.asRavi, letter, 'letter.pdf', true)
+  const kept = await upload(f, f.asRavi, await madeUpPdf('Made-up shared statement'), 'statement.pdf', false)
+  const { body } = await f.archive(f.asRavi)
+  expect(body.archive.records.document.map((d: any) => d.id)).toEqual([doc])
+  const hash: string = body.archive.records.document[0].hash
+  expect(body.archive.documents).toEqual({ [hash]: Buffer.from(letter).toString('base64') })
+  expect(body.shared).toEqual(expect.arrayContaining([{ table: 'document', id: kept, name: 'statement.pdf' }]))
+
+  expect((await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha, [kept]: f.ids.asha } })).status).toBe(200)
+  expect((await f.rows('document')).map((d: any) => [d.id, d.owner_id])).toEqual([[kept, f.ids.asha]])
+  // The Private Document's file goes with it.
+  expect(existsSync(fileOf(f, hash))).toBe(false)
+})
+
+test("leaving keeps a file another Member's Document still names (HH-28, CAP-32)", async () => {
+  const f = await family()
+  const letter = await madeUpPdf('Made-up letter both keep')
+  await upload(f, f.asRavi, letter, 'letter.pdf', true)
+  await upload(f, f.asAsha, letter, 'letter.pdf', true)
+  const { body } = await f.archive(f.asRavi)
+  const hash: string = body.archive.records.document[0].hash
+  expect((await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha } })).status).toBe(200)
+  expect(existsSync(fileOf(f, hash))).toBe(true)
 })
