@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sql } from 'kysely'
 import { expect, test } from 'vitest'
-import { madeUpPdf, startSignedIn } from '../../test-support.ts'
+import { madeUpPdf, startSignedIn, untar } from '../../test-support.ts'
 import type { Db } from '../db/open.ts'
 import { ALMIRAH } from '../secrets/secrets.ts'
 import type { Viewer } from '../visibility/visibility.ts'
@@ -395,9 +395,11 @@ test('when a Member leaves, their Gmail connection and its token are deleted, ne
   const ravi = await viewerOf(s, RAVI)
   expect(await s.visibility.scoped<any>(ravi).selectFrom('capture').selectAll().execute()).toHaveLength(1)
 
-  const leaving: { digest: string; shared: { table: string }[]; archive: { records: Record<string, unknown[]> } } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
+  const leaving: { digest: string; shared: { table: string }[] } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
   expect(leaving.shared.map((record) => record.table)).not.toContain('gmail_connection')
-  expect(leaving.archive.records.capture).toHaveLength(1)
+  const saved = untar(new Uint8Array(await (await s.app.request('/api/members/me/archive.tar', asRavi())).arrayBuffer()))
+  const records: { capture: unknown[] } = JSON.parse(saved['records.json']!.toString('utf8'))
+  expect(records.capture).toHaveLength(1)
   expect((await s.app.request('/api/members/me/leave', asRavi(json('POST', { digest: leaving.digest, owners: {} })))).status).toBe(200)
 
   expect(await s.secrets.get('gmail-refresh-token', ravi.personId)).toBeUndefined()

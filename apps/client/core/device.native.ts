@@ -2,6 +2,7 @@ import { expoClient } from '@better-auth/expo/client'
 import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 import * as DocumentPicker from 'expo-document-picker'
+import { File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
 import { Share } from 'react-native'
 import type { ServerLink } from './sign-in/serverLink'
@@ -46,8 +47,12 @@ export const openedInvite = (): string | null => null
 
 export const leaveInvite = (): void => {}
 
-/** Saves a file the Member keeps, such as the archive of their Private records (HH-28): the share sheet, to Files or elsewhere. Dismissing it is not a save. */
-export const saveFile = async (name: string, text: string): Promise<boolean> => (await Share.share({ title: name, message: text })).action === Share.sharedAction
+/** Saves a file from the server the Member keeps, such as the archive of their Private records (HH-28): downloaded with the Keychain session, then the share sheet, to Files or elsewhere. Dismissing it is not a save. */
+export const saveDownload = async (url: string, name: string, headers: Record<string, string>): Promise<boolean> => {
+  // Written to the app's cache by the download itself, never held in memory, then offered on the share sheet.
+  const file = await File.downloadFileAsync(url, new File(Paths.cache, name), { headers, idempotent: true })
+  return (await Share.share({ title: name, url: file.uri })).action === Share.sharedAction
+}
 
 /** The Files picker, for a PDF, PNG or JPEG (CAP-29); the chosen file's address, or null when none is. */
 export const pickFile = async (): Promise<{ name: string; addTo(form: FormData): void } | null> => {

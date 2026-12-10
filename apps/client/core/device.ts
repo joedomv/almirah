@@ -28,13 +28,15 @@ export const openedInvite = (): string | null =>
 /** After joining: drops the invite from the address bar, so the app opens at Home and a reload does not offer it again. */
 export const leaveInvite = (): void => window.history.replaceState(null, '', '/')
 
-/** Saves a file the Member keeps, such as the archive of their Private records (HH-28): a download. True when saved. */
-export const saveFile = async (name: string, text: string): Promise<boolean> => {
+/**
+ * Saves a file from the server that the Member keeps, such as the archive of their Private records (HH-28): the browser
+ * downloads it itself, same origin, with the session cookie, and never holds it in the page. True when started.
+ */
+export const saveDownload = async (url: string, name: string, _headers: Record<string, string>): Promise<boolean> => {
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  link.href = url
   link.download = name
   link.click()
-  URL.revokeObjectURL(link.href)
   // shortcut: a browser does not say whether the download was kept; the iOS app does (device.native.ts).
   return true
 }

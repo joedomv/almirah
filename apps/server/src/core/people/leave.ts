@@ -7,6 +7,10 @@ import type { Db } from '../db/open.ts'
 import type { Documents, State } from '../documents/documents.ts'
 import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
 import { Refusal, stopBeingFull } from './routes.ts'
+import { TAR_END, tarHeader, tarPadding } from './tar.ts'
+
+/** A Document's file name extension in the archive, by its type. */
+const extensionOf = (type: string) => ({ 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' })[type] ?? 'bin'
 
 // The tables are known only from the declarations, at run time.
 type Any = any
@@ -78,10 +82,47 @@ export function leaveRoutes({ core, db, visibility, documents }: { core: Core; d
         .where('member.left_at', 'is', null)
         .orderBy('person.name')
         .execute()
-      // Each Private Document's file, base64, by its hash. The digest covers the files too: each record names its file by content hash.
-      // shortcut: the whole archive is one JSON answer held in memory; stream a zip if Members' Documents grow past a few hundred MB.
-      const files = Object.fromEntries(await Promise.all(hashesIn(records).map(async (hash) => [hash, (await documents.bytes(hash)).toString('base64')])))
-      return c.json({ archive: { records, documents: files }, digest: digestOf(records), shared, newOwners }, 200)
+      return c.json({ digest: digestOf(records), shared, newOwners }, 200)
+    })
+    // The archive a Member saves before leaving (HH-28): a tar file of `records.json` and each Private Document's file, named
+    // by its hash. Streamed one Document at a time, so no more than one file is ever held (review finding 5). With
+    // `digest`, sent only while the records still have it, so the file saved is the one leaving confirms. The digest covers
+    // the files too: each record names its file by content hash.
+    .get('/me/archive.tar', core.signedIn<Any>(), async (c) => {
+      const { scoped, viewer } = c.var
+      const records = await privateRecordsOf(core.declared(), scoped, viewer.personId)
+      const digest = digestOf(records)
+      const asked = c.req.query('digest')
+      if (asked !== undefined && asked !== digest) return c.json({ error: 'Your Private records have changed. Save them again.' }, 409)
+      const files = [...new Map((records.document ?? []).map((row) => [String(row.hash), `documents/${String(row.hash)}.${extensionOf(String(row.type))}`])).entries()]
+      const json = Buffer.from(JSON.stringify(records, null, 2))
+      let next = -1
+      const body = new ReadableStream<Uint8Array>({
+        async pull(stream) {
+          if (next === -1) {
+            stream.enqueue(tarHeader('records.json', json.length))
+            stream.enqueue(json)
+            stream.enqueue(tarPadding(json.length))
+          } else if (next < files.length) {
+            const [hash, name] = files[next]!
+            const bytes = await documents.bytes(hash)
+            stream.enqueue(tarHeader(name, bytes.length))
+            stream.enqueue(bytes)
+            stream.enqueue(tarPadding(bytes.length))
+          } else {
+            stream.enqueue(TAR_END)
+            stream.close()
+          }
+          next++
+        },
+      })
+      const day = new Date(core.now()).toISOString().slice(0, 10)
+      return c.body(body, 200, {
+        'content-type': 'application/x-tar',
+        'content-disposition': `attachment; filename="almirah-private-records-${day}.tar"`,
+        'x-archive-digest': digest,
+        'cache-control': 'private, no-store',
+      })
     })
     .post(
       '/me/leave',

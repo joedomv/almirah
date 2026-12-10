@@ -124,3 +124,19 @@ export async function startWithAlerts() {
   return { ...s, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
 }
 
+
+/** For tests: the files in a tar archive, by name. Reads ustar headers only, which is all the leaving archive writes. */
+export function untar(tar: Uint8Array): Record<string, Buffer> {
+  const bytes = Buffer.from(tar)
+  const files: Record<string, Buffer> = {}
+  for (let at = 0; at + 512 <= bytes.length; ) {
+    const header = bytes.subarray(at, at + 512)
+    if (header.every((byte) => byte === 0)) break
+    const field = (from: number, length: number) => header.subarray(from, from + length).toString('latin1').replace(/\0.*$/s, '')
+    const size = parseInt(field(124, 12).trim(), 8)
+    const name = [field(345, 155), field(0, 100)].filter(Boolean).join('/')
+    files[name] = bytes.subarray(at + 512, at + 512 + size)
+    at += 512 + Math.ceil(size / 512) * 512
+  }
+  return files
+}

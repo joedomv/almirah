@@ -1,6 +1,6 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, downloadFile, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, savedServer, saveFile, saveServer, session } from './device'
+import { auth, changesServer, downloadFile, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
 import type { ServerLink } from './sign-in/serverLink'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
@@ -163,9 +163,11 @@ export const safety: Safety = {
   saveArchive: async () => {
     const res = await api().api.members.me.archive.$get()
     if (!res.ok) return { problem: (await refusal(res)) ?? 'Your Private records could not be fetched. Try again.' }
-    const { archive, digest, shared, newOwners } = await res.json()
-    const name = `almirah-private-records-${new Date().toISOString().slice(0, 10)}.json`
-    if (!(await saveFile(name, JSON.stringify(archive, null, 2)))) return { problem: 'Your Private records were not saved. Save them before you leave.' }
+    const { digest, shared, newOwners } = await res.json()
+    // The tar file itself, only if the records still have this digest, so the file saved is the one leaving confirms.
+    const name = `almirah-private-records-${new Date().toISOString().slice(0, 10)}.tar`
+    const { headers } = await session(server)
+    if (!(await saveDownload(`${server}/api/members/me/archive.tar?digest=${digest}`, name, headers))) return { problem: 'Your Private records were not saved. Save them before you leave.' }
     return { digest, shared, newOwners }
   },
   leave: async (digest, owners) => {
