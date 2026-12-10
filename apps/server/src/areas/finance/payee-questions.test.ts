@@ -303,3 +303,19 @@ test('a Payee the merchant list named, which a Full Member says is a person, wai
   expect(await categoriesTo(s, account, 'SWIGGY BANGALORE')).toEqual(['Uncategorised › People'])
   expect((await questionsOf(s)).flatMap((i) => i.questions.map((q) => q.payee.name))).toEqual(['Swiggy'])
 })
+
+test("what a Member said of people on a Private Account does not rank the answers offered for a shared one (CAT-13, review finding 1)", async () => {
+  const s = await startWithAlerts()
+  await savings(s, true, '9915')
+  await savings(s, false, '9914')
+  await s.arrives(paid({ to: 'DIYA SHARMA', account: '9915' }))
+  const [hers] = await questionsOf(s)
+  expect((await answer(s, hers!.id, hers!.questions[0]!, await categoryId(s, 'Education › Tuition & coaching'), false)).status).toBe(200)
+  await s.arrives(paid({ to: 'KABIR RAO', account: '9914' }))
+  const [shared] = await questionsOf(s)
+  expect(shared!.questions[0]!.likeliest.map((c) => c.name)).toEqual(['Home & Family › Household help', 'Home & Family › Gifts & occasions', 'Bills & Utilities › Rent', 'Education › Tuition & coaching'])
+  // On the Private side, it comes first.
+  await s.arrives(paid({ to: 'MEERA IYER', account: '9915', date: '06-12-26' }))
+  const meera = (await questionsOf(s)).flatMap((i) => i.questions).find((q) => q.payee.name === 'Meera Iyer')!
+  expect(meera.likeliest[0]!.name).toBe('Education › Tuition & coaching')
+})
