@@ -1,10 +1,11 @@
 import type { MiddlewareHandler } from 'hono'
 import type { Db } from './db/open.ts'
+import type { DocumentFile, Documents, DocumentTables } from './documents/documents.ts'
 import type { Auth } from './people/auth.ts'
 import { declaresRole, FULL_MEMBERS_ONLY } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
 import { createCapturing, type Captures, type Capturing } from './sources/capturing.ts'
-import type { Declaration, Scoped, Viewer, Visibility } from './visibility/visibility.ts'
+import type { Declaration, Scoped, Viewer, Visibility, Writer } from './visibility/visibility.ts'
 
 /** What a route behind `core.signedIn()` finds on `c.var`. */
 export interface SignedIn<DB> {
@@ -28,12 +29,21 @@ export interface Core {
   now(): number
   /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
   captures<F, DB>(area: Capturing<F, DB>): void
+  /**
+   * A Document's file and, for a PDF, its text opened with its Owner's stored passwords (or 'locked'), read through `read`
+   * (`c.var.scoped`, or a `Writer`), so undefined for a Document that Viewer cannot see (CAP-31, #48, #56).
+   */
+  document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string): Promise<DocumentFile | undefined>
 }
 
 /** `db` only builds each request's Viewer (`viewerOf`): nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing() }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents }): Core {
   return {
     captures: capturing.add,
+    document: async (read, id) => {
+      if (!documents) throw new Error('This core was made without Documents.')
+      return documents.read(read, id)
+    },
     declare: visibility.declare,
     declared: visibility.declared,
     now,
@@ -51,4 +61,5 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
 }
 
 export type { Capturing, NewCapture, Rule } from './sources/capturing.ts'
+export type { DocumentFile, DocumentTables } from './documents/documents.ts'
 export { settled, type ReviewTables } from './review/review.ts'

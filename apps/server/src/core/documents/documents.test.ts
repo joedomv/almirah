@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { startSignedIn } from '../../test-support.ts'
+import { createDocuments } from './documents.ts'
 import { madeUpPdf } from './made-up-pdf.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
@@ -120,3 +121,16 @@ test('a locked PDF waits for its password, which opens it and every other it fit
 })
 
 const personOf = async (s: Awaited<ReturnType<typeof start>>, email: string) => (await s.db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
+
+test("an Area reads a Document's file and text through a Viewer's scope, opened with its Owner's stored password, and nothing it cannot see (for #48, #56)", async () => {
+  const s = await start()
+  const documents = createDocuments({ dir: join(s.dataDir, 'documents'), secrets: s.secrets })
+  const asha = { personId: await personOf(s, 'asha@example.test'), role: 'full' as const, guardianOf: [] }
+  const ravi = { personId: await personOf(s, 'ravi@example.test'), role: 'full' as const, guardianOf: [] }
+  const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-256' })
+  const { id }: { id: string } = await (await s.upload(s.signedIn, locked, 'locked.pdf', { isPrivate: true })).json()
+  expect(await documents.read(s.visibility.scoped(asha), id)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked), pdf: 'locked' })
+  await s.givePassword(s.signedIn, 'made-up-pass')
+  expect(await documents.read(s.visibility.scoped(asha), id)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked), pdf: { text: expect.stringContaining('Made-up locked statement'), password: 'made-up-pass' } })
+  expect(await documents.read(s.visibility.scoped(ravi), id)).toBeUndefined()
+})

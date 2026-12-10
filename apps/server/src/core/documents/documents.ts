@@ -35,6 +35,13 @@ const KINDS = [
   { type: 'image/jpeg', extensions: ['jpg', 'jpeg'], magic: [0xff, 0xd8, 0xff] },
 ]
 
+/** A Document's file as an Area reads it. `pdf` only for a PDF. */
+export interface DocumentFile {
+  type: string
+  bytes: Buffer
+  pdf?: { text: string; password: string | undefined } | 'locked'
+}
+
 /** A file that is not kept, and why, in words fit to show, with the status to answer. */
 export class Unfit extends Error {
   status: 413 | 415
@@ -82,6 +89,19 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
 
     /** A Document's bytes, by the hash of a record already read through `scoped`. */
     bytes: (hash: string) => readFile(pathOf(hash)),
+
+    /**
+     * A Document's file, for an Area that reads it (#48, #56): read through `read` (a Viewer's `scoped` or `Writer`), so
+     * undefined for one they cannot see. A PDF is opened with its Owner's stored passwords: its text and the password
+     * that opened it, or 'locked'. Never log or answer with the password.
+     */
+    async read(read: Pick<Writer<DocumentTables>, 'selectFrom'>, id: string): Promise<DocumentFile | undefined> {
+      const document = await read.selectFrom('document').select(['hash', 'type', 'owner_id']).where('id', '=', id).executeTakeFirst()
+      if (!document) return undefined
+      const bytes = await readFile(pathOf(document.hash))
+      if (document.type !== 'application/pdf') return { type: document.type, bytes }
+      return { type: document.type, bytes, pdf: await openPdf(bytes, document.owner_id ? await passwordsOf(document.owner_id) : []) }
+    },
 
     /** Deletes a file no Document names any more. */
     drop: (hash: string) => rmSync(pathOf(hash), { force: true }),
