@@ -8,7 +8,7 @@ import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
-import { safeMessage } from '../safe-error.ts'
+import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Visibility } from '../visibility/visibility.ts'
 import { createRclone, inSafe, parseConfig } from './rclone.ts'
@@ -89,7 +89,9 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
   const rclone = createRclone({ bin, timeoutMs })
   const documentsDir = join(dataDir, 'documents')
   const staging = join(dataDir, 'backup-staging')
-  const busy = new Map<string, Promise<void>>()
+  // Each target's queue of work, and all work not yet finished.
+  const lanes = new Map<string, { tail: Promise<void>; waiting: Set<string> }>()
+  const pending = new Set<Promise<void>>()
   const stamp = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const nameOf = (at: number) => {
     const part = Object.fromEntries(stamp.formatToParts(at).map((p) => [p.type, p.value]))
@@ -107,28 +109,37 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
     return rclone.target(parsed, target.folder, password)
   }
 
-  /** Runs `work` for each target that is free, in the background. A failure is recorded; one lasting a day is shown to every Full Member (OPS-23). */
-  const forEachTarget = async (work: (target: Target, env: Record<string, string>) => Promise<Partial<Database['backup_target']>>) => {
-    const started: Promise<void>[] = []
+  /**
+   * Queues `work` on each target, in the background. A target does one piece of work at a time, and holds at most one
+   * waiting piece of each kind: so a target that hangs delays only itself, by at most `timeoutMs` a run, and its queue
+   * never grows. A failure is recorded; one lasting a day is shown to every Full Member (OPS-23).
+   */
+  const forEachTarget = async (kind: string, work: (target: Target, env: Record<string, string>) => Promise<Partial<Database['backup_target']>>) => {
+    const queued: Promise<void>[] = []
     for (const target of await targets()) {
-      if (busy.has(target.id)) continue
-      const done = (async () => {
+      const lane = lanes.get(target.id) ?? { tail: Promise.resolve(), waiting: new Set<string>() }
+      lanes.set(target.id, lane)
+      if (lane.waiting.has(kind)) continue
+      lane.waiting.add(kind)
+      const done: Promise<void> = lane.tail.then(async () => {
+        lane.waiting.delete(kind)
         try {
           const env = await envOf(target)
-          if (!env) throw new Error('This target cannot be used before the backup password is set.')
+          if (!env) throw new SafeError('This target cannot be used before the backup password is set.')
           const patch = await work(target, env)
           await db.updateTable('backup_target').set({ ...patch, failing_since: null }).where('id', '=', target.id).execute()
         } catch (e) {
           log(`Backing up to "${target.name}" failed: ${safeMessage(e)}`)
           await db.updateTable('backup_target').set({ failing_since: sql`coalesce(failing_since, ${now()})` }).where('id', '=', target.id).execute()
         }
-      })()
+      })
         .catch((e: unknown) => log(`Backing up could not record its outcome: ${safeMessage(e)}`))
-        .finally(() => busy.delete(target.id))
-      busy.set(target.id, done)
-      started.push(done)
+        .then(() => void pending.delete(done))
+      lane.tail = done
+      pending.add(done)
+      queued.push(done)
     }
-    return started
+    return queued
   }
 
   /** A Document's file as kept, if it is whole. */
@@ -190,7 +201,7 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
     },
 
     /** Starts sending new Documents to every target (OPS-17). */
-    copyDocuments: () => forEachTarget(copyDocuments),
+    copyDocuments: () => forEachTarget('documents', copyDocuments),
 
     /**
      * Starts a snapshot (OPS-18): the database copied with `VACUUM INTO`, consistent while the server runs, and the master
@@ -203,7 +214,7 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
       mkdirSync(staging, { recursive: true })
       const file = join(staging, `${newId()}.db`)
       await sql`vacuum into ${file}`.execute(db)
-      const started = await forEachTarget(async (target, env) => {
+      const started = await forEachTarget('snapshot', async (target, env) => {
         const copied = await copyDocuments(target, env)
         // The key first: a snapshot is complete, and restorable, only once its database is there too.
         await rclone.run(['rcat', inSafe(`snapshots/${name}/master.key`)], env, masterKey)
@@ -225,7 +236,7 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
     async check() {
       const hashes = (await db.selectFrom('document').select('hash').distinct().execute()).map((row) => row.hash)
       for (const hash of hashes) if (!local(hash)) await fetch(hash)
-      return forEachTarget(async (target, env) => {
+      return forEachTarget('check', async (target, env) => {
         const listed: { Name: string }[] = JSON.parse((await rclone.run(['lsjson', '-R', '--files-only', inSafe('documents')], env).catch(() => Buffer.from('[]'))).toString())
         const there = new Set(listed.map((entry) => entry.Name))
         const missing = hashes.filter((hash) => !there.has(hash))
@@ -236,7 +247,7 @@ export function createBackups({ db, secrets, dataDir, masterKey, rclone: bin = '
 
     /** Resolves once every piece of backup work started so far has finished. */
     async idle() {
-      while (busy.size) await Promise.allSettled([...busy.values()])
+      while (pending.size) await Promise.allSettled([...pending])
     },
 
     /** Whether a target's failures have lasted a day (OPS-23). */
