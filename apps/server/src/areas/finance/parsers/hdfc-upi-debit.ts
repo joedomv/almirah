@@ -1,11 +1,6 @@
 import type { Rule } from '../../../core/core.ts'
 import { dayFirst, minorUnits, type AlertFields } from './alert.ts'
-
-const HDFC = /@hdfcbank\.(bank\.in|net|com)$/
-
-// Gmail's plain text of an HDFC alert: the message sits in a table, between a logo link and a footer.
-const inHdfcLayout = (message: string) =>
-  ` HDFC BANK\n\n| |\n| [](https://example.invalid/t/abc%2Fdef) |\n\n| |\n| |\n| ${message} |\n| |\n| For more details on Service charges and Fees, [* click here.*](https://example.invalid/t/xyz) |\n| © HDFC Bank |`
+import { HDFC, hdfcLayout, inHdfcLayout } from './banks.ts'
 
 // The real wording, seen 2026-12-06; every amount, name, account, VPA, reference and phone number here is made up.
 const alert = (amount: string, vpa: string, description: string, date: string, reference: string) =>
@@ -35,14 +30,13 @@ export const hdfcUpiDebit: Rule<AlertFields> = {
   kind: 'finance.alert.hdfc.upi-debit',
   from: HDFC,
   // The alert's whole body, start to end, so a mail that quotes one is not read as one. Every open part is bounded.
-  pattern: new RegExp(
+  pattern: hdfcLayout(
     [
-      String.raw`^(?:HDFC BANK )?Dear Customer, Greetings from HDFC Bank! `,
+      String.raw`Dear Customer, Greetings from HDFC Bank! `,
       String.raw`Rs\.? ?(?<amount>[\d,.]{1,20}) is debited from your account ending (?<account>\d{4}) `,
       String.raw`towards VPA \S{1,100} \((?<description>[^()]{1,100})\) on (?<date>\d{2}-\d{2}-\d{2})\. `,
       String.raw`UPI transaction reference no\.: (?<reference>\d{1,20})\. `,
       String.raw`If you did not authorize this transaction, please report it immediately at: [^©]{0,400}? Warm regards, HDFC Bank`,
-      String.raw`(?: For more details on Service charges and Fees, click here\. © HDFC Bank)?$`,
     ].join(''),
   ),
   fields: (g) => ({
