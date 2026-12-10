@@ -21,7 +21,7 @@ let server: Awaited<ReturnType<typeof startSignedIn>>
 const model = fakeModel({ extraction: { amount: '100.00', last4: null, date: null, direction: 'debit', description: null } })
 // Ask's model (ASK-3): it sums November 2026 by Account, then says the total the tool gave, as it is.
 const asker = fakeAsker(({ step, messages }) =>
-  step === 1 ? { calls: [{ name: 'spending_summary', input: { scope: 'almirah', from: '2026-11-01', to: '2026-11-30', by: 'account' } }] } : { text: `You spent ${[...messages.matchAll(/"total":"([\d.-]+)"/g)].at(-1)?.[1] ?? 'nothing'} in November 2026.` },
+  step === 1 ? { calls: [{ name: 'spending_summary', input: { scope: 'almirah', from: '2026-11-01', to: '2026-11-30', by: 'account' } }] } : { text: `You spent ${[...messages.matchAll(/"total":"([^"]+)"/g)].at(-1)?.[1] ?? 'nothing'} in November 2026.` },
 )
 
 beforeAll(async () => {
@@ -531,11 +531,11 @@ test('a Member asks Ask about spending: the answer comes from the tool, links th
   await page.heading('Ask')
   await page.type('Your question', 'How much did we spend in November?')
   await page.press('button', 'Ask')
-  const answer = await page.see(/^You spent \d+\.\d\d in November 2026\./)
+  const answer = await page.see(/^You spent ₹[\d,]+\.\d\d in November 2026\./)
   expect(answer.textContent).not.toContain('nothing')
   expect((await page.list('Records this answer used')).length).toBeGreaterThan(0)
   await page.press('button', 'How I got this')
-  expect(await page.list('How I got this')).toEqual([expect.stringContaining('spending_summary')])
+  expect(await page.list('How I got this')).toEqual([expect.stringContaining('spending summary')])
   await page.see('You asked: How much did we spend in November?')
   await page.press('button', 'Delete “How much did we spend in November?”')
   await page.see('No conversations yet.')
