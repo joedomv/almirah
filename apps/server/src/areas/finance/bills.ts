@@ -28,14 +28,29 @@ export interface Schedule {
 
 const MONTHS: Record<Exclude<Every, 'days'>, number> = { month: 1, quarter: 3, year: 12 }
 
-/** The due date after `date` on a schedule. Months keep the day, or the month's last day when it has fewer (31 January, then 28 February). */
-export function nextDue(date: string, { every, every_days }: Schedule): string {
-  if (every === 'days') return shifted(date, every_days ?? 1)
-  const [y = 0, m = 1, d = 1] = date.split('-').map(Number)
-  const months = m - 1 + MONTHS[every]
+/**
+ * The `k`-th date of a schedule from its anchor, the Bill's first due date (k = 0 is the anchor). Months keep the anchor's
+ * day, or the month's last day when it has fewer, each time from the anchor: 31 January, 28 February, 31 March.
+ */
+function occurrence(anchor: string, { every, every_days }: Schedule, k: number): string {
+  if (every === 'days') return shifted(anchor, k * (every_days ?? 1))
+  const [y = 0, m = 1, d = 1] = anchor.split('-').map(Number)
+  const months = m - 1 + k * MONTHS[every]
   const last = new Date(Date.UTC(y, months + 1, 0)).getUTCDate()
   return new Date(Date.UTC(y, months, Math.min(d, last))).toISOString().slice(0, 10)
 }
+
+/** CAT-22: the first date of a schedule anchored on `anchor` that falls after `after` (review finding 9). */
+export function nextScheduled(anchor: string, schedule: Schedule, after: string): string {
+  const step = schedule.every === 'days' ? (schedule.every_days ?? 1) : MONTHS[schedule.every] * 28
+  // Start a little before `after`, counted in the shortest steps the schedule can take, then walk forward.
+  let k = Math.max(0, Math.floor((Date.parse(after) - Date.parse(anchor)) / (step * 24 * 60 * 60_000)) - 2)
+  while (occurrence(anchor, schedule, k) <= after) k++
+  return occurrence(anchor, schedule, k)
+}
+
+/** The due date a schedule gives after `date`, counted from `date` itself: for a suggestion's next due date. */
+export const nextDue = (date: string, schedule: Schedule) => nextScheduled(date, schedule, date)
 
 /** A Bill's first Cycle, due on `dueOn`, expecting its amount. */
 export async function firstCycle(write: Writer<Tables>, bill: { id: string; expected_minor: number }, dueOn: string) {
@@ -257,10 +272,11 @@ export async function upcoming(write: Writer<Tables>, accountId: string, fields:
 export async function confirmSuggestion(write: Writer<Tables>, id: string, today: string, dueOn: string | undefined): Promise<string | undefined | true> {
   const bill = await write.selectFrom('bill').select(['id', 'expected_minor', 'first_due', 'every', 'every_days']).where('id', '=', id).where('status', '=', 'suggested').executeTakeFirst()
   if (!bill) return undefined
-  let first = dueOn ?? bill.first_due
-  if (!first) return 'Give its first due date, as dueOn.'
-  if (!dueOn) while (first < today) first = nextDue(first, bill)
-  await write.update('bill', id, { status: 'confirmed', first_due: first })
+  const anchor = dueOn ?? bill.first_due
+  if (!anchor) return 'Give its first due date, as dueOn.'
+  // Its schedule keeps its anchor; the first Cycle is the first on it from today, unless the Member said which.
+  const first = dueOn ?? (anchor >= today ? anchor : nextScheduled(anchor, bill, shifted(today, -1)))
+  await write.update('bill', id, { status: 'confirmed', first_due: anchor })
   await firstCycle(write, bill, first)
   return true
 }
@@ -321,14 +337,16 @@ export async function rolledOver(write: Writer<Tables>, today: string) {
   const latest = await write
     .selectFrom('bill')
     .innerJoin('cycle', 'cycle.bill_id', 'bill.id')
-    .select(['bill.id', 'bill.every', 'bill.every_days', 'bill.expected_minor', (eb) => eb.fn.max('cycle.due_on').as('last')])
+    .select(['bill.id', 'bill.every', 'bill.every_days', 'bill.expected_minor', 'bill.first_due', (eb) => eb.fn.max('cycle.scheduled_on').as('last')])
     .where('bill.status', '=', 'confirmed')
     .groupBy('bill.id')
     .execute()
   for (const bill of latest) {
+    // Each from the Bill's anchor, never from a date a notice moved (review finding 9).
+    const anchor = bill.first_due ?? bill.last
     let due = bill.last
     for (let i = 0; due < today && i < CATCH_UP; i++) {
-      due = nextDue(due, bill)
+      due = nextScheduled(anchor, bill, due)
       await firstCycle(write, bill, due)
     }
   }

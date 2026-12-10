@@ -6,6 +6,7 @@ import { iciciCardDebit } from './parsers/icici-card-debit.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { iciciSiPaid } from './parsers/icici-si-paid.ts'
 import { iciciSiUpcoming } from './parsers/icici-si-upcoming.ts'
+import { nextScheduled } from './bills.ts'
 import { absorb } from './merging.ts'
 import { capturing } from './proposed.ts'
 
@@ -505,4 +506,24 @@ test('a Transaction is linked only with paid, and to one Cycle a Member chose; a
   // Then she links it after all: to one Cycle, not two.
   expect((await patchCycle(s, first!.cycles[0]!.id, { status: 'paid', transactionId: paid })).status).toBe(200)
   expect((await patchCycle(s, second!.cycles[0]!.id, { status: 'paid', transactionId: paid })).status).toBe(400)
+})
+
+test('Cycles keep to their Bill\'s schedule: the 31st is the 28th in February and the 31st again in March; a 29 February comes back in a leap year (review finding 9)', () => {
+  const monthly = { every: 'month' as const, every_days: null }
+  expect([nextScheduled('2027-01-31', monthly, '2027-01-31'), nextScheduled('2027-01-31', monthly, '2027-02-28')]).toEqual(['2027-02-28', '2027-03-31'])
+  const yearly = { every: 'year' as const, every_days: null }
+  expect([nextScheduled('2028-02-29', yearly, '2028-02-29'), nextScheduled('2028-02-29', yearly, '2031-02-28')]).toEqual(['2029-02-28', '2032-02-29'])
+  expect(nextScheduled('2026-12-01', { every: 'days', every_days: 10 }, '2026-12-15')).toBe('2026-12-21')
+})
+
+test('a notice that moves one Cycle moves that one only: the next keeps to the schedule (review finding 9)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  const [suggested] = await suggestions(s)
+  await confirm(s, suggested!.id, { dueOn: '2026-12-27' })
+  await s.arrives({ ...iciciSiUpcoming.fixtures[0]!, text: iciciSiUpcoming.fixtures[0]!.text!.replace('29/11/2026', '29/12/2026') })
+  s.clock.now = Date.parse('2026-12-30T10:00:00Z')
+  await daily(s)
+  expect((await bills(s)).find((b) => b.id === suggested!.id)!.cycles.map((c) => c.dueOn)).toEqual(['2026-12-29', '2027-01-27'])
 })
