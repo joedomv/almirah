@@ -31,7 +31,7 @@ test("IDFC's \"your beneficiary has received\" alert names no account: its Captu
   const s = await startWithAlerts()
   await s.arrives(idfcBeneficiaryPaid.fixtures[0])
   expect(await ashas(s, 'capture')).toEqual([expect.objectContaining({ kind: 'finance.alert.idfc.beneficiary-paid', status: 'review' })])
-  expect(await s.get('/api/review')).toEqual({ items: [{ id: expect.any(String), kind: 'finance.no-account' }] })
+  expect(await reviewOf(s)).toEqual({ items: [{ id: expect.any(String), kind: 'finance.no-account' }] })
   for (const table of ['transaction', 'account']) expect(await ashas(s, table), table).toEqual([])
 })
 
@@ -69,7 +69,7 @@ test('an upcoming notice whose due day does not exist, or whose amount is zero, 
   await s.arrives({ ...upcoming!, text: upcoming!.text!.replace('29/11/2026', '31/02/2026') })
   await s.arrives({ ...upcoming!, text: upcoming!.text!.replace('INR 274.55', 'INR 0.00') })
   expect((await ashas(s, 'capture')).map((c) => c.status)).toEqual(['review', 'review'])
-  expect(await s.get('/api/review')).toEqual({ items: [expect.objectContaining({ kind: 'finance.unreadable' }), expect.objectContaining({ kind: 'finance.unreadable' })] })
+  expect(await reviewOf(s)).toEqual({ items: [expect.objectContaining({ kind: 'finance.unreadable' }), expect.objectContaining({ kind: 'finance.unreadable' })] })
 })
 
 /** Asha's confirmed ICICI savings Account whose number ends `account`, from an RTGS alert that names it. */
@@ -91,6 +91,8 @@ const credit = (suffix: string, day: string) => {
 interface Items {
   items: { id: string; kind: string }[]
 }
+/** The Review items these tests are about. A payment to a person also asks what it was for (CAT-13): payee-questions.test.ts tests that. */
+const reviewOf = async (s: World, as: World['signedIn'] = s.signedIn): Promise<Items> => ({ items: (await s.get<Items>('/api/review', as)).items.filter((item) => item.kind !== 'finance.payee-question') })
 const transactionsOf = async (s: World, accountId: string) => (await s.get<{ transactions: { id: string }[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
 
 test('an alert that shows only the last three digits proposes no Account: it goes to Review, offering the Accounts at its bank; once Asha picks one, the digits are remembered and the next such alert goes there by itself (TXN-3, TXN-8, TXN-9)', async () => {
@@ -99,12 +101,12 @@ test('an alert that shows only the last three digits proposes no Account: it goe
   await s.arrives(credit('123', '01'))
   const { proposed }: { proposed: unknown[] } = await s.get('/api/finance/accounts/proposed')
   expect(proposed).toEqual([])
-  const { items } = await s.get<Items>('/api/review')
+  const { items } = await reviewOf(s)
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.no-account' }])
   expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ accounts: [{ id: account }] })
   expect((await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(json('POST', { accountId: account })))).status).toBe(200)
   await s.arrives(credit('123', '02'))
-  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await reviewOf(s)).toEqual({ items: [] })
   expect(await transactionsOf(s, account)).toHaveLength(3)
 })
 
@@ -112,11 +114,11 @@ test('a remembered suffix that a second Account at the bank also ends with no lo
   const s = await startWithAlerts()
   const first = await iciciSavings(s, '9123', '1,000.00')
   await s.arrives(credit('123', '01'))
-  const [item] = (await s.get<Items>('/api/review')).items
+  const [item] = (await reviewOf(s)).items
   await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { accountId: first })))
   const second = await iciciSavings(s, '8123', '2,000.00')
   await s.arrives(credit('123', '02'))
-  expect((await s.get<Items>('/api/review')).items.map((i) => i.kind)).toEqual(['finance.no-account'])
+  expect((await reviewOf(s)).items.map((i) => i.kind)).toEqual(['finance.no-account'])
   expect(await transactionsOf(s, first)).toHaveLength(2)
   expect(await transactionsOf(s, second)).toHaveLength(1)
 })

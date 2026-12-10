@@ -6,6 +6,7 @@ import { absorb, candidates, categorised, classify, disagree, join, link, made, 
 import { corrected, refusal } from './payees.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
+import { questionsOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
@@ -76,11 +77,14 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const suggested = kind === 'finance.category' && item.behind ? await suggestedOf(write, item.behind) : undefined
   // CAT-24: the Cycles its payment could have paid.
   const cycles = kind === 'finance.bill-payment' && item.behind ? await payableCycles(write, item.behind) : []
+  // CAT-13: what the people paid that day were paid for.
+  const questions = kind === 'finance.payee-question' ? await questionsOf(write, item.capture_id) : undefined
   return {
     id: item.id,
     kind,
     fields,
     ...(suggested && { transaction: suggested, categories: await categoriesOf(write) }),
+    ...(questions && { questions, categories: await categoriesOf(write) }),
     accounts: [...accounts, ...into].map(({ id, name }) => ({ id, name })),
     cycles,
     candidates: [

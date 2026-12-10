@@ -5,6 +5,7 @@ import type { Tables } from './schema/tables.ts'
 import { handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
+import { questioned } from './questions.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
@@ -13,10 +14,10 @@ import { pair, reopened, transferOf } from './transfers.ts'
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
  * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); whether a
- * large Transaction's suggested Category is right (CAT-10); which Bill's Cycle a payment paid, when it could be several (CAT-24); or only to look at an alert whose amount
+ * large Transaction's suggested Category is right (CAT-10); what payments to people were for (CAT-13); which Bill's Cycle a payment paid, when it could be several (CAT-24); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.payee-question', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -141,6 +142,8 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   // CAT-24: the Cycle it pays, if any, or which one a Member says when it could pay several; CAT-17: the Bill its instruction suggests.
   const billed = await paying(write, transactionId)
   await suggestedBy(write, transactionId)
+  // CAT-13: whether its Spender, when that is who is writing, is to be asked what it was for. Last: a Cycle it pays asks nothing.
+  await questioned(write)
   return billed === 'ambiguous' && about ? ask(write, about, 'finance.bill-payment') : status
 }
 
