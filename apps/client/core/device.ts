@@ -54,6 +54,9 @@ export const eraseCopy = async (): Promise<void> => {
   copy = null
 }
 
+/** The browser holds the session in its HTTP-only cookie, which only the server can clear. */
+export const forgetSession = async (): Promise<void> => {}
+
 /** The kinds of file a Document can be (CAP-29). */
 const KEPT = 'application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg'
 

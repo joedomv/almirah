@@ -3,7 +3,7 @@ import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 import * as DocumentPicker from 'expo-document-picker'
 import * as Notifications from 'expo-notifications'
-import { File, Paths } from 'expo-file-system'
+import { Directory, File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
 import { Share } from 'react-native'
 import type { ServerLink } from './sign-in/serverLink'
@@ -29,8 +29,13 @@ const SESSION_KEYS = ['almirah_cookie', 'almirah_session_data']
 // The public key is kept with the address, for checking the server later. A session belongs to the server it came
 // from, so pointing the app at a server drops any session it held.
 export const saveServer = async (link: ServerLink): Promise<void> => {
-  await Promise.all(SESSION_KEYS.map((key) => SecureStore.setItemAsync(key, '{}')))
+  await forgetSession()
   await SecureStore.setItemAsync(SERVER_KEY, JSON.stringify({ server: link.server, publicKey: link.publicKey }))
+}
+
+/** Drops this device's session from the Keychain, as signing out does: also when the server could not be told. */
+export const forgetSession = async (): Promise<void> => {
+  await Promise.all(SESSION_KEYS.map((key) => SecureStore.setItemAsync(key, '{}')))
 }
 
 /** True: the app can be pointed at another server, as when the saved one has moved (APP-2). */
@@ -95,4 +100,23 @@ export const scheduleReminders = (reminders: readonly { id: string; at: string; 
   })
   replacing = run.catch(() => undefined)
   return run
+}
+
+/**
+ * The offline copy (APP-19, ADR 0007): files in the app's own Caches folder, which iOS leaves out of iCloud and computer
+ * backups, protected by iOS Data Protection: encrypted under a key tied to the passcode, unreadable until the phone is
+ * first unlocked after a restart. Erased on sign-out, a lost session and another server.
+ */
+const COPY = new Directory(Paths.cache, 'almirah-copy')
+const ANSWERS = new File(COPY, 'answers.json')
+
+export const loadCopy = async (): Promise<string | null> => (ANSWERS.exists ? ANSWERS.text() : null)
+
+export const saveCopy = async (text: string): Promise<void> => {
+  COPY.create({ idempotent: true })
+  await ANSWERS.write(text)
+}
+
+export const eraseCopy = async (): Promise<void> => {
+  if (COPY.exists) COPY.delete()
 }

@@ -1,10 +1,11 @@
 import { Slot } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { acceptInvite, changesServer, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
+import { acceptInvite, changesServer, contactsRegained, onOffline, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
 import { BillReminders } from '../areas/finance/BillReminders'
 import { Bar } from '../core/shell/Bar'
+import { OfflineNotice } from '../core/shell/Offline'
 import { SessionProvider } from '../core/shell/session'
 import { AcceptInvite } from '../core/sign-in/AcceptInvite'
 import { Connect } from '../core/sign-in/Connect'
@@ -21,6 +22,8 @@ type State =
 export default function Root() {
   const [state, setState] = useState<State>({ at: 'loading' })
   const wide = useWindowDimensions().width >= 768
+  // Each time the server is reached again after the offline copy was shown, the screens load afresh (APP-19).
+  const regained = useSyncExternalStore(onOffline, contactsRegained)
 
   // Works out where this device stands: no server yet, not signed in, or signed in. A server that does not answer is said.
   const refresh = (): void => {
@@ -92,7 +95,9 @@ export default function Root() {
             <Bar wide={wide} />
             {/* CAT-27: the phone reminds the Member of what is due, again on every move between sections. */}
             <BillReminders />
-            <View style={{ flex: 1 }}>
+            <View key={regained} style={{ flex: 1 }}>
+              {/* APP-19, APP-20: offline, how old the copy is and why nothing can be changed. */}
+              <OfflineNotice onRetry={refresh} />
               <Slot />
             </View>
           </SessionProvider>

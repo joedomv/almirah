@@ -37,7 +37,7 @@ export function PayeeQuestionItem({ itemId, date, count, onChanged }: { itemId: 
   return (
     <>
       <Body>{`${count} ${count === 1 ? 'payment' : 'payments'} to people on ${date}: what ${count === 1 ? 'was it' : 'were they'} for?`}</Body>
-      {opened ? <PayeeQuestions itemId={itemId} questions={opened.questions} categories={opened.categories} onAnswered={changed} /> : <Button label={`Answer what the payments of ${date} were for`} onPress={load} />}
+      {opened ? <PayeeQuestions itemId={itemId} questions={opened.questions} categories={opened.categories} onAnswered={changed} /> : <Button label={`Answer what the payments of ${date} were for`} onPress={load} worksOffline />}
       <Problem>{problem}</Problem>
     </>
   )
@@ -113,7 +113,7 @@ function PersonQuestion({ itemId, question, categories, onAnswered }: { itemId: 
           <Button label={`${payee.name}: Save this Category`} onPress={() => answer(picked)} disabled={busy} />
         </>
       ) : (
-        <Button label={`${payee.name}: Pick another`} onPress={() => setPicking(true)} disabled={busy} />
+        <Button label={`${payee.name}: Pick another`} onPress={() => setPicking(true)} disabled={busy} worksOffline />
       )}
       <Problem>{problem}</Problem>
     </View>

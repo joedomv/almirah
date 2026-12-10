@@ -16,6 +16,7 @@ vi.mock('./device', () => ({
   loadCopy: async () => null,
   saveCopy: async () => {},
   eraseCopy: async () => {},
+  forgetSession: async () => {},
   savedServer: async () => null,
   saveServer: async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))

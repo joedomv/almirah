@@ -1,6 +1,6 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, downloadFile, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
+import { auth, changesServer, downloadFile, forgetSession, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
 import { dropCopy, throughCopy } from './copy'
 import type { ServerLink } from './sign-in/serverLink'
 
@@ -168,7 +168,11 @@ export const safety: Safety = {
   // The copy goes first, so it is gone even when the server cannot be told (APP-22).
   signOut: async () => {
     await dropCopy()
-    await auth(server).signOut()
+    try {
+      await auth(server).signOut()
+    } finally {
+      await forgetSession()
+    }
   },
   changePassword: async (current, next) => {
     const { error } = await auth(server).changePassword({ currentPassword: current, newPassword: next })

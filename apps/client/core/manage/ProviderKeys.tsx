@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
 import { api } from '../api'
+import { useOffline } from '../ui'
 
 const providers = [
   { name: 'anthropic-api-key', label: 'Anthropic' },
@@ -54,7 +55,9 @@ function ProviderKey(props: { name: (typeof providers)[number]['name']; label: s
     }
   }
 
-  const disabled = value === '' || state === 'saving'
+  // Offline nothing can be saved (APP-20).
+  const offline = useOffline() !== null
+  const disabled = value === '' || state === 'saving' || offline
   return (
     <View role="group" aria-label={`${props.label} key`} style={{ gap: 8 }}>
       <Text>{props.label}</Text>

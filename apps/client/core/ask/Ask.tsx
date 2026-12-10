@@ -159,7 +159,7 @@ export function Ask({ about }: { about?: { table: string; id: string } }) {
           <Heading>Answer</Heading>
           <Body>{answered.answer}</Body>
           <Links links={answered.links} label="Records this answer used" />
-          <Button label={showSteps ? 'Hide how I got this' : 'How I got this'} onPress={() => setShowSteps(!showSteps)} />
+          <Button label={showSteps ? 'Hide how I got this' : 'How I got this'} onPress={() => setShowSteps(!showSteps)} worksOffline />
           {showSteps && (
             <View role="list" aria-label="How I got this" style={{ gap: 4 }}>
               {answered.steps.length === 0 && <Body>No tool was used.</Body>}

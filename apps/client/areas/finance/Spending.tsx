@@ -77,8 +77,8 @@ export function Spending() {
       <Choice label="Whose spending" options={scopes} value={scope} onChange={setScope} />
       <Choice label="Group" options={groupings} value={by} onChange={setBy} />
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button label="Previous month" onPress={() => loaded && setMonth(moved(loaded.month, -1))} disabled={!loaded} />
-        <Button label="Next month" onPress={() => loaded && setMonth(moved(loaded.month, 1))} disabled={!loaded} />
+        <Button label="Previous month" onPress={() => loaded && setMonth(moved(loaded.month, -1))} disabled={!loaded} worksOffline />
+        <Button label="Next month" onPress={() => loaded && setMonth(moved(loaded.month, 1))} disabled={!loaded} worksOffline />
       </View>
       {loaded && (
         <>

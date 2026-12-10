@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Platform, Pressable, Text, TextInput, View, type TextInputProps, type TextStyle } from 'react-native'
+import { offline, onOffline } from './copy'
 
 // APP-23: text follows the reader's text size. iOS scales points by itself; the web needs rem.
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- react-native-web takes a rem string where React Native's types say number
@@ -34,7 +35,15 @@ export function Field({ label, ...input }: { label: string } & TextInputProps) {
   )
 }
 
-export function Button({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+/** Null while the server is reached; offline, when the copy shown was last updated (APP-19). */
+export const useOffline = (): { updated: number } | null => useSyncExternalStore(onOffline, offline)
+
+/**
+ * A button. Offline it is disabled (APP-20), unless it `worksOffline`: it changes nothing on the server, or only this device (signing out).
+ */
+export function Button({ label, onPress, disabled: refused, worksOffline = false }: { label: string; onPress: () => void; disabled?: boolean; worksOffline?: boolean }) {
+  const offline = useOffline() !== null
+  const disabled = refused || (offline && !worksOffline)
   return (
     <Pressable
       accessibilityRole="button"
@@ -124,7 +133,10 @@ export function Choice<T extends string>({ label, options, value, onChange }: { 
 }
 
 /** An on-or-off setting, shown as a ticked or empty box with its name (APP-23). */
-export function Toggle({ label, value, onChange, disabled }: { label: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
+export function Toggle({ label, value, onChange, disabled: refused }: { label: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
+  // Offline a switch is disabled too: some save as soon as they are switched (APP-20).
+  const offline = useOffline() !== null
+  const disabled = refused || offline
   return (
     <Pressable role="switch" aria-checked={value} aria-disabled={disabled} disabled={disabled} accessibilityLabel={label} onPress={() => onChange(!value)} style={{ padding: 8 }}>
       <Text style={text}>

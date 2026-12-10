@@ -23,7 +23,7 @@ export function DevicesAndSignIn({ safety, totpOn, full, onSignedOut }: Props) {
         <Totp safety={safety} startsOn={totpOn} />
         <ChangePassword safety={safety} />
         {full && <ResetLink safety={safety} />}
-        <Button label="Sign out" onPress={() => void safety.signOut().then(onSignedOut, onSignedOut)} />
+        <Button label="Sign out" onPress={() => void safety.signOut().then(onSignedOut, onSignedOut)} worksOffline />
         <Leave safety={safety} onLeft={onSignedOut} />
       </Screen>
     </ScrollView>
@@ -162,7 +162,7 @@ function Totp({ safety, startsOn }: { safety: Safety; startsOn: boolean }) {
         <>
           <Body>Add this key to your authenticator app, then type the code the app shows.</Body>
           <Copyable label="Setup key">{setup.key}</Copyable>
-          <Button label="Open my authenticator app" onPress={() => {
+          <Button label="Open my authenticator app" worksOffline onPress={() => {
               Linking.openURL(setup.uri).catch(() => setProblem('No authenticator app opened. Add the setup key to it by hand.'))
             }} />
           <Body>Backup codes. Each works once if you lose the app. Keep them somewhere safe: they are not shown again.</Body>
