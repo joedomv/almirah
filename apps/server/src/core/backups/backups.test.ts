@@ -160,3 +160,13 @@ test('a target that hangs delays neither the job runner nor another target, is s
   await Promise.all(await backups.snapshot())
   expect((await states()).map((target) => target.failing)).toEqual([false, true])
 }, 30_000)
+
+test('two Full Members setting the backup password at once: one sets it, the other is told it is set already (OPS-16)', async () => {
+  const s = await startSignedIn()
+  const asRavi = await s.join()
+  const send = (as: typeof s.signedIn, password: string) => s.app.request('/api/backups/password', as(jsonInit('POST', { password, saved: true })))
+  const answers = await Promise.all([send(s.signedIn, 'made-up words of Asha'), send(asRavi, 'made-up words of Ravi')])
+  expect(answers.map((res) => res.status).sort()).toEqual([204, 409])
+  const kept = await s.secrets.get('backup-password', ALMIRAH)
+  expect(kept).toBe(answers[0]!.status === 204 ? 'made-up words of Asha' : 'made-up words of Ravi')
+})

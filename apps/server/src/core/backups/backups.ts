@@ -313,8 +313,8 @@ export function backupsRoutes({ core, db, visibility, secrets, backups }: { core
           return { password, saved: true }
         }),
         async (c) => {
-          if (await passwordSet()) return c.json({ error: 'The backup password is set already, and cannot be changed.' }, 409)
-          await secrets.set(PASSWORD, ALMIRAH, c.req.valid('json').password)
+          // Kept only if none is set, in one write: of two sent at once, the second is refused.
+          if (!(await secrets.add(PASSWORD, ALMIRAH, c.req.valid('json').password))) return c.json({ error: 'The backup password is set already, and cannot be changed.' }, 409)
           return c.body(null, 204)
         },
       )

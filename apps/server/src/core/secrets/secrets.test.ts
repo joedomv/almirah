@@ -89,3 +89,13 @@ test('a deleted secret is gone, and only for its owner (CAP-3)', async () => {
   expect(await secrets.get('gmail-refresh-token', 'made-up-person-1')).toBeUndefined()
   expect(await secrets.get('gmail-refresh-token', 'made-up-person-2')).toBe(value)
 })
+
+test('adding a secret keeps the first value: a second add, even at the same moment, changes nothing and says so (OPS-16)', async () => {
+  const db = await openDatabase({ dataDir: tempDir(), version: '1.0.0' })
+  const secrets = createSecrets({ db, masterKey: randomBytes(32) })
+
+  const added = await Promise.all([secrets.add('backup-password', ALMIRAH, 'made-up-first'), secrets.add('backup-password', ALMIRAH, 'made-up-second')])
+
+  expect(added).toEqual([true, false])
+  expect(await secrets.get('backup-password', ALMIRAH)).toBe('made-up-first')
+})
