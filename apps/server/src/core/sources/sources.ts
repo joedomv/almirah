@@ -432,7 +432,9 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         core.signedIn<SourcesTables>('full'),
         validator('json', (body: unknown, c) => {
           const verdict = typeof body === 'object' && body !== null && 'verdict' in body ? body.verdict : undefined
-          return verdict === 'read' || verdict === 'ignore' ? { verdict } : c.json({ error: 'Send {"verdict": "read"} or {"verdict": "ignore"}.' }, 400)
+          if (verdict === 'read') return { verdict: 'read' as const }
+          if (verdict === 'ignore') return { verdict: 'ignore' as const }
+          return c.json({ error: 'Send {"verdict": "read"} or {"verdict": "ignore"}.' }, 400)
         }),
         async (c) => {
           const id = c.req.param('id')

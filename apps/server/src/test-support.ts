@@ -102,19 +102,19 @@ export const jsonInit = (method: string, body?: unknown): RequestInit => ({ meth
  * holds every request it was sent, whole; `down` makes it fail like a model that cannot be reached (CAP-25).
  */
 export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; extraction?: unknown }, local = true) {
-  const fake = {
-    prompts: [] as string[],
+  const fake: { prompts: string[]; down: boolean; extraction: unknown; provider: Provider } = {
+    prompts: [],
     down: false,
     /** What it answers when asked to extract; a test may change it between runs. */
     extraction,
     provider: { local, make: async () => ({ languageModel: () => model }) } satisfies Provider,
   }
-  const model = new MockLanguageModelV4({
+  const model: MockLanguageModelV4 = new MockLanguageModelV4({
     doGenerate: async ({ prompt }) => {
       const sent = JSON.stringify(prompt)
       fake.prompts.push(sent)
       if (fake.down) throw new Error('The made-up model is down.')
-      const text = sent.includes('Subject: ') ? verdict : typeof fake.extraction === 'string' ? fake.extraction : JSON.stringify(fake.extraction)
+      const text: string = sent.includes('Subject: ') ? verdict : typeof fake.extraction === 'string' ? fake.extraction : JSON.stringify(fake.extraction)
       return { content: [{ type: 'text', text }], finishReason: { unified: 'stop', raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }
     },
   })

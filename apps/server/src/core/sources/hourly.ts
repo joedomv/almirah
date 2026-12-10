@@ -130,9 +130,11 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     await db.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdict.id).execute()
     await db.transaction().execute(async (trx) => {
       const write = visibility.writerIn<Tables>(viewer, trx)
-      const fields = await extraction.check(answerOf(text), { text: mail.text, date: mail.date, personId: member.personId }, write)
+      // The Area's own tables, as the same Member, in the same transaction.
+      const areaWrite = visibility.writerIn(viewer, trx)
+      const fields = await extraction.check(answerOf(text), { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
       await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: `model:${model}`, verdict_id: verdict.id })
-      const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, write)
+      const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, areaWrite)
       await write.update('capture', capture.id, { status })
     })
   }

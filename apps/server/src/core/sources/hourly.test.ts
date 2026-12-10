@@ -46,7 +46,7 @@ test('a message in a wording no rule knows is read by no rule on arrival, and be
   await s.hourly()
   const capture = (await s.seen(s.ashaPerson, 'capture')).find((c) => c.id === unread[0].id)
   expect(capture).toMatchObject({ kind: 'finance.alert.model', produced_by: 'model:fake:model', status: 'merged' })
-  expect(JSON.parse(capture.fields)).toMatchObject({ institution: 'HDFC Bank', identifier: { type: 'account', value: '9914' }, amountMinor: 245_000, date: '2026-12-04', direction: 'debit' })
+  expect(JSON.parse(capture!.fields)).toMatchObject({ institution: 'HDFC Bank', identifier: { type: 'account', value: '9914' }, amountMinor: 245_000, date: '2026-12-04', direction: 'debit' })
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(2)
 })
 
@@ -136,7 +136,7 @@ test("a hostile answer cannot choose the Account, its Owner or the Person: an ex
   await s.hourly()
   const asha = (await s.seen(s.ashaPerson, 'capture')).find((c) => c.produced_by === 'model:fake:model')
   expect(asha).toMatchObject({ kind: 'finance.alert.model', person_id: s.ashaPerson, status: 'review' })
-  expect(JSON.parse(asha.fields)).toMatchObject({ identifier: null, institution: '' })
+  expect(JSON.parse(asha!.fields)).toMatchObject({ identifier: null, institution: '' })
   expect(await s.get('/api/review')).toEqual({ items: [{ id: expect.any(String), kind: 'finance.no-account' }] })
   expect(await s.seen(s.raviPerson, 'transaction')).toEqual(before)
 })
