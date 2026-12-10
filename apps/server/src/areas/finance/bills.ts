@@ -108,23 +108,33 @@ export async function rechecked(write: Writer<Tables>) {
 }
 
 /**
- * CAT-24: marks the one Cycle a Transaction pays as paid by it. What code had marked paid by it before is opened again
- * first, so a Transaction that changed (merged, paired as a Transfer) is matched afresh; a Member's choice stays (CAT-26).
+ * CAT-24: marks the one Cycle a payment pays as paid by it. A payment is a Transaction and, for a Transfer, its other side:
+ * either leg may pay (a debit into a card, or the card's credit). What code had marked paid by either leg is opened again
+ * first, so a payment that changed (merged, paired or unpaired) is matched afresh; a Member's choice stays (CAT-26).
  * Returns `ambiguous` when more than one Cycle fits, for the caller to ask a Member.
  */
 export async function paying(write: Writer<Tables>, transactionId: string): Promise<'paid' | 'none' | 'ambiguous'> {
-  const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id']).where('id', '=', transactionId).executeTakeFirst()
-  if (!t) return 'none'
+  const transfer = await transferOf(write, transactionId)
+  const legs = [transactionId, ...[transfer?.debit_id, transfer?.credit_id].filter((id): id is string => typeof id === 'string' && id !== transactionId)]
+  const rows = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id', 'refund_of', 'member_set']).where('id', 'in', legs).execute()
+  if (!rows.length) return 'none'
   // CAT-29: what is owed may have changed, so an Overdraft loan's interest is estimated again.
-  await estimated(write, t.account_id)
-  const marked = await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', '=', t.id).execute()
+  for (const leg of rows) await estimated(write, leg.account_id)
+  const marked = await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', 'in', legs).execute()
   if (marked.some((cycle) => cycle.set_by === 'member')) return 'paid'
   for (const cycle of marked) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null })
-  const fits = await payable(write, t)
-  if (fits.length > 1) return 'ambiguous'
-  if (!fits[0]) return 'none'
-  await write.update('cycle', fits[0].id, { status: 'paid', transaction_id: t.id })
+  const fits = new Map<string, string>()
+  for (const leg of rows) for (const cycle of await payable(write, leg)) if (!fits.has(cycle.id)) fits.set(cycle.id, leg.id)
+  if (fits.size > 1) return 'ambiguous'
+  const [only] = fits
+  if (!only) return 'none'
+  await write.update('cycle', only[0], { status: 'paid', transaction_id: only[1] })
   return 'paid'
+}
+
+/** CAT-24: after a Transfer is linked or unlinked, each of its legs is matched again as the payment it now is (review finding 5). */
+export async function repaid(write: Writer<Tables>, transactionIds: readonly string[]) {
+  for (const id of transactionIds) await paying(write, id)
 }
 
 /** CAT-24: the Cycles a Transaction may pay, as its Review item shows them, with their Bills' names. */

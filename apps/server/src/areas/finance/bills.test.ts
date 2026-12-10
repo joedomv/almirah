@@ -422,3 +422,32 @@ test('an Account made Private after it paid a shared Bill: the Cycle opens again
   expect(await cycleOf(s, billId)).toMatchObject({ status: 'upcoming', transactionId: null })
   expect(await cycleOf(s, by)).toMatchObject({ status: 'paid' })
 })
+
+test('an EMI a Member says went into the loan pays its Cycle at once (review finding 5)', async () => {
+  const s = await startWithAlerts()
+  await shared(s)
+  // Two loans of Asha's, so the rule cannot tell which an EMI went into: Review asks her (TXN-19).
+  const loanId = await identified(s, 'loan', '7701', { ownerId: s.ashaPerson, name: 'Made-up home loan' })
+  await identified(s, 'loan', '7703', { ownerId: s.ashaPerson, name: 'Made-up car loan' })
+  await daily(s)
+  const emi = (await suggestions(s)).find((b) => b.kind === 'loan' && b.accountId === loanId)!
+  await confirm(s, emi.id, { dueOn: '2026-12-10', expectedMinor: 2_345_600 })
+  await captured(s, { amountMinor: 2_345_600, date: '2026-12-10', description: 'MADE-UP LOAN EMI' })
+  const { items } = await s.get<{ items: { id: string; kind: string }[] }>('/api/review')
+  const item = items.find((i) => i.kind === 'finance.transfer')!
+  expect((await s.app.request(`/api/finance/review/${item.id}`, s.signedIn(json('POST', { accountId: loanId })))).status).toBe(200)
+  expect(await cycleOf(s, emi.id)).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
+})
+
+test('an Overdraft withdrawal first taken for interest stops paying the interest Cycle once it is paired as a Transfer (review finding 5)', async () => {
+  const s = await startWithAlerts()
+  await shared(s)
+  await identified(s, 'overdraft_loan', '7702', { balanceMinor: 100_000_000 })
+  await daily(s)
+  const interest = (await suggestions(s)).find((b) => b.kind === 'interest')!
+  await confirm(s, interest.id, { dueOn: '2026-12-12' })
+  await captured(s, { identifier: { type: 'account', value: '7702' }, amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP TRANSFER TO 9914' })
+  expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'paid' })
+  await captured(s, { direction: 'credit', amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP FROM OVERDRAFT' })
+  expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'upcoming', transactionId: null })
+})
