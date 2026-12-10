@@ -33,7 +33,7 @@ test('a purchase and its full refund convert to amounts that cancel: halves roun
 })
 
 test('a rate is applied exactly, never through floating point (finding 14)', () => {
-  // 100 at 1.005 is exactly 100.5, which rounds to 101; in floating point it is 100.49999999999999.
+  // 100 at 1.005 is exactly 100.5, which rounds to 101; in floating point it falls just short of 100.5.
   const odd: Rates = () => '1.005'
   expect(totalled([{ amountMinor: 100, currency: 'EUR', date: '2026-11-02', group: card }], 'INR', odd).totalMinor).toBe(101)
 })
