@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../test-support'
 import { FullOnly, Sections } from './manage/Sections'
 import { SessionProvider } from './shell/session'
 import { Bar } from './shell/Bar'
@@ -51,9 +52,10 @@ test('the bar shows Home, Ask, Notifications and Manage, and marks the current o
 
 test('Notifications on the bar carries the count of Review items waiting, as a number and in words (APP-13, APP-23)', async () => {
   pathname = '/'
-  vi.stubGlobal('fetch', async () => Response.json({ items: [{ id: 'r1', kind: 'finance.no-account' }, { id: 'r2', kind: 'finance.duplicate' }] }))
+  fakeFetch(async () => Response.json({ items: [{ id: 'r1', kind: 'finance.no-account' }, { id: 'r2', kind: 'finance.duplicate' }] }))
   render(<Bar wide={false} />)
-  const notifications = await screen.findByRole('link', { name: 'Notifications, 2 waiting' })
+  await settled()
+  const notifications = screen.getByRole('link', { name: 'Notifications, 2 waiting' })
   expect(notifications.textContent).toContain('(2)')
   vi.unstubAllGlobals()
 })
@@ -65,7 +67,8 @@ test('a Member signs in with their email and password, and is told in words when
   type('Password', 'made-up horse battery')
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
   expect(onSignIn).toHaveBeenCalledWith('asha@example.test', 'made-up horse battery')
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: The email or password is not right.')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: The email or password is not right.')
 })
 
 test('typing the server address connects the app to it (APP-2)', () => {
@@ -88,7 +91,8 @@ test('an address that is not HTTPS is refused in words (APP-4)', () => {
 test('when the camera is not allowed, the Member is told to type the address instead (APP-2)', async () => {
   render(<Connect onConnect={vi.fn().mockResolvedValue(undefined)} />)
   fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('type the address instead')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toContain('type the address instead')
 })
 
 test('first run in the app sends the Almirah and first Member, with INR as the Home currency (HH-6)', () => {
@@ -126,7 +130,8 @@ test('a person accepting an invite gives their name, email and own password, and
   type('Password, at least 12 characters', 'made-up correct staple')
   fireEvent.click(screen.getByRole('button', { name: 'Join' }))
   expect(onAccept).toHaveBeenCalledWith({ name: 'Ravi Example', email: 'ravi@example.test', password: 'made-up correct staple' })
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: This invite is no longer valid. Ask for a new one.')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: This invite is no longer valid. Ask for a new one.')
 })
 
 test('scanning an invite QR code in the app hands over the server, the invite token and the public key (APP-2, HH-14)', async () => {
@@ -134,7 +139,8 @@ test('scanning an invite QR code in the app hands over the server, the invite to
   const onConnect = vi.fn().mockResolvedValue(undefined)
   render(<Connect onConnect={onConnect} />)
   fireEvent.click(screen.getByRole('button', { name: 'Scan a QR code' }))
-  await screen.findByLabelText('Camera, looking for a QR code')
+  await settled()
+  screen.getByLabelText('Camera, looking for a QR code')
   act(() => camera.scan('https://almirah.example.ts.net/invite?token=0123abcd&key=made-up-key'))
   expect(onConnect).toHaveBeenCalledWith({ server: 'https://almirah.example.ts.net', inviteToken: '0123abcd', publicKey: 'made-up-key' })
 })
@@ -150,7 +156,8 @@ test('when the server cannot be reached, setup, joining and signing in say so an
     const { unmount } = render(ui)
     for (const label of fill) type(label, 'made-up value')
     fireEvent.click(screen.getByRole('button', { name: button }))
-    expect((await screen.findByRole('alert')).textContent).toBe('Not done: The server could not be reached. Try again.')
+    await settled()
+    expect(screen.getByRole('alert').textContent).toBe('Not done: The server could not be reached. Try again.')
     expect(screen.getByRole('button', { name: button }).getAttribute('aria-disabled')).not.toBe('true')
     unmount()
   }
@@ -175,7 +182,8 @@ test('when this device cannot save the address, Connect says so in words (APP-2)
   render(<Connect onConnect={vi.fn().mockRejectedValue(new Error('Keychain unavailable'))} />)
   type("Or type your server's address", 'almirah.example.ts.net')
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('Not done: This device could not save the address. Try again.')
+  await settled()
+  expect(screen.getByRole('alert').textContent).toBe('Not done: This device could not save the address. Try again.')
 })
 
 const member = { name: 'Kavi Example', email: 'kavi@example.test', personId: 'p3', totp: false }

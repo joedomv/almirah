@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../../test-support'
 import { SessionProvider } from '../../core/shell/session'
 import { Account } from './Account'
 import { Categories } from './Categories'
@@ -25,7 +26,7 @@ const transaction = {
 /** A made-up server; every request that changes something is recorded with its JSON body. */
 function server() {
   const calls: string[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const path = new URL(request.url).pathname
     if (request.method !== 'GET') {
@@ -53,35 +54,43 @@ afterEach(() => {
 test('a Transaction shows its Payee and its Category, saying in words that it was suggested; a change can be always for its Payee (CAT-8, CAT-9, APP-23)', async () => {
   const calls = server()
   show(<Account id="a1" />)
-  const [row] = within(await screen.findByRole('list', { name: 'Transactions' })).getAllByRole('listitem')
+  await settled()
+  const [row] = within(screen.getByRole('list', { name: 'Transactions' })).getAllByRole('listitem')
   expect(row!.textContent).toContain('Payee: Sample Foods. Category: Food & Dining › Food delivery, suggested.')
   fireEvent.click(within(row!).getByRole('button', { name: 'Change the Category of 2026-12-05, INR 12,500.00' }))
-  fireEvent.click(await screen.findByRole('radio', { name: 'Food & Dining › Groceries' }))
+  await settled()
+  fireEvent.click(screen.getByRole('radio', { name: 'Food & Dining › Groceries' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Always for Sample Foods' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save the Category' }))
-  await vi.waitFor(() => expect(calls).toEqual(['PATCH /api/finance/transactions/t1 {"categoryId":"c2","always":true}']))
+  await settled()
+  expect(calls).toEqual(['PATCH /api/finance/transactions/t1 {"categoryId":"c2","always":true}'])
 })
 
 test('a large suggested Category in Review is kept or changed with one choice (CAT-10)', async () => {
   const calls = server()
   const onDecided = vi.fn()
   show(<FinanceReview item={{ id: 'r1', kind: 'finance.category' }} onDecided={onDecided} />)
-  expect(await screen.findByText('Its Category, Food & Dining › Food delivery, was suggested, and it is a large amount. Which Category is it?')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Its Category, Food & Dining › Food delivery, was suggested, and it is a large amount. Which Category is it?')).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'Food & Dining › Food delivery' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save the Category' }))
-  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r1 {"categoryId":"c1","always":false}']))
+  await settled()
+  expect(calls).toEqual(['POST /api/finance/review/r1 {"categoryId":"c1","always":false}'])
   expect(onDecided).toHaveBeenCalled()
 })
 
 test('Manage → Categories lists the groups and their Categories, adds one under a group, and deletes one (CAT-5, CAT-11)', async () => {
   const calls = server()
   show(<Categories />)
-  const items = within(await screen.findByRole('list', { name: 'Categories' })).getAllByRole('listitem')
+  await settled()
+  const items = within(screen.getByRole('list', { name: 'Categories' })).getAllByRole('listitem')
   expect(items.map((item) => item.textContent?.split('Rename')[0])).toEqual(['Food & Dining', 'Food & Dining › Food delivery', 'Food & Dining › Groceries'])
   fireEvent.change(screen.getByLabelText('New Category'), { target: { value: 'Made-up sweets' } })
   fireEvent.click(screen.getByRole('radio', { name: 'Under Food & Dining' }))
   fireEvent.click(screen.getByRole('button', { name: 'Add the Category' }))
-  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/categories {"name":"Made-up sweets","parentId":"g1"}']))
+  await settled()
+  expect(calls).toEqual(['POST /api/finance/categories {"name":"Made-up sweets","parentId":"g1"}'])
   fireEvent.click(screen.getByRole('button', { name: 'Delete Food & Dining › Groceries' }))
-  await vi.waitFor(() => expect(calls[1]).toBe('DELETE /api/finance/categories/c2'))
+  await settled()
+  expect(calls[1]).toBe('DELETE /api/finance/categories/c2')
 })

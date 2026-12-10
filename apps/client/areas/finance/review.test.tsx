@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../../test-support'
 import { Review } from '../../core/review/Review'
 import { Bar } from '../../core/shell/Bar'
 import { SessionProvider } from '../../core/shell/session'
@@ -30,7 +31,7 @@ function server() {
     { id: 'r2', kind: 'finance.duplicate' },
   ]
   const calls: string[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
     const body = request.method === 'GET' ? '' : await request.text()
@@ -54,7 +55,8 @@ afterEach(() => {
 test('Review lists each item in the view of the Area that raised it: what the alert said and what it needs (APP-11, APP-14, TXN-8, TXN-12)', async () => {
   server()
   show(<Review views={{ finance: FinanceReview }} />)
-  expect(await screen.findAllByText('An alert from HDFC Bank account ending 9914: paid INR 200.00 (RAVI KUMAR) on 2026-12-05.')).toHaveLength(2)
+  await settled()
+  expect(screen.getAllByText('An alert from HDFC Bank account ending 9914: paid INR 200.00 (RAVI KUMAR) on 2026-12-05.')).toHaveLength(2)
   expect(screen.getByText('The account it names matches more than one of your Accounts. Which one is it?')).toBeTruthy()
   expect(screen.getByText('It may be a payment that is already recorded. Which is it?')).toBeTruthy()
   expect(screen.getByRole('radio', { name: 'A payment of its own' })).toBeTruthy()
@@ -63,31 +65,39 @@ test('Review lists each item in the view of the Area that raised it: what the al
 test('the Member picks the Account, and the item leaves the list; or dismisses one (APP-14, TXN-8)', async () => {
   const calls = server()
   show(<Review views={{ finance: FinanceReview }} />)
-  const [first] = await screen.findAllByRole('listitem')
+  await settled()
+  const [first] = screen.getAllByRole('listitem')
   const item = within(first!)
-  fireEvent.click(await item.findByRole('radio', { name: 'Made-up HDFC savings' }))
+  await settled()
+  fireEvent.click(item.getByRole('radio', { name: 'Made-up HDFC savings' }))
   fireEvent.click(item.getByRole('button', { name: 'Put it in this Account' }))
-  await vi.waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
+  await settled()
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
   expect(calls).toEqual(['POST /api/finance/review/r1 {"accountId":"a1"}'])
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-  expect(await screen.findByText('Nothing needs a decision.')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Nothing needs a decision.')).toBeTruthy()
   expect(calls[1]).toBe('DELETE /api/review/r2')
 })
 
 test('a suspected duplicate is said to be a payment of its own, or the Transaction it is (TXN-12)', async () => {
   const calls = server()
   show(<Review views={{ finance: FinanceReview }} />)
-  fireEvent.click(await screen.findByRole('radio', { name: 'A payment of its own' }))
+  await settled()
+  fireEvent.click(screen.getByRole('radio', { name: 'A payment of its own' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save which payment it is' }))
-  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":null}']))
+  await settled()
+  expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":null}'])
 })
 
 test('or the Member picks the Transaction it is, and that one is sent (TXN-12)', async () => {
   const calls = server()
   show(<Review views={{ finance: FinanceReview }} />)
-  fireEvent.click(await screen.findByRole('radio', { name: '2026-12-05. RAVI KUMAR. INR 200.00' }))
+  await settled()
+  fireEvent.click(screen.getByRole('radio', { name: '2026-12-05. RAVI KUMAR. INR 200.00' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save which payment it is' }))
-  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":"t1"}']))
+  await settled()
+  expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":"t1"}'])
 })
 
 test('the count on the bar follows a decision at once, without a move to another section (APP-13)', async () => {
@@ -98,21 +108,25 @@ test('the count on the bar follows a decision at once, without a move to another
       <Review views={{ finance: FinanceReview }} />
     </>,
   )
-  await screen.findByRole('link', { name: 'Notifications, 2 waiting' })
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Dismiss' }))[0]!)
-  expect(await screen.findByRole('link', { name: 'Notifications, 1 waiting' })).toBeTruthy()
+  await settled()
+  screen.getByRole('link', { name: 'Notifications, 2 waiting' })
+  await settled()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!)
+  await settled()
+  expect(screen.getByRole('link', { name: 'Notifications, 1 waiting' })).toBeTruthy()
 })
 
 test('an item from an Area this app has no view for still says so, and can be dismissed', async () => {
   server()
   show(<Review views={{}} />)
-  expect(await screen.findAllByText('This app cannot show this item yet.')).toHaveLength(2)
+  await settled()
+  expect(screen.getAllByText('This app cannot show this item yet.')).toHaveLength(2)
 })
 
 test('a Transaction merged from two alerts says so, and the merge can be undone (TXN-15)', async () => {
   const merged = { id: 't1', accountId: 'a1', date: '2026-12-05', time: null, amountMinor: 20_000, currency: 'INR', direction: 'debit', description: 'RAVI KUMAR', spenderId: 'p1', notes: null, status: 'provisional', originalAmountMinor: null, originalCurrency: null, captures: ['c1', 'c2'] }
   const calls: string[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
     if (request.method === 'POST' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
@@ -123,9 +137,11 @@ test('a Transaction merged from two alerts says so, and the merge can be undone 
     return Response.json({ id: 't2' })
   })
   show(<Account id="a1" />)
-  expect(await screen.findByText(/Merged from 2 alerts\./)).toBeTruthy()
+  await settled()
+  expect(screen.getByText(/Merged from 2 alerts\./)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Undo merge: make alert 2 of 2026-12-05, INR 200.00, its own Transaction' }))
-  await vi.waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
+  await settled()
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
   expect(calls).toEqual(['/api/finance/transactions/t1/unmerge {"captureId":"c2"}'])
 })
 
@@ -133,7 +149,7 @@ test('a Transaction merged from two alerts says so, and the merge can be undone 
 function oneItem(view: object, kind = 'finance.transfer') {
   const calls: string[] = []
   let items = [{ id: 'r9', kind }]
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
     if (request.method === 'POST') {
@@ -149,19 +165,23 @@ function oneItem(view: object, kind = 'finance.transfer') {
 test('a Transfer the evidence cannot settle: the Member picks its other side, named with its Account, or says it is none (TXN-18, TXN-20)', async () => {
   const calls = oneItem({ candidates: [{ id: 't7', accountId: 'a7', accountName: 'Made-up card', date: '2026-12-06', amountMinor: 20_000, currency: 'INR', direction: 'credit', description: null }] })
   show(<Review views={{ finance: FinanceReview }} />)
-  expect(await screen.findByText('It may be one side of a Transfer between two of your Accounts. Which is the other side?')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('It may be one side of a Transfer between two of your Accounts. Which is the other side?')).toBeTruthy()
   expect(screen.getByRole('radio', { name: 'Not a Transfer' })).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'Made-up card: 2026-12-06. No description. INR 200.00' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save its other side' }))
-  await vi.waitFor(() => expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":"t7"}']))
+  await settled()
+  expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":"t7"}'])
 })
 
 test('a payment to a clearing corporation with two investment Accounts: the Member picks which one it went into (TXN-19)', async () => {
   const calls = oneItem({ accounts: [{ id: 'a8', name: 'Made-up investments' }, { id: 'a9', name: 'Made-up other investments' }] })
   show(<Review views={{ finance: FinanceReview }} />)
-  fireEvent.click(await screen.findByRole('radio', { name: 'Made-up other investments' }))
+  await settled()
+  fireEvent.click(screen.getByRole('radio', { name: 'Made-up other investments' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save its other side' }))
-  await vi.waitFor(() => expect(calls).toEqual(['/api/finance/review/r9 {"accountId":"a9"}']))
+  await settled()
+  expect(calls).toEqual(['/api/finance/review/r9 {"accountId":"a9"}'])
 })
 
 test('a side of a Transfer and a refund say so in words, and a Transfer can be unlinked (TXN-20, TXN-22, APP-23)', async () => {
@@ -169,7 +189,7 @@ test('a side of a Transfer and a refund say so in words, and a Transfer can be u
   const paidCard = { ...base, id: 't1', date: '2026-11-21', amountMinor: 2_875_040, direction: 'debit', description: 'ICICI CARD PAYMENT', transfer: { id: 'x1', otherId: 't9' } }
   const refund = { ...base, id: 't2', date: '2026-11-15', amountMinor: 15_000, direction: 'credit', description: 'MADE-UP STORE', refundOf: 't3' }
   const calls: string[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const url = new URL(request.url)
     if (request.method === 'DELETE') {
@@ -181,10 +201,12 @@ test('a side of a Transfer and a refund say so in words, and a Transfer can be u
     return Response.json({ transactions: calls.length ? [{ ...paidCard, transfer: null }, refund] : [paidCard, refund] })
   })
   show(<Account id="a1" />)
-  expect(await screen.findByText(/Transfer to another of your Accounts, so not spending\./)).toBeTruthy()
+  await settled()
+  expect(screen.getByText(/Transfer to another of your Accounts, so not spending\./)).toBeTruthy()
   expect(screen.getByText(/Refund of an earlier payment, so it reduces spending\./)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Unlink the Transfer of 2026-11-21, INR 28,750.40' }))
-  await vi.waitFor(() => expect(screen.queryByText(/Transfer to another of your Accounts/)).toBeNull())
+  await settled()
+  expect(screen.queryByText(/Transfer to another of your Accounts/)).toBeNull()
   expect(calls).toEqual(['DELETE /api/finance/transfers/x1'])
 })
 
@@ -192,8 +214,10 @@ test('a credit that may be a refund: the Member picks the purchase it refunds, o
   const purchase = { id: 't3', accountId: 'a1', accountName: null, date: '2026-11-10', amountMinor: 50_000, currency: 'INR', direction: 'debit', description: 'MADE-UP STORE' }
   const calls = oneItem({ fields: { ...fields, direction: 'credit', amountMinor: 500_000, description: 'MADE-UP STORE' }, candidates: [purchase] }, 'finance.refund')
   show(<Review views={{ finance: FinanceReview }} />)
-  expect(await screen.findByText('It comes from someone this Account has paid, but it is more than was paid, or long after. Does it refund one of these?')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('It comes from someone this Account has paid, but it is more than was paid, or long after. Does it refund one of these?')).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'Not a refund' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save what it refunds' }))
-  await vi.waitFor(() => expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":null}']))
+  await settled()
+  expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":null}'])
 })
