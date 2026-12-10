@@ -128,3 +128,62 @@ test('a Transaction merged from two alerts says so, and the merge can be undone 
   await vi.waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
   expect(calls).toEqual(['/api/finance/transactions/t1/unmerge {"captureId":"c2"}'])
 })
+
+/** A made-up server with one Review item and its view; records what is sent. */
+function oneItem(view: object) {
+  const calls: string[] = []
+  let items = [{ id: 'r9', kind: 'finance.transfer' }]
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    const url = new URL(request.url)
+    if (request.method === 'POST') {
+      calls.push(`${url.pathname} ${await request.text()}`)
+      items = []
+      return Response.json({ status: 'merged' })
+    }
+    return url.pathname === '/api/review' ? Response.json({ items }) : Response.json({ id: 'r9', kind: 'finance.transfer', fields, accounts: [], candidates: [], ...view })
+  })
+  return calls
+}
+
+test('a Transfer the evidence cannot settle: the Member picks its other side, named with its Account, or says it is none (TXN-18, TXN-20)', async () => {
+  const calls = oneItem({ candidates: [{ id: 't7', accountId: 'a7', accountName: 'Made-up card', date: '2026-12-06', amountMinor: 20_000, currency: 'INR', direction: 'credit', description: null }] })
+  show(<Review views={{ finance: FinanceReview }} />)
+  expect(await screen.findByText('It may be one side of a Transfer between two of your Accounts. Which is the other side?')).toBeTruthy()
+  expect(screen.getByRole('radio', { name: 'Not a Transfer' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Made-up card: 2026-12-06. No description. INR 200.00' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save its other side' }))
+  await vi.waitFor(() => expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":"t7"}']))
+})
+
+test('a payment to a clearing corporation with two investment Accounts: the Member picks which one it went into (TXN-19)', async () => {
+  const calls = oneItem({ accounts: [{ id: 'a8', name: 'Made-up investments' }, { id: 'a9', name: 'Made-up other investments' }] })
+  show(<Review views={{ finance: FinanceReview }} />)
+  fireEvent.click(await screen.findByRole('radio', { name: 'Made-up other investments' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save its other side' }))
+  await vi.waitFor(() => expect(calls).toEqual(['/api/finance/review/r9 {"accountId":"a9"}']))
+})
+
+test('a side of a Transfer and a refund say so in words, and a Transfer can be unlinked (TXN-20, TXN-22, APP-23)', async () => {
+  const base = { accountId: 'a1', time: null, currency: 'INR', spenderId: 'p1', notes: null, status: 'provisional', originalAmountMinor: null, originalCurrency: null, captures: ['c1'], transfer: null, refundOf: null }
+  const paidCard = { ...base, id: 't1', date: '2026-11-21', amountMinor: 2_875_040, direction: 'debit', description: 'ICICI CARD PAYMENT', transfer: { id: 'x1', otherId: 't9' } }
+  const refund = { ...base, id: 't2', date: '2026-11-15', amountMinor: 15_000, direction: 'credit', description: 'MADE-UP STORE', refundOf: 't3' }
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    const url = new URL(request.url)
+    if (request.method === 'DELETE') {
+      calls.push(`DELETE ${url.pathname}`)
+      return new Response(null, { status: 204 })
+    }
+    if (url.pathname === '/api/people') return Response.json({ people: [{ id: 'p1', name: 'Asha Example' }] })
+    if (url.pathname === '/api/finance/accounts') return Response.json({ accounts: [{ id: 'a1', name: 'Made-up HDFC savings', private: false, currency: 'INR', balanceMinor: null, identifiers: [] }], asVisibleToYou: false })
+    return Response.json({ transactions: calls.length ? [{ ...paidCard, transfer: null }, refund] : [paidCard, refund] })
+  })
+  show(<Account id="a1" />)
+  expect(await screen.findByText(/Transfer to another of your Accounts, so not spending\./)).toBeTruthy()
+  expect(screen.getByText(/Refund of an earlier payment, so it reduces spending\./)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Unlink the Transfer of 2026-11-21, INR 28,750.40' }))
+  await vi.waitFor(() => expect(screen.queryByText(/Transfer to another of your Accounts/)).toBeNull())
+  expect(calls).toEqual(['DELETE /api/finance/transfers/x1'])
+})

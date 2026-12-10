@@ -141,7 +141,7 @@ function checkedPeriod(query: Record<string, string | string[]>, now: number): s
   if (persons !== undefined && typeof persons !== 'string') return 'Give persons once, as Person ids joined by commas.'
   const grouping = groupings.find((known) => known === by)
   if (!grouping) return `by must be one of: ${groupings.join(', ')}.`
-  return { from, to, by: grouping, ...(persons !== undefined && { persons: persons.split(',').filter(Boolean) }) }
+  return { from, to, by: grouping, ...(persons !== undefined && { persons }) }
 }
 
 /** TXN-22: a credit may refund a debit on its own Account, so a refund never names a Transaction on an Account someone cannot see. */

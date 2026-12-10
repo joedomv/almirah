@@ -30,6 +30,7 @@ function server({ accounts = [] as (typeof account | object)[], asVisibleToYou =
     if (request.method !== 'GET' && refuse) return Response.json({ error: refuse }, { status: 403 })
     if (path === '/api/people') return Response.json({ people: [asha, ravi] })
     if (path === '/api/finance/net-worth') return Response.json({ totals, asVisibleToYou })
+    if (path === '/api/finance/spending') return Response.json({ currency: 'INR', totalMinor: 65_000, groups: [], unconverted: [], asVisibleToYou })
     if (request.method === 'POST') {
       const sent = JSON.parse(body)
       accounts = [...accounts, { ...account, ...sent, id: 'a9', balanceMinor: sent.balanceMinor ?? null }]
@@ -208,7 +209,16 @@ test('the Finance card on Home shows net worth, one total for each currency (APP
 test('a net worth that leaves out a hidden Account is labelled "As visible to you" (APP-10)', async () => {
   server({ totals: [{ currency: 'INR', amountMinor: 100 }], asVisibleToYou: true })
   show(<FinanceCard />)
-  expect(await screen.findByText('As visible to you')).toBeTruthy()
+  // Net worth and this month's spending each leave out the hidden Account.
+  expect(await screen.findAllByText('As visible to you')).toHaveLength(2)
+})
+
+test("the card shows this month's spending, as visible to the Viewer, and opens Spending (APP-9, TXN-31)", async () => {
+  server({ asVisibleToYou: true })
+  show(<FinanceCard />)
+  expect(await screen.findByText('Spent this month: INR 650.00')).toBeTruthy()
+  expect(screen.getAllByText('As visible to you')).toHaveLength(2)
+  expect(screen.getByRole('link', { name: 'Spending' }).getAttribute('href')).toBe('/spending')
 })
 
 test('with no Account to count, the card says so', async () => {

@@ -52,8 +52,8 @@ export interface Period {
   from: string
   to: string
   by: Grouping
-  /** A scope of Persons: only what they spent (TXN-31). Left out: the whole Almirah, as visible to the Viewer. */
-  persons?: readonly string[]
+  /** A scope of Persons, their ids joined by commas: only what they spent (TXN-31). Left out: the whole Almirah, as visible to the Viewer. */
+  persons?: string
 }
 
 /**
@@ -61,6 +61,8 @@ export interface Period {
  * both sides of (TXN-18). A Transfer whose other side they cannot see is, to them, spending, so nothing about that side shows.
  */
 export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+  // An empty scope is nobody's spending; '' matches no Person.
+  const scope = persons?.split(',').filter(Boolean) ?? []
   const rows = await scoped
     .selectFrom('transaction')
     .innerJoin('account', 'account.id', 'transaction.account_id')
@@ -74,7 +76,7 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id'))
-    .$if(persons !== undefined, (query) => query.where('transaction.spender_id', 'in', persons!.length ? persons! : ['']))
+    .$if(persons !== undefined, (query) => query.where('transaction.spender_id', 'in', scope.length ? scope : ['']))
     .execute()
   const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {
     account: (row) => ({ id: row.account_id, name: row.account_name }),

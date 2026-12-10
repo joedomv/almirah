@@ -12,11 +12,22 @@ interface NetWorth {
 
 /**
  * Finance's summary card on Home (APP-9).
- * shortcut: net worth only, one total for each currency; spending this month and Bills due arrive with their tickets, and one Home-currency total with exchange rates.
+ * shortcut: net worth is one total for each currency until exchange rates (#57); Bills due arrive with their ticket.
  */
 export function FinanceCard() {
   const [worth, setWorth] = useState<NetWorth>()
+  const [spent, setSpent] = useState<{ totalMinor: number; currency: string; asVisibleToYou: boolean }>()
   const [problem, setProblem] = useState<string | null>(null)
+  useEffect(() => {
+    const today = new Date().toISOString().slice(0, 10)
+    api()
+      .api.finance.spending.$get({ query: { from: `${today.slice(0, 8)}01`, to: today, by: 'account' } })
+      .then(async (res) => {
+        if (!res.ok) throw new Error()
+        setSpent(await res.json())
+      })
+      .catch(() => setProblem('Spending could not be loaded.'))
+  }, [])
   useEffect(() => {
     api()
       .api.finance['net-worth'].$get()
@@ -42,9 +53,14 @@ export function FinanceCard() {
         ))}
       </View>
       <AsVisibleToYou when={worth?.asVisibleToYou === true} />
+      {spent && <Body>{`Spent this month: ${money(spent.totalMinor, spent.currency)}`}</Body>}
+      <AsVisibleToYou when={spent?.asVisibleToYou === true} />
       <Problem>{problem}</Problem>
       <Link href="/manage/accounts" accessibilityLabel="Accounts">
         <Body>Accounts</Body>
+      </Link>
+      <Link href="/spending" accessibilityLabel="Spending">
+        <Body>Spending</Body>
       </Link>
     </View>
   )
