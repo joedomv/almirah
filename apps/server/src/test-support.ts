@@ -60,6 +60,8 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
     body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }),
   })
   const signedIn = withCookie(res.headers.get('set-cookie')!.split(';')[0]!)
+  // "Later" for backups, as a first Member may choose, so a test can connect Gmail (APP-26).
+  await app.request('/api/backups/later', signedIn({ method: 'POST' }))
 
   /** Another Member joins by invite, as a Full Member unless `role` says otherwise, and signs in: returns what `signedIn` is for the first Member. */
   const join_ = async (name = 'Ravi Example', email = 'ravi@example.test', role: 'full' | 'limited' = 'full'): Promise<As> => {

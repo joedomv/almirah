@@ -78,6 +78,8 @@ interface Fetch {
 /** The connection a fetch started with is gone, or its Member has left: the work stops, and nothing is written. */
 class Gone extends SafeError {}
 
+const notChosen = 'No Source can be connected before backups are set up: a Full Member must choose a backup target in Manage → Backups, or choose "later" there.'
+
 export interface SourcesOptions {
   db: Db
   core: Core
@@ -93,6 +95,8 @@ export interface SourcesOptions {
   publicUrl?: string
   log: (line: string) => void
   now: () => number
+  /** Whether a Full Member has chosen a backup target or "later": no Source is connected before (APP-26). */
+  backupsChosen: () => Promise<boolean>
 }
 
 /**
@@ -100,7 +104,7 @@ export interface SourcesOptions {
  * Routes and jobs read and write records through a Viewer's scope: the fetch job acts as the Member whose inbox it reads.
  * The database is used directly only for the fetch job's own bookkeeping (`message_seen`) and to find active Members.
  */
-export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now }: SourcesOptions) {
+export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen }: SourcesOptions) {
   // Consent started, by OAuth `state`: which Person is connecting, and where Google sends them back.
   const started = new Map<string, { personId: string; redirectUri: string; until: number }>()
   // Consent given on Google, waiting for its Member to confirm the account in the app (CAP-1). Held in memory only.
@@ -322,6 +326,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       })
       // CAP-1: where to send the Member to agree. Google sends them back to the callback below.
       .post('/gmail/connect', core.signedIn<SourcesTables>(), async (c) => {
+        if (!(await backupsChosen())) return c.json({ error: notChosen }, 409)
         const client = await googleClient()
         if (!client) return c.json({ error: 'Gmail cannot be connected yet: a Full Member must first follow the Google setup guide in Manage → Sources.' }, 409)
         if (!googleAccepts(originOf(c.req.url))) {
@@ -358,6 +363,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       // CAP-1: the Member confirms the account waiting for them. Only this keeps the token and starts fetching.
       .post('/gmail/confirm', core.signedIn<SourcesTables>(), async (c) => {
         const { viewer } = c.var
+        if (!(await backupsChosen())) return c.json({ error: notChosen }, 409)
         const waiting = pendingFor(viewer.personId)
         pending.delete(viewer.personId)
         if (!waiting) return c.json({ error: 'No Gmail account is waiting to be connected. Connect Gmail again.' }, 404)

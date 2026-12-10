@@ -21,6 +21,7 @@ import type { Secrets } from './core/secrets/secrets.ts'
 import { createCapturing } from './core/sources/capturing.ts'
 import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
+import { backupsRoutes, backupTables, createBackups } from './core/backups/backups.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -61,6 +62,8 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   core.declare(sourcesTables)
   core.declare(reviewTables)
   core.declare(documentTables)
+  core.declare(backupTables)
+  const backups = createBackups({ db, secrets })
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
@@ -88,7 +91,8 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/members', membersRoutes(core))
     .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
-    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now }))
+    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
+    .route('/api/backups', backupsRoutes({ core, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))

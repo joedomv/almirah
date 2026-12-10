@@ -32,6 +32,7 @@ const undeclaredOnPurpose: Record<string, string> = {
   job: 'the job runner\'s queue: job names, payloads and errors, never shown to a Member as records',
   job_schedule: 'the job runner\'s schedules',
   message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
+  document_copy: 'the backup jobs\' bookkeeping: which files each target already holds (OPS-17)',
 }
 
 // Routes the suite does not send, each with the reason.
@@ -98,6 +99,7 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
   // The password of the locked PDF Asha uploaded on both servers.
   'POST /api/documents/passwords': { body: { password: 'made-up-pass' } },
+  'POST /api/backups/later': { body: {} },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
 }
 

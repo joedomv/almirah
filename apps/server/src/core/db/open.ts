@@ -7,7 +7,7 @@ import { migrations as coreMigrations } from './migrations/index.ts'
 
 export interface Database {
   meta: { key: string; value: string }
-  almirah: { id: number; name: string; home_currency: string; public_key: string }
+  almirah: { id: number; name: string; home_currency: string; public_key: string; backups_later: Generated<number> }
   person: { id: string; name: string; date_of_birth: string | null; relationship: string | null }
   // The next four are better-auth's tables (ADR 0004), written here only by setup.
   member: {
@@ -62,6 +62,10 @@ export interface Database {
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }
+  /** Where backups go (OPS-14): an rclone remote, whose configuration is the secret `backup-target:<id>`. */
+  backup_target: { id: string; name: string; folder: string; added_at: number; last_snapshot_at: number | null; last_copy_at: number | null; failing_since: number | null; checked_at: number | null; missing: number | null }
+  /** A Document's file, by hash, already on a target (OPS-17). */
+  document_copy: { id: string; target_id: string; hash: string; copied_at: number }
 }
 
 export type Db = Kysely<Database>
