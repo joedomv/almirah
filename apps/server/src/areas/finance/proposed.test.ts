@@ -265,10 +265,10 @@ test("an alert never goes to another Member's Account, however visible it is: it
 test('an alert that matches two of the inbox\'s Accounts goes to Review, and makes no Transaction (TXN-8)', async () => {
   const s = await start()
   const add = async (name: string, ownerId: string | null) => {
-    const { id } = await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', ownerId })))).json()
+    const { id }: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', ownerId })))).json()
     // Set up directly: no screen yet gives an Account a second identifier.
     await s.visibility.scoped<FinanceTables>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('account_identifier', { id: `made-up-${name}`, account_id: id, type: 'account', value: '9914' })
-    return id as string
+    return id
   }
   const accounts = [await add('one', s.ashaPerson), await add('two', null)]
   await s.arrives()
@@ -279,7 +279,10 @@ test('an alert that matches two of the inbox\'s Accounts goes to Review, and mak
 
 test("attaching to an Account with no institution gives it the proposal's, so later alerts find it; a different institution is refused (TXN-8)", async () => {
   const s = await start()
-  const add = async (institution: string | null) => (await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name: `Made-up ${institution}`, kind: 'savings', institution, currency: 'INR', ownerId: null })))).json()).id as string
+  const add = async (institution: string | null) => {
+    const { id }: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name: `Made-up ${institution}`, kind: 'savings', institution, currency: 'INR', ownerId: null })))).json()
+    return id
+  }
   const icici = await add('ICICI Bank')
   const blank = await add(null)
   await s.arrives(hdfcUpiDebit.fixtures[0])

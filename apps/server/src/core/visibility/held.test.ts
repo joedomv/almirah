@@ -100,5 +100,5 @@ test('a record a link governs is seen exactly when the link is, whatever its own
 test('deleting a record a link governs removes the link, and a link to a shared record does not block it', async () => {
   const { as, db } = await start()
   expect(await as(asha).delete('scrap', 's-asha')).toBe(true)
-  expect(await db.selectFrom('scrap_link' as never).select('id' as never).execute()).toEqual([{ id: 'k-kiran' }])
+  expect((await sql<{ id: string }>`select id from scrap_link`.execute(db)).rows).toEqual([{ id: 'k-kiran' }])
 })
