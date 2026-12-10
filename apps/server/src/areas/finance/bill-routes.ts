@@ -3,9 +3,9 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Writer } from '../../core/visibility/visibility.ts'
-import { confirmSuggestion, estimated, firstCycle, settleCycle, statusOf } from './bills.ts'
+import { confirmSuggestion, DUE_BEFORE_DAYS, estimated, firstCycle, settleCycle, statusOf } from './bills.ts'
 import { isOn, sideOf } from './categorising.ts'
-import { dated } from './parsers/alert.ts'
+import { dated, shifted } from './parsers/alert.ts'
 import { everies, type Every, type Tables } from './schema/tables.ts'
 
 // Bills (CAT-16 to CAT-21, CAT-29) and their Cycles (CAT-22 to CAT-26), mounted under `/api/finance`. Any Member may keep
@@ -160,6 +160,23 @@ async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]
   }))
 }
 
+/**
+ * CAT-27: when the phone reminds the Member: 9 in the morning, in the Almirah's time zone, of the day each open Cycle of a
+ * confirmed Bill becomes due, and of the day it becomes overdue (CAT-25). The phone says only "A Bill is due".
+ */
+function remindersOf(bills: Awaited<ReturnType<typeof billsOf>>, core: Pick<Core, 'at'>) {
+  const open = bills.filter((bill) => bill.status === 'confirmed').flatMap((bill) => bill.cycles.filter((cycle) => cycle.status !== 'paid' && cycle.status !== 'skipped'))
+  return open
+    .flatMap((cycle) => [
+      { id: `${cycle.id}:due`, at: new Date(core.at(shifted(cycle.dueOn, -DUE_BEFORE_DAYS), REMINDER_HOUR)).toISOString() },
+      { id: `${cycle.id}:overdue`, at: new Date(core.at(shifted(cycle.dueOn, 1), REMINDER_HOUR)).toISOString() },
+    ])
+    .sort((a, b) => a.at.localeCompare(b.at))
+}
+
+/** CAT-27: the hour of the Almirah's morning a reminder comes. */
+const REMINDER_HOUR = 9
+
 /** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
 async function written<T>(write: () => Promise<T>): Promise<{ ok: T } | { error: string }> {
   try {
@@ -177,7 +194,8 @@ export function billRoutes(core: Core) {
     .get('/bills', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
       const { persons } = c.req.valid('query')
       // `today`: the Almirah's, which the statuses are worked out from (OPS-6); the iOS app schedules its reminders from it (CAT-27).
-      return c.json({ today: core.today(), bills: await billsOf(c.var.scoped, core.today(), persons?.split(',').filter(Boolean)) }, 200)
+      const bills = await billsOf(c.var.scoped, core.today(), persons?.split(',').filter(Boolean))
+      return c.json({ today: core.today(), bills, reminders: remindersOf(bills, core) }, 200)
     })
     // CAT-21: a Bill added by hand is confirmed, with its first Cycle.
     .post(

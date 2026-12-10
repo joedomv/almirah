@@ -619,3 +619,14 @@ test('a Bill names its Payee only to a Viewer who sees that Payee (review findin
   expect((await suggestions(s)).find((b) => b.kind === 'payee')!.payeeId).toEqual(expect.any(String))
   expect((await suggestions(s, s.asRavi)).find((b) => b.kind === 'payee')!.payeeId).toBeNull()
 })
+
+test('the Bills answer lists when the phone should remind: 9 in the morning, the Almirah\'s time, of the day each open Cycle becomes due and overdue (CAT-27, review finding 12)', async () => {
+  const s = await startWithAlerts()
+  const accountId = await account(s)
+  await added(s, accountId, { dueOn: '2026-12-20' })
+  const paid = await added(s, accountId, { dueOn: '2026-12-21', name: 'Made-up paid' })
+  await patchCycle(s, (await cycleOf(s, paid))!.id, { status: 'paid' })
+  const { reminders } = await s.get<{ reminders: { at: string }[] }>('/api/finance/bills')
+  // 9:00 in Asia/Kolkata is 3:30 UTC.
+  expect(reminders.map((r) => r.at)).toEqual(['2026-12-17T03:30:00.000Z', '2026-12-21T03:30:00.000Z'])
+})
