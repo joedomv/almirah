@@ -34,12 +34,13 @@ export interface NewCapture<F> {
 
 /**
  * What an Area registers to capture (ADR 0009): its rules, and the handler its Captures are routed to by kind.
- * `route` runs as the inbox's Member, in the same transaction as the Capture, and says what became of the Capture.
+ * `route` runs as the inbox's Member, in the same transaction as the Capture, and says what became of the Capture: `new`
+ * when it waits for something not built yet, such as an upcoming payment for its Bill (CAP-19).
  */
 export interface Capturing<F, DB> {
   area: string
   rules: readonly Rule<F>[]
-  route(capture: NewCapture<F>, write: Writer<DB>): Promise<'merged' | 'review'>
+  route(capture: NewCapture<F>, write: Writer<DB>): Promise<'merged' | 'review' | 'new'>
 }
 
 /** A message as the rules see it: its From header, and its text/plain body, else its HTML one. */

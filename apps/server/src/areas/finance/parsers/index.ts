@@ -6,6 +6,8 @@ import { hdfcEmandatePaid } from './hdfc-emandate-paid.ts'
 import { hdfcNachDebit } from './hdfc-nach-debit.ts'
 import { hdfcUpiDebit } from './hdfc-upi-debit.ts'
 import { iciciCardDebit } from './icici-card-debit.ts'
+import { iciciSiPaid } from './icici-si-paid.ts'
+import { iciciSiUpcoming } from './icici-si-upcoming.ts'
 
 /** Finance's parsing rules (ADR 0013). A new rule is a file beside this one, with its fixtures, listed here. */
-export const rules: readonly Rule<AlertFields>[] = [hdfcUpiDebit, hdfcCardDebit, hdfcEmandatePaid, hdfcCardNoOtp, hdfcNachDebit, iciciCardDebit]
+export const rules: readonly Rule<AlertFields>[] = [hdfcUpiDebit, hdfcCardDebit, hdfcEmandatePaid, hdfcCardNoOtp, hdfcNachDebit, iciciCardDebit, iciciSiPaid, iciciSiUpcoming]

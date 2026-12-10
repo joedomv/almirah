@@ -19,3 +19,6 @@ export const hdfcCardHelp = (card: string) =>
 
 /** That help text, flattened: bounded, as its wording is not what the rule reads. */
 export const HDFC_CARD_HELP = String.raw` Important Note: If you did not authorise this transaction, please act immediately\. [^©]{0,600}? Thank you for banking with us\.`
+
+/** Gmail's plain text of an ICICI credit card standing instruction notice: the message, then the sign-off, in a table. */
+export const inIciciNoticeLayout = (message: string) => `| |\n\n| |\n| ${message} |\n| |\n| Sincerely, Team ICICI Bank |`

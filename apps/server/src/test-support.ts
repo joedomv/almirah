@@ -86,7 +86,7 @@ export { hdfcUpiDebit }
 /** A JSON request's init, for `app.request`. */
 export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 
-/** Asha and Ravi, both Full Members; Asha's Gmail is connected and HDFC Bank's two domains are Tracked. */
+/** Asha and Ravi, both Full Members; Asha's Gmail is connected and the domains of HDFC, ICICI and IDFC FIRST Bank are Tracked. */
 export async function startWithAlerts() {
   const google = createFakeGoogle()
   const clock = { now: Date.parse('2026-12-06T10:00:00Z') }
@@ -94,7 +94,7 @@ export async function startWithAlerts() {
   const asRavi = await s.join()
   await s.secrets.set('google-client-id', ALMIRAH, google.clientId)
   await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
-  for (const address of ['hdfcbank.bank.in', 'hdfcbank.net']) await s.app.request('/api/sources/senders', s.signedIn(jsonInit('POST', { address, area: 'finance' })))
+  for (const address of ['hdfcbank.bank.in', 'hdfcbank.net', 'icici.bank.in', 'icicibank.com', 'idfcfirst.bank.in', 'idfcfirstbank.com']) await s.app.request('/api/sources/senders', s.signedIn(jsonInit('POST', { address, area: 'finance' })))
   type As = typeof s.signedIn
   /** The Member signed in as `as` connects the Gmail at `address` (CAP-1). */
   const connect = async (as: As, address: string) => {
