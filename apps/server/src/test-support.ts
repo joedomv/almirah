@@ -105,6 +105,8 @@ export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; 
   const fake = {
     prompts: [] as string[],
     down: false,
+    /** What it answers when asked to extract; a test may change it between runs. */
+    extraction,
     provider: { local, make: async () => ({ languageModel: () => model }) } satisfies Provider,
   }
   const model = new MockLanguageModelV4({
@@ -112,7 +114,7 @@ export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; 
       const sent = JSON.stringify(prompt)
       fake.prompts.push(sent)
       if (fake.down) throw new Error('The made-up model is down.')
-      const text = sent.includes('Subject: ') ? verdict : typeof extraction === 'string' ? extraction : JSON.stringify(extraction)
+      const text = sent.includes('Subject: ') ? verdict : typeof fake.extraction === 'string' ? fake.extraction : JSON.stringify(fake.extraction)
       return { content: [{ type: 'text', text }], finishReason: { unified: 'stop', raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }
     },
   })
