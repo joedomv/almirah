@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { capturing } from './proposed.ts'
 
 // Captures merging into Transactions, and the Review items they raise: TXN-9 to TXN-15, APP-11 to APP-14.
 
@@ -52,4 +53,27 @@ test.each([
   const account = await shared(s)
   await s.arrives(changed(change))
   expect(await transactionsOf(s, account)).toHaveLength(expected)
+})
+
+/** A Capture that arrived in Asha's inbox with these fields, routed as the fetch job routes one (CAP-16). */
+async function captured(s: World, fields: Record<string, unknown>) {
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const id = `made-up-capture-${Math.random()}`
+  await asha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert' })
+  const status = await asha.transaction((write) => capturing.route({ id, kind: 'finance.alert.made-up', personId: s.ashaPerson, fields: { ...upi!.fields, ...fields } }, write))
+  return { id, status }
+}
+
+interface Items {
+  items: { id: string; kind: string }[]
+}
+
+test('a Capture that names no account raises a Review item for its Member alone, and makes no Transaction or Account (TXN-9, APP-12, acceptance 9)', async () => {
+  const s = await startWithAlerts()
+  const { status } = await captured(s, { identifier: null })
+  expect(status).toBe('review')
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [{ id: expect.any(String), kind: 'finance.no-account' }] })
+  expect(await s.get<Items>('/api/review', s.asRavi)).toEqual({ items: [] })
+  expect(await s.seen(s.ashaPerson, 'transaction')).toEqual([])
+  expect(await s.seen(s.ashaPerson, 'account')).toEqual([])
 })

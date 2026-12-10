@@ -19,6 +19,7 @@ import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
 import { createCapturing } from './core/sources/capturing.ts'
 import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
+import { reviewRoutes, reviewTables } from './core/review/review.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -52,6 +53,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
   const core = createCore({ db, auth, visibility, now, capturing })
   core.declare(peopleTables)
   core.declare(sourcesTables)
+  core.declare(reviewTables)
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
@@ -78,6 +80,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/people', peopleRoutes(core))
     .route('/api/members', membersRoutes(core))
     .route('/api/members', leaveRoutes({ core, db, visibility }))
+    .route('/api/review', reviewRoutes(core))
     .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))

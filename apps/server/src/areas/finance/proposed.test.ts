@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
-import { capturing, spenderOf } from './proposed.ts'
+import { spenderOf } from './proposed.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import type { FinanceTables } from './schema/tables.ts'
 
@@ -259,14 +259,6 @@ test("attaching to an Account with no institution gives it the proposal's, so la
   const { accounts } = await s.get<{ accounts: { id: string; institution: string | null }[] }>('/api/finance/accounts')
   expect(accounts.find((a) => a.id === blank)?.institution).toBe('HDFC Bank')
   expect((await s.get<Transactions>(`/api/finance/transactions?accountId=${blank}`)).transactions).toHaveLength(2)
-})
-
-test('a Capture that names no account goes to Review before anything is written (TXN-9)', async () => {
-  const s = await start()
-  const fields = { ...upi!.fields, identifier: null }
-  const status = await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).transaction((write) => capturing.route({ id: 'made-up-capture', kind: 'finance.alert.made-up', personId: s.ashaPerson, fields }, write))
-  expect(status).toBe('review')
-  expect(await s.seen(s.ashaPerson, 'account')).toEqual([])
 })
 
 test.each([

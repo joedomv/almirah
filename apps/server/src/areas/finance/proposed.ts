@@ -1,12 +1,26 @@
-import type { Capturing, NewCapture } from '../../core/core.ts'
+import type { Capturing, NewCapture, ReviewTables } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
 import type { FinanceTables } from './schema/tables.ts'
 
-// Finance's tables, and the People it names.
-export type Tables = FinanceTables & { person: { id: string } }
+// Finance's tables, the People it names, and the Captures and Review items it reads and raises.
+export type Tables = FinanceTables & ReviewTables & { person: { id: string } }
+
+/**
+ * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
+ * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); or only to look at an alert whose amount
+ * or date could not be read.
+ */
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.unreadable'] as const
+export type ReviewKind = (typeof reviewKinds)[number]
+
+/** Raises a Review item about the Capture, for the Member whose inbox it came from, who alone sees it (APP-12). */
+async function raise(write: Writer<Tables>, capture: { id: string; personId: string }, kind: ReviewKind) {
+  await write.insert('review_item', { id: newId(), capture_id: capture.id, person_id: capture.personId, kind })
+  return 'review' as const
+}
 
 /** TXN-17: the card's holder when one is named; else the Account's Owner when that is a Person; else the Member whose inbox it came from. */
 export const spenderOf = (holderId: string | null, ownerId: string | null, inboxPersonId: string) => holderId ?? ownerId ?? inboxPersonId
@@ -26,7 +40,7 @@ async function propose(capture: NewCapture<AlertFields & { identifier: Identifie
 /**
  * Finance's Captures (ADR 0009): each becomes a provisional Transaction on the one Account its institution and identifier name,
  * among the inbox's Member's own and the Almirah's: another Member's Account is never a match, however visible (TXN-8).
- * Two matches go to Review; none proposes an Account (TXN-6). Merging into an earlier Transaction is #43's.
+ * Two matches go to Review; none proposes an Account (TXN-6). It joins an earlier Transaction it matches (TXN-10).
  */
 export const capturing: Capturing<AlertFields, Tables> = {
   area: 'finance',
@@ -34,9 +48,10 @@ export const capturing: Capturing<AlertFields, Tables> = {
   async route(capture, write) {
     const { fields } = capture
     const { identifier } = fields
-    // TXN-9: an alert that names no account waits for a Member to pick one; so does one whose amount or date could not be read.
+    // TXN-9: an alert that names no account waits for a Member to pick one; one whose amount or date could not be read, for them to look at.
     const { amountMinor, date } = fields
-    if (!identifier || amountMinor === null || date === null) return 'review'
+    if (amountMinor === null || date === null) return raise(write, capture, 'finance.unreadable')
+    if (!identifier) return raise(write, capture, 'finance.no-account')
     const matches = await write
       .selectFrom('account_identifier')
       .innerJoin('account', 'account.id', 'account_identifier.account_id')
@@ -47,7 +62,7 @@ export const capturing: Capturing<AlertFields, Tables> = {
       .where('account_identifier.value', '=', identifier.value)
       .where((eb) => eb.or([eb('account.owner_id', '=', capture.personId), eb('account.owner_id', 'is', null)]))
       .execute()
-    if (matches.length > 1) return 'review'
+    if (matches.length > 1) return raise(write, capture, 'finance.two-accounts')
     const account = matches[0] ?? (await propose({ ...capture, fields: { ...fields, identifier } }, write))
     return place(write, { ...capture, fields: { ...fields, amountMinor, date } }, account)
   },
@@ -83,7 +98,7 @@ const joinable = (write: Writer<Tables>, accountId: string, { amountMinor, direc
 async function place(write: Writer<Tables>, capture: Readable, account: { id: string; owner_id: string | null; holder_id: string | null }): Promise<'merged' | 'review'> {
   const { fields } = capture
   const found = await joinable(write, account.id, fields)
-  if (found.length > 1) return 'review'
+  if (found.length > 1) return raise(write, capture, 'finance.duplicate')
   let transactionId = found[0]?.id
   if (!transactionId) {
     transactionId = newId()

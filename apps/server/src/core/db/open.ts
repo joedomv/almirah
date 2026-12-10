@@ -57,6 +57,8 @@ export interface Database {
     produced_by: string | null
     status: Generated<'new' | 'merged' | 'review' | 'ignored'>
   }
+  /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
+  review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
 }
 
 export type Db = Kysely<Database>
