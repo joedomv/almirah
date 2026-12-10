@@ -361,7 +361,8 @@ async function ravisPayment(s: World) {
 /** An Account of Asha's own, Private. */
 async function ashasPrivate(s: World) {
   const res = await s.app.request('/api/finance/accounts', s.signedIn(json('POST', { name: 'Made-up own savings', kind: 'savings', ownerId: s.ashaPerson, currency: 'INR', private: true })))
-  return ((await res.json()) as { id: string }).id
+  const { id }: { id: string } = await res.json()
+  return id
 }
 
 test("a payment Asha links as a Transfer into her Private Account is not asked about, and Ravi, who cannot see that, can neither answer nor leave a Category marked on it (CAT-6, review finding 2)", async () => {
@@ -376,9 +377,10 @@ test("a payment Asha links as a Transfer into her Private Account is not asked a
   expect(await questionsOf(s, s.asRavi)).toEqual([])
   // His own edit of it is taken, as before, but no Category is written on a Transfer's leg, nor marked as a Member's.
   expect((await s.app.request(`/api/finance/transactions/${payment}`, s.asRavi(json('PATCH', { categoryId: tuition })))).status).toBe(200)
-  const t = await s.db.selectFrom('transaction' as any).select(['category_id', 'member_set'] as any).where('id' as any, '=', payment).executeTakeFirstOrThrow() as { category_id: string | null; member_set: string }
-  expect(t.category_id).toBeNull()
-  expect(JSON.parse(t.member_set)).not.toContain('category_id')
+  // As Asha, who sees it, reads it from the database.
+  const t = (await s.seen(s.ashaPerson, 'transaction')).find((row) => row.id === payment)
+  expect(t?.category_id).toBeNull()
+  expect(JSON.parse(String(t?.member_set))).not.toContain('category_id')
 })
 
 test("Asha cannot mark a Cycle of her Private Bill paid by a payment Ravi sees: the Bill and its payment are seen by the same Members, so Ravi's question cannot tell him of the Bill (ADR 0014, review finding 2)", async () => {
