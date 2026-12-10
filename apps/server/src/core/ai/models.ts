@@ -86,9 +86,10 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
     },
     /**
      * One answer from the job's model, else its fallback; `model` is the `provider:model` that gave it, and `complete` false
-     * when the reply was cut off (treat it as no answer). Throws `Unavailable` when none may answer.
+     * when the reply was cut off (treat it as no answer). Each request, the fallback's too, takes one call from `budget`
+     * when given (review finding 10). Throws `Unavailable` when none may answer, or the budget is spent.
      */
-    async ask(job: Job, { system, prompt }: { system: string; prompt: string }): Promise<{ text: string; model: string; complete: boolean }> {
+    async ask(job: Job, { system, prompt }: { system: string; prompt: string }, budget?: { calls: number }): Promise<{ text: string; model: string; complete: boolean }> {
       const { model, localOnly, fallback } = await settingOf(job)
       for (const name of fallback ? [model, fallback] : [model]) {
         const [providerName = '', ...id] = name.split(':')
@@ -97,6 +98,7 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
         if (!provider || (localOnly && !provider.local)) continue
         const made = await provider.make()
         if (!made) continue
+        if (budget && budget.calls-- <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
         try {
           // OpenAI keeps a response for later unless told not to (review finding 3).
           const { text, finishReason } = await generateText({

@@ -28,4 +28,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   // the job writes a Capture as its Member, who may not see the Almirah's verdicts (a Limited Member).
   await sql`alter table capture add column included integer not null default 0 check (included in (0, 1))`.execute(db)
   await sql`alter table capture add column verdict_id text`.execute(db)
+  // The hourly run reading it now, and until when: a run takes a Capture before asking a model about it, and places it only
+  // while it still holds it, so two runs never read one Capture (review finding 11).
+  await sql`alter table capture add column claim text`.execute(db)
+  await sql`alter table capture add column claimed_until integer`.execute(db)
 }

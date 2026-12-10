@@ -103,7 +103,16 @@ export const jsonInit = (method: string, body?: unknown): RequestInit => ({ meth
  * reached (CAP-25); `finish` is how its replies end (`length`: cut off at the token limit).
  */
 export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; extraction?: unknown }, local = true) {
-  const fake: { prompts: string[]; calls: { maxOutputTokens?: number; abortSignal?: AbortSignal }[]; down: boolean; finish: 'stop' | 'length'; extraction: unknown; provider: Provider } = {
+  const fake: {
+    prompts: string[]
+    calls: { maxOutputTokens?: number; abortSignal?: AbortSignal }[]
+    down: boolean
+    finish: 'stop' | 'length'
+    extraction: unknown
+    /** Runs while a request is in flight: a test changes the world under it here. */
+    during?: () => Promise<unknown> | void
+    provider: Provider
+  } = {
     prompts: [],
     calls: [],
     down: false,
@@ -117,6 +126,7 @@ export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; 
       const sent = JSON.stringify(prompt)
       fake.prompts.push(sent)
       fake.calls.push({ maxOutputTokens, abortSignal })
+      await fake.during?.()
       if (fake.down) throw new Error('The made-up model is down.')
       const text: string = sent.includes('Subject: ') ? verdict : typeof fake.extraction === 'string' ? fake.extraction : JSON.stringify(fake.extraction)
       return { content: [{ type: 'text', text }], finishReason: { unified: fake.finish, raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }

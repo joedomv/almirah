@@ -385,3 +385,74 @@ test('a description the body does not hold is dropped (review finding 6)', async
   const capture = (await s.seen(s.ashaPerson, 'capture')).find((c) => c.kind === 'finance.alert.model')
   expect(JSON.parse(capture!.fields)).toMatchObject({ description: null, amountMinor: 245_000 })
 })
+
+/**
+ * Mail delivered straight to Asha's inbox, then fetched, five minutes on. Call after one `arrives()`: the hourly schedule
+ * first fires on the first tick, so that run is spent before this mail arrives.
+ */
+async function delivered(s: Awaited<ReturnType<typeof startWithAlerts>>, mails: { subject: string; text: string }[]) {
+  for (const mail of mails) s.google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', ...mail, date: s.clock.now - 60_000 })
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+}
+
+/** A subject of its own for the n-th mail: letters only, so normalising leaves them apart. */
+const nth = (n: number) => `Debit alert ${String.fromCharCode(97 + (n % 26))}${String.fromCharCode(97 + Math.floor(n / 26))}`
+
+test('one run makes at most 50 model calls; the rest of the mail waits for the next run, and none is lost (review finding 10)', async () => {
+  const model = fakeModel({ extraction: { ...extraction, last4: null } })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  await delivered(s, Array.from({ length: 30 }, (_, n) => ({ subject: nth(n), text: unknownWording.text })))
+  const waiting = async () => (await s.seen(s.ashaPerson, 'capture')).filter((c) => c.kind === 'unmatched' && c.status === 'new').length
+  expect(await waiting()).toBe(30)
+  await s.hourly()
+  expect(model.prompts.length).toBeLessThanOrEqual(50)
+  expect(await waiting()).toBeGreaterThan(0)
+  await s.hourly()
+  expect(await waiting()).toBe(0)
+})
+
+test('a run stops after ten minutes, and what it did not reach waits (review finding 10)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  await delivered(s, Array.from({ length: 5 }, (_, n) => ({ subject: nth(n), text: unknownWording.text })))
+  model.during = () => void (s.clock.now += 4 * 60_000)
+  await s.hourly()
+  expect(model.prompts.length).toBeLessThanOrEqual(4)
+})
+
+test('a subject the model gives no verdict for is asked about once per run, however many of its mails wait (review finding 10)', async () => {
+  const model = fakeModel({ verdict: 'perhaps', extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  await delivered(s, [1, 2, 3].map((n) => ({ subject: unknownWording.subject, text: unknownWording.text.replace('2,450.00', `${n},000.00`) })))
+  await s.hourly()
+  expect(model.prompts.filter(asksForVerdict)).toHaveLength(1)
+})
+
+test('a Member who sets the subject to "ignore" while its mail is being read wins: the reading is not placed (review finding 11)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await withAccounts(s, '9914')
+  await s.arrives(unknownWording)
+  model.during = async () => {
+    const subject = (await subjectsOf(s, 'hdfcbank.bank.in'))!.find((t) => t.decidedBy === 'model')
+    if (subject) await s.app.request(`/api/sources/verdicts/${subject.id}`, s.signedIn(jsonInit('PATCH', { verdict: 'ignore' })))
+  }
+  await s.hourly()
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
+})
+
+test('a Capture another run has taken meanwhile, or already placed, is not placed again (review finding 11)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await withAccounts(s, '9914')
+  await s.arrives(unknownWording)
+  const [capture] = (await s.seen(s.ashaPerson, 'capture')).filter((c) => c.kind === 'unmatched')
+  model.during = () => s.db.updateTable('capture').set({ status: 'review' }).where('id', '=', capture.id).execute()
+  await s.hourly()
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
+  expect(await s.get('/api/review')).toEqual({ items: [] })
+})

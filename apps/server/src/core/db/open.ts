@@ -62,6 +62,9 @@ export interface Database {
     included?: Generated<number>
     /** The verdict it was set aside by, so a Member's override brings it back (CAP-21). */
     verdict_id?: string | null
+    /** The hourly run reading it, and until when (review finding 11). */
+    claim?: string | null
+    claimed_until?: number | null
   }
   /** The verdict per sender and normalised subject (CAP-21, CAP-23, CAP-24). */
   subject_verdict: { id: string; sender: string; subject: string; verdict: 'read' | 'ignore'; decided_by: 'rule' | 'keyword' | 'model' | 'member'; extracted: Generated<number>; listed: Generated<number> }

@@ -126,7 +126,18 @@ export interface HourlyOptions {
   models: Models
   jobs: Jobs
   log: (line: string) => void
+  now: () => number
 }
+
+/** One run's bounds (review finding 10): its model calls, its length, and how many Captures it reads at a time. */
+export const RUN_CALLS = 50
+const RUN_MS = 10 * 60_000
+const PAGE = 20
+/** How long a Capture stays taken by one run: past the run's own end, so two runs never read it at once (review finding 11). */
+const CLAIM_MS = 15 * 60_000
+
+/** A run has done what it may: the rest waits for the next one. */
+class RunOver extends Error {}
 
 /**
  * The hourly job (CAP-21 to CAP-25, ADR 0013) for the Captures no rule read. For each, in this order: the verdict table, by
@@ -134,9 +145,11 @@ export interface HourlyOptions {
  * sees From and Subject only; then, for "read", the model's extraction from the masked body, which becomes the Capture's
  * fields only through the Area's checks in code, and is placed and merged by the Area's `route` as a rule's Capture is.
  * A Capture is read as its Member, through `scoped(viewer)`. The verdict table is the job's own to write.
- * If the model is unavailable, the run ends and every Capture still waiting waits for the next one (CAP-25).
+ * A run makes at most RUN_CALLS model calls and stops after RUN_MS; if the model is unavailable, the run ends. Either way
+ * every Capture still waiting waits for the next run (CAP-25). A Capture is taken (claimed) before the model is asked about
+ * it, and placed only if it is still taken, still waiting and its verdict still says "read" (review finding 11).
  */
-export async function hourlyJob({ db, visibility, capturing, models, jobs, log }: HourlyOptions) {
+export async function hourlyJob({ db, visibility, capturing, models, jobs, log, now }: HourlyOptions) {
   const internal = visibility.internal<Tables>()
   const verdictOf = (sender: string, subject: string) => internal.selectFrom('subject_verdict').select(['id', 'verdict']).where('sender', '=', sender).where('subject', '=', subject).executeTakeFirst()
   const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'keyword' | 'model') => {
@@ -144,19 +157,48 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     return (await verdictOf(sender, subject))!
   }
 
-  /** One Capture, as its Member. Throws `Unavailable` when the model cannot be asked. */
-  const handle = async (capture: { id: string; raw_text: string; included?: number }, member: { personId: string; role: string }, viewer: Viewer, names: string[], tracked: { address: string; area: string }[]) => {
+  interface Run {
+    id: string
+    until: number
+    budget: { calls: number }
+    /** Subjects the model gave no verdict for in this run: not asked again until the next. */
+    unclear: Set<string>
+  }
+  const ask = (run: Run, system: string, prompt: string) => {
+    if (now() > run.until) throw new RunOver()
+    return models.ask('parse-fallback', { system, prompt }, run.budget)
+  }
+
+  /** Takes a waiting Capture for this run; false when another run holds it or it no longer waits. */
+  const claim = async (run: Run, id: string) =>
+    (
+      await db
+        .updateTable('capture')
+        .set({ claim: run.id, claimed_until: now() + CLAIM_MS })
+        .where('id', '=', id)
+        .where('kind', '=', UNMATCHED)
+        .where('status', 'in', ['new', 'ignored'])
+        .where((eb) => eb.or([eb('claim', 'is', null), eb('claimed_until', '<', now())]))
+        .executeTakeFirst()
+    ).numUpdatedRows === 1n
+
+  /** One Capture, as its Member. Throws `Unavailable` when the model cannot be asked, `RunOver` when the run must stop. */
+  const handle = async (run: Run, capture: { id: string; raw_text: string; included?: number }, member: { personId: string; role: string }, viewer: Viewer, names: string[], tracked: { address: string; area: string }[]) => {
     const mail = mailOf(capture.raw_text)
     const sender = addressOf(mail.from)
     const subject = normalised(mail.subject, names)
     const included = capture.included === 1
+    if (run.unclear.has(`${sender}\n${subject}`)) return
     let verdict = await verdictOf(sender, subject)
     if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword')
     if (!verdict) {
       // Step 3: From and Subject only, the subject as the table keys it (masked, no digits or names).
-      const { text, complete } = await models.ask('parse-fallback', { system: VERDICT, prompt: `From: ${sender}\nSubject: ${subject}` })
+      const { text, complete } = await ask(run, VERDICT, `From: ${sender}\nSubject: ${subject}`)
       const said = complete ? /^\W*(read|ignore)\W*$/i.exec(text)?.[1]?.toLowerCase() : undefined
-      if (said !== 'read' && said !== 'ignore') return log('A model gave no verdict for a subject; its mail waits for the next run.')
+      if (said !== 'read' && said !== 'ignore') {
+        run.unclear.add(`${sender}\n${subject}`)
+        return log('A model gave no verdict for a subject; its mail waits for the next run.')
+      }
       verdict = await remember(sender, subject, said, 'model')
     }
     // Shown in Manage → Sources only once a Full Member's mail has had it (CAP-33).
@@ -166,44 +208,60 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     // shortcut: mail labelled Include from a sender no one Tracks goes to the first Area that reads mail; ask which once there are two.
     const area = capturing.area(tracked.find((t) => isFrom(sender, t.address))?.area ?? '') ?? capturing.areas().find((a) => a.extraction)
     const extraction = area?.extraction
-    if (!area || !extraction) return
+    if (!area || !extraction || !(await claim(run, capture.id))) return
     // Step 4: the body alone, masked (ASK-16). One holding a code or a sign-in link goes only to a local-only job's model,
     // as its text never leaves the machine; otherwise it goes to Review unread (review finding 2).
     const { localOnly } = await models.settingOf('parse-fallback')
-    const reply = !localOnly && holdsSecret(mail.text) ? undefined : await models.ask('parse-fallback', { system: extraction.ask, prompt: masked(mail.text, names) })
-    if (reply) await db.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdict.id).execute()
+    const reply = !localOnly && holdsSecret(mail.text) ? undefined : await ask(run, extraction.ask, masked(mail.text, names))
+    const verdictId = verdict.id
     await db.transaction().execute(async (trx) => {
       const write = visibility.writerIn<Tables>(viewer, trx)
+      // Still this run's, still waiting, and still to be read: else another run, or a Member, has decided it meanwhile.
+      // The verdict is the job's own table, read in this transaction: `internal()` reads outside it.
+      const still = await write.selectFrom('capture').select(['claim', 'status', 'kind']).where('id', '=', capture.id).executeTakeFirst()
+      const current = await trx.selectFrom('subject_verdict').select('verdict').where('id', '=', verdictId).executeTakeFirst()
+      if (still?.claim !== run.id || still.kind !== UNMATCHED || (still.status !== 'new' && still.status !== 'ignored') || (current?.verdict !== 'read' && !included)) return
       // The Area's own tables, as the same Member, in the same transaction.
       const areaWrite = visibility.writerIn(viewer, trx)
       const fields = await extraction.check(reply?.complete ? answerOf(reply.text, extraction.answers) : undefined, { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
-      await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: reply ? `model:${reply.model}` : null, verdict_id: verdict.id })
+      await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: reply ? `model:${reply.model}` : null, verdict_id: verdictId, claim: null, claimed_until: null })
       const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, areaWrite)
       await write.update('capture', capture.id, { status })
+      // CAP-24, with the Capture's outcome: a reading that was not placed is not counted (review finding 8).
+      if (reply) await trx.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdictId).execute()
     })
   }
 
   jobs.define('hourly-mail', async () => {
+    const run: Run = { id: newId(), until: now() + RUN_MS, budget: { calls: RUN_CALLS }, unclear: new Set() }
     const tracked = await internal.selectFrom('tracked_sender').select(['address', 'area']).execute()
-    // Mail set aside under a verdict a Member has since turned to "read" is read again.
-    const revived = (await internal.selectFrom('subject_verdict').select('id').where('verdict', '=', 'read').execute()).map((v) => v.id)
+    // Mail set aside under a verdict a Member has since turned to "read" is read again: only a Member turns one to "read".
+    const revived = (await internal.selectFrom('subject_verdict').select('id').where('verdict', '=', 'read').where('decided_by', '=', 'member').execute()).map((v) => v.id)
     const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).execute()
     try {
       for (const member of members) {
         const viewer = await viewerOf(db, member)
         const scoped = visibility.scoped<Tables>(viewer)
         const names = (await scoped.selectFrom('person').select('name').execute()).map((p) => p.name)
-        const waiting = await scoped
-          .selectFrom('capture')
-          .select(['id', 'raw_text', 'included'])
-          .where('kind', '=', UNMATCHED)
-          .where('person_id', '=', member.personId)
-          .where((eb) => eb.or([eb('status', '=', 'new'), ...(revived.length ? [eb.and([eb('status', '=', 'ignored'), eb('verdict_id', 'in', revived)])] : [])]))
-          .orderBy('id')
-          .execute()
-        for (const capture of waiting) await handle(capture, member, viewer, names, tracked)
+        // A page at a time, by id, so a backfill of thousands never loads every body at once (review finding 10).
+        for (let after = ''; ; ) {
+          const page = await scoped
+            .selectFrom('capture')
+            .select(['id', 'raw_text', 'included'])
+            .where('kind', '=', UNMATCHED)
+            .where('person_id', '=', member.personId)
+            .where('id', '>', after)
+            .where((eb) => eb.or([eb('status', '=', 'new'), ...(revived.length ? [eb.and([eb('status', '=', 'ignored'), eb('verdict_id', 'in', revived)])] : [])]))
+            .orderBy('id')
+            .limit(PAGE)
+            .execute()
+          for (const capture of page) await handle(run, capture, member, viewer, names, tracked)
+          if (page.length < PAGE) break
+          after = page[page.length - 1]!.id
+        }
       }
     } catch (e) {
+      if (e instanceof RunOver) return log('The hourly job reached its limit for one run; the rest of the mail no rule read waits for the next run.')
       if (!(e instanceof Unavailable)) throw e
       log(`${e.message} Mail no rule read waits for the next run.`)
     }

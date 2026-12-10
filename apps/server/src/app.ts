@@ -64,7 +64,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   core.declare(reviewTables)
   core.declare(documentTables)
   // CAP-21: the mail no rule read, once an hour.
-  await hourlyJob({ db, visibility, capturing, models, jobs, log })
+  await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
