@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -14,8 +14,8 @@ const PASSWORD = 'made-up backup words, kept in a password manager'
 const CLI = join(import.meta.dirname, '../../cli.ts')
 
 /** `almirah restore …`, as the operator runs it, typing the backup password. */
-function restore(args: string[], { dataDir, keysDir, rclone, password = PASSWORD }: { dataDir: string; keysDir: string; rclone: string; password?: string }) {
-  const run = spawnSync(process.execPath, [CLI, 'restore', ...args], { input: `${password}\n`, encoding: 'utf8', env: { PATH: process.env.PATH, DATA_DIR: dataDir, KEYS_DIR: keysDir, RCLONE: rclone, TZ: 'Asia/Kolkata' }, timeout: 60_000 })
+function restore(args: string[], { dataDir, keysDir, rclone, password = PASSWORD, home = mkdtempSync(join(tmpdir(), 'almirah-home-')) }: { dataDir: string; keysDir: string; rclone: string; password?: string; home?: string }) {
+  const run = spawnSync(process.execPath, [CLI, 'restore', ...args], { input: `${password}\n`, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, DATA_DIR: dataDir, KEYS_DIR: keysDir, RCLONE: rclone, TZ: 'Asia/Kolkata' }, timeout: 60_000 })
   return { status: run.status, out: run.stdout + run.stderr }
 }
 
@@ -126,4 +126,16 @@ test('restore refuses to replace a database without --force, and a restore that 
   expect(readFileSync(join(s.dataDir, aside, 'almirah.db'), 'utf8')).toBe('made-up newer database')
   expect(readFileSync(join(s.dataDir, 'almirah.db')).subarray(0, 15).toString()).toBe('SQLite format 3')
   expect(readdirSync(s.dataDir).filter((entry) => entry.startsWith('.restore-'))).toEqual([])
+}, 60_000)
+
+test('without --config, restore finds the remote in the operator\'s own rclone config, as rclone itself would (review finding 12, OPS-24)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  const home = mkdtempSync(join(tmpdir(), 'almirah-home-'))
+  mkdirSync(join(home, '.config', 'rclone'), { recursive: true })
+  writeFileSync(join(home, '.config', 'rclone', 'rclone.conf'), '[usb]\ntype = local\n')
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-restored-'))
+  const restored = restore(['--from', `usb:${remote}`], { dataDir, keysDir: join(dataDir, '..', 'keys-' + Date.now()), rclone, home })
+  expect(restored.status, restored.out).toBe(0)
+  expect(existsSync(join(dataDir, 'almirah.db'))).toBe(true)
 }, 60_000)

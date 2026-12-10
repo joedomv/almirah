@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { MAX_FILE } from '../documents/documents.ts'
 import { SafeError } from '../safe-error.ts'
 
 /** The crypt remote everything goes through (OPS-15), and the remote it wraps. Named so no operator's own remote clashes. */
@@ -10,6 +11,8 @@ export interface RcloneOptions {
   bin: string
   /** Each run is killed after this long, so a hung target never holds anything for longer (OPS-23). */
   timeoutMs: number
+  /** The most a run may print: a Document's file or a listing. Past it the run is stopped. The Document size limit by default. */
+  maxBytes?: number
 }
 
 /**
@@ -35,18 +38,25 @@ export function parseConfig(text: string): Record<string, string> | undefined {
  * `RCLONE_CONFIG_<REMOTE>_<KEY>` variables, the backup password obscured as crypt's `password`. Nothing of the server's
  * own environment is passed on but `PATH`, `HOME` and `NODE_ENV`.
  */
-export function createRclone({ bin, timeoutMs }: RcloneOptions) {
+export function createRclone({ bin, timeoutMs, maxBytes = MAX_FILE }: RcloneOptions) {
   const run = (args: string[], env: Record<string, string>, input?: Buffer | string): Promise<Buffer> =>
     new Promise((resolve, reject) => {
-      const child = spawn(bin, ['--quiet', ...args], { env: { NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '/tmp', RCLONE_CONFIG: env.RCLONE_CONFIG ?? '/nonexistent/rclone.conf', ...env }, stdio: ['pipe', 'pipe', 'ignore'] })
+      const child = spawn(bin, ['--quiet', ...args], { env: { NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '/tmp', ...env }, stdio: ['pipe', 'pipe', 'ignore'] })
       const out: Buffer[] = []
-      // At the time limit the run is over, whether or not the process, or one it started, has let go of its pipes.
-      const timer = setTimeout(() => {
+      let size = 0
+      // The run is over at the time or size limit, whether or not the process, or one it started, has let go of its pipes.
+      const stop = (why: string) => {
+        clearTimeout(timer)
         child.kill('SIGKILL')
         child.stdout.destroy()
-        reject(new SafeError(`rclone ${args[0]} was stopped after ${Math.round(timeoutMs / 1000)} s.`))
-      }, timeoutMs)
-      child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
+        reject(new SafeError(`rclone ${args[0]} was stopped: ${why}.`))
+      }
+      const timer = setTimeout(() => stop(`it ran for more than ${Math.round(timeoutMs / 1000)} s`), timeoutMs)
+      child.stdout.on('data', (chunk: Buffer) => {
+        size += chunk.length
+        if (size > maxBytes) return stop(`it printed more than ${maxBytes} bytes`)
+        out.push(chunk)
+      })
       // rclone's own messages are not kept: a remote's error can quote its configuration.
       child.on('error', (e) => {
         clearTimeout(timer)
@@ -71,9 +81,10 @@ export function createRclone({ bin, timeoutMs }: RcloneOptions) {
   return {
     run,
     /** A target as the server keeps it: its configuration, the folder on it, and the backup password. */
+    // No config file is read for a target the server keeps: its configuration is all in the environment.
     target: (config: Record<string, string>, folder: string, password: string) =>
-      safe(`${TARGET}:${folder}`, password, Object.fromEntries(Object.entries(config).map(([key, value]) => [`RCLONE_CONFIG_${TARGET.toUpperCase()}_${key.toUpperCase()}`, value]))),
-    /** A target as the operator names it for restore: a remote in their own rclone config file (OPS-24). */
+      safe(`${TARGET}:${folder}`, password, Object.fromEntries([['RCLONE_CONFIG', '/nonexistent/rclone.conf'], ...Object.entries(config).map(([key, value]) => [`RCLONE_CONFIG_${TARGET.toUpperCase()}_${key.toUpperCase()}`, value])])),
+    /** A target as the operator names it for restore: a remote in their own rclone config file, else rclone's usual one (OPS-24). */
     operator: (remote: string, password: string, configFile?: string) => safe(remote, password, configFile ? { RCLONE_CONFIG: configFile } : {}),
   }
 }
