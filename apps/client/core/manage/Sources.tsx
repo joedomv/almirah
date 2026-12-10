@@ -2,7 +2,8 @@ import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { api, refusal } from '../api'
-import { Body, Button, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
+import type { ReviewView } from '../review/Review'
+import { Body, Button, Field, Problem, Screen, size, Toggle, useNewest, useSubmit } from '../ui'
 
 interface Connection {
   personId: string
@@ -59,11 +60,12 @@ const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
  * A Limited Member sees only their own Gmail: the guide and the Tracked senders are a Full Member's (CAP-33).
  * `open` sends the Member to Google's consent screen; `outcome` is what the server said when Google sent them back: `confirm` or `failed`.
  * Each Tracked sender lists its subjects and what became of their mail; a Full Member reads or ignores a subject (CAP-21, CAP-24).
- * shortcut: no discovery switch yet; it arrives with #46.
+ * A Full Member turns discovery of new senders in their own Gmail off or on (CAP-28); it never runs for a Limited Member (CAP-33).
  */
 export function Sources({ personId, full, open = Linking.openURL, outcome }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string }) {
   const [gmail, setGmail] = useState<{ connections: Connection[]; pending: string | null; clientSet: boolean; redirectUri: string }>()
   const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
+  const [discovery, setDiscovery] = useState<boolean>()
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [address, setAddress] = useState('')
@@ -74,13 +76,14 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
   const load = useCallback(
     () =>
       newest(
-        Promise.all([api().api.sources.gmail.$get(), api().api.sources.senders.$get()]).then(async ([g, s]) => {
-          if (!g.ok || !s.ok) throw new Error()
-          return [await g.json(), await s.json()] as const
+        Promise.all([api().api.sources.gmail.$get(), api().api.sources.senders.$get(), api().api.sources.discovery.$get()]).then(async ([g, s, d]) => {
+          if (!g.ok || !s.ok || !d.ok) throw new Error()
+          return [await g.json(), await s.json(), await d.json()] as const
         }),
-        ([g, s]) => {
+        ([g, s, d]) => {
           setGmail(g)
           setSenders(s)
+          setDiscovery(d.on)
         },
         () => setProblem('Sources could not be loaded.'),
       ),
@@ -131,6 +134,8 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
   // A Member's verdict for a subject: the model is not asked about it again; mail set aside under it is read at the next run.
   const decide = (id: string, verdict: 'read' | 'ignore') =>
     change(async () => ((await api().api.sources.verdicts[':id'].$patch({ param: { id }, json: { verdict } })).ok ? null : 'The verdict could not be saved. Try again.'))
+
+  const discover = (on: boolean) => change(async () => ((await api().api.sources.discovery.$put({ json: { on } })).ok ? null : 'Discovery could not be changed. Try again.'))
 
   const mine = gmail?.connections.find((c) => c.personId === personId)
   const steps = [
@@ -199,6 +204,12 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
       ) : (
         <Button label="Connect my Gmail" onPress={connect} disabled={busy || !gmail?.clientSet} />
       )}
+      {full && discovery !== undefined && (
+        <>
+          <Toggle label="Suggest new senders from my Gmail" value={discovery} onChange={discover} disabled={busy} />
+          <Body>Once a day, the sender and subject of your new mail, never its body, are checked for banks and other finance senders no one Tracks yet. A likely one is suggested to you alone in Notifications.</Body>
+        </>
+      )}
 
       {full && (
         <>
@@ -264,6 +275,50 @@ export function GmailNotice({ personId }: { personId: string }) {
       <Link href="/manage/sources" accessibilityLabel="Reconnect Gmail">
         <Body>Reconnect Gmail</Body>
       </Link>
+    </View>
+  )
+}
+
+/** A sender discovery suggested from the Member's own inbox (CAP-27): who it is, the subjects it was seen with, and three answers. */
+export const SenderReview: ReviewView = ({ item, onDecided }) => {
+  const [found, setFound] = useState<{ address: string; area: string; subjects: string[] }>()
+  const [loadProblem, setLoadProblem] = useState<string | null>(null)
+  const newest = useNewest()
+  const { busy, problem, submit } = useSubmit()
+
+  useEffect(() => {
+    const answer = api()
+      .api.sources.discovered[':id'].$get({ param: { id: item.id } })
+      .then(async (res) => {
+        if (!res.ok) throw new Error()
+        return res.json()
+      })
+    newest(answer, setFound, () => setLoadProblem('This suggestion could not be loaded.'))
+  }, [item.id, newest])
+
+  if (!found) return <Problem>{loadProblem}</Problem>
+  const answer = (said: 'track' | 'ignore' | 'later') =>
+    submit(async () => {
+      const res = await api().api.sources.discovered[':id'].$post({ param: { id: item.id }, json: { answer: said } })
+      if (!res.ok) return (await refusal(res)) ?? 'The answer could not be saved. Try again.'
+      onDecided()
+      return null
+    })
+  return (
+    <View style={{ gap: 8 }}>
+      <Body>{`${found.address} may send ${found.area} mail. Seen in your Gmail with these subjects:`}</Body>
+      <View role="list" aria-label={`Subjects from ${found.address}`} style={{ gap: 4, paddingLeft: 16 }}>
+        {found.subjects.map((subject) => (
+          <View role="listitem" key={subject}>
+            <Body>{subject}</Body>
+          </View>
+        ))}
+      </View>
+      <Body>Track it to read its mail from every connected Gmail. Ignore it and it is not suggested again; ask later and it may be suggested again in 30 days.</Body>
+      <Button label={`Track ${found.address}`} onPress={() => answer('track')} disabled={busy} />
+      <Button label={`Ignore ${found.address}`} onPress={() => answer('ignore')} disabled={busy} />
+      <Button label={`Ask later about ${found.address}`} onPress={() => answer('later')} disabled={busy} />
+      <Problem>{problem}</Problem>
     </View>
   )
 }
