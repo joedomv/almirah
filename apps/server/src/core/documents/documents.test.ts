@@ -303,3 +303,17 @@ test('a long name is cut between characters, never inside one, so its download s
   expect(file.status).toBe(200)
   expect(decodeURIComponent(file.headers.get('content-disposition')!.split("''")[1]!)).toBe(listed)
 })
+
+test('an upload is a Source: refused, and nothing kept, until a backup target exists or "later" was chosen (APP-26, #55 review finding 3)', async () => {
+  const s = await start()
+  await s.db.updateTable('almirah').set({ backups_later: 0 }).execute()
+  for (const as of [s.signedIn, s.asRavi]) {
+    const res = await s.upload(as, await madeUpPdf('Made-up statement'), 'statement.pdf')
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: expect.stringContaining('Manage → Backups'), needs: 'backups' })
+  }
+  expect(await s.db.selectFrom('document').select('id').execute()).toEqual([])
+  expect(await s.db.selectFrom('capture').select('id').execute()).toEqual([])
+  await s.app.request('/api/backups/later', s.signedIn({ method: 'POST' }))
+  expect((await s.upload(s.signedIn, await madeUpPdf('Made-up statement'), 'statement.pdf')).status).toBe(201)
+})

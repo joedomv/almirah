@@ -26,7 +26,7 @@ test('connecting Gmail is refused until a backup target is chosen or "later" is 
   expect(await s.state()).toBe('none')
   const refused = await s.app.request('/api/sources/gmail/connect', s.signedIn(jsonInit('POST')))
   expect(refused.status).toBe(409)
-  expect(await refused.json()).toEqual({ error: expect.stringContaining('Manage → Backups') })
+  expect(await refused.json()).toEqual({ error: expect.stringContaining('Manage → Backups'), needs: 'backups' })
 
   expect((await s.app.request('/api/backups/later', s.signedIn(jsonInit('POST')))).status).toBe(204)
   expect(await s.state()).toBe('later')

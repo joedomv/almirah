@@ -8,6 +8,7 @@ import { MAX_FILE, Unfit, type Checked, type Documents, type DocumentTables } fr
 import type { Database, Db } from '../db/open.ts'
 import type { Models } from '../ai/models.ts'
 import type { Jobs } from '../jobs/jobs.ts'
+import { backupsFirst } from '../backups/first.ts'
 import { anyone } from '../people/roles.ts'
 import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
@@ -98,7 +99,6 @@ export const historyLoading = (jobs: Jobs) => async (personId: string, connectio
 /** The connection a fetch started with is gone, or its Member has left: the work stops, and nothing is written. */
 class Gone extends SafeError {}
 
-const notChosen = 'No Source can be connected before backups are set up: a Full Member must choose a backup target in Manage → Backups, or choose "later" there.'
 
 export interface SourcesOptions {
   db: Db
@@ -379,7 +379,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       })
       // CAP-1: where to send the Member to agree. Google sends them back to the callback below.
       .post('/gmail/connect', core.signedIn<SourcesTables>(), async (c) => {
-        if (!(await backupsChosen())) return c.json({ error: notChosen }, 409)
+        if (!(await backupsChosen())) return c.json(backupsFirst, 409)
         const client = await googleClient()
         if (!client) return c.json({ error: 'Gmail cannot be connected yet: a Full Member must first follow the Google setup guide in Manage → Sources.' }, 409)
         if (!googleAccepts(originOf(c.req.url))) {
@@ -416,7 +416,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       // CAP-1: the Member confirms the account waiting for them. Only this keeps the token and starts fetching.
       .post('/gmail/confirm', core.signedIn<SourcesTables>(), async (c) => {
         const { viewer } = c.var
-        if (!(await backupsChosen())) return c.json({ error: notChosen }, 409)
+        if (!(await backupsChosen())) return c.json(backupsFirst, 409)
         const waiting = pendingFor(viewer.personId)
         pending.delete(viewer.personId)
         if (!waiting) return c.json({ error: 'No Gmail account is waiting to be connected. Connect Gmail again.' }, 404)

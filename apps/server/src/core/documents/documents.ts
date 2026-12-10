@@ -1,3 +1,4 @@
+import { backupsFirst } from '../backups/first.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -243,7 +244,8 @@ export type Documents = ReturnType<typeof createDocuments>
  * `/api/documents`: upload (CAP-29), list, a Document's bytes, and giving a PDF password (CAP-31).
  * Holds the database only to keep a password in the same transaction as the Documents it opens.
  */
-export function documentsRoutes({ core, db, visibility, documents, secrets }: { core: Core; db: Db; visibility: Visibility; documents: Documents; secrets: Secrets }) {
+/** `backupsChosen`: whether a Full Member has chosen a backup target or "later"; until then nothing is uploaded (APP-26). */
+export function documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen }: { core: Core; db: Db; visibility: Visibility; documents: Documents; secrets: Secrets; backupsChosen: () => Promise<boolean> }) {
   const tooLarge = bodyLimit({ maxSize: MAX_FILE + 64 * 1024, onError: (c) => c.json({ error: 'The file is larger than 25 MB.' }, 413) })
   // A password is at most 200 characters: its request is refused before it is read when it could not be one.
   const shortBody = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: 'Type the password that opens the PDF.' }, 413) })
@@ -261,6 +263,8 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
       .post(
         '/',
         core.signedIn<DocumentTables>(),
+        // APP-26: an upload is a Source: refused before backups are chosen, before its body is read (#55 review finding 3).
+        async (c, next) => (await backupsChosen()) ? next() : c.json(backupsFirst, 409),
         tooLarge,
         validator('form', (form, c) => {
           const file = form.file
