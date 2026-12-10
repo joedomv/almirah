@@ -77,7 +77,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 - **TXN-29** Amounts are whole minor units with an ISO currency code. v1 is built and tested for INR and USD.
 - **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date. (Built as, #44: a rate is an exact decimal, applied without floating point, halves rounding away from zero, so a purchase and its full refund cancel. Until exchange rates arrive with #57, no rate is known, so the spending total lists each foreign currency's amount apart, as not converted, and never guesses it into the total.)
-- **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender. (Built as, #44 and #50: grouped by Account, Spender, Category or Payee; a Category the Viewer cannot name counts as Uncategorised.)
+- **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender. (Built as, #44 and #50: grouped by Account, Spender, Category or Payee; a refund counts against its purchase's Category and Payee as they are now.)
 
 ## Data
 

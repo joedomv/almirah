@@ -117,7 +117,7 @@ One occurrence of a Bill, with a due date, an expected amount and a status: upco
 _Avoid_: Instance, installment, period
 
 **Payee**:
-The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees. A Payee is a person or a business.
+The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees. A Payee is a person, a business, or not yet known. Payees are kept apart by privacy: a Private Account's Transactions use their Owner's Private Payees, all others the Almirah's shared ones, so one shop can be a Payee on each side.
 _Avoid_: Merchant, vendor, counterparty, beneficiary
 
 **Payee alias**:
