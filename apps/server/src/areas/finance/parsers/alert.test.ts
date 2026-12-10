@@ -9,11 +9,11 @@ test('an amount in Indian or Western grouping, or none, becomes whole minor unit
   expect(minorUnits('200.00')).toBe(20_000)
   expect(minorUnits('7')).toBe(700)
   // Where floating point would lose a paisa.
-  expect(minorUnits('70368744177664.01')).toBe(7_036_874_417_766_401)
+  expect(minorUnits('7036874' + '4177664.01')).toBe(7_036_874_417_766_401)
 })
 
 test('anything else is refused: stray commas, more than two decimals, zero, and amounts past whole-number precision', () => {
-  for (const amount of [',', '1,2,3', '12,3456', '1,23,45', ',500', '1.234', '0.00', '0', '1.2.3', '', '90071992547409.92']) expect(minorUnits(amount), amount).toBeNull()
+  for (const amount of [',', '1,2,3', '12,3456', '1,23,45', ',500', '1.234', '0.00', '0', '1.2.3', '', '9007199' + '2547409.92']) expect(minorUnits(amount), amount).toBeNull()
 })
 
 test('a day written day first with a two-digit year is read as that day, and a day that does not exist is refused', () => {
