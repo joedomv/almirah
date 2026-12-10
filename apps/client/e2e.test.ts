@@ -1,4 +1,4 @@
-import { createFakeGoogle, hdfcUpiDebit, iciciCardPayment, madeUpPdf, startSignedIn } from '@almirah/server/test-support'
+import { createFakeGoogle, hdfcUpiDebit, iciciCardPayment, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -22,6 +22,8 @@ beforeAll(async () => {
   const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
   const build = spawnSync('pnpm', ['exec', 'expo', 'export', '--platform', 'web', '--output-dir', clientDir], { cwd: import.meta.dirname, encoding: 'utf8' })
   if (build.status !== 0) throw new Error(`The web app did not build:\n${build.stdout}\n${build.stderr}`)
+  // Backups go through a real rclone, to a local folder.
+  await testRclone()
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
   server = await startSignedIn(undefined, clientDir, undefined, google.fetch)
   ;({ origin, close } = await server.listen())
@@ -407,3 +409,35 @@ test('a Member drops a locked PDF, is asked for its password, gives it, and sees
   expect(document.textContent).toContain('Uploaded')
   await documents.see('Download made-up-locked.pdf')
 })
+
+test('a Full Member sets the backup password, adds a target and backs up now, and Home stops warning (OPS-14 to OPS-18, APP-26)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  // The test server starts with "later" chosen, so Home warns.
+  const home = await asha.open('/')
+  await home.see(/Backups are not set up/)
+
+  const backups = await asha.open('/manage/backups')
+  await backups.type('Backup password', 'made-up backup words')
+  await backups.press('switch', 'I have saved this password somewhere safe, such as a password manager')
+  await backups.press('button', 'Set the backup password')
+  await backups.see('The backup password is set. It is never shown again, and cannot be changed.')
+  await backups.type('Name of the target', 'Made-up USB disk')
+  await backups.type('Folder on the target', mkdtempSync(join(tmpdir(), 'almirah-remote-')))
+  await backups.type('The remote, as rclone config shows it', 'type = local')
+  await backups.press('button', 'Add the target')
+  await backups.see('No snapshot yet')
+  await backups.press('button', 'Back up now')
+  await vi.waitFor(async () => {
+    await server.backups.idle()
+    expect(await server.db.selectFrom('backup_target').select('last_snapshot_at').executeTakeFirst()).toEqual({ last_snapshot_at: expect.any(Number) })
+  }, { timeout: 20_000 })
+  const after = await asha.open('/manage/backups')
+  await after.see(/^Last snapshot: /)
+  await after.see('Working')
+
+  const settled = await asha.open('/')
+  await settled.heading('The Example Family')
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  expect(settled.text()).not.toContain('Backups are not set up')
+}, 120_000)
