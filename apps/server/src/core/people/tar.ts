@@ -12,7 +12,7 @@ export function tarHeader(name: string, size: number): Uint8Array {
   put('0000000\0', 108)
   put('0000000\0', 116)
   put(`${size.toString(8).padStart(11, '0')}\0`, 124)
-  put('00000000000\0', 136)
+  put(`${'0'.repeat(11)}\0`, 136)
   // The checksum is summed with its own field as spaces, then written as six octal digits, a NUL and a space.
   put('        ', 148)
   put('0', 156)
