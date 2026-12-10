@@ -25,6 +25,7 @@ beforeAll(async () => {
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
   server = await startSignedIn(undefined, clientDir, undefined, google.fetch)
   ;({ origin, close } = await server.listen())
+  google.register(`${origin}/api/sources/gmail/callback`)
 }, 300_000)
 afterAll(() => close())
 
@@ -174,8 +175,10 @@ test('a Member follows the Google setup guide, tracks a built-in sender, connect
   await expect.poll(() => asha.opened.length, { timeout: 20_000 }).toBe(1)
   const consent = new URL(asha.opened[0]!)
   expect(consent.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/gmail.modify')
-  const back = await asha.open(`/api/sources/gmail/callback?${new URLSearchParams({ state: consent.searchParams.get('state') ?? '', code: google.consent('asha@example.test') })}`)
-  await back.see('Gmail is connected. Mail from Tracked senders is being fetched.')
+  const back = await asha.open(`/api/sources/gmail/callback?${new URLSearchParams({ state: consent.searchParams.get('state') ?? '', code: google.consent('asha@example.test', consent.href) })}`)
+  // Nothing is connected until she says it is the account she meant (CAP-1).
+  await back.see('Connect asha@example.test to Almirah? Only mail from Tracked senders is read.')
+  await back.press('button', 'Connect asha@example.test')
   await back.see('Asha Example: connected as asha@example.test')
 
   // The job runner fetches the Tracked sender's mail and labels it; nothing else is fetched.

@@ -18,7 +18,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as unknown[], builtIn = [hdfc] } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as unknown[], builtIn = [hdfc], pending = null as string | null } = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -26,9 +26,19 @@ function server({ connections = [asha], clientSet = true, senders = [] as unknow
     const body = ['POST', 'PUT'].includes(request.method) ? await request.text() : ''
     calls.push(`${request.method} ${path}${body ? ' ' + body : ''}`)
     if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
-    if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
+    if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
     if (path === '/api/sources/gmail/connect') return Response.json({ url: consent })
+    if (path === '/api/sources/gmail/confirm') {
+      connections = [{ ...asha, address: pending ?? '' }]
+      const address = pending
+      pending = null
+      return Response.json({ address })
+    }
+    if (path === '/api/sources/gmail/pending') {
+      pending = null
+      return new Response(null, { status: 204 })
+    }
     if (request.method === 'DELETE') {
       connections = connections.map((c) => ({ ...c, status: 'disconnected' }))
       return new Response(null, { status: 204 })
@@ -135,3 +145,21 @@ test('a Limited Member sees only their own Gmail to connect: the guide, the Goog
   fireEvent.click(screen.getByRole('button', { name: 'Connect my Gmail' }))
   await vi.waitFor(() => expect(opened).toEqual([consent]))
 })
+
+test('back from Google, the Member is asked to confirm the account that was agreed to, and can discard it (CAP-1)', async () => {
+  const calls = server({ connections: [], pending: 'someone-else@example.test' })
+  render(<Sources personId="p1" full open={() => {}} outcome="confirm" />)
+  expect(await screen.findByText('Connect someone-else@example.test to Almirah? Only mail from Tracked senders is read.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard this account' }))
+  await vi.waitFor(() => expect(screen.queryByText(/Connect someone-else@example.test/)).toBeNull())
+  expect(calls).toContain('DELETE /api/sources/gmail/pending')
+})
+
+test('confirming connects the account (CAP-1)', async () => {
+  const calls = server({ connections: [], pending: 'asha@example.test' })
+  render(<Sources personId="p1" full open={() => {}} outcome="confirm" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect asha@example.test' }))
+  expect(await screen.findByText('Asha Example: connected as asha@example.test')).toBeTruthy()
+  expect(calls).toContain('POST /api/sources/gmail/confirm')
+})
+

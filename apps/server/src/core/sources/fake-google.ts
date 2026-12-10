@@ -8,7 +8,7 @@ interface Message {
   threadId: string
   labelIds: string[]
   internalDate: string
-  payload: unknown
+  payload: { headers: { name: string; value: string }[] } & Record<string, unknown>
   from: string
 }
 
@@ -38,14 +38,32 @@ const base64url = (text: string) => Buffer.from(text, 'utf8').toString('base64ur
 // Gmail writes a nested label such as "Almirah/Skip" as `label:almirah-skip` in a search.
 const searchName = (label: string) => label.toLowerCase().replace(/[/ ]/g, '-')
 
-export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercontent.example', clientSecret = 'made-up-client-secret' } = {}) {
+/** What `intercept` is shown of each Gmail call. */
+export interface Call {
+  method: string
+  /** The path after `/gmail/v1/users/me/`, such as `messages/fake1`, or `token` and `profile`. */
+  path: string
+  /** For messages.get: `full` or `metadata`. */
+  format?: string
+  /** The mailbox it is for, when known. */
+  address?: string
+}
+
+// Google takes only redirect URIs registered for the client, matched exactly (OAuth 2.0 for web server apps).
+const REGISTERED = ['http://localhost/api/sources/gmail/callback', 'https://almirah.example.test/api/sources/gmail/callback']
+
+export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercontent.example', clientSecret = 'made-up-client-secret', redirectUris = [...REGISTERED] } = {}) {
   const mailboxes = new Map<string, Mailbox>()
-  const codes = new Map<string, string>() // authorization code -> address
+  const codes = new Map<string, { address: string; redirectUri: string }>() // authorization code -> who agreed, and where it was sent
   const refreshTokens = new Map<string, string>() // refresh token -> address
   const accessTokens = new Map<string, string>() // access token -> address
   /** Every request made, as `METHOD path?query`. Acceptance 2 reads it. */
   const calls: string[] = []
   let issued = 0
+  // Extra ids a mailbox's search returns whatever the query: Gmail's search is not to be trusted alone (CAP-10).
+  const alsoFound = new Map<string, string[]>()
+  /** Runs before each call is answered. It may change the mailbox, or return an answer to send instead. */
+  let intercept: (call: Call) => Response | undefined | Promise<Response | undefined> = () => undefined
 
   const mailbox = (address: string) => {
     let box = mailboxes.get(address)
@@ -88,8 +106,12 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       const form = new URLSearchParams(await request.text())
       if (form.get('client_id') !== clientId || form.get('client_secret') !== clientSecret) return json({ error: 'invalid_client', error_description: 'Unauthorized' }, 401)
       const grant = form.get('grant_type')
-      const address = grant === 'authorization_code' ? codes.get(form.get('code') ?? '') : grant === 'refresh_token' ? refreshTokens.get(form.get('refresh_token') ?? '') : undefined
+      const code = codes.get(form.get('code') ?? '')
+      if (grant === 'authorization_code' && code && code.redirectUri !== form.get('redirect_uri')) return json({ error: 'redirect_uri_mismatch', error_description: 'Bad Request' }, 400)
+      const address = grant === 'authorization_code' ? code?.address : grant === 'refresh_token' ? refreshTokens.get(form.get('refresh_token') ?? '') : undefined
       if (!address) return json({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }, 400)
+      const replaced = await intercept({ method: 'POST', path: 'token', address })
+      if (replaced) return replaced
       const access_token = `made-up-access-${++issued}`
       accessTokens.set(access_token, address)
       const common = { access_token, expires_in: 3599, scope: 'https://www.googleapis.com/auth/gmail.modify', token_type: 'Bearer' }
@@ -107,6 +129,8 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
     }
     const box = mailbox(address)
     const path = url.pathname.slice('/gmail/v1/users/me/'.length)
+    const replaced = await intercept({ method: request.method, path, format: url.searchParams.get('format') ?? undefined, address })
+    if (replaced) return replaced
 
     if (path === 'profile') return json({ emailAddress: address, messagesTotal: box.messages.length, threadsTotal: box.messages.length, historyId: '1001' })
     if (path === 'labels' && request.method === 'GET') return json({ labels: box.labels.map((l) => ({ ...l, messageListVisibility: 'show', labelListVisibility: 'labelShow' })) })
@@ -116,7 +140,12 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       return json({ id: labelId(box, name), name, type: 'user', messageListVisibility: 'show', labelListVisibility: 'labelShow' })
     }
     if (path === 'messages' && request.method === 'GET') {
-      const found = box.messages.filter((m) => matches(box, m, url.searchParams.get('q') ?? ''))
+      // `labelIds`: messages carrying every one of them.
+      const labelIds = url.searchParams.getAll('labelIds')
+      const found = [
+        ...box.messages.filter((m) => matches(box, m, url.searchParams.get('q') ?? '') && labelIds.every((l) => m.labelIds.includes(l))),
+        ...(alsoFound.get(address) ?? []).flatMap((extra) => box.messages.filter((m) => m.id === extra)),
+      ].filter((m, i, all) => all.indexOf(m) === i)
       const max = Number(url.searchParams.get('maxResults') ?? 100)
       const from = Number(url.searchParams.get('pageToken') ?? 0)
       const page = found.slice(from, from + max).map(({ id, threadId }) => ({ id, threadId }))
@@ -128,8 +157,12 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
     const message = box.messages.find((m) => m.id === id)
     if (id && !message) return json({ error: { code: 404, message: 'Requested entity was not found.' } }, 404)
     if (message && !action && request.method === 'GET') {
-      const { from: _from, ...resource } = message
-      return json({ ...resource, snippet: '', historyId: '1001', sizeEstimate: 1024 })
+      const { from: _from, payload, ...resource } = message
+      // format=metadata: the headers asked for, no body (users.messages.get, Format).
+      const wanted = url.searchParams.getAll('metadataHeaders').map((h) => h.toLowerCase())
+      const metadata = (part: { headers: { name: string; value: string }[] }) => ({ mimeType: 'multipart/alternative', headers: part.headers.filter((h) => wanted.includes(h.name.toLowerCase())) })
+      const shown = url.searchParams.get('format') === 'metadata' ? metadata(payload) : payload
+      return json({ ...resource, payload: shown, snippet: '', historyId: '1001', sizeEstimate: 1024 })
     }
     if (message && action && request.method === 'POST') {
       const { addLabelIds = [], removeLabelIds = [] }: { addLabelIds?: string[]; removeLabelIds?: string[] } = await request.json()
@@ -144,12 +177,35 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
     clientSecret,
     fetch,
     calls,
-    /** What Google does when the person agrees on its consent screen: a code to send to the redirect URI. */
-    consent(address: string) {
+    /**
+     * What Google does when a person agrees on the consent screen at `consentUrl` as `address`: a code for the redirect URI
+     * it names, which must be one registered for the client. Throws as Google refuses an unregistered one.
+     */
+    consent(address: string, consentUrl: string) {
+      const redirectUri = new URL(consentUrl).searchParams.get('redirect_uri') ?? ''
+      if (!redirectUris.includes(redirectUri)) throw new Error(`Google: redirect_uri_mismatch for ${redirectUri}`)
       const code = `made-up-code-${++issued}`
-      codes.set(code, address)
+      codes.set(code, { address, redirectUri })
       mailbox(address)
       return code
+    },
+    /** Registers one more redirect URI for the client, as a self-hoster does in Google Cloud. */
+    register(redirectUri: string) {
+      redirectUris.push(redirectUri)
+    },
+    /** Makes `address`'s search also return message `id`, whatever was asked. */
+    alsoFind(address: string, id: string) {
+      alsoFound.set(address, [...(alsoFound.get(address) ?? []), id])
+    },
+    /** Sets what runs before each call is answered; see `Call`. */
+    intercept(run: typeof intercept) {
+      intercept = run
+    },
+    /** Adds a label, by name, to a message. */
+    label(address: string, id: string, name: string) {
+      const box = mailbox(address)
+      const message = box.messages.find((m) => m.id === id)
+      if (message) message.labelIds.push(labelId(box, name))
     },
     /** The person removes the Almirah's access in their Google account: every token stops working. */
     revoke(address: string) {
@@ -186,9 +242,9 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       const box = mailbox(address)
       return (box.messages.find((m) => m.id === id)?.labelIds ?? []).map((l) => box.labels.find((label) => label.id === l)?.name ?? l)
     },
-    /** The ids of the messages whose content was fetched (users.messages.get). */
+    /** The ids of the messages whose body was downloaded (users.messages.get with format=full). */
     fetched(): string[] {
-      return calls.flatMap((call) => /^GET gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/([^/?]+)/.exec(call)?.slice(1) ?? [])
+      return calls.flatMap((call) => /^GET gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/([^/?]+)\?format=full/.exec(call)?.slice(1) ?? [])
     },
   }
 }

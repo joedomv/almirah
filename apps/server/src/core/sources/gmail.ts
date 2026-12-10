@@ -1,6 +1,8 @@
 // The calls the Almirah makes to Google: OAuth 2.0 for a web server app, and the Gmail API (ADR 0005).
 // `fetch` is passed in, so tests use the fake in `fake-google.ts`.
 
+import { SafeError } from '../safe-error.ts'
+
 export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 const AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
@@ -9,7 +11,7 @@ const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const TIMEOUT = 30_000
 
 /** Google refused the token: the Member must connect again (CAP-4). */
-export class Rejected extends Error {}
+export class Rejected extends SafeError {}
 
 export interface GoogleClient {
   id: string
@@ -33,7 +35,9 @@ async function token(fetch: typeof globalThis.fetch, client: GoogleClient, grant
   const body: { error?: string } & Partial<Token> = await res.json().catch(() => ({}))
   // invalid_grant: the refresh token was revoked, expired (7 days for a client in Testing), or replaced (OPS-37).
   if (body.error === 'invalid_grant') throw new Rejected('Google no longer accepts this connection.')
-  if (!res.ok || typeof body.access_token !== 'string') throw new Error(`Google's token endpoint answered ${res.status} ${body.error ?? ''}`.trim())
+  // Google's error codes are fixed words, safe to log; anything else it sent is not repeated.
+  const code = typeof body.error === 'string' && /^[a-z_]+$/.test(body.error) ? ` ${body.error}` : ''
+  if (!res.ok || typeof body.access_token !== 'string') throw new SafeError(`Google's token endpoint answered ${res.status}${code}.`)
   return { access_token: body.access_token, expires_in: Number(body.expires_in ?? 0), refresh_token: body.refresh_token }
 }
 
@@ -44,6 +48,12 @@ export const exchangeCode = (fetch: typeof globalThis.fetch, client: GoogleClien
 /** A fresh access token from the refresh token. Throws `Rejected` when Google refuses it. */
 export const refreshAccess = (fetch: typeof globalThis.fetch, client: GoogleClient, refreshToken: string) =>
   token(fetch, client, { grant_type: 'refresh_token', refresh_token: refreshToken })
+
+export interface Message {
+  id: string
+  labelIds?: string[]
+  payload?: MessagePart
+}
 
 export interface MessagePart {
   mimeType?: string
@@ -65,28 +75,35 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
     let res = await send(await access.current())
     if (res.status === 401) res = await send(await access.fresh())
     if (res.status === 401) throw new Rejected('Gmail no longer accepts this connection.')
-    // The path is ours, the body Google's: only the status goes in the error, so no message text reaches a log.
-    if (!res.ok) throw new Error(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${path.split('?')[0]}`)
-    const body: T = await res.json()
-    return body
+    // Only the status and our own path go in an error, so no message text reaches a log (OPS-12).
+    const what = path.split(/[/?]/)[0]
+    if (!res.ok) throw new SafeError(`Gmail answered ${res.status} to ${init.method ?? 'GET'} ${what}.`)
+    try {
+      const body: T = await res.json()
+      return body
+    } catch {
+      throw new SafeError(`Gmail sent an answer that is not JSON (status ${res.status}).`)
+    }
   }
 
   return {
     profile: () => call<{ emailAddress: string }>('profile'),
     labels: () => call<{ labels?: { id: string; name: string }[] }>('labels'),
     createLabel: (name: string) => call<{ id: string; name: string }>('labels', { method: 'POST', body: { name, labelListVisibility: 'labelShow', messageListVisibility: 'show' } }),
-    /** The ids of every message the search finds, page after page. */
-    async search(q: string): Promise<string[]> {
+    /** The ids of every message the search finds, page after page; with `labelIds`, only messages carrying them all. */
+    async search(q: string, labelIds: string[] = []): Promise<string[]> {
       const ids: string[] = []
       let pageToken: string | undefined
       do {
-        const page = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams({ q, maxResults: '100', ...(pageToken ? { pageToken } : {}) })}`)
+        const page = await call<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${new URLSearchParams([['q', q], ['maxResults', '500'], ...labelIds.map((id) => ['labelIds', id]), ...(pageToken ? [['pageToken', pageToken]] : [])])}`)
         ids.push(...(page.messages ?? []).map((m) => m.id))
         pageToken = page.nextPageToken
       } while (pageToken)
       return ids
     },
-    message: (id: string) => call<{ id: string; payload?: MessagePart }>(`messages/${encodeURIComponent(id)}?format=full`),
+    /** A message's labels and its From and Message-ID headers, without its body. */
+    metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`),
+    message: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=full`),
     label: (id: string, labelId: string) => call<unknown>(`messages/${encodeURIComponent(id)}/modify`, { method: 'POST', body: { addLabelIds: [labelId] } }),
   }
 }

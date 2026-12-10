@@ -47,7 +47,7 @@ async function start() {
   visibility.declare({
     note: { owner: 'owner_id', private: 'private', example: { body: 'made-up' } },
     note_line: { inherits: 'note', via: 'note_id', example: { text: 'made-up' } },
-    shared_thing: { owner: null },
+    shared_thing: { owner: null, internalUse: 'made-up: the server uses it for every Member' },
   })
   const as = (viewer: Viewer) => visibility.scoped<Tables>(viewer)
   const notes = async (viewer: Viewer) => (await as(viewer).selectFrom('note').select('id').orderBy('id').execute()).map((row) => row.id)
@@ -273,3 +273,13 @@ test('a transaction reads through the same scoping, and sees its own writes, so 
   })
   expect(seen).toEqual(['n-almirah', 'n-asha-open', 'n-ravi'])
 })
+
+test('the server reads a table for its own work only where the declaration names that use; nobody sees more through scoped (HH-23)', async () => {
+  const { visibility, as } = await start()
+  expect(await visibility.internal<Tables>().selectFrom('shared_thing').select('id').execute()).toEqual([{ id: 's1' }])
+  // A Limited Member still sees none of it.
+  expect(await as(kiran).selectFrom('shared_thing').selectAll().execute()).toEqual([])
+  expect(() => visibility.internal<Tables>().selectFrom('note')).toThrow(/no internal use/)
+  expect(() => visibility.internal<Tables>().selectFrom('diary')).toThrow(/no visibility declaration/)
+})
+

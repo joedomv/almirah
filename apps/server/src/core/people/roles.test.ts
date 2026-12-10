@@ -31,6 +31,8 @@ const ownThings: Record<string, string> = {
   'POST /api/members/me/leave': 'their own login (HH-27)',
   'POST /api/sources/gmail/connect': 'their own Gmail (CAP-1, CAP-33)',
   'DELETE /api/sources/gmail': 'their own Gmail (CAP-3)',
+  'POST /api/sources/gmail/confirm': 'their own Gmail, waiting for them (CAP-1)',
+  'DELETE /api/sources/gmail/pending': 'their own Gmail, waiting for them (CAP-1)',
   'POST /api/auth/*': 'their own sign-in, passkeys and TOTP',
   'POST /setup': 'closed once a Member exists (HH-5)',
   'ALL /setup': 'closed once a Member exists (HH-5)',

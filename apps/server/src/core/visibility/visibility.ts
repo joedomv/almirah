@@ -33,6 +33,7 @@ export interface Viewer {
  * How a table's records are seen (HH-24). Every record has a text `id` column.
  * - `{ owner, private }`: the columns holding the Owner (a Person's id, or null for the Almirah) and the Private flag (0 or 1).
  *   Leave `private` out for a table whose records are never Private. `owner: null` means the Almirah owns every record.
+ *   `internalUse` on an Almirah-owned table: why the server itself reads all of it, whoever it acts for (`internal`).
  *   `goesWithOwner`: a record never handed to anyone else, such as a Gmail connection: deleted when its Owner leaves (HH-27).
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
@@ -40,7 +41,7 @@ export interface Viewer {
  * Give one anyway when the table starts empty, so the suite has a record to test with.
  */
 export type Declaration =
-  | { owner: null; example?: Record<string, unknown> }
+  | { owner: null; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; example: Record<string, unknown> }
   | { inherits: string; via: string; example: Record<string, unknown> }
 
@@ -86,6 +87,11 @@ export interface Visibility {
    * holds the database (HH-23): leaving uses this so the Member's records and their login change together.
    */
   writerIn<DB>(viewer: Viewer, trx: Kysely<Any>): Writer<DB>
+  /**
+   * Every record of an Almirah-owned table, for the server's own work, such as searching a Limited Member's inbox for the
+   * Tracked senders they cannot see (CAP-33). Only a table whose declaration names its `internalUse`; never for an answer.
+   */
+  internal<DB>(): { selectFrom: QueryCreator<DB>['selectFrom'] }
 }
 
 // The tables a query names are known only when it runs, so the builders here are untyped.
@@ -259,6 +265,15 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     declare: (tables) => void Object.assign(declarations, tables),
     declared: () => declarations,
     writerIn: (viewer, trx) => writer(viewer, trx),
+    internal<DB>() {
+      const selectFrom = (from: Any) => {
+        const declaration = typeof from === 'string' ? declarationOf(from) : undefined
+        if (!declaration || !('internalUse' in declaration && declaration.internalUse)) throw new Error(`Table "${String(from)}" has no internal use declared, so the server cannot read all of it.`)
+        return db.selectFrom(from)
+      }
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
+      return { selectFrom: selectFrom as QueryCreator<DB>['selectFrom'] }
+    },
     scoped<DB>(viewer: Viewer): Scoped<DB> {
       const reader = readerOn(viewer, db)
       // Every write is a transaction, so a refusal after the write leaves nothing behind.

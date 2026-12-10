@@ -37,11 +37,11 @@ const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
 /**
  * Manage → Sources: the Google setup guide (OPS-36, OPS-37), each Member's Gmail (CAP-1, CAP-3, CAP-4), and the Tracked senders (CAP-5 to CAP-8).
  * A Limited Member sees only their own Gmail: the guide and the Tracked senders are a Full Member's (CAP-33).
- * `open` sends the Member to Google's consent screen; `outcome` is what the server said when Google sent them back.
+ * `open` sends the Member to Google's consent screen; `outcome` is what the server said when Google sent them back: `confirm` or `failed`.
  * shortcut: no subjects, verdicts, "needs a rule" or discovery switch yet; they arrive with #45 and #46.
  */
 export function Sources({ personId, full, open = Linking.openURL, outcome }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string }) {
-  const [gmail, setGmail] = useState<{ connections: Connection[]; clientSet: boolean; redirectUri: string }>()
+  const [gmail, setGmail] = useState<{ connections: Connection[]; pending: string | null; clientSet: boolean; redirectUri: string }>()
   const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
@@ -93,6 +93,10 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
       return null
     })
 
+  // CAP-1: whoever agreed on Google's screen, nothing is connected until the Member says this is the account they meant.
+  const confirm = () => change(async () => ((await api().api.sources.gmail.confirm.$post()).ok ? null : 'Gmail could not be connected. Connect it again.'))
+  const discard = () => change(async () => ((await api().api.sources.gmail.pending.$delete()).ok ? null : 'The account could not be discarded. Try again.'))
+
   const disconnect = () => change(async () => ((await api().api.sources.gmail.$delete()).ok ? null : 'Gmail could not be disconnected. Try again.'))
 
   const track = (sender: { address: string; area: string; months?: number }) =>
@@ -116,7 +120,6 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
 
   return (
     <Screen title="Sources">
-      {outcome === 'connected' && <Body>Gmail is connected. Mail from Tracked senders is being fetched.</Body>}
       {outcome === 'failed' && (
         <Text accessibilityRole="alert" style={{ fontSize: size(1) }}>
           Gmail could not be connected. Try again.
@@ -159,6 +162,13 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
           </View>
         ))}
       </View>
+      {gmail?.pending && (
+        <View role="group" aria-label="Account waiting to be connected" style={{ gap: 8 }}>
+          <Body>Connect {gmail.pending} to Almirah? Only mail from Tracked senders is read.</Body>
+          <Button label={`Connect ${gmail.pending}`} onPress={confirm} disabled={busy} />
+          <Button label="Discard this account" onPress={discard} disabled={busy} />
+        </View>
+      )}
       {mine?.status === 'connected' ? (
         <Button label="Disconnect my Gmail" onPress={disconnect} disabled={busy} />
       ) : (

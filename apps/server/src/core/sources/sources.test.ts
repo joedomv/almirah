@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { sql } from 'kysely'
 import { expect, test } from 'vitest'
 import { startSignedIn } from '../../test-support.ts'
 import type { Db } from '../db/open.ts'
@@ -23,11 +24,16 @@ async function start({ clientSet = true } = {}) {
     await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
   }
   type As = typeof s.signedIn
-  /** The Member signed in as `as` goes through Google's consent screen as `address`. Returns the callback's answer. */
-  const connect = async (as: As, address: string) => {
+  /** The Member signed in as `as` starts connecting, and someone agrees on Google's consent screen as `address`. Returns the callback's answer. */
+  const consent = async (as: As, address: string) => {
     const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', as(json('POST')))).json()
     const state = new URL(started.url).searchParams.get('state') ?? ''
-    return s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent(address), scope: 'https://www.googleapis.com/auth/gmail.modify' })}`)
+    return s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent(address, started.url), scope: 'https://www.googleapis.com/auth/gmail.modify' })}`)
+  }
+  /** Consent as `address`, then the Member confirms it in the app (CAP-1). Returns the confirmation's answer. */
+  const connect = async (as: As, address: string) => {
+    await consent(as, address)
+    return s.app.request('/api/sources/gmail/confirm', as(json('POST')))
   }
   const track = (address: string, extra: Record<string, unknown> = {}, as: As = s.signedIn) => s.app.request('/api/sources/senders', as(json('POST', { address, area: 'finance', ...extra })))
   const deliver = (to: string, delivery: Partial<Delivery> & { from: string }) =>
@@ -38,10 +44,10 @@ async function start({ clientSet = true } = {}) {
   }
   const captures = async () => s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('capture').selectAll().orderBy('id').execute()
   const connections = async (as: As = s.signedIn) => {
-    const body: { connections: { name: string; address: string; status: string; testingClient: boolean }[]; clientSet: boolean; redirectUri: string } = await (await s.app.request('/api/sources/gmail', as())).json()
+    const body: { connections: { name: string; address: string; status: string; testingClient: boolean }[]; pending: string | null; clientSet: boolean; redirectUri: string } = await (await s.app.request('/api/sources/gmail', as())).json()
     return body
   }
-  return { ...s, google, connect, track, deliver, work, captures, connections }
+  return { ...s, google, consent, connect, track, deliver, work, captures, connections }
 }
 
 async function viewerOf(s: { db: Db }, email: string): Promise<Viewer> {
@@ -51,14 +57,14 @@ async function viewerOf(s: { db: Db }, email: string): Promise<Viewer> {
 
 test('connecting asks Google for the gmail.modify scope only, and for a refresh token (CAP-1)', async () => {
   const s = await start()
-  const res = await s.app.request('http://almirah.example.test/api/sources/gmail/connect', s.signedIn(json('POST')))
+  const res = await s.app.request('https://almirah.example.test/api/sources/gmail/connect', s.signedIn(json('POST')))
   expect(res.status).toBe(200)
   const started: { url: string } = await res.json()
   const url = new URL(started.url)
   expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
   expect(Object.fromEntries(url.searchParams)).toEqual({
     client_id: s.google.clientId,
-    redirect_uri: 'http://almirah.example.test/api/sources/gmail/callback',
+    redirect_uri: 'https://almirah.example.test/api/sources/gmail/callback',
     response_type: 'code',
     scope: 'https://www.googleapis.com/auth/gmail.modify',
     access_type: 'offline',
@@ -84,8 +90,8 @@ test('connecting needs a session', async () => {
 test('after consent the refresh token is kept as a secret and the access token nowhere on disk (CAP-2)', async () => {
   const s = await start()
   const res = await s.connect(s.signedIn, ASHA)
-  expect(res.status).toBe(302)
-  expect(res.headers.get('location')).toBe('/manage/sources?gmail=connected')
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({ address: ASHA })
   const { personId } = await viewerOf(s, ASHA)
   expect(await s.secrets.get('gmail-refresh-token', personId)).toMatch(/^made-up-refresh-/)
   await s.work()
@@ -101,14 +107,15 @@ test('a callback with an unknown, used or late state connects nothing', async ()
   const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(json('POST')))).json()
   const state = new URL(started.url).searchParams.get('state') ?? ''
   const callback = (query: Record<string, string>) => s.app.request(`/api/sources/gmail/callback?${new URLSearchParams(query)}`)
-  expect((await callback({ state: 'f'.repeat(32), code: s.google.consent(ASHA) })).headers.get('location')).toBe('/manage/sources?gmail=failed')
+  expect((await callback({ state: 'f'.repeat(32), code: s.google.consent(ASHA, started.url) })).headers.get('location')).toBe('/manage/sources?gmail=failed')
   // Google sends `error` when the person says no.
   expect((await callback({ state, error: 'access_denied' })).headers.get('location')).toBe('/manage/sources?gmail=failed')
-  expect((await callback({ state, code: s.google.consent(ASHA) })).headers.get('location')).toBe('/manage/sources?gmail=failed')
+  expect((await callback({ state, code: s.google.consent(ASHA, started.url) })).headers.get('location')).toBe('/manage/sources?gmail=failed')
   const late: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(json('POST')))).json()
   s.clock.now += 11 * MINUTE
-  expect((await callback({ state: new URL(late.url).searchParams.get('state') ?? '', code: s.google.consent(ASHA) })).headers.get('location')).toBe('/manage/sources?gmail=failed')
+  expect((await callback({ state: new URL(late.url).searchParams.get('state') ?? '', code: s.google.consent(ASHA, late.url) })).headers.get('location')).toBe('/manage/sources?gmail=failed')
   expect((await s.connections()).connections).toEqual([])
+  expect((await s.connections()).pending).toBeNull()
 })
 
 test('every Member sees each connection and its state; the redirect address for the guide is given (CAP-14, OPS-36)', async () => {
@@ -179,9 +186,11 @@ test('every 5 minutes new mail from Tracked senders is fetched; handled mail is 
   s.clock.now += 5 * MINUTE
   await s.work()
   expect(s.google.fetched()).toEqual([later])
-  // The search itself leaves out what was handled and what is marked Skip.
-  const searches = s.google.calls.filter((call) => call.includes('/messages?'))
-  expect(new URL(`https://${searches.at(-1)?.replace(/^GET /, '')}`).searchParams.get('q')).toMatch(/^\{from:made-up-bank\.example label:almirah-include\} -label:almirah-skip -label:almirah-processed -label:almirah-failed after:\d+$/)
+  // The searches leave out what was handled and what is marked Skip; Include is asked for by its label id.
+  const searches = s.google.calls.filter((call) => call.includes('/messages?')).slice(-2).map((call) => new URL(`https://${call.replace(/^GET /, '')}`).searchParams)
+  expect(searches[0]!.get('q')).toMatch(/^\{from:made-up-bank\.example\} -label:almirah-skip -label:almirah-processed -label:almirah-failed after:\d+$/)
+  expect(searches[1]!.get('q')).toMatch(/^-label:almirah-skip -label:almirah-processed -label:almirah-failed after:\d+$/)
+  expect(searches[1]!.getAll('labelIds')).toEqual([expect.stringMatching(/^Label_/)])
 })
 
 test('a message labelled Almirah/Include is fetched from any sender; one labelled Almirah/Skip never is (CAP-10, CAP-11)', async () => {
@@ -288,15 +297,16 @@ test('a token that stops working seven days after connecting is the sign of a Go
 })
 
 test('when Google cannot be reached, the fetch is retried later and nothing is lost (OPS-32)', async () => {
-  const google = createFakeGoogle()
+  const s = await start()
+  const { google } = s
   let down = false
-  const s = await startSignedIn(undefined, undefined, undefined, (input, init) => (down ? Promise.reject(new Error('made-up network failure')) : google.fetch(input, init)))
-  await s.secrets.set('google-client-id', ALMIRAH, google.clientId)
-  await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
-  const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(json('POST')))).json()
-  await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state: new URL(started.url).searchParams.get('state') ?? '', code: google.consent(ASHA) })}`)
-  await s.app.request('/api/sources/senders', s.signedIn(json('POST', { address: 'made-up-bank.example', area: 'finance' })))
-  const id = google.deliver(ASHA, { from: 'alerts@made-up-bank.example', subject: 'Made-up alert', text: 'Rs 1.00', date: s.clock.now - MINUTE })
+  google.intercept(() => {
+    if (down) throw new Error('made-up network failure')
+    return undefined
+  })
+  await s.connect(s.signedIn, ASHA)
+  await s.track('made-up-bank.example')
+  const id = s.deliver(ASHA, { from: 'alerts@made-up-bank.example' })
   down = true
   await s.jobs.tick()
   down = false
@@ -353,12 +363,20 @@ test("a Limited Member connects, reads and disconnects only their own Gmail; the
   const s = await start()
   const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
   await s.connect(s.signedIn, ASHA)
-  expect((await s.connect(asKavi, 'kavi@example.test')).headers.get('location')).toBe('/manage/sources?gmail=connected')
+  expect((await s.connect(asKavi, 'kavi@example.test')).status).toBe(200)
   expect((await s.connections(asKavi)).connections.map((c) => c.name)).toEqual(['Kavi Example'])
   expect((await s.connections()).connections.map((c) => c.name)).toEqual(['Asha Example', 'Kavi Example'])
 
   expect((await s.track('made-up-bank.example', {}, asKavi)).status).toBe(403)
   expect((await s.app.request('/api/secrets/google-client-id', asKavi(json('PUT', { value: 'made-up-other.example' })))).status).toBe(403)
+
+  // His inbox is still searched for the Tracked senders, which he cannot see (CAP-33).
+  await s.track('made-up-bank.example')
+  s.deliver('kavi@example.test', { from: 'alerts@made-up-bank.example' })
+  await s.work()
+  const kavi = await viewerOf(s, 'kavi@example.test')
+  expect(await s.visibility.scoped<any>(kavi).selectFrom('capture').select('person_id').execute()).toEqual([{ person_id: kavi.personId }])
+  expect(((await (await s.app.request('/api/sources/senders', asKavi())).json()) as { senders: unknown[] }).senders).toEqual([])
 
   expect((await s.app.request('/api/sources/gmail', asKavi({ method: 'DELETE' }))).status).toBe(204)
   expect((await s.connections()).connections.map(({ name, status }) => ({ name, status }))).toEqual([
@@ -391,4 +409,219 @@ test('when a Member leaves, their Gmail connection and its token are deleted, ne
   s.clock.now += 10 * MINUTE
   await s.work()
   expect(s.google.calls.length).toBe(calls)
+})
+
+// Review findings, round 1.
+
+test('consent given on Google by someone else only waits: the Member who started sees its address and confirms or discards it (CAP-1)', async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  const back = await s.consent(s.signedIn, 'someone-else@example.test')
+  expect(back.headers.get('location')).toBe('/manage/sources?gmail=confirm')
+  const { personId } = await viewerOf(s, ASHA)
+  // Nothing is connected or kept yet; only Asha is asked, and nobody else can answer for her.
+  expect(await s.connections()).toMatchObject({ connections: [], pending: 'someone-else@example.test' })
+  expect((await s.connections(asRavi)).pending).toBeNull()
+  expect(await s.secrets.get('gmail-refresh-token', personId)).toBeUndefined()
+  expect((await s.app.request('/api/sources/gmail/confirm', asRavi(json('POST')))).status).toBe(404)
+  // Asha did not mean that account: she discards it.
+  expect((await s.app.request('/api/sources/gmail/pending', s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect((await s.connections()).pending).toBeNull()
+  expect((await s.app.request('/api/sources/gmail/confirm', s.signedIn(json('POST')))).status).toBe(404)
+  expect((await s.connections()).connections).toEqual([])
+  // Her own account, confirmed, is connected.
+  expect((await s.connect(s.signedIn, ASHA)).status).toBe(200)
+  expect((await s.connections()).connections).toEqual([expect.objectContaining({ address: ASHA, status: 'connected' })])
+})
+
+test('a pending connection not confirmed within ten minutes is gone, with its token (CAP-1)', async () => {
+  const s = await start()
+  await s.consent(s.signedIn, ASHA)
+  s.clock.now += 11 * MINUTE
+  expect((await s.connections()).pending).toBeNull()
+  expect((await s.app.request('/api/sources/gmail/confirm', s.signedIn(json('POST')))).status).toBe(404)
+  expect((await s.connections()).connections).toEqual([])
+})
+
+test('disconnecting while consent is pending discards it (CAP-3)', async () => {
+  const s = await start()
+  await s.consent(s.signedIn, ASHA)
+  expect((await s.app.request('/api/sources/gmail', s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect((await s.app.request('/api/sources/gmail/confirm', s.signedIn(json('POST')))).status).toBe(404)
+})
+
+test('consent that comes back after its Member has left connects nothing (HH-27, CAP-3)', async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', asRavi(json('POST')))).json()
+  const leaving: { digest: string } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
+  await s.app.request('/api/members/me/leave', asRavi(json('POST', { digest: leaving.digest, owners: {} })))
+  const back = await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state: new URL(started.url).searchParams.get('state') ?? '', code: s.google.consent(RAVI, started.url) })}`)
+  expect(back.headers.get('location')).toBe('/manage/sources?gmail=failed')
+  const ravi = await viewerOf(s, RAVI)
+  expect(await s.secrets.names(ravi.personId)).toEqual([])
+})
+
+test('a Member who leaves while their mail is being fetched leaves no Capture behind (HH-27, CAP-3)', async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  await s.connect(asRavi, RAVI)
+  await s.track('made-up-bank.example')
+  s.deliver(RAVI, { from: 'alerts@made-up-bank.example' })
+  // Ravi leaves just as the message's body is being downloaded.
+  s.google.intercept(async (call) => {
+    if (call.format !== 'full') return undefined
+    const leaving: { digest: string } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
+    await s.app.request('/api/members/me/leave', asRavi(json('POST', { digest: leaving.digest, owners: {} })))
+    return undefined
+  })
+  await s.work()
+  const ravi = await viewerOf(s, RAVI)
+  expect(await s.db.selectFrom('capture').select('id').where('person_id', '=', ravi.personId).execute()).toEqual([])
+  expect(await s.db.selectFrom('message_seen').select('id').where('person_id', '=', ravi.personId).execute()).toEqual([])
+  expect(await s.jobs.failed()).toEqual([])
+})
+
+test('a reconnect that fails half way leaves the live connection on its own mailbox (CAP-2)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  await s.track('made-up-bank.example')
+  // A second account whose profile cannot be read.
+  s.google.intercept((call) => (call.path === 'profile' && call.address === 'second@example.test' ? new Response('{}', { status: 503 }) : undefined))
+  expect((await s.consent(s.signedIn, 'second@example.test')).headers.get('location')).toBe('/manage/sources?gmail=failed')
+  s.google.intercept(() => undefined)
+  const mail = s.deliver(ASHA, { from: 'alerts@made-up-bank.example', date: s.clock.now + MINUTE })
+  const theirs = s.deliver('second@example.test', { from: 'alerts@made-up-bank.example', date: s.clock.now + MINUTE })
+  s.clock.now += 5 * MINUTE
+  await s.work()
+  expect((await s.connections()).connections).toEqual([expect.objectContaining({ address: ASHA, status: 'connected' })])
+  expect(s.google.labelsOf(ASHA, mail)).toContain('Almirah/Processed')
+  expect(s.google.labelsOf('second@example.test', theirs)).toEqual(['INBOX'])
+})
+
+test('a message Gmail\'s search returns from a sender that is not Tracked is neither downloaded nor stored (CAP-10)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  const other = s.deliver(ASHA, { from: 'friend@example.test', subject: 'Made-up dinner plans', text: 'Made-up private words' })
+  s.google.alsoFind(ASHA, other)
+  await s.track('made-up-bank.example')
+  await s.work()
+  expect(s.google.fetched()).toEqual([])
+  expect(await s.captures()).toEqual([])
+  expect(s.google.labelsOf(ASHA, other)).toEqual(['INBOX'])
+})
+
+test('a message labelled Almirah/Skip after the search is not stored (CAP-11)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  const mail = s.deliver(ASHA, { from: 'alerts@made-up-bank.example' })
+  // The Member labels it Skip while its body is being downloaded.
+  s.google.intercept((call) => {
+    if (call.format === 'full') s.google.label(ASHA, mail, 'Almirah/Skip')
+    return undefined
+  })
+  await s.track('made-up-bank.example')
+  await s.work()
+  expect(await s.captures()).toEqual([])
+  expect(s.google.labelsOf(ASHA, mail)).not.toContain('Almirah/Processed')
+})
+
+test('a Tracked sender is a plain address or domain: Gmail search punctuation is refused (CAP-5, CAP-10)', async () => {
+  const s = await start()
+  for (const address of ['a OR b@bank.example', '{x}@bank.example', 'x"@bank.example', 'from:x@bank.example', 'a(b)@bank.example', 'a -b@bank.example', 'x*@bank.example']) {
+    expect((await s.track(address)).status, address).toBe(400)
+  }
+  expect((await s.track('alerts.in+card_1@made-up-bank.example')).status).toBe(201)
+})
+
+test('a crash before a Message-ID is recorded keeps no Capture either, so the retry makes exactly one (CAP-12)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  s.deliver(ASHA, { from: 'alerts@made-up-bank.example' })
+  await sql`create trigger made_up_crash before insert on message_seen begin select raise(abort, 'made-up crash'); end`.execute(s.db)
+  await s.track('made-up-bank.example')
+  await s.work()
+  expect(await s.captures()).toEqual([])
+  await sql`drop trigger made_up_crash`.execute(s.db)
+  s.clock.now += MINUTE
+  await s.work()
+  expect(await s.captures()).toHaveLength(1)
+})
+
+test('tracking a sender and queueing its backfill happen together, so a retry after a failure backfills every inbox (CAP-7)', async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  await s.connect(s.signedIn, ASHA)
+  await s.connect(asRavi, RAVI)
+  const mine = s.deliver(ASHA, { from: 'alerts@made-up-bank.example' })
+  const his = s.deliver(RAVI, { from: 'alerts@made-up-bank.example' })
+  const enqueue = s.jobs.enqueue
+  let calls = 0
+  s.jobs.enqueue = async (...args) => {
+    if (++calls === 2) throw new Error('made-up failure')
+    return enqueue(...args)
+  }
+  expect((await s.track('made-up-bank.example')).status).toBe(500)
+  s.jobs.enqueue = enqueue
+  expect(((await (await s.app.request('/api/sources/senders', s.signedIn())).json()) as { senders: unknown[] }).senders).toEqual([])
+  expect((await s.track('made-up-bank.example')).status).toBe(201)
+  await s.work()
+  expect(s.google.labelsOf(ASHA, mine)).toContain('Almirah/Processed')
+  expect(s.google.labelsOf(RAVI, his)).toContain('Almirah/Processed')
+})
+
+test('a fetch handles at most 50 messages, then lets other jobs run before it goes on', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  for (let i = 0; i < 120; i++) s.deliver(ASHA, { from: 'alerts@made-up-bank.example', messageId: `<made-up-${i}@mail.example.test>` })
+  await s.track('made-up-bank.example')
+  let seenByOther = -1
+  s.jobs.define('made-up-other', async () => void (seenByOther = s.google.fetched().length))
+  await s.jobs.enqueue('made-up-other', null)
+  await s.work()
+  expect(seenByOther).toBe(50)
+  expect(await s.captures()).toHaveLength(120)
+})
+
+test('connecting needs an https address, or localhost, for Google to send the Member back to (OPS-36)', async () => {
+  const s = await start()
+  const res = await s.app.request('http://almirah.example.test/api/sources/gmail/connect', s.signedIn(json('POST')))
+  expect(res.status).toBe(409)
+  expect(await res.json()).toEqual({ error: expect.stringContaining('PUBLIC_URL') })
+  expect((await s.app.request('https://almirah.example.test/api/sources/gmail/connect', s.signedIn(json('POST')))).status).toBe(200)
+})
+
+test('a code Google gave for another redirect address connects nothing', async () => {
+  const s = await start()
+  const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(json('POST')))).json()
+  const elsewhere = started.url.replace(encodeURIComponent('http://localhost'), encodeURIComponent('https://almirah.example.test'))
+  const back = await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state: new URL(started.url).searchParams.get('state') ?? '', code: s.google.consent(ASHA, elsewhere) })}`)
+  expect(back.headers.get('location')).toBe('/manage/sources?gmail=failed')
+})
+
+test('a one-month backfill on the 31st reaches back to the same day of the shorter month before (CAP-8)', async () => {
+  const s = await start()
+  s.clock.now = Date.parse('2026-03-31T10:00:00Z')
+  await s.connect(s.signedIn, ASHA)
+  const inside = s.deliver(ASHA, { from: 'alerts@made-up-bank.example', date: Date.parse('2026-03-02T10:00:00Z') })
+  const outside = s.deliver(ASHA, { from: 'alerts@made-up-bank.example', date: Date.parse('2026-02-27T10:00:00Z') })
+  await s.track('made-up-bank.example', { months: 1 })
+  await s.work()
+  expect(s.google.fetched()).toContain(inside)
+  expect(s.google.fetched()).not.toContain(outside)
+})
+
+test('a Gmail answer that is not JSON fails the fetch by its kind, without its text (OPS-12)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  s.google.intercept((call) => (call.path === 'labels' ? new Response('<p>Made-up private words</p>', { status: 200 }) : undefined))
+  await s.track('made-up-bank.example')
+  for (const wait of [0, 1, 2, 4, 8]) {
+    s.clock.now += wait * MINUTE
+    await s.jobs.tick()
+  }
+  // The backfill and the regular fetch both meet it.
+  const failed = await s.jobs.failed()
+  expect(failed.length).toBeGreaterThan(0)
+  for (const job of failed) expect(job).toEqual({ name: 'gmail-fetch', attempts: 5, error: 'Gmail sent an answer that is not JSON (status 200).' })
 })

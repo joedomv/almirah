@@ -2,7 +2,7 @@ import { sql, type Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
-import { startSignedIn } from './test-support.ts'
+import { createFakeGoogle, startSignedIn } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
 // one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
@@ -69,6 +69,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/invites': { body: { server: 'https://almirah.example.test', role: 'full' }, ignore: ['link', 'qr'] },
   'POST /api/reset-links': { body: { email: 'asha@example.test' }, ignore: ['link'] },
   'POST /api/sources/gmail/connect': { body: {}, ignore: ['url'] },
+  'POST /api/sources/gmail/confirm': { body: {} },
+  'DELETE /api/sources/gmail/pending': { body: {} },
   'DELETE /api/sources/gmail': { body: {} },
   'POST /api/sources/senders': { body: { address: 'made-up-shop.example', area: 'finance' } },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
@@ -80,7 +82,8 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 
 /** One server, set up with Asha and Ravi and a public example record in every table that has one. */
 async function world(privateIds?: Record<string, string>) {
-  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
+  const google = createFakeGoogle()
+  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'), undefined, undefined, google.fetch)
   const asRavi = await s.join()
   await s.join('Meera Example', 'meera@example.test')
   // A Limited Member with one Private Account of his own (acceptance 11).
@@ -88,8 +91,12 @@ async function world(privateIds?: Record<string, string>) {
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
   // A Google client, so connecting Gmail gets as far as Google's consent screen.
-  await s.secrets.set('google-client-id', 'almirah', 'made-up-client.example')
-  await s.secrets.set('google-client-secret', 'almirah', 'made-up-client-secret')
+  await s.secrets.set('google-client-id', 'almirah', google.clientId)
+  await s.secrets.set('google-client-secret', 'almirah', google.clientSecret)
+  // And an account Asha agreed to on Google, waiting for her to confirm it (CAP-1).
+  const consent: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn({ method: 'POST' }))).json()
+  const state = new URL(consent.url).searchParams.get('state') ?? ''
+  await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent('asha@example.test', consent.url) })}`)
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
