@@ -15,26 +15,56 @@ const MONTH = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|j
 const GREETED = /\b([Dd]ear|[Hh]i|[Hh]ello|M[Rr][Ss]?\.?|M[Ss]\.?)((?:\s+[A-Z][A-Za-z'-]*){1,3})/g
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+// A run of digits, X padding or stars in groups split by a space or hyphen, perhaps with a "+" or brackets: a number.
+const NUMBERISH = /(?<![\w*•])\+?\(?[\dXx*•]+\)?(?:[ -]\(?[\dXx*•]+\)?)*(?![\w*•])/g
+
 /**
- * What is sent to a model, and nothing more (ASK-16): a full account or card number keeps its last four digits, so the
- * extraction can still name the Account; a PAN, a link (it may carry a token), an address, and a password or code are hidden.
+ * A number in a body: an international phone number goes; an account, card or phone number (9 or more digits, or padded
+ * with X or stars around at least 4) keeps only its last four digits, so the extraction can still name the Account. A
+ * shorter one (a date, a reference) is kept.
  */
-export const masked = (text: string) =>
-  text
-    .replace(/https?:\/\/\S+/gi, '[link]')
-    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[address]')
-    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, '[PAN]')
-    .replace(/\b(password|passcode|pin|otp|cvv)\b(\s*(?:is|:|-)?\s*)\S+/gi, '$1$2[hidden]')
-    .replace(/(?<!\d)\d(?:[ -]?\d){8,}(?!\d)/g, (digits) => `XXXX${digits.replace(/\D/g, '').slice(-4)}`)
+function numberMasked(run: string) {
+  const digits = run.replace(/\D/g, '')
+  if (run.startsWith('+') && digits.length >= 8) return '[phone]'
+  return digits.length >= 9 || (/[Xx*•]/.test(run) && digits.length >= 4) ? `XXXX${digits.slice(-4)}` : run
+}
+
+/**
+ * What is sent to a model, and nothing more (ASK-16, review finding 2): links (they may carry a token), email addresses and
+ * UPI ids, IFSC codes, PANs, the word after "password", "PIN", "OTP" or "CVV", and the names of the Almirah's Persons are
+ * hidden; numbers as `numberMasked` says; long mixed tokens hidden. Payee and merchant names stay (ADR 0006).
+ */
+export const masked = (text: string, names: readonly string[] = []) =>
+  nameWords(names)
+    .reduce(
+      (out, word) => out.replace(new RegExp(`\\b${escaped(word)}\\b`, 'gi'), '[name]'),
+      text
+        .replace(/https?:\/\/\S+/gi, '[link]')
+        .replace(/[\w.+-]+@[\w.-]+/g, '[address]')
+        .replace(/\b[A-Z]{4}0[A-Z0-9]{6}\b/gi, '[IFSC]')
+        .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, '[PAN]')
+        .replace(/\b(password|passcode|pin|otp|cvv)\b([^.\n]{0,40}?(?:\bis\b|:|-)\s*)\S+/gi, '$1$2[hidden]')
+        .replace(/\b\d{4,8}(?=\s+is\s+(?:your|the)\s+(?:otp|one[- ]time|verification|security|login))/gi, '[hidden]'),
+    )
+    .replace(NUMBERISH, numberMasked)
     .replace(/\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{20,}\b/gi, '[hidden]')
+
+const nameWords = (names: readonly string[]) => names.flatMap((name) => name.split(/\s+/)).filter((word) => word.length > 1)
+
+// A code issued in the mail ("Your OTP for login is 482913", "482913 is your OTP", "password: …"), or a link to sign in.
+const ISSUED_CODE = /\b(?:otp|one[- ]time (?:password|passcode|code|pin)|verification code|security code|login code|passcode|password|pin)\b[^.\n]{0,40}?(?:\bis\b|:)\s*(?=[A-Za-z-]*\d)[A-Za-z0-9-]{4,}/i
+const CODE_FIRST = /\b\d{4,8}\s+is\s+(?:your|the)\s+(?:otp|one[- ]time|verification|security|login)/i
+const SIGN_IN_LINK = /https?:\/\/\S*(?:log-?in|sign-?in|signon|reset|verify|verification|auth|token|session|magic)/i
+
+/** A body that holds a one-time code, a password or a sign-in link: never sent to a model that may be in the cloud (review finding 2). */
+export const holdsSecret = (text: string) => ISSUED_CODE.test(text) || CODE_FIRST.test(text) || SIGN_IN_LINK.test(text)
 
 /**
  * CAP-23: a subject as the verdict table keys it. Masked first, then the Almirah's Persons' names and greeted names, month
  * names and every run of digits become placeholders, so "Statement for November-2026" and "…October-2026" share one verdict.
  */
 export function normalised(subject: string, names: readonly string[]) {
-  const words = names.flatMap((name) => name.split(/\s+/)).filter((word) => word.length > 1)
-  const named = words.reduce((text, word) => text.replace(new RegExp(`\\b${escaped(word)}\\b`, 'gi'), '<name>'), masked(subject))
+  const named = nameWords(names).reduce((text, word) => text.replace(new RegExp(`\\b${escaped(word)}\\b`, 'gi'), '<name>'), masked(subject))
   return named
     .replace(GREETED, (_, greeting: string, greeted: string) => greeting + greeted.replace(/[A-Za-z'-]+/g, '<name>'))
     .replace(MONTH, '<month>')
@@ -137,16 +167,17 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     const area = capturing.area(tracked.find((t) => isFrom(sender, t.address))?.area ?? '') ?? capturing.areas().find((a) => a.extraction)
     const extraction = area?.extraction
     if (!area || !extraction) return
-    // Step 4: the body, masked (ASK-16), and the day it came, so the model can write the year.
-    const sent = Number.isNaN(mail.date) ? 'unknown' : new Date(mail.date).toISOString().slice(0, 10)
-    const { text, model, complete } = await models.ask('parse-fallback', { system: extraction.ask, prompt: `Received: ${sent}\n\n${masked(mail.text)}` })
-    await db.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdict.id).execute()
+    // Step 4: the body alone, masked (ASK-16). One holding a code or a sign-in link goes only to a local-only job's model,
+    // as its text never leaves the machine; otherwise it goes to Review unread (review finding 2).
+    const { localOnly } = await models.settingOf('parse-fallback')
+    const reply = !localOnly && holdsSecret(mail.text) ? undefined : await models.ask('parse-fallback', { system: extraction.ask, prompt: masked(mail.text, names) })
+    if (reply) await db.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdict.id).execute()
     await db.transaction().execute(async (trx) => {
       const write = visibility.writerIn<Tables>(viewer, trx)
       // The Area's own tables, as the same Member, in the same transaction.
       const areaWrite = visibility.writerIn(viewer, trx)
-      const fields = await extraction.check(complete ? answerOf(text, extraction.answers) : undefined, { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
-      await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: `model:${model}`, verdict_id: verdict.id })
+      const fields = await extraction.check(reply?.complete ? answerOf(reply.text, extraction.answers) : undefined, { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
+      await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: reply ? `model:${reply.model}` : null, verdict_id: verdict.id })
       const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, areaWrite)
       await write.update('capture', capture.id, { status })
     })

@@ -8,7 +8,7 @@ test('a subject is normalised before lookup: digits, dates and names become plac
   const names = ['Asha Example', 'Ravi Example']
   expect(normalised('Statement for November-2026', names)).toBe(normalised('Statement for October-2026', names))
   expect(normalised('Statement for November-2026', names)).toBe('statement for <month>-#')
-  expect(normalised('Asha, Rs.1,250.00 debited from a/c XX7302 on 05-12-26', names)).toBe('<name>, rs.#,#.# debited from a/c xx# on #-#-#')
+  expect(normalised('Asha, Rs.1,250.00 debited from a/c XX7302 on 05-12-26', names)).toBe('<name>, rs.#,#.# debited from a/c xxxx# on #-#-#')
   expect(normalised('Dear MEERA SAMPLE, your  bill is ready', names)).toBe('dear <name> <name>, your bill is ready')
   expect(normalised('Payment due 5 Dec', names)).toBe('payment due # <month>')
 })
@@ -250,4 +250,45 @@ test("a model's reply is bounded and must be whole: every request caps its token
     expect(call.maxOutputTokens).toBeLessThanOrEqual(1000)
     expect(call.abortSignal).toBeDefined()
   }
+})
+
+test("the mask also covers IFSC codes, UPI ids, padded or dashed card numbers, phone numbers and the Almirah's Persons' names, and keeps dates, amounts and short numbers (review finding 2)", () => {
+  const ifsc = 'ABCD' + '0123456'
+  const out = masked(`Paid to sample@okbank from ${ifsc}, card 4111-XXXX-XXXX-7302 and XXXX XXXX XXXX 8812; call +91 (98765) 43210 or 1800 258 6161. Dear Asha Example, Rs. 2,450.00 on 04-12-2026, ref 6012 3456.`, ['Asha Example'])
+  for (const shape of [ifsc, 'sample@okbank', '4111', '98765', '43210', '258 6161', 'Asha', 'Example']) expect(out, shape).not.toContain(shape)
+  for (const kept of ['XXXX7302', 'XXXX8812', 'Rs. 2,450.00', '04-12-2026', '6012 3456']) expect(out, kept).toContain(kept)
+})
+
+test('a body holding a one-time code, a password or a sign-in link is never sent to a model that may be in the cloud: it goes to Review; a local-only job still reads it, masked (review finding 2)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  const bodies = [
+    `${unknownWording.text} Your OTP for login is 482913.`,
+    `${unknownWording.text} Your new password: made-up-pass-1.`,
+    `${unknownWording.text} Sign in: https://bank.example/login?session=made-up`,
+  ]
+  for (const [i, text] of bodies.entries()) await s.arrives({ ...unknownWording, subject: `Debit alert number ${'abc'[i]}`, text })
+  await s.hourly()
+  expect(model.prompts.filter((p) => !asksForVerdict(p))).toEqual([])
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.unreadable', 'finance.unreadable', 'finance.unreadable'])
+
+  const local = fakeModel({ extraction })
+  const t = await startWithAlerts({ model: local })
+  await t.models.set('parse-fallback', { model: 'fake:model', localOnly: true, fallback: null })
+  await t.arrives({ ...unknownWording, text: bodies[0]! })
+  await t.hourly()
+  const sent = local.prompts.filter((p) => !asksForVerdict(p))
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).not.toContain('482913')
+})
+
+test("the extraction request carries the masked body only: not the message's Date header (review finding 2)", async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives(unknownWording)
+  await s.hourly()
+  const [sent] = model.prompts.filter((p) => !asksForVerdict(p))
+  expect(sent).toBeDefined()
+  for (const header of ['Received', 'Date:', '2026-12-06', 'Dec 2026']) expect(sent).not.toContain(header)
 })
