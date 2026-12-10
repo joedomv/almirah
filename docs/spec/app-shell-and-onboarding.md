@@ -81,7 +81,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 |---|---|---|
 | `onboarding` | Member, each step's state, dismissed or not | visible to that Member |
 | `notification_item` | Area, kind, the record it is about, for which Member, state ("Needs you" items; not built yet) | to its Member, and only if they can see the record |
-| `review_item` | kind (starting with the Area's name, such as `finance.duplicate`), the Capture it is about, the Member it is meant for. Deleted when decided or dismissed | held for its Member, and only while they can see its Capture (built in #43) |
+| `review_item` | kind (starting with the Area's name, such as `finance.duplicate`), the Capture it is about, the Member it is meant for (none: anyone who sees the Capture). Deleted when decided or dismissed | held for its Member, and only while they can see its Capture. As ADR 0003 says, a Finance item about a confirmed Account is for its Owner, or for any Full Member when the Almirah owns it; one about a proposed Account, or a Capture on no Account yet, for the inbox's Member (built in #43) |
 | `pinned_document` | Member, Document | visible to that Member |
 
 ## API
