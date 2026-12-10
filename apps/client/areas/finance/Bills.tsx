@@ -103,27 +103,71 @@ function Suggestion({ bill, onDone }: { bill: Bill; onDone: () => void }) {
   )
 }
 
-/** CAT-26: a Cycle, with what a Member can do to one that is not settled: mark it paid, or skip it. */
-function CycleItem({ bill, cycle, onDone }: { bill: Bill; cycle: Cycle; onDone: () => void }) {
+/** A payment on a Bill's Account, as linking a Cycle and choosing a Payee need it. */
+interface Payment {
+  id: string
+  date: string
+  amountMinor: number
+  currency: string
+  description: string | null
+  payee: { id: string; name: string } | null
+}
+
+/** The Transactions of an Account, newest first, for its Bills' Payees and links (CAT-21, CAT-26). */
+function usePayments(accountId: string) {
+  const [payments, setPayments] = useState<Payment[]>([])
+  const newest = useNewest()
+  useEffect(() => {
+    const answer = api()
+      .api.finance.transactions.$get({ query: { accountId } })
+      .then(async (res) => (res.ok ? (await res.json()).transactions : []))
+    newest(answer, setPayments, () => setPayments([]))
+  }, [accountId, newest])
+  return payments
+}
+
+/** The Payees an Account's payments went to, once each: those on its side, the only ones its Bills may name. */
+const payeesIn = (payments: readonly Payment[]) => [...new Map(payments.flatMap((p) => (p.payee ? [[p.payee.id, p.payee.name] as const] : []))).entries()].map(([value, label]) => ({ value, label }))
+
+const DAY = 24 * 60 * 60_000
+/** How far from its due date a payment is offered for a Cycle: as far as a notice may move one (CAT-23). */
+const NEAR_DAYS = 15
+
+/**
+ * CAT-26: a Cycle, with what a Member can do: one not settled, mark it paid, link a payment near its due date (when
+ * `payments` are given), or skip it; a paid or skipped one, open again.
+ */
+function CycleItem({ bill, cycle, onDone, payments }: { bill: Bill; cycle: Cycle; onDone: () => void; payments?: readonly Payment[] }) {
+  const [paidBy, setPaidBy] = useState('')
   const { busy, problem, submit } = useSubmit()
-  const settle = (status: 'paid' | 'skipped') =>
+  const settle = (status: 'paid' | 'skipped' | 'open', transactionId: string | null = null) =>
     submit(async () => {
-      const res = await api().api.finance.cycles[':id'].$patch({ param: { id: cycle.id }, json: { status, transactionId: null } })
+      const res = await api().api.finance.cycles[':id'].$patch({ param: { id: cycle.id }, json: { status, transactionId } })
       if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
       onDone()
       return null
     })
   const said = `${bill.name}: ${statusText[cycle.status]}. ${money(cycle.expectedMinor, bill.currency)}, due ${cycle.dueOn}.`
   const open = cycle.status !== 'paid' && cycle.status !== 'skipped'
+  const named = `${bill.name} due ${cycle.dueOn}`
+  const near = (payments ?? []).filter((p) => Math.abs(Date.parse(p.date) - Date.parse(cycle.dueOn)) <= NEAR_DAYS * DAY)
   return (
     <View role="listitem" style={{ gap: 8 }}>
       <Body>{said}</Body>
-      {open && (
+      <Problem>{problem}</Problem>
+      {open ? (
         <>
-          <Problem>{problem}</Problem>
-          <Button label={`Mark ${bill.name} due ${cycle.dueOn} paid`} onPress={() => settle('paid')} disabled={busy} />
-          <Button label={`Skip ${bill.name} due ${cycle.dueOn}`} onPress={() => settle('skipped')} disabled={busy} />
+          <Button label={`Mark ${named} paid`} onPress={() => settle('paid')} disabled={busy} />
+          {near.length > 0 && (
+            <>
+              <Choice label={`Payment that paid ${named}`} options={near.map((p) => ({ value: p.id, label: `${p.date}. ${p.description ?? 'No description'}. ${money(p.amountMinor, p.currency)}` }))} value={paidBy} onChange={setPaidBy} />
+              <Button label={`Link the payment to ${named}`} onPress={() => (paidBy ? settle('paid', paidBy) : undefined)} disabled={busy || !paidBy} />
+            </>
+          )}
+          <Button label={`Skip ${named}`} onPress={() => settle('skipped')} disabled={busy} />
         </>
+      ) : (
+        payments && <Button label={`Reopen ${named}`} onPress={() => settle('open')} disabled={busy} />
       )}
     </View>
   )
@@ -168,6 +212,8 @@ export function Bills() {
 }
 
 function BillItem({ bill, onDone }: { bill: Bill; onDone: () => void }) {
+  const payments = usePayments(bill.accountId)
+  const [editing, setEditing] = useState(false)
   const { busy, problem, submit } = useSubmit()
   const change = (work: () => Promise<{ ok: boolean; json(): Promise<unknown> }>) =>
     submit(async () => {
@@ -186,9 +232,17 @@ function BillItem({ bill, onDone }: { bill: Bill; onDone: () => void }) {
       <Body>{`${amount}${bill.fixed ? ', fixed' : ''}, ${scheduleText(bill)}${paused ? '. Paused.' : '.'}`}</Body>
       <View role="list" aria-label={`Cycles of ${bill.name}`} style={{ gap: 8 }}>
         {[...bill.cycles].reverse().map((cycle) => (
-          <CycleItem key={cycle.id} bill={bill} cycle={cycle} onDone={onDone} />
+          <CycleItem key={cycle.id} bill={bill} cycle={cycle} onDone={onDone} payments={payments} />
         ))}
       </View>
+      {editing ? (
+        <EditBill bill={bill} payees={payeesIn(payments)} onSaved={() => {
+          setEditing(false)
+          onDone()
+        }} />
+      ) : (
+        <Button label={`Edit ${bill.name}`} onPress={() => setEditing(true)} />
+      )}
       <Problem>{problem}</Problem>
       <Button label={`${paused ? 'Resume' : 'Pause'} ${bill.name}`} onPress={() => change(() => api().api.finance.bills[':id'].$patch({ param: { id: bill.id }, json: { paused: !paused } }))} disabled={busy} />
       <Button label={`Delete ${bill.name}`} onPress={() => change(() => api().api.finance.bills[':id'].$delete({ param: { id: bill.id } }))} disabled={busy} />
@@ -200,22 +254,104 @@ const everyOptions = [
   { value: 'month', label: 'Monthly' },
   { value: 'quarter', label: 'Quarterly' },
   { value: 'year', label: 'Yearly' },
+  { value: 'days', label: 'Every so many days' },
 ] as const
+type Every = (typeof everyOptions)[number]['value']
+const fixedOptions = [
+  { value: 'no', label: 'It varies' },
+  { value: 'yes', label: 'Always the same' },
+] as const
+// No Payee, among a Bill's Payees.
+const NONE = ''
 
-/** CAT-21: a Bill added by hand, paid from one of the Member's Accounts. */
+/** What a Bill's form holds, as typed. */
+interface BillForm {
+  name: string
+  payeeId: string
+  amount: string
+  every: Every
+  everyDays: string
+  fixed: 'yes' | 'no'
+}
+
+/** The fields a Bill is added or edited with (CAT-16), each with its label; `label` gives each one's words. */
+function BillFields({ form, set, payees, label }: { form: BillForm; set: (change: Partial<BillForm>) => void; payees: { value: string; label: string }[]; label: Record<keyof BillForm, string> }) {
+  return (
+    <>
+      <Field label={label.name} value={form.name} onChangeText={(name) => set({ name })} />
+      {payees.length > 0 && <Choice label={label.payeeId} options={[{ value: NONE, label: 'No Payee' }, ...payees]} value={form.payeeId} onChange={(payeeId) => set({ payeeId })} />}
+      <Field label={label.amount} value={form.amount} onChangeText={(amount) => set({ amount })} keyboardType="decimal-pad" />
+      <Choice label={label.every} options={everyOptions} value={form.every} onChange={(every) => set({ every })} />
+      {form.every === 'days' && <Field label={label.everyDays} value={form.everyDays} onChangeText={(everyDays) => set({ everyDays })} keyboardType="number-pad" />}
+      <Choice label={label.fixed} options={fixedOptions} value={form.fixed} onChange={(fixed) => set({ fixed })} />
+    </>
+  )
+}
+
+/** A Bill form's fields as the API takes them, or what is wrong. */
+function checked(form: BillForm) {
+  const expectedMinor = toMinor(form.amount)
+  const everyDays = form.every === 'days' ? Number(form.everyDays) : null
+  if (!form.name.trim()) return 'Give the Bill a name.'
+  if (expectedMinor === null || expectedMinor < 0) return 'Give the amount as a number, such as 1,250.50.'
+  if (everyDays !== null && !(Number.isSafeInteger(everyDays) && everyDays > 0)) return 'Give the days between as a whole number, such as 14.'
+  return { name: form.name.trim(), expectedMinor, every: form.every, everyDays, fixed: form.fixed === 'yes' }
+}
+
+/** CAT-21, CAT-29: a Bill's name, Payee, amount, whether it is fixed, its interval, and for an Overdraft loan's interest its yearly rate. */
+function EditBill({ bill, payees, onSaved }: { bill: Bill; payees: { value: string; label: string }[]; onSaved: () => void }) {
+  const [form, setForm] = useState<BillForm>({ name: bill.name, payeeId: bill.payeeId ?? NONE, amount: (bill.expectedMinor / 100).toFixed(2), every: bill.every, everyDays: String(bill.everyDays ?? ''), fixed: bill.fixed ? 'yes' : 'no' })
+  const [rate, setRate] = useState(bill.rateBp === null ? '' : (bill.rateBp / 100).toFixed(2))
+  const set = (change: Partial<BillForm>) => setForm((was) => ({ ...was, ...change }))
+  const { busy, problem, submit } = useSubmit()
+  const interest = bill.kind === 'interest'
+  const save = () =>
+    submit(async () => {
+      const fields = checked(form)
+      if (typeof fields === 'string') return fields
+      // A percentage typed as 9.5 is 950 basis points.
+      const rateBp = interest && rate.trim() ? toMinor(rate) : null
+      if (interest && rate.trim() && rateBp === null) return 'Give the rate as a percentage, such as 9.5.'
+      const json = { ...fields, payeeId: form.payeeId || null, ...(interest && { rateBp }) }
+      const res = await api().api.finance.bills[':id'].$patch({ param: { id: bill.id }, json })
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      onSaved()
+      return null
+    })
+  const of = bill.name
+  return (
+    <View style={{ gap: 8 }}>
+      <BillFields
+        form={form}
+        set={set}
+        payees={payees}
+        label={{ name: `Name of ${of}`, payeeId: `Payee of ${of}`, amount: `Expected amount of ${of}`, every: `How often ${of} is due`, everyDays: `Days between Cycles of ${of}`, fixed: `Is ${of} always the same amount?` }}
+      />
+      {interest && <Field label={`Yearly interest rate of ${of}, in percent`} value={rate} onChangeText={setRate} keyboardType="decimal-pad" />}
+      <Problem>{problem}</Problem>
+      <Button label={`Save ${of}`} onPress={save} disabled={busy} />
+    </View>
+  )
+}
+
+/** CAT-21: a Bill added by hand, paid from one of the Member's Accounts, perhaps to a Payee its payments went to. */
 function NewBill({ accounts, onAdded }: { accounts: { id: string; name: string }[]; onAdded: () => void }) {
-  const [form, setForm] = useState({ accountId: accounts[0]!.id, name: '', amount: '', dueOn: '', every: 'month' as 'month' | 'quarter' | 'year', fixed: 'no' as 'yes' | 'no' })
-  const set = (change: Partial<typeof form>) => setForm((was) => ({ ...was, ...change }))
+  const [accountId, setAccountId] = useState(accounts[0]!.id)
+  const [dueOn, setDueOn] = useState('')
+  const [form, setForm] = useState<BillForm>({ name: '', payeeId: NONE, amount: '', every: 'month', everyDays: '', fixed: 'no' })
+  const set = (change: Partial<BillForm>) => setForm((was) => ({ ...was, ...change }))
+  const payees = payeesIn(usePayments(accountId))
   const { busy, problem, submit } = useSubmit()
   const add = () =>
     submit(async () => {
-      const expectedMinor = toMinor(form.amount)
-      if (!form.name.trim()) return 'Give the Bill a name.'
-      if (expectedMinor === null || expectedMinor < 0) return 'Give the amount as a number, such as 1,250.50.'
-      const json = { accountId: form.accountId, name: form.name.trim(), expectedMinor, dueOn: form.dueOn.trim(), every: form.every, fixed: form.fixed === 'yes' }
+      const fields = checked(form)
+      if (typeof fields === 'string') return fields
+      const { everyDays, ...rest } = fields
+      const json = { ...rest, accountId, dueOn: dueOn.trim(), ...(everyDays !== null && { everyDays }), ...(form.payeeId && { payeeId: form.payeeId }) }
       const res = await api().api.finance.bills.$post({ json })
       if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
-      set({ name: '', amount: '', dueOn: '' })
+      set({ name: '', amount: '', payeeId: NONE })
+      setDueOn('')
       onAdded()
       return null
     })
@@ -224,20 +360,12 @@ function NewBill({ accounts, onAdded }: { accounts: { id: string; name: string }
       <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
         Add a Bill
       </Text>
-      <Choice label="Paid from" options={accounts.map((account) => ({ value: account.id, label: account.name }))} value={form.accountId} onChange={(accountId) => set({ accountId })} />
-      <Field label="Bill name" value={form.name} onChangeText={(name) => set({ name })} />
-      <Field label="Expected amount" value={form.amount} onChangeText={(amount) => set({ amount })} keyboardType="decimal-pad" />
-      <Field label="First due date, such as 2026-12-20" value={form.dueOn} onChangeText={(dueOn) => set({ dueOn })} />
-      <Choice label="How often" options={everyOptions} value={form.every} onChange={(every) => set({ every })} />
-      <Choice
-        label="Is the amount always the same?"
-        options={[
-          { value: 'no', label: 'It varies' },
-          { value: 'yes', label: 'Always the same' },
-        ]}
-        value={form.fixed}
-        onChange={(fixed) => set({ fixed })}
-      />
+      <Choice label="Paid from" options={accounts.map((account) => ({ value: account.id, label: account.name }))} value={accountId} onChange={(id) => {
+        setAccountId(id)
+        set({ payeeId: NONE })
+      }} />
+      <BillFields form={form} set={set} payees={payees} label={{ name: 'Bill name', payeeId: 'Payee', amount: 'Expected amount', every: 'How often', everyDays: 'Days between', fixed: 'Is the amount always the same?' }} />
+      <Field label="First due date, such as 2026-12-20" value={dueOn} onChangeText={setDueOn} />
       <Problem>{problem}</Problem>
       <Button label="Add the Bill" onPress={add} disabled={busy} />
     </View>

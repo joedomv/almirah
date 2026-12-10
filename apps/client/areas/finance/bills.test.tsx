@@ -24,6 +24,12 @@ const bill = (id: string, name: string, status: string, cycles: object[], dueOn:
   cycles,
 })
 
+/** The made-up Account's Transactions, with their Payees. */
+const transactions = [
+  { id: 't1', date: '2026-12-16', amountMinor: 99_900, currency: 'INR', description: 'MADE-UP FIBRE CO', payee: { id: 'p1', name: 'Made-up Fibre Co', kind: 'business' } },
+  { id: 't2', date: '2026-10-01', amountMinor: 5_000, currency: 'INR', description: 'MADE-UP SHOP', payee: { id: 'p2', name: 'Made-up Shop', kind: 'business' } },
+]
+
 /** A made-up server with these Bills; records each change sent, refusing one that is not JSON. */
 function server(bills: object[]) {
   const sent: { method: string; path: string; body: unknown }[] = []
@@ -31,6 +37,7 @@ function server(bills: object[]) {
     const request = input instanceof Request ? input : new Request(new URL(String(input), 'http://almirah.test'), init)
     const url = new URL(request.url)
     if (request.method === 'GET' && url.pathname === '/api/finance/bills') return Response.json({ today: '2026-12-18', bills })
+    if (request.method === 'GET' && url.pathname === '/api/finance/transactions') return Response.json({ transactions })
     if (request.method === 'GET' && url.pathname === '/api/finance/accounts') return Response.json({ accounts: [{ id: 'a1', name: 'Made-up savings' }], asVisibleToYou: false })
     const text = await request.text()
     const body: unknown = text ? JSON.parse(text) : null
@@ -89,4 +96,52 @@ test('Notifications shows a suggestion to confirm or dismiss, and a Cycle that i
   await vi.waitFor(() => expect(sent).toEqual([{ method: 'POST', path: '/api/finance/bills/suggestions/b3/confirm', body: { dueOn: '2026-12-29' } }]))
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss Shopmart' }))
   await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ method: 'POST', path: '/api/finance/bills/suggestions/b3/dismiss' }))
+})
+
+test('a Bill added by hand can name its Payee, from its Account\'s payments, and a custom interval (CAT-16, CAT-21, review finding 13)', async () => {
+  const sent = server([])
+  render(<Bills />)
+  fireEvent.change(await screen.findByLabelText('Bill name'), { target: { value: 'Made-up fibre' } })
+  fireEvent.change(screen.getByLabelText('Expected amount'), { target: { value: '999' } })
+  fireEvent.change(screen.getByLabelText('First due date, such as 2026-12-20'), { target: { value: '2026-12-28' } })
+  fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Payee' })).getByRole('radio', { name: 'Made-up Fibre Co' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Every so many days' }))
+  fireEvent.change(screen.getByLabelText('Days between'), { target: { value: '14' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add the Bill' }))
+  await vi.waitFor(() =>
+    expect(sent).toEqual([{ method: 'POST', path: '/api/finance/bills', body: { accountId: 'a1', name: 'Made-up fibre', expectedMinor: 99_900, dueOn: '2026-12-28', every: 'days', everyDays: 14, fixed: false, payeeId: 'p1' } }]),
+  )
+})
+
+test('a Bill is edited: its name, Payee, amount, whether it is fixed, its interval, and an Overdraft loan\'s interest rate (CAT-21, CAT-29, review finding 13)', async () => {
+  const sent = server([bill('b1', 'Made-up rent', 'confirmed', [cycle('c1', '2027-01-05', 'upcoming')]), { ...bill('b2', 'Made-up overdraft interest', 'confirmed', []), kind: 'interest' }])
+  render(<Bills />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Made-up rent' }))
+  fireEvent.change(screen.getByLabelText('Name of Made-up rent'), { target: { value: 'Made-up flat rent' } })
+  fireEvent.change(screen.getByLabelText('Expected amount of Made-up rent'), { target: { value: '1,000' } })
+  fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Payee of Made-up rent' })).getByRole('radio', { name: 'Made-up Fibre Co' }))
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: 'How often Made-up rent is due' })).getByRole('radio', { name: 'Quarterly' }))
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Is Made-up rent always the same amount?' })).getByRole('radio', { name: 'Always the same' }))
+  expect(screen.queryByLabelText('Yearly interest rate of Made-up rent, in percent')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Save Made-up rent' }))
+  await vi.waitFor(() =>
+    expect(sent).toEqual([{ method: 'PATCH', path: '/api/finance/bills/b1', body: { name: 'Made-up flat rent', payeeId: 'p1', expectedMinor: 100_000, fixed: true, every: 'quarter', everyDays: null } }]),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Made-up overdraft interest' }))
+  fireEvent.change(screen.getByLabelText('Yearly interest rate of Made-up overdraft interest, in percent'), { target: { value: '9.5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Made-up overdraft interest' }))
+  await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ path: '/api/finance/bills/b2', body: { rateBp: 950 } }))
+})
+
+test('a Cycle is linked to a payment near its due date, and a paid one is opened again (CAT-26, review finding 13)', async () => {
+  const sent = server([bill('b1', 'Made-up fibre', 'confirmed', [cycle('c0', '2026-11-17', 'paid'), cycle('c1', '2026-12-17', 'overdue')])])
+  render(<Bills />)
+  const choice = await screen.findByRole('radiogroup', { name: 'Payment that paid Made-up fibre due 2026-12-17' })
+  // Only payments near its due date are offered.
+  expect(within(choice).getAllByRole('radio').map((r) => r.textContent)).toEqual(['○ 2026-12-16. MADE-UP FIBRE CO. INR 999.00'])
+  fireEvent.click(within(choice).getByRole('radio'))
+  fireEvent.click(screen.getByRole('button', { name: 'Link the payment to Made-up fibre due 2026-12-17' }))
+  await vi.waitFor(() => expect(sent).toEqual([{ method: 'PATCH', path: '/api/finance/cycles/c1', body: { status: 'paid', transactionId: 't1' } }]))
+  fireEvent.click(screen.getByRole('button', { name: 'Reopen Made-up fibre due 2026-11-17' }))
+  await vi.waitFor(() => expect(sent.at(-1)).toEqual({ method: 'PATCH', path: '/api/finance/cycles/c0', body: { status: 'open', transactionId: null } }))
 })
