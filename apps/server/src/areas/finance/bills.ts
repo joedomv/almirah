@@ -56,7 +56,11 @@ const amountFits = (amountMinor: number, cycle: { expected_minor: number; fixed:
  * any interest entry in it, a debit that is no Transfer (ADR 0003), whatever its amount. A Cycle a Member settled, or one
  * already paid, is never a candidate (CAT-26).
  */
-export async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'id' | 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id'>) {
+export async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'id' | 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id' | 'refund_of'>) {
+  // A refund pays no Bill, and a payment refunded in full is no payment (TXN-22, review finding 7).
+  if (t.refund_of !== null) return []
+  const refunded = await write.selectFrom('transaction').select((eb) => eb.fn.sum<number>('amount_minor').as('sum')).where('refund_of', '=', t.id).executeTakeFirst()
+  if (Number(refunded?.sum ?? 0) >= t.amount_minor) return []
   const transfer = await transferOf(write, t.id)
   const into = transfer?.debit_id === t.id ? transfer.to_account_id : null
   const open = await write
@@ -139,7 +143,7 @@ export async function repaid(write: Writer<Tables>, transactionIds: readonly str
 
 /** CAT-24: the Cycles a Transaction may pay, as its Review item shows them, with their Bills' names. */
 export async function payableCycles(write: Writer<Tables>, transactionId: string) {
-  const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id']).where('id', '=', transactionId).executeTakeFirst()
+  const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id', 'refund_of']).where('id', '=', transactionId).executeTakeFirst()
   return t ? (await payable(write, t)).map((cycle) => ({ id: cycle.id, bill: cycle.name, dueOn: cycle.due_on, expectedMinor: cycle.expected_minor })) : []
 }
 

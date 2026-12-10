@@ -467,3 +467,21 @@ test.each([['code', false], ['a Member', true]])('a Transaction absorbed into an
   await asha.transaction((write) => absorb(write, from, into))
   expect(await cycleOf(s, billId)).toMatchObject({ status: 'paid', transactionId: into.id })
 })
+
+test('a merchant\'s refund on the card is no payment of the card\'s Bill (review finding 7)', async () => {
+  const s = await startWithAlerts()
+  const { billId } = await cardBill(s)
+  // The card's purchase, then the shop's refund of it, near the card Bill's due date.
+  await captured(s, { institution: 'ICICI Bank', identifier: { type: 'card', value: '5521' }, direction: 'credit', amountMinor: 556_800, date: '2026-12-19', description: 'SHOPMART PAY IN E COMMERCE', upi: undefined, vpa: undefined })
+  expect(await cycleOf(s, billId)).toMatchObject({ status: 'upcoming', transactionId: null })
+})
+
+test('a payment that paid a Cycle and is then refunded in full no longer pays it (review finding 7)', async () => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  const billId = await added(s, accountId, { payeeId, expectedMinor: 100_000 })
+  await captured(s, { amountMinor: 100_000, date: '2026-12-20' })
+  expect(await cycleOf(s, billId)).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
+  await captured(s, { direction: 'credit', amountMinor: 100_000, date: '2026-12-21' })
+  expect(await cycleOf(s, billId)).toMatchObject({ transactionId: null })
+})

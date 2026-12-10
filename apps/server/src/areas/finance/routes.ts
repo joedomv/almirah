@@ -5,7 +5,7 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { billRoutes } from './bill-routes.ts'
-import { rechecked } from './bills.ts'
+import { rechecked, repaid } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
@@ -448,8 +448,11 @@ export function routes(core: Core) {
             if (!(await write.selectFrom('transaction').select('id').where('id', '=', id).executeTakeFirst())) return false
             const refused = await refusal(write, id, edit)
             if (refused) return { refused }
+            const before = await write.selectFrom('transaction').select('refund_of').where('id', '=', id).executeTakeFirstOrThrow()
             const set = new Set([...(await memberSet(write, id)), ...Object.keys(changes).filter((column) => column !== 'category_suggested')])
             await write.update('transaction', id, { ...changes, member_set: JSON.stringify([...set]) })
+            // A refund pays no Bill, and a purchase refunded in full no Cycle (review finding 7); a new Payee may pay one (CAT-24).
+            if (edit.refundOf !== undefined || edit.payeeId !== undefined) await repaid(write, [id, ...[before.refund_of, edit.refundOf].filter((t): t is string => typeof t === 'string')])
             // A new Payee, Category or purchase refunded: its Category is worked out again (TXN-22, review finding 6).
             if (edit.payeeId !== undefined || edit.categoryId !== undefined || edit.refundOf !== undefined) await corrected(write, id, edit.always === true)
             return true
