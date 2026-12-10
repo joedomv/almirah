@@ -159,6 +159,9 @@ test('two Members: one adds a Private Account, and the other\'s Home total leave
   await joining.type('Password, at least 12 characters', 'made-up correct staple')
   await joining.press('button', 'Join')
   await joining.heading('The Example Family')
+  // An invited Member's Get started card starts at "connect Gmail" (APP-27), and Asha's invite step is done.
+  expect((await joining.list('Get started'))[0]).toMatch(/^○ Connect Gmail \(to do\)/)
+  expect((await (await asha.open('/')).list('Get started'))[1]).toMatch(/^✓ Invite the other Member \(done\)/)
 
   // Asha adds an Account the family shares, and one of her own that she marks Private.
   const accounts = await asha.open('/manage/accounts')
