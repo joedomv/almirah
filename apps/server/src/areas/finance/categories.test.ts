@@ -485,3 +485,20 @@ test("a refund raises no suggestion of its own, and counts against its purchase'
   expect(groups.find((g) => g.name === 'Shopping › Electronics')).toMatchObject({ amountMinor: 0 })
   expect(groups.map((g) => g.name)).not.toContain('Bills & Utilities › Mobile & broadband')
 })
+
+test("a Limited Member reads the Category names, picks one for a Transaction of theirs, and sees it in Spending; only a Full Member changes the list (CAT-5, review finding 9)", async () => {
+  const s = await startWithAlerts()
+  const asKiran = await s.join('Kiran Example', 'kiran@example.test', 'limited')
+  const { categories } = await s.get<{ categories: { id: string; name: string }[] }>('/api/finance/categories', asKiran)
+  const pets = categories.find((c) => c.name === 'Home & Family › Pets')!
+  const kiran = (await s.get<{ member: { personId: string } }>('/api/me', asKiran)).member.personId
+  const made: { id: string } = await (await s.app.request('/api/finance/accounts', asKiran(json('POST', { name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kiran, private: true })))).json()
+  const asKiranScoped = s.visibility.scoped<any>({ personId: kiran, role: 'limited', guardianOf: [] })
+  await asKiranScoped.insert('transaction', { id: 'made-up-kiran-spend', account_id: made.id, on_date: '2026-12-05', amount_minor: 30_000, currency: 'INR', direction: 'debit', status: 'provisional', spender_id: kiran })
+  expect((await s.app.request('/api/finance/transactions/made-up-kiran-spend', asKiran(json('PATCH', { categoryId: pets.id })))).status).toBe(200)
+  const [t] = (await s.get<{ transactions: Transaction[] }>(`/api/finance/transactions?accountId=${made.id}`, asKiran)).transactions
+  expect(t!.category).toMatchObject({ name: 'Home & Family › Pets' })
+  const { groups } = await s.get<{ groups: { name: string }[] }>('/api/finance/spending?month=2026-12&by=category', asKiran)
+  expect(groups.map((g) => g.name)).toEqual(['Home & Family › Pets'])
+  expect((await s.app.request(`/api/finance/categories/${pets.id}`, asKiran(json('PATCH', { name: 'Made-up' })))).status).toBe(403)
+})

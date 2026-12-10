@@ -111,7 +111,7 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
       const id = spenderOf(row)
       return { id, name: (id && names.get(id)) ?? 'No Spender' }
     },
-    // A Category the Viewer cannot name (a Limited Member sees none) counts as Uncategorised.
+    // No Category is Uncategorised.
     category: (row) => (row.category_id && row.category_name ? { id: row.category_id, name: categoryName(row.group_name, row.category_name) } : { id: null, name: 'Uncategorised' }),
     payee: (row) => (row.payee_id && row.payee_name ? { id: row.payee_id, name: row.payee_name } : { id: null, name: 'No Payee' }),
   }

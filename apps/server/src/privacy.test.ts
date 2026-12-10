@@ -405,8 +405,10 @@ const ashasProposal = [withPrivate.here.proposed, ...proposedTransactions.map((t
 // Kavi, a Limited Member, reads everything there is to read on the server with Asha's records (acceptance 11).
 const untyped: Kysely<any> = withPrivate.db // the walk names every table
 const kavis = await answers(withPrivate, withPrivate.asKavi, sequence.slice(0, reads.length))
+// Lists every Member reads (the Category list): not records anyone owns, so not counted as his to miss.
+const everyMember = Object.keys(declared).filter((table) => { const d = declared[table]!; return 'owner' in d && d.owner === null && 'everyMember' in d && d.everyMember === true })
 const notKavis = await Promise.all(
-  Object.keys(declared).map(async (table) => {
+  Object.keys(declared).filter((table) => !everyMember.includes(table)).map(async (table) => {
     const all: { id: unknown }[] = await untyped.selectFrom(table).select('id').execute()
     const seen = new Set((await withPrivate.visibility.scoped<any>({ personId: withPrivate.kavi, role: 'limited', guardianOf: [] }).selectFrom(table).select('id').execute()).map((row: { id: unknown }) => row.id))
     return all.filter((row) => !seen.has(row.id)).map((row) => String(row.id))
@@ -452,6 +454,8 @@ test.each([...new Set(requests.map((request) => request.route))])('%s: the reque
 })
 
 test.each(Object.keys(declared))('declared table %s: a Limited Member who owns nothing in it sees nothing in it (HH-21)', (table) => {
+  // A list every Member reads is seen whole: there is nothing in it to own (CAT-5).
+  if (everyMember.includes(table)) return expect(rows.stranger[table]).toEqual(rows.with[table])
   expect(rows.stranger[table]).toEqual([])
   // The table is not empty, so that is the rule at work.
   expect(rows.with[table].length).toBeGreaterThan(0)

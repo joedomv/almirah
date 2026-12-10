@@ -39,6 +39,8 @@ export interface Viewer {
  *   it: not their Guardian, nobody else; to anyone else it is no record at all, and `hidesAny` does not count it. Only that
  *   Person sets it, to themselves, and only they clear it. A proposed Account is held for the Member whose inbox it came from (TXN-7).
  *   An Almirah-owned table may be held too: a Payee nothing links yet is seen by the Member whose Transaction made it (CAT-1).
+ *   `everyMember` on an Almirah-owned table: a list every Member reads, a Limited Member too, such as the Category list
+ *   (CAT-5). Writing it is still for whoever the routes allow.
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  *   `governs: { table, via }` (or a list of them): this table links records of `table` (by their id in column `via`); a linked record is seen
  *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
@@ -58,7 +60,7 @@ export interface Governed {
 }
 
 export type Declaration =
-  | { owner: null; heldFor?: string; example?: Record<string, unknown>; internalUse?: string }
+  | { owner: null; heldFor?: string; everyMember?: true; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
   | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: Governed | readonly Governed[]; heldFor?: string; example: Record<string, unknown> }
 
@@ -170,6 +172,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       return declaration.heldFor ? heldOr(viewer, table, declaration.heldFor, inherited) : inherited
     }
     const any: Expression<SqlBool>[] = []
+    if (declaration.owner === null && declaration.everyMember) any.push(eb.lit(true))
     // The Viewer is its Owner, or a Guardian of its Owner.
     if (declaration.owner) any.push(eb(eb.ref(`${table}.${declaration.owner}`), 'in', [viewer.personId, ...viewer.guardianOf]))
     // The Viewer is a Full Member and the record is not Private.

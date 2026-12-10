@@ -131,8 +131,8 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     ],
     example: { linked_by: 'rule' },
   },
-  // The Almirah's list, for its Full Members (CAT-5). A Limited Member sees no Almirah-owned record, so no Category name.
-  category: { owner: null, example: { name: 'Made-up category', kind: 'expense' } },
+  // The Almirah's list (CAT-5): every Member reads it and picks from it; only a Full Member changes it (the routes say so).
+  category: { owner: null, everyMember: true, example: { name: 'Made-up category', kind: 'expense' } },
   // Seen through the Transactions that name it (above). Until one does: as its Owner and Private say, and only by the Member
   // whose Transaction made it while that is held.
   payee: { owner: 'owner_id', private: 'private', heldFor: 'held_for', example: { name: 'Made-up payee', kind: 'business', named_by: 'code' } },
