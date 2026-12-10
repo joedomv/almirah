@@ -595,7 +595,7 @@ test('Status tells a Limited Member nothing, not even how many connections, targ
 })
 
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
-  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true })
+  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
 })
 
@@ -645,9 +645,9 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
   const last = 'GET /api/finance/net-worth (again, after the changes)'
   // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
-  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true })
-  expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
-  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
+  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
+  expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
+  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
 })
 
 test("a Private payment's Payee, alias and rule reach nobody else, by any route, list, search or count, though the shared side has a Payee of the same name; the two never merge (CAT-1, open question 3)", async () => {
