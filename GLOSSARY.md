@@ -140,6 +140,10 @@ _Avoid_: Mandate reference, SI number
 The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees. A Payee is a person, a business, or not yet known. Payees are kept apart by privacy: a Private Account's Transactions use their Owner's Private Payees, all others the Almirah's shared ones, so one shop can be a Payee on each side.
 _Avoid_: Merchant, vendor, counterparty, beneficiary
 
+**Payee question**:
+"What was this for?": what the Almirah asks a Spender about their payments to a person, or to a name that may be one, whose Payee has no rule. One question a person while it is open; a day's questions are one Review item. Answered for these payments only, or always for that person.
+_Avoid_: Prompt, nudge, person question
+
 **Payee alias**:
 A raw name as an alert or statement writes it, such as "SWIGGY*BLR 5521", and the Payee it is. Only ever said of Payees: an Account's is an Identifier.
 _Avoid_: Raw payee, mapping
@@ -219,7 +223,7 @@ The queue of Captures that need a Member's decision: unmatched, low confidence, 
 _Avoid_: Inbox, triage, pending
 
 **Review item**:
-One Capture in Review, raised by the Area its kind names, for the Member it is meant for: they alone see it, and only while they can see its Capture. The Area's view decides it; any item can be dismissed.
+One Capture in Review, raised by the Area its kind names, for the Member it is meant for: they alone see it, and only while they can see its Capture. The Area's view decides it; an item can be dismissed, except a suggested sender and a Payee question, which take an answer.
 _Avoid_: Task, ticket, alert
 
 **Aggregator**:

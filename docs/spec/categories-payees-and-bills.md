@@ -33,9 +33,9 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 ### Payments to people
 
 - **CAT-12** A payment to a person Payee with no rule gets the Category "Uncategorised › People". No model guesses it.
-- **CAT-13** The Almirah asks the Spender, in Notifications, what the payment was for. Answers are one tap: the likeliest Categories, and "Pick another".
-- **CAT-14** With the answer, the Spender chooses "always for this person", which sets the Payee's rule, or "just this payment".
-- **CAT-15** Questions raised on the same day are shown as one item. A payment under ₹200 raises no question.
+- **CAT-13** The Almirah asks the Spender, in Notifications, what the payment was for. Answers are one tap: the likeliest Categories, and "Pick another". (Built as, #51: asked about a debit in rupees to a person Payee, or to an unknown one (plain words the bank did not mark: decided in build, as the spec was silent), whose Payee has no rule and whose Category no Member set, on a confirmed Account. Not asked about, or no longer, once it is a Transfer, a refund, or the payment of a Cycle the Spender sees, or once a Member set its Category or a rule came. It is a Review item held for the Spender: only they see it or count it, and only while they see the payment, so a Private Account's payment is asked only of a Spender who sees it. It is raised when the Spender's own write places or changes the payment, and otherwise when the hourly Categorise job runs as them (a payment first seen in another Member's inbox, a Spender changed by someone else, another Member's Category), with no model call. The likeliest Categories are what Members said of earlier payments to that person, then to people at all, then Household help, Gifts, Rent and Tuition. It is answered, never dismissed.)
+- **CAT-14** With the answer, the Spender chooses "always for this person", which sets the Payee's rule, or "just this payment". (Built as, #51: the answer is a Member's Category on each payment the question covers (TXN-14), as `PATCH /transactions` sets one; "always" sets the rule on that Payee, on its side, as CAT-9 does. An answer that arrives after the payment stopped being asked about (a Member set its Category, a rule came, it was merged away) changes nothing and is refused with 409.)
+- **CAT-15** Questions raised on the same day are shown as one item. A payment under ₹200 raises no question. (Built as, #51: one question for each person, however often they are paid while it is open, dated by its oldest open payment's date; the questions of one date are one item. A payment of ₹200 or more is asked about.)
 
 ### Bills
 
@@ -70,7 +70,7 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 | (no table) | the built-in merchant list: name pattern, Payee name, Category key. Built as a data file, `areas/finance/builtin-merchants.ts`, beside the built-in Category list, `builtin-categories.ts` | not family data |
 | `bill` | the fields in CAT-16, status (suggested, confirmed, paused, dismissed), the due date a suggestion carries, an Overdraft loan's yearly rate | inherits from its `account` (built in #52: it has no Owner or Private of its own) |
 | `cycle` | Bill, the day its schedule gives it, due date, expected amount, status (open, paid or skipped; upcoming, due and overdue are worked out), paying Transaction, whether code or a Member set it | inherits from `bill`; its paying Transaction is named only to a Viewer who sees it |
-| `payee_question` | Transaction, Spender, answer | visible to the Spender |
+| (no table) | the question about payments to people. Built as, #51: worked out from the payments still open (CAT-13); the answer is the Transactions' Category and the Payee's rule. Each item is a `review_item` of kind `finance.payee-question` on the Capture of its day's first payment | held for the Spender |
 
 A Payee is shared, but a Viewer only ever sees Payees through Transactions and Bills they are allowed to see. (Built as, #50: Payees are kept apart by side, below, and a Transaction `governs` its Payee and the alias it was named by. The privacy suite proves a Private payment's Payee, alias and rule reach nobody else, beside a shared Payee of the same name, and that the two cannot be merged.)
 
@@ -80,7 +80,7 @@ A Payee is shared, but a Viewer only ever sees Payees through Transactions and B
 |---|---|
 | `GET /api/finance/payees`, `PATCH /:id`, `POST /:id/merge` | Payees (each with its aliases and rule); renaming, person or business, and merging `{ into }` are for Full Members |
 | `GET /api/finance/categories`, `POST`, `PATCH /:id`, `DELETE /:id` | The Category list; changes are for Full Members. A Transaction's Category is set with `PATCH /api/finance/transactions/:id` `{ categoryId, always }` |
-| `POST /api/finance/payee-questions/:id/answer` | Answer "what was this for?" |
+| `GET`/`POST /api/finance/review/:id` | Answer "what was this for?" through Finance's Review route (built as, #51): the view lists `questions` (each a Payee, its open payments and the likeliest Categories) and `categories`; the answer is `{ payeeId, categoryId, always }`. `DELETE /api/review/:id` refuses one with 409 |
 | `GET /api/finance/bills`, `POST`, `PATCH /:id`, `DELETE /:id` | Bills, each with its Cycles, the Almirah's `today`, and `reminders` (each an `id` and the instant `at`, CAT-27); `?persons=` keeps the Bills of those Persons' Accounts (Home, APP-8). `PATCH` takes `paused` and `rateBp` too |
 | `POST /api/finance/bills/suggestions/:id/confirm`, `…/dismiss` | Bill suggestions |
 | `PATCH /api/finance/cycles/:id` | `{ status: paid, skipped or open, transactionId }`: mark paid, link (with paid only), skip, reopen |
@@ -89,7 +89,7 @@ A Payee is shared, but a Viewer only ever sees Payees through Transactions and B
 
 - **Finance → Bills:** due and overdue first, then upcoming; each Bill's past Cycles.
 - **Transaction:** Category with a "suggested" mark, and "always for this Payee" on change.
-- **Notifications:** "what was this for?", Bill suggestions, due and overdue Cycles, large suggested Categories. (Built as, #52: Bills is its own group, after Proposed Accounts; a payment that could pay several Cycles is a Review item.)
+- **Notifications:** "what was this for?", Bill suggestions, due and overdue Cycles, large suggested Categories. (Built as, #52: Bills is its own group, after Proposed Accounts; a payment that could pay several Cycles is a Review item. Built as, #51: "what was this for?" is a Review item: each person's payments in words, "Just this payment" or "Always for <name>", a button for each likeliest Category, and "Pick another" with the whole list.)
 - **Manage → Categories:** edit the list.
 
 ## Acceptance
