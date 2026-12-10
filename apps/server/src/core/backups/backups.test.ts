@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { createFakeGoogle, jsonInit, madeUpPdf, startSignedIn, testRclone } from '../../test-support.ts'
 import { ALMIRAH } from '../secrets/secrets.ts'
+import { createBackups, snapshotsToKeep } from './backups.ts'
 
 /** A set-up Almirah whose Google client is entered, where nobody has chosen backups yet, nor "later" (APP-26). */
 async function unchosen() {
@@ -101,4 +102,52 @@ test('the weekly check finds a Document a target lacks, says so, and has it sent
   await s.after(5)
   rmSync(s.file)
   expect((await s.app.request(`/api/documents/${s.id}/file`, s.signedIn())).status).toBe(200)
+}, 30_000)
+
+test('snapshots are kept for 7 days, 4 weeks and 12 months: the newest of each (OPS-19)', () => {
+  // Every day from 2025-11-01 to 2026-12-06, twice a day: the hourly snapshots of a host without Litestream.
+  const names: string[] = []
+  for (let day = Date.parse('2025-11-01'); day <= Date.parse('2026-12-06'); day += 24 * 60 * 60_000) {
+    const date = new Date(day).toISOString().slice(0, 10)
+    names.push(`${date}T0300`, `${date}T2300`)
+  }
+  expect([...snapshotsToKeep(names)].sort()).toEqual([
+    // The newest of each month back to January 2026: twelve months, December 2026 among them.
+    '2026-01-31T2300', '2026-02-28T2300', '2026-03-31T2300', '2026-04-30T2300', '2026-05-31T2300', '2026-06-30T2300',
+    '2026-07-31T2300', '2026-08-31T2300', '2026-09-30T2300', '2026-10-31T2300',
+    // The newest of each of the last four weeks, which start on Mondays 2026-11-16, 11-23, 11-30: Sundays' last.
+    '2026-11-15T2300', '2026-11-22T2300', '2026-11-29T2300',
+    // November's newest, and the last seven days.
+    '2026-11-30T2300', '2026-12-01T2300', '2026-12-02T2300', '2026-12-03T2300', '2026-12-04T2300', '2026-12-05T2300', '2026-12-06T2300',
+  ])
+})
+
+/** An rclone that hangs on every run for a target whose configuration says `hang = yes`, and is the real one otherwise. */
+async function hangingRclone() {
+  const real = await testRclone()
+  const file = join(mkdtempSync(join(tmpdir(), 'almirah-rclone-')), 'rclone')
+  writeFileSync(file, `#!/bin/sh\nif [ -n "$RCLONE_CONFIG_ALMIRAHTARGET_HANG" ]; then exec sleep 600; fi\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  return file
+}
+
+test('a target that hangs delays neither the job runner nor another target, is stopped after its time, and after a day of failing every Full Member is told (OPS-23)', async () => {
+  const s = await backingUp()
+  const asRavi = await s.join()
+  await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up hanging drive', config: 'type = local\nhang = yes', folder: mkdtempSync(join(tmpdir(), 'almirah-remote-')) })))
+  const backups = createBackups({ db: s.db, secrets: s.secrets, dataDir: s.dataDir, masterKey: s.masterKey, rclone: await hangingRclone(), timeoutMs: 1_500, now: () => s.clock.now, log: () => {} })
+  const states = async () => ((await (await s.app.request('/api/backups/targets', asRavi())).json()) as { targets: { name: string; lastSnapshotAt: number | null; failing: boolean }[] }).targets
+
+  const started = Date.now()
+  const [disk, hanging] = await backups.snapshot()
+  expect(Date.now() - started).toBeLessThan(1_000)
+  await disk
+  expect(await states()).toEqual([expect.objectContaining({ name: 'Made-up USB disk', lastSnapshotAt: s.clock.now }), expect.objectContaining({ name: 'Made-up hanging drive', lastSnapshotAt: null })])
+  await hanging
+  expect(Date.now() - started).toBeLessThan(10_000)
+
+  // Failing, but not yet for a day; then for a day.
+  expect((await states()).map((target) => target.failing)).toEqual([false, false])
+  s.clock.now += 24 * 60 * 60_000
+  await Promise.all(await backups.snapshot())
+  expect((await states()).map((target) => target.failing)).toEqual([false, true])
 }, 30_000)

@@ -40,17 +40,22 @@ export function createRclone({ bin, timeoutMs }: RcloneOptions) {
     new Promise((resolve, reject) => {
       const child = spawn(bin, ['--quiet', ...args], { env: { NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '/tmp', RCLONE_CONFIG: env.RCLONE_CONFIG ?? '/nonexistent/rclone.conf', ...env }, stdio: ['pipe', 'pipe', 'ignore'] })
       const out: Buffer[] = []
-      const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+      // At the time limit the run is over, whether or not the process, or one it started, has let go of its pipes.
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        child.stdout.destroy()
+        reject(new SafeError(`rclone ${args[0]} was stopped after ${Math.round(timeoutMs / 1000)} s.`))
+      }, timeoutMs)
       child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
       // rclone's own messages are not kept: a remote's error can quote its configuration.
       child.on('error', (e) => {
         clearTimeout(timer)
         reject(new SafeError(`rclone could not start (${'code' in e ? String(e.code) : e.name}).`))
       })
-      child.on('close', (code, signal) => {
+      child.on('close', (code) => {
         clearTimeout(timer)
         if (code === 0) resolve(Buffer.concat(out))
-        else reject(new SafeError(signal ? `rclone ${args[0]} was stopped after ${Math.round(timeoutMs / 1000)} s.` : `rclone ${args[0]} failed (exit ${code}).`))
+        else reject(new SafeError(`rclone ${args[0]} failed (exit ${code}).`))
       })
       child.stdin.on('error', () => {})
       child.stdin.end(input)
