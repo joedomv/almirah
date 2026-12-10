@@ -1,0 +1,45 @@
+import { settled } from '../../core/core.ts'
+import type { Writer } from '../../core/visibility/visibility.ts'
+import { categorise } from './categorising.ts'
+import type { Tables } from './schema/tables.ts'
+import { transferOf } from './transfers.ts'
+
+// What Members do with Payees and Categories: correct a Transaction (TXN-14, CAT-9), rename and merge Payees (CAT-4).
+
+/** A Member's say on a Transaction's Payee and Category. `always` makes the Category its Payee's rule (CAT-9). */
+export interface CategoryEdit {
+  payeeId?: string
+  categoryId?: string | null
+  always?: boolean
+}
+
+/** Why a Member's edit cannot be made, for a 400; undefined when it can. Only a Payee or Category the Member sees counts. */
+export async function refusal(write: Writer<Tables>, transactionId: string, { payeeId, categoryId, always }: CategoryEdit) {
+  if (typeof categoryId === 'string' && !(await write.selectFrom('category').select('id').where('id', '=', categoryId).executeTakeFirst())) return 'There is no Category with that id.'
+  if (payeeId !== undefined && !(await write.selectFrom('payee').select('id').where('id', '=', payeeId).executeTakeFirst())) return 'There is no Payee with that id.'
+  if (categoryId !== undefined && (await transferOf(write, transactionId))) return 'A Transfer has no Category.'
+  if (always && typeof categoryId !== 'string') return 'Say which Category is always for this Payee, as categoryId.'
+  return undefined
+}
+
+/**
+ * After a Member set a Transaction's Payee or Category: with `always`, the Category becomes its Payee's rule and every
+ * Transaction of that Payee the Member sees is categorised again, except those whose Category a Member set (CAT-9); a
+ * Transaction of theirs elsewhere follows when the Categorise job runs as its Members. A suggestion waiting in Review for
+ * this Transaction is answered (CAT-10).
+ */
+export async function corrected(write: Writer<Tables>, transactionId: string, always: boolean) {
+  const t = await write.selectFrom('transaction').select(['payee_id', 'category_id']).where('id', '=', transactionId).executeTakeFirstOrThrow()
+  if (always && t.payee_id) {
+    await write.update('payee', t.payee_id, { category_id: t.category_id })
+    for (const { id } of await write.selectFrom('transaction').select('id').where('payee_id', '=', t.payee_id).execute()) await categorise(write, id)
+  } else await categorise(write, transactionId)
+  const waiting = await write
+    .selectFrom('review_item')
+    .innerJoin('transaction_capture', 'transaction_capture.capture_id', 'review_item.capture_id')
+    .select(['review_item.id', 'review_item.capture_id'])
+    .where('transaction_capture.transaction_id', '=', transactionId)
+    .where('review_item.kind', '=', 'finance.category')
+    .execute()
+  for (const item of waiting) await settled(write, item, 'merged')
+}

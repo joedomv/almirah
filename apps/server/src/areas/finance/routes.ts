@@ -4,7 +4,9 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
+import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
+import { corrected, refusal, type CategoryEdit } from './payees.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
@@ -107,8 +109,8 @@ function checkedDecision(body: unknown): string | Decision {
   return 'Send accountId, or transactionId: a Transaction, or null for a payment of its own.'
 }
 
-/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50; a Transfer is linked at /transfers. */
-interface TransactionEdit {
+/** TXN-14: what a Member may set on a Transaction. A Transfer is linked at /transfers. */
+interface TransactionEdit extends CategoryEdit {
   spenderId?: string | null
   notes?: string | null
   /** The purchase a credit refunds, on the same Account; null when it refunds nothing (TXN-22). */
@@ -124,6 +126,19 @@ function checkedTransactionEdit(body: unknown): string | TransactionEdit {
     if (value === undefined) continue
     if (value !== null && typeof value !== 'string') return `${key} must be text, or null.`
     edit[key] = key === 'notes' ? value?.trim() || null : value
+  }
+  const { payeeId, categoryId, always } = sent
+  if (payeeId !== undefined) {
+    if (typeof payeeId !== 'string') return 'payeeId must be a Payee.'
+    edit.payeeId = payeeId
+  }
+  if (categoryId !== undefined) {
+    if (categoryId !== null && typeof categoryId !== 'string') return 'categoryId must be a Category, or null.'
+    edit.categoryId = categoryId
+  }
+  if (always !== undefined) {
+    if (typeof always !== 'boolean') return 'always must be true or false.'
+    edit.always = always
   }
   return edit
 }
@@ -206,9 +221,6 @@ async function identifiersOf(scoped: Scoped<Tables>, accountIds: string[]) {
   return (accountId: string) => rows.filter((row) => row.account_id === accountId).map(({ type, value, holder_id }) => ({ type, value, holderId: holder_id }))
 }
 
-/** A Category as a Member reads it: "Food & Dining › Groceries", or a group's own name. */
-export const categoryName = (group: string | null, name: string) => (group ? `${group} › ${name}` : name)
-
 /** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
 async function written<T>(scoped: Scoped<Tables>, edit: AccountEdit, write: () => Promise<T>): Promise<{ ok: T } | { error: string; status: 400 | 403 }> {
   // A Person this Viewer cannot see is, to them, no Person at all.
@@ -226,6 +238,7 @@ async function written<T>(scoped: Scoped<Tables>, edit: AccountEdit, write: () =
 export function routes(core: Core) {
   return new Hono<SignedIn<Tables>>()
     .use(core.signedIn<Tables>())
+    .route('/', catalogueRoutes(core))
     .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
     // TXN-5: an Account added by hand, with its balance today if given.
     .post(
@@ -404,16 +417,25 @@ export function routes(core: Core) {
           ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }),
           ...(edit.notes !== undefined && { notes: edit.notes }),
           ...(edit.refundOf !== undefined && { refund_of: edit.refundOf }),
+          ...(edit.payeeId !== undefined && { payee_id: edit.payeeId }),
+          // CAT-8: a Member's Category is never a suggestion.
+          ...(edit.categoryId !== undefined && { category_id: edit.categoryId, category_suggested: 0 }),
         }
+        const id = c.req.param('id')
         const result = await written(scoped, {}, () =>
           scoped.transaction(async (write) => {
-            if (typeof edit.refundOf === 'string' && !(await refundable(write, c.req.param('id'), edit.refundOf))) return 'not refundable' as const
-            const set = new Set([...(await memberSet(write, c.req.param('id'))), ...Object.keys(changes)])
-            return write.update('transaction', c.req.param('id'), { ...changes, member_set: JSON.stringify([...set]) })
+            if (typeof edit.refundOf === 'string' && !(await refundable(write, id, edit.refundOf))) return { refused: 'A refund is a credit, linked to a debit on the same Account.' }
+            if (!(await write.selectFrom('transaction').select('id').where('id', '=', id).executeTakeFirst())) return false
+            const refused = await refusal(write, id, edit)
+            if (refused) return { refused }
+            const set = new Set([...(await memberSet(write, id)), ...Object.keys(changes).filter((column) => column !== 'category_suggested')])
+            await write.update('transaction', id, { ...changes, member_set: JSON.stringify([...set]) })
+            if (edit.payeeId !== undefined || edit.categoryId !== undefined) await corrected(write, id, edit.always === true)
+            return true
           }),
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
-        if (result.ok === 'not refundable') return c.json({ error: 'A refund is a credit, linked to a debit on the same Account.' }, 400)
+        if (typeof result.ok === 'object') return c.json({ error: result.ok.refused }, 400)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
       },
     )
