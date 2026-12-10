@@ -163,7 +163,9 @@ export function fakeAsker(script: (sent: { messages: string; step: number; tools
     doGenerate: async ({ prompt, tools = [] }) => {
       const messages = JSON.stringify(prompt)
       fake.requests.push(JSON.stringify({ prompt, tools }))
-      const turn = fake.script({ messages, step: fake.requests.length, tools: tools.map((tool) => tool.name) })
+      // The step of this question: each earlier step left the model's turn and the tool results after the question.
+      const step = (prompt.length - 1 - prompt.findLastIndex((message) => message.role === 'user')) / 2 + 1
+      const turn = fake.script({ messages, step, tools: tools.map((tool) => tool.name) })
       const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
       if ('text' in turn) return { content: [{ type: 'text', text: turn.text }], finishReason: { unified: 'stop', raw: undefined }, usage, warnings: [] }
       const content = turn.calls.map((call, i) => ({ type: 'tool-call' as const, toolCallId: `made-up-call-${fake.requests.length}-${i}`, toolName: call.name, input: JSON.stringify(call.input) }))
