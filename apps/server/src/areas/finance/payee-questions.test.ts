@@ -91,3 +91,32 @@ test('answering "just this payment" sets that payment alone: the next one to the
   expect(again!.questions[0]!.likeliest[0]).toMatchObject({ name: 'Home & Family › Gifts & occasions' })
   expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Home & Family › Gifts & occasions', 'Uncategorised › People'].sort())
 })
+
+test('five payments to people in a day show as one Notifications item; one of ₹150 raises none (CAT-15, acceptance 6)', async () => {
+  const s = await startWithAlerts()
+  await savings(s)
+  for (const to of ['AARAV MEHTA', 'DIYA SHARMA', 'KABIR RAO', 'MEERA IYER', 'AARAV MEHTA']) await s.arrives(paid({ to }))
+  await s.arrives(paid({ to: 'ROHAN DAS', amount: '150.00' }))
+  const [item, ...more] = await questionsOf(s)
+  expect(more).toEqual([])
+  // One question a person: Aarav's two payments are one question.
+  expect(item!.questions.map((q) => [q.payee.name, q.payments.length])).toEqual([
+    ['Aarav Mehta', 2],
+    ['Diya Sharma', 1],
+    ['Kabir Rao', 1],
+    ['Meera Iyer', 1],
+  ])
+})
+
+test('a person paid again on a later day, while their question is open, is still one question; a new person that day is a new item (CAT-15)', async () => {
+  const s = await startWithAlerts()
+  await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '05-12-26' }))
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '06-12-26', amount: '650.00' }))
+  await s.arrives(paid({ to: 'DIYA SHARMA', date: '06-12-26' }))
+  const items = await questionsOf(s)
+  expect(items.map((item) => item.questions.map((q) => [q.payee.name, q.payments.map((p) => p.date)]))).toEqual([
+    [['Aarav Mehta', ['2026-12-05', '2026-12-06']]],
+    [['Diya Sharma', ['2026-12-06']]],
+  ])
+})
