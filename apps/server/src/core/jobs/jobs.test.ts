@@ -248,3 +248,28 @@ test('the runner is not alive while one job has held it for over ten minutes (OP
   expect(jobs.alive()).toBe(false)
   jobs.stop()
 })
+
+test("queuedFor reads one Person's waiting jobs of a name, never another's (APP-30, #55 review finding 1)", async () => {
+  const { jobs } = await start()
+  await jobs.enqueue('fetch', { personId: 'made-up-asha', page: 1 })
+  await jobs.enqueue('fetch', { personId: 'made-up-ravi', page: 2 })
+  await jobs.enqueue('other', { personId: 'made-up-asha' })
+  expect(await jobs.queuedFor('fetch', 'made-up-asha')).toEqual([{ personId: 'made-up-asha', page: 1 }])
+})
+
+test('gaveUp runs once, when a job fails for good, with its payload (OPS-32, #55 review finding 6)', async () => {
+  const { jobs, clock } = await start()
+  const gaveUp: unknown[] = []
+  jobs.define(
+    'flaky',
+    async () => Promise.reject(new SafeError('made-up outage')),
+    async (payload) => void gaveUp.push(payload),
+  )
+  await jobs.enqueue('flaky', { personId: 'made-up-asha' })
+  for (let i = 0; i < 6; i++) {
+    await jobs.tick()
+    expect(gaveUp).toHaveLength(i < 4 ? 0 : 1)
+    clock.now += 20 * MINUTE
+  }
+  expect(gaveUp).toEqual([{ personId: 'made-up-asha' }])
+})
