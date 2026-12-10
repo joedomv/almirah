@@ -335,13 +335,23 @@ export function routes(core: Core) {
         .selectFrom('account')
         .select(['account.id', 'account.name', 'account.institution', 'account.kind', 'account.currency'])
         .select((eb) => eb.selectFrom('transaction').whereRef('transaction.account_id', '=', 'account.id').select((count) => count.fn.countAll<number>().as('n')).as('transactions'))
-        // APP-29: the emails behind its Transactions; two alerts for one payment are one Transaction.
+        // APP-29: the emails it was proposed from: those behind its Transactions (two alerts for one payment are one
+        // Transaction) and those waiting in duplicate Review on it (`capture_account`); never a Document's (#55 review finding 8).
         .select((eb) =>
           eb
-            .selectFrom('transaction_capture')
-            .innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id')
-            .whereRef('transaction.account_id', '=', 'account.id')
-            .select((count) => count.fn.count<number>('transaction_capture.capture_id').distinct().as('n'))
+            .selectFrom('capture')
+            .where('capture.document_id', 'is', null)
+            .where((or) =>
+              or.or([
+                or(
+                  'capture.id',
+                  'in',
+                  or.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').whereRef('transaction.account_id', '=', 'account.id').select('transaction_capture.capture_id'),
+                ),
+                or('capture.id', 'in', or.selectFrom('capture_account').whereRef('capture_account.account_id', '=', 'account.id').select('capture_account.capture_id')),
+              ]),
+            )
+            .select((count) => count.fn.countAll<number>().as('n'))
             .as('emails'),
         )
         .where('account.proposed_for', 'is not', null)

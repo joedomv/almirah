@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { jsonInit as json, madeUpPdf, startWithAlerts } from '../../test-support.ts'
 import { spenderOf } from './merging.ts'
+import { hdfcNachDebit } from './parsers/hdfc-nach-debit.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import type { FinanceTables } from './schema/tables.ts'
 
@@ -324,4 +325,26 @@ test('each Account shows the date of its last alert email, and warns once it has
   // Within 30 days of the last alert, no warning.
   s.clock.now = Date.parse('2027-01-03T10:00:00Z')
   expect(await account()).toMatchObject({ alertsMissing: false })
+})
+
+test('an email waiting in duplicate Review on a proposal counts among its emails; a Document does not (APP-29, #55 review finding 8)', async () => {
+  const s = await start()
+  // A NACH alert names a mandate, not a payment, so the same alert twice cannot be told apart: the second waits in Review.
+  const [nach] = hdfcNachDebit.fixtures
+  await s.arrives({ ...nach!, messageId: '<made-up-nach-1@example.test>' })
+  await s.arrives({ ...nach!, messageId: '<made-up-nach-2@example.test>' })
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toEqual(['finance.duplicate'])
+  const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
+  expect([proposed!.transactions, proposed!.emails]).toEqual([1, 2])
+
+  // A statement row behind the same Transaction is no email.
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(await madeUpPdf('Made-up statement'))], 'statement.pdf', { type: 'application/pdf' }))
+  form.set('private', 'true')
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
+  const db: Kysely<any> = s.db // Finance's tables, which the core's Database type does not name
+  const capture = await db.selectFrom('capture').select('id').where('document_id', 'is not', null).executeTakeFirstOrThrow()
+  const transaction = await db.selectFrom('transaction').select('id').where('account_id', '=', proposed!.id).executeTakeFirstOrThrow()
+  await db.insertInto('transaction_capture').values({ id: 'made-up-statement-link', transaction_id: transaction.id, capture_id: capture.id }).execute()
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed[0]!.emails).toBe(2)
 })
