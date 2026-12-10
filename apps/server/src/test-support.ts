@@ -163,7 +163,7 @@ export async function startWithAlerts({ model }: { model?: ReturnType<typeof fak
     clock.now += 60 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
   }
-  return { ...s, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen, hourly }
+  return { ...s, clock, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen, hourly }
 }
 
 

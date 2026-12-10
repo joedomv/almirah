@@ -153,3 +153,77 @@ test('an answer that is not the JSON asked for, or puts numbers the message does
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((i) => i.kind)).toEqual(['finance.unreadable', 'finance.unreadable'])
   expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(1)
 })
+
+interface Subject {
+  id: string
+  subject: string
+  verdict: 'read' | 'ignore'
+  decidedBy: string
+  needsRule: boolean
+}
+const subjectsOf = async (s: Awaited<ReturnType<typeof startWithAlerts>>, sender: string) =>
+  (await s.get<{ senders: { address: string; subjects: Subject[] }[] }>('/api/sources/senders')).senders.find((t) => t.address === sender)?.subjects
+
+test("Manage → Sources lists each Tracked sender's subjects, normalised, with what decided each: a rule, the keyword check or the model (CAP-21, CAP-23)", async () => {
+  const s = await startWithAlerts({ model: fakeModel({ extraction }) })
+  await s.arrives()
+  await s.arrives(unknownWording)
+  await s.arrives({ ...unknownWording, subject: 'An exclusive offer for Asha' })
+  await s.hourly()
+  expect(await subjectsOf(s, 'hdfcbank.bank.in')).toEqual([
+    { id: expect.any(String), subject: 'an exclusive offer for <name>', verdict: 'ignore', decidedBy: 'keyword', needsRule: false },
+    { id: expect.any(String), subject: 'debit alert for your account', verdict: 'read', decidedBy: 'model', needsRule: false },
+    { id: expect.any(String), subject: '❗ you have done a upi txn. check details!', verdict: 'read', decidedBy: 'rule', needsRule: false },
+  ])
+})
+
+test('when the model has extracted the same sender and subject 5 times, it is flagged "needs a rule" (CAP-24)', async () => {
+  const s = await startWithAlerts({ model: fakeModel({ extraction }) })
+  for (let day = 1; day <= 5; day++) {
+    await s.arrives({ ...unknownWording, text: unknownWording.text.replace('2,450.00', `${day},000.00`) })
+    await s.hourly()
+    expect((await subjectsOf(s, 'hdfcbank.bank.in'))?.[0]?.needsRule, `after ${day}`).toBe(day === 5)
+  }
+})
+
+test('a Full Member overrides a verdict; mail set aside under "ignore" is read at the next run once it says "read" (CAP-21)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  await s.arrives({ ...unknownWording, subject: 'Exclusive: your account update' })
+  await s.hourly()
+  const [ignored] = (await subjectsOf(s, 'hdfcbank.bank.in'))!.filter((t) => t.verdict === 'ignore')
+  const res = await s.app.request(`/api/sources/verdicts/${ignored!.id}`, s.signedIn(jsonInit('PATCH', { verdict: 'read' })))
+  expect(res.status).toBe(200)
+  expect((await subjectsOf(s, 'hdfcbank.bank.in'))!.find((t) => t.id === ignored!.id)).toMatchObject({ verdict: 'read', decidedBy: 'member' })
+  expect((await s.app.request('/api/sources/verdicts/made-up', s.signedIn(jsonInit('PATCH', { verdict: 'read' })))).status).toBe(404)
+  expect((await s.app.request(`/api/sources/verdicts/${ignored!.id}`, s.signedIn(jsonInit('PATCH', { verdict: 'maybe' })))).status).toBe(400)
+  await s.hourly()
+  expect(model.prompts.filter(asksForVerdict)).toEqual([])
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(2)
+})
+
+test("a subject seen only in a Limited Member's mail gets its verdict, but is never shown to anyone in Manage → Sources (CAP-33)", async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  await s.connect(asKavi, 'kavi@example.test')
+  await s.arrives({ ...unknownWording, subject: 'Debit alert for your joint account' }, 'kavi@example.test')
+  await s.hourly()
+  expect(model.prompts.filter(asksForVerdict)).toHaveLength(1)
+  expect(JSON.stringify(await s.get('/api/sources/senders'))).not.toContain('joint account')
+  expect(await s.get('/api/sources/senders', asKavi)).toMatchObject({ senders: [] })
+})
+
+test('the Almirah/Include label overrides an "ignore" verdict (ADR 0013)', async () => {
+  const model = fakeModel({ extraction })
+  const s = await startWithAlerts({ model })
+  await s.arrives()
+  const id = s.google.deliver('asha@example.test', { from: 'news@made-up-shop.example', subject: 'Your exclusive offer', text: unknownWording.text, date: s.clock.now - 60_000 })
+  s.google.label('asha@example.test', id, 'Almirah/Include')
+  // The first hour fetches it; the next reads it.
+  await s.hourly()
+  await s.hourly()
+  expect(model.prompts.filter(asksForVerdict)).toEqual([])
+  expect(await s.seen(s.ashaPerson, 'transaction')).toHaveLength(2)
+})

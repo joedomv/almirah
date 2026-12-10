@@ -13,6 +13,7 @@ import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
 import { addressOf, isFrom, type Captures } from './capturing.ts'
+import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
 
 const MINUTE = 60_000
@@ -27,10 +28,12 @@ const searchLabel = (name: string) => `label:${name.toLowerCase().replace(/[/ ]/
 const BATCH = 50
 /** How long a started consent, and a pending connection, wait for the Member. */
 const WAIT = 10 * MINUTE
+/** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
+const NEEDS_RULE = 5
 /** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */
 export const UNMATCHED = 'unmatched'
 
-type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member'>
+type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict'>
 
 /** How Sources' records are seen (HH-24). `message_seen` is left undeclared: it is the fetch job's own bookkeeping. */
 export const sourcesTables: Record<string, Declaration> = {
@@ -250,6 +253,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           included: periodic && (message.labelIds ?? []).includes(labels.include) ? 1 : 0,
         })
         if (!reading) return
+        const names = (await write.selectFrom('person').select('name').execute()).map((p) => p.name)
+        await ruleRead(trx, addressOf(header(message.payload, 'From') ?? ''), normalised(header(message.payload, 'Subject') ?? '', names), viewer.role === 'full')
         const status = await reading.area.route({ id: captureId, kind: reading.rule.kind, personId: job.personId, fields: reading.fields }, visibility.writerIn(viewer, trx))
         await write.update('capture', captureId, { status })
       })
@@ -414,9 +419,32 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           .select(['tracked_sender.id', 'tracked_sender.address', 'tracked_sender.area', 'tracked_sender.built_in', 'person.name'])
           .orderBy('tracked_sender.address')
           .execute()
-        const senders = rows.map((row) => ({ id: row.id, address: row.address, area: row.area, addedBy: row.name, builtIn: row.built_in === 1 }))
-        return c.json({ senders, builtIn: builtInSenders.filter((b) => !senders.some((s) => s.address === b.address)) }, 200)
+        // CAP-21, CAP-24: each sender's subjects, as a Full Member's mail has had them (CAP-33). A Limited Member sees none.
+        const verdicts = await c.var.scoped.selectFrom('subject_verdict').select(['id', 'sender', 'subject', 'verdict', 'decided_by', 'extracted']).where('listed', '=', 1).orderBy('subject').execute()
+        const subjectsOf = (match: (sender: string) => boolean) =>
+          verdicts.filter((v) => match(v.sender)).map((v) => ({ id: v.id, subject: v.subject, verdict: v.verdict, decidedBy: v.decided_by, needsRule: v.decided_by !== 'rule' && v.extracted >= NEEDS_RULE }))
+        const senders = rows.map((row) => ({ id: row.id, address: row.address, area: row.area, addedBy: row.name, builtIn: row.built_in === 1, subjects: subjectsOf((sender) => isFrom(sender, row.address)) }))
+        // Mail a Member labelled Include, from senders no one Tracks.
+        const others = subjectsOf((sender) => !rows.some((row) => isFrom(sender, row.address)))
+        return c.json({ senders, others, builtIn: builtInSenders.filter((b) => !senders.some((s) => s.address === b.address)) }, 200)
       })
+      // A Full Member sets a subject's verdict; the model is not asked about it again (CAP-21). Mail set aside under it is read at the next run.
+      .patch(
+        '/verdicts/:id',
+        core.signedIn<SourcesTables>('full'),
+        validator('json', (body: unknown, c) => {
+          const verdict = typeof body === 'object' && body !== null && 'verdict' in body ? body.verdict : undefined
+          return verdict === 'read' || verdict === 'ignore' ? { verdict } : c.json({ error: 'Send {"verdict": "read"} or {"verdict": "ignore"}.' }, 400)
+        }),
+        async (c) => {
+          const id = c.req.param('id')
+          // Only a verdict Manage shows: one only a Limited Member's mail had is not there to change (CAP-33).
+          const shown = await c.var.scoped.selectFrom('subject_verdict').select('id').where('id', '=', id).where('listed', '=', 1).executeTakeFirst()
+          if (!shown) return c.json({ error: 'There is no subject with that id.' }, 404)
+          await c.var.scoped.update('subject_verdict', id, { verdict: c.req.valid('json').verdict, decided_by: 'member' })
+          return c.json({ id }, 200)
+        },
+      )
       // CAP-5, CAP-7, CAP-8, CAP-33: a Full Member tracks a sender, and its mail is fetched back to the depth chosen.
       .post(
         '/senders',

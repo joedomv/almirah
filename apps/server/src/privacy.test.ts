@@ -91,6 +91,11 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'DELETE /api/sources/gmail/pending': { body: {} },
   'DELETE /api/sources/gmail': { body: {} },
   'POST /api/sources/senders': { body: { address: 'made-up-shop.example', area: 'finance' } },
+  // The one disclosure decided on (CAP-21, CAP-23): the verdict table is the Almirah's, so a Full Member sees that a
+  // Tracked sender's mail with a normalised subject (no digits, dates or names) reached some Full Member's inbox; never
+  // whose, when, or what it said. `hourly.test.ts` pins what a subject entry holds.
+  'GET /api/sources/senders': { body: undefined, ignore: ['subjects', 'others'] },
+  'PATCH /api/sources/verdicts/:id': { path: (here: Here) => `/api/sources/verdicts/${here.ids.subject_verdict}`, body: { verdict: 'ignore' } },
   // A fresh form each time: the same made-up PDF, uploaded by whoever sends it.
   'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
   // The password of the locked PDF Asha uploaded on both servers.

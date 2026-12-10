@@ -1,3 +1,4 @@
+import type { Kysely } from 'kysely'
 import type { Models } from '../ai/models.ts'
 import { Unavailable } from '../ai/models.ts'
 import { newId } from '../db/id.ts'
@@ -162,4 +163,21 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     }
   })
   await jobs.every('hourly-mail', 60 * 60_000)
+}
+
+/**
+ * A rule read a message with this sender and subject (CAP-16): the table says so, for Manage → Sources, unless a Member
+ * set its verdict. `listed` when the inbox is a Full Member's (CAP-33). Written inside the fetch job's transaction.
+ */
+export async function ruleRead(trx: Kysely<Database>, sender: string, subject: string, listed: boolean) {
+  await trx
+    .insertInto('subject_verdict')
+    .values({ id: newId(), sender, subject, verdict: 'read', decided_by: 'rule', listed: listed ? 1 : 0 })
+    .onConflict((oc) =>
+      oc
+        .columns(['sender', 'subject'])
+        .doUpdateSet((eb) => ({ verdict: 'read', decided_by: 'rule', listed: listed ? 1 : eb.ref('subject_verdict.listed') }))
+        .where('subject_verdict.decided_by', '!=', 'member'),
+    )
+    .execute()
 }
