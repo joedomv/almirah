@@ -64,6 +64,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 - **CAP-26** Once a day, for each Member who has discovery turned on, the Almirah reads From and Subject, never the body, of new mail from senders that are neither Tracked nor dismissed.
 - **CAP-27** Likely senders become Review items for the Member whose inbox they came from, with three answers: Track, Ignore, Ask later.
 - **CAP-28** Each Member can turn discovery off. A Member's dismissed senders are their own.
+  (Built as, #46: the daily job `sender-discovery` in `core/sources/discovery.ts`. It reads the window since its last run (the first run: from 30 days before the Gmail connection) with Gmail's metadata format, headers From and Subject only, at most 500 messages per inbox per run, a page of 100 at a time; where it stopped is kept on the connection, so the rest is read the next day. Mail labelled `Almirah/Skip` is left out. A sender is likely when a subject passes the hourly job's keyword check (about money, no marketing word) or its domain ends `.bank.in`. Then the Discovery model (ASK-20) is asked, with the sender's address and its subjects normalised as in CAP-23, through the same model path and per-run limit of 50 calls; a "none" answer sets the sender aside for 30 days, an unusable answer leaves it for its next mail, and with no model available the keyword and domain check decides alone, since the Member still chooses. A suggestion is a Capture of kind `sources.new-sender` (the sender, the Area and up to three subject lines; Private, the inbox's Person's) with a Review item of that kind held for them. Track is a Full Member's alone and adds the address (never its domain) with a 24-month backfill; Ignore keeps the sender from being suggested to that Member again; Ask later lets new mail from it suggest it again after 30 days. Turning discovery on again reads only mail that comes after. Dismissed senders and the switch go with their Member when they leave.)
 - **CAP-33** Only a Full Member changes the Tracked sender list. Discovery does not run for a Limited Member in v1: their inbox is searched for the shared Tracked senders only, so their subject lines are never shown to anyone else.
 
 ### Uploads and Documents
@@ -77,9 +78,10 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 | Table | Holds |
 |---|---|
-| `gmail_connection` | Person, Google account address, status (connected, rejected, disconnected), when connected and when rejected, when last fetched. The refresh token is a secret (`gmail-refresh-token`, owned by the Person), never a column |
+| `gmail_connection` | Person, Google account address, status (connected, rejected, disconnected), when connected and when rejected, when last fetched, where discovery's scan stands (the window and Gmail's page). The refresh token is a secret (`gmail-refresh-token`, owned by the Person), never a column |
 | `tracked_sender` | address or domain, Area, added by, built-in or not |
-| `dismissed_sender` | Member, address |
+| `dismissed_sender` | Member, address, until when (none: Ignore; a time: Ask later) |
+| `member_ai` | Member, discovery on or off (ask.md's AI switch joins it with Ask) |
 | `subject_verdict` | sender, normalised subject, verdict (read, ignore), decided by (rule, keyword, model, Member), times extracted by model, the Limited Member it was learnt for (none: the Almirah's shared verdict) |
 | `subject_seen` | which Full Member's inbox had which shared subject; held for that Member |
 | `ai_job` | per AI job: its `provider:model`, local-only, and the fallback `provider:model` (none: falling back is off) (ASK-20 to ASK-22) |
@@ -101,6 +103,10 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 | `DELETE /api/sources/gmail` | Disconnects the Member's Gmail |
 | `GET /api/sources/senders` | Lists Tracked senders, each with the subjects the Viewer's own inbox had (`{ id, subject, verdict, decidedBy, needsRule }`) and `fromOthers`, how many more other Members' inboxes had |
 | `POST /api/sources/senders` | Tracks a sender (`address`, `area`, optional `months`, 1 to 240), Full Members only. A sender Tracked already answers 200 and changes nothing |
+| `GET /api/sources/discovery` | Whether discovery runs for the Viewer: `{ on }` |
+| `PUT /api/sources/discovery` | A Full Member turns their own discovery on or off: `{ on }` |
+| `GET /api/sources/discovered/:id` | A sender suggested to the Viewer, by its Review item: `{ id, address, area, subjects }`; 404 for anyone else's |
+| `POST /api/sources/discovered/:id` | The Viewer answers it: `{ answer: "track" \| "ignore" \| "later" }`, 204; Track is 403 for a Limited Member; 404 for anyone else's |
 | `PATCH /api/sources/verdicts/:id` | A Full Member sets the verdict of a subject their own inbox had: `{ verdict: "read" \| "ignore" }`; 404 for any other |
 | `POST /api/documents` | Uploads a file (form fields `file`, `private`): 201 with `{ id, locked }`, 200 with the same Document when its Owner has it already, 413 over 25 MB, 415 for a kind not kept or a file that is not what it claims |
 | `GET /api/documents` | Lists the Documents visible to the Viewer |
