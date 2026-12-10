@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -10,6 +10,8 @@ import { openDatabase } from '../db/open.ts'
 import { loadMasterKey } from '../secrets/master-key.ts'
 import { createSecrets } from '../secrets/secrets.ts'
 import { createRclone, inSafe } from './rclone.ts'
+import { restore as restoreDirectly } from './restore.ts'
+import { holdDataLock } from '../db/lock.ts'
 
 const PASSWORD = 'made-up backup words, kept in a password manager'
 const CLI = join(import.meta.dirname, '../../cli.ts')
@@ -185,4 +187,97 @@ test('a Snapshot sends the Documents its own copy of the database names, even on
   const env = await safe.operator(`usb:${remote}`, PASSWORD, operatorConfig())
   const sent: unknown[] = JSON.parse((await safe.run(['lsjson', '-R', '--files-only', inSafe('documents')], env)).toString())
   expect(sent).toHaveLength(1)
+}, 60_000)
+
+/** The same operator's target, through rclone crypt, to change what is on it. */
+async function onTarget(rclone: string, remote: string) {
+  const safe = createRclone({ bin: rclone, timeoutMs: 20_000 })
+  const env = await safe.operator(`usb:${remote}`, PASSWORD, operatorConfig())
+  return (args: string[]) => safe.run(args, env)
+}
+
+/** A host with data and a key of its own, which a forced restore replaces. */
+function livedIn() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-live-'))
+  const keysDir = join(mkdtempSync(join(tmpdir(), 'almirah-keys-')), 'keys')
+  mkdirSync(keysDir)
+  writeFileSync(join(dataDir, 'almirah.db'), 'made-up live database')
+  writeFileSync(join(keysDir, 'master.key'), Buffer.alloc(32, 7), { mode: 0o400 })
+  return { dataDir, keysDir }
+}
+
+test('a forced restore keeps the old key aside with the old data, unreadable to others (review finding 2, OPS-25)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  const { dataDir, keysDir } = livedIn()
+  const forced = restore(['--from', `usb:${remote}`, '--config', operatorConfig(), '--force'], { dataDir, keysDir, rclone })
+  expect(forced.status, forced.out).toBe(0)
+  const aside = readdirSync(keysDir).find((entry) => entry.startsWith('master.key.before-restore-'))!
+  expect(readFileSync(join(keysDir, aside)).equals(Buffer.alloc(32, 7))).toBe(true)
+  expect(statSync(join(keysDir, aside)).mode & 0o777).toBe(0o400)
+  expect(readFileSync(join(keysDir, 'master.key')).equals(s.masterKey)).toBe(true)
+}, 60_000)
+
+test('a restore whose Documents fail to download or verify changes nothing (review finding 4, OPS-25)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  await (await onTarget(rclone, remote))(['purge', inSafe('documents')])
+  const { dataDir, keysDir } = livedIn()
+  const before = { data: contents(dataDir), keys: contents(keysDir) }
+  const failed = restore(['--from', `usb:${remote}`, '--config', operatorConfig(), '--force'], { dataDir, keysDir, rclone })
+  expect(failed.status, failed.out).toBe(1)
+  expect(failed.out).toContain('Nothing was changed')
+  expect({ data: contents(dataDir), keys: contents(keysDir) }).toEqual(before)
+}, 60_000)
+
+test('restore refuses while the server holds the data folder (review finding 3, OPS-25)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-restored-'))
+  const lock = holdDataLock(dataDir, 'server')
+  const refused = restore(['--from', `usb:${remote}`, '--config', operatorConfig()], { dataDir, keysDir: join(dataDir, '..', `keys-${Date.now()}`), rclone })
+  lock.release()
+  expect(refused.status).toBe(1)
+  expect(refused.out).toContain('The Almirah is running on this data folder')
+  expect(readdirSync(dataDir)).toEqual([])
+}, 60_000)
+
+test('a database that appears while restore downloads is not overwritten without --force (review finding 3, OPS-25)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-restored-'))
+  // An rclone that, as it downloads, sees a server start on the same folder and write its database.
+  const racing = join(mkdtempSync(join(tmpdir(), 'almirah-rclone-')), 'rclone')
+  writeFileSync(racing, `#!/bin/sh\nif [ "$2" = copy ]; then echo made-up > "${dataDir}/almirah.db"; fi\nexec "${rclone}" "$@"\n`, { mode: 0o755 })
+  const refused = restore(['--from', `usb:${remote}`, '--config', operatorConfig()], { dataDir, keysDir: join(dataDir, '..', `keys-${Date.now()}`), rclone: racing })
+  expect(refused.status, refused.out).toBe(1)
+  expect(refused.out).toContain('Nothing was changed')
+  expect(readFileSync(join(dataDir, 'almirah.db'), 'utf8')).toBe('made-up\n')
+}, 60_000)
+
+test('a rename that fails after the first move is undone, data and key alike; if undoing fails too, restore says where things are (review finding 3, OPS-25)', async () => {
+  const { s, rclone, remote } = await backedUp()
+  await s.db.destroy()
+  const { dataDir, keysDir } = livedIn()
+  const before = { data: contents(dataDir), keys: contents(keysDir) }
+  const options = { dataDir, keysDir, from: `usb:${remote}`, rcloneConfig: operatorConfig(), force: true, password: PASSWORD, rclone, log: () => {} }
+  // The third rename fails: the old data and the old key are already aside.
+  let renames = 0
+  const failsThird = (from: string, to: string) => {
+    if (++renames === 3) throw new Error('made-up disk failure')
+    renameSync(from, to)
+  }
+  await expect(restoreDirectly({ ...options, rename: failsThird })).rejects.toThrow(/^Nothing was changed/)
+  expect({ data: contents(dataDir), keys: contents(keysDir) }).toEqual(before)
+
+  // Now the undoing fails as well: the message names what was left where.
+  renames = 0
+  const failsFromThird = (from: string, to: string) => {
+    if (++renames >= 3) throw new Error('made-up disk failure')
+    renameSync(from, to)
+  }
+  const error = await restoreDirectly({ ...options, rename: failsFromThird }).catch((e: unknown) => (e instanceof Error ? e.message : ''))
+  expect(error).not.toContain('Nothing was changed')
+  expect(error).toMatch(/could not be put back/)
+  expect(error).toContain(join(keysDir, 'master.key'))
 }, 60_000)

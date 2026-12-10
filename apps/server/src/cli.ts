@@ -36,7 +36,8 @@ if (command === 'reset-password') {
   try {
     await restore({ dataDir, keysDir: process.env.KEYS_DIR ?? 'keys', from: values.from!, rcloneConfig: values.config, date: values.date, force: values.force, password, rclone: process.env.RCLONE || 'rclone', log: console.log })
   } catch (e) {
-    fail(`Nothing was changed. ${safeMessage(e)}`)
+    // Restore says itself whether anything was changed.
+    fail(safeMessage(e))
   }
 } else {
   fail(USAGE)

@@ -1,5 +1,7 @@
 import { serve } from '@hono/node-server'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { holdDataLock } from './core/db/lock.ts'
 import pkg from '../package.json' with { type: 'json' }
 import { createApp, migrations } from './app.ts'
 import { openDatabase } from './core/db/open.ts'
@@ -14,6 +16,9 @@ try {
   const dataDir = process.env.DATA_DIR ?? 'data'
   // Before the database opens: only then does a missing database still mean a first start (OPS-13).
   const keysDir = process.env.KEYS_DIR ?? 'keys'
+  // Held while the server runs, so `almirah restore` never works on the same folder (OPS-25).
+  mkdirSync(dataDir, { recursive: true })
+  holdDataLock(dataDir, 'server')
   const masterKey = loadMasterKey({ keysDir, dataDir })
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey })
