@@ -1,4 +1,4 @@
-import { createFakeGoogle, startSignedIn } from '@almirah/server/test-support'
+import { createFakeGoogle, hdfcUpiDebit, startSignedIn } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -185,6 +185,45 @@ test('a Member follows the Google setup guide, tracks a built-in sender, connect
   for (let i = 0; i < 3; i++) await server.jobs.tick()
   expect(google.labelsOf('asha@example.test', mail)).toContain('Almirah/Processed')
   expect(google.fetched()).not.toContain(other)
+}, 120_000)
+
+test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirms it, and its Transaction shows on the Account screen for Ravi too', async () => {
+  const asha = browser()
+  const ravi = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  await signIn(ravi, 'ravi@example.test', 'made-up correct staple')
+
+  // The alert arrives in the Gmail she connected above, and the job runner fetches it.
+  const alert = hdfcUpiDebit.fixtures[0]!
+  google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: alert.subject, text: alert.text, date: Date.now() - 60_000 })
+  // The server's clock stands still in tests: five minutes on, the regular fetch is due (CAP-9).
+  server.clock.now += 5 * 60_000
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+
+  // Asha's Notifications propose the Account; Ravi's say nothing of it (TXN-7).
+  const notices = await asha.open('/notifications')
+  await notices.see('HDFC Bank account ending 9914, found in your Gmail, with 1 Transaction. Only you can see it until you confirm it.')
+  const ravisNotices = await ravi.open('/notifications')
+  await ravisNotices.see('Nothing is waiting for you.')
+  expect(ravisNotices.text()).not.toContain('9914')
+  const ravisAccounts = await ravi.open('/manage/accounts')
+  await ravisAccounts.see(/Made-up joint savings\./)
+  expect(ravisAccounts.text()).not.toContain('HDFC Bank ending 9914')
+
+  // She confirms it as a new Account the family shares (TXN-8).
+  await notices.press('radio', 'A new Account')
+  await notices.type('Name for HDFC Bank ending 9914', 'Made-up HDFC savings')
+  await notices.press('radio', 'The Example Family')
+  await notices.press('button', 'Confirm HDFC Bank ending 9914')
+  await notices.see('Nothing is waiting for you.')
+
+  // Ravi now has it in his Accounts, and its Transaction on its Account screen (TXN-16, TXN-17).
+  const accounts = await ravi.open('/manage/accounts')
+  const link = await accounts.page.findByRole('link', { name: 'Transactions of Made-up HDFC savings' }, { timeout: 20_000 })
+  const account = await ravi.open(link.getAttribute('href') ?? '')
+  await account.heading('Made-up HDFC savings')
+  await account.see('Account ending 9914')
+  expect(await account.list('Transactions')).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert.'])
 }, 120_000)
 
 test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {

@@ -74,3 +74,6 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
 export { createFakeGoogle } from './core/sources/fake-google.ts'
+
+/** A parsing rule with its made-up fixtures, for tests that deliver a real wording as mail (CAP-20). */
+export { hdfcUpiDebit } from './areas/finance/rules/hdfc-upi-debit.ts'
