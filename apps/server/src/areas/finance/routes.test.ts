@@ -40,6 +40,9 @@ test('a Member adds an Account by hand, with a kind, an Owner and a balance (TXN
       balanceMinor: 1_250_000,
       balanceOn: '2026-03-04',
       identifiers: [],
+      // APP-32: added by hand, it has no alert email and no warning.
+      lastAlertOn: null,
+      alertsMissing: false,
     },
   ])
   expect(body.asVisibleToYou).toBe(false)
