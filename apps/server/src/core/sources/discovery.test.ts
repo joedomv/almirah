@@ -188,3 +188,25 @@ test("with a model, it is asked about a likely sender by its address and masked 
   await s.daily()
   expect(model.prompts.filter((p) => p.includes('samplebank-offers'))).toHaveLength(1)
 })
+
+test('with a cloud model set for Discovery, discovery makes no model request at all: the keyword and domain check decides alone (review finding 1, ADR 0005)', async () => {
+  const model = fakeModel({ extraction: { area: null } }, false)
+  const s = await start({ model })
+  await s.models.set('discovery', { model: 'fake:model', localOnly: false, fallback: null })
+  await s.daily()
+  s.lands(newCard)
+  await s.daily()
+  expect(model.prompts).toEqual([])
+  expect(await s.items()).toHaveLength(1)
+})
+
+test('a sender at a personal mailbox domain is never suggested, and never sent to a model, even a local one (review finding 1)', async () => {
+  const model = fakeModel({ extraction: { area: 'finance' } })
+  const s = await start({ model })
+  await s.models.set('discovery', { model: 'fake:model', localOnly: true, fallback: null })
+  await s.daily()
+  for (const from of ['meera.sample@gmail.com', 'ravi.sample@yahoo.co.in', 'a.friend@outlook.com', 'kin@icloud.com']) s.lands({ from, subject: 'Payment for the school trip, Rs 1,200 due' })
+  await s.daily()
+  expect(model.prompts).toEqual([])
+  expect(await s.items()).toEqual([])
+})

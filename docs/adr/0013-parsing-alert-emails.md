@@ -20,7 +20,7 @@ A prototype ran three candidates on fixtures modelled on 13 real alert emails fr
 - **An LLM result is trusted only if it passes checks in code:** the amount and the account's last four digits appear verbatim in the email, the account is known, and the date is within three days of the email's date. Otherwise it goes to Review.
 - **Not every email is a Transaction.** An "upcoming payment" notice updates a Bill Cycle. OTP mails are ignored, matched on the body, because a real card alert is titled "…without OTP".
 - **Members can see and undo verdicts** in Manage → Sources. The `Almirah/Include` label overrides an "ignored" verdict. A format the LLM keeps handling is flagged "needs a rule".
-- Sender discovery (ADR 0005) shares this job's keyword check and model path, but is its own daily job with its own model setting, Discovery (ADR 0006, ASK-20). (Amended in #46: it was to run inside this job.)
+- Sender discovery (ADR 0005) shares this job's keyword check and model path, but is its own daily job with its own model setting, Discovery (ADR 0006, ASK-20), and it asks that model only when it is local: it reads personal mail, unlike this job, which reads Tracked senders' mail. (Amended in #46: it was to run inside this job.)
 
 ## Considered Options
 

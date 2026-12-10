@@ -41,6 +41,17 @@ export const discoveryTables: Record<string, Declaration> = {
 /** A sender address the Tracked list can hold: only letters, digits and `. _ + -` (CAP-10). */
 const trackable = (address: string) => /^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(address)
 
+/**
+ * Personal mailbox services: a sender there is a person, never a finance sender to Track, so discovery never suggests one
+ * nor sends its address or subjects anywhere (review finding 1). The one list of them.
+ */
+export const PERSONAL_MAIL = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'outlook.in', 'hotmail.com', 'hotmail.co.uk', 'live.com', 'live.in', 'msn.com',
+  'yahoo.com', 'yahoo.co.in', 'yahoo.in', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com', 'rediffmail.com', 'icloud.com', 'me.com',
+  'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'zoho.com', 'zohomail.in', 'gmx.com', 'gmx.net', 'mail.com', 'yandex.com', 'tutanota.com',
+])
+const personal = (sender: string) => PERSONAL_MAIL.has(sender.slice(sender.lastIndexOf('@') + 1))
+
 /** The keyword and domain check (ADR 0005): a subject about money, or a bank's own `.bank.in` domain. */
 const likely = (sender: string, subjects: readonly string[]) => sender.endsWith('.bank.in') || subjects.some(aboutMoney)
 
@@ -105,7 +116,7 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
   }
 
   /** One Full Member's inbox: scanned, and each likely sender no one Tracks, and they have not dismissed, suggested to them. */
-  const discover = async (viewer: Viewer, tracked: readonly string[], budget: { calls: number; modelDown: boolean }) => {
+  const discover = async (viewer: Viewer, tracked: readonly string[], budget: { calls: number; keywordsOnly: boolean }) => {
     const scoped = visibility.scoped<Tables>(viewer)
     const setting = await scoped.selectFrom('member_ai').select('discovery').where('person_id', '=', viewer.personId).executeTakeFirst()
     if (setting?.discovery === 0) return
@@ -125,17 +136,18 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
     )
     const names = (await scoped.selectFrom('person').select('name').execute()).map((p) => p.name)
     for (const [sender, subjects] of senders) {
-      if (!trackable(sender) || tracked.some((t) => isFrom(sender, t)) || waiting.has(sender)) continue
+      if (!trackable(sender) || personal(sender) || tracked.some((t) => isFrom(sender, t)) || waiting.has(sender)) continue
       if (dismissed.some((d) => d.address === sender && (d.until === null || d.until > now()))) continue
       if (!likely(sender, subjects)) continue
-      // The model, when there is one; else the keyword and domain check alone decides, and the Member still chooses.
+      // A local model, when the job has one; never a cloud one, as this is personal mail (review finding 1). Else the keyword
+      // and domain check alone decides, and the Member still chooses.
       let said: Awaited<ReturnType<typeof classify>> = { area: 'finance', model: '' }
-      if (!budget.modelDown) {
+      if (!budget.keywordsOnly) {
         try {
           said = await classify(sender, subjects, names, budget)
         } catch (e) {
           if (!(e instanceof Unavailable)) throw e
-          budget.modelDown = true
+          budget.keywordsOnly = true
         }
       }
       if (!said) continue
@@ -163,7 +175,7 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
 
   jobs.define('sender-discovery', async () => {
     const tracked = await trackedAddresses()
-    const budget = { calls: RUN_CALLS, modelDown: false }
+    const budget = { calls: RUN_CALLS, keywordsOnly: !(await models.local('discovery')) }
     // CAP-33: never a Limited Member's inbox.
     const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).where('role', '=', 'full').execute()
     for (const member of members) {

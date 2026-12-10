@@ -11,7 +11,7 @@ From 2027-01-01, Indian banks must email an alert for every electronic transacti
 - **Gmail API** with the `gmail.modify` scope (read and label, never delete). Each self-hoster sets up their own Google Cloud OAuth client once, published "In production".
   - Almirah searches only for **Tracked senders** (one shared list) and fetches only matching messages. When a sender is added, its history is backfilled.
   - It labels what it handled with `Almirah/Processed` or `Almirah/Failed`. Members steer it with `Almirah/Include` and `Almirah/Skip`. Duplicates are caught by Message-ID.
-  - **Discovery:** a daily job reads From and Subject only (never bodies) for new mail. A local keyword and domain filter runs first, then a small model classifies each unknown sender as Finance, Health or neither. Likely senders become Review items for the inbox's owner (Track, Ignore, Ask later). Each Member can turn discovery off, and the job can be routed to a local model.
+  - **Discovery:** a daily job reads From and Subject only (never bodies) for new mail. A keyword and domain check in code decides which unknown senders are likely. Discovery reads a whole inbox, so its subjects are personal mail: it never calls a cloud model. Only when the Discovery job's model is local may that model classify a likely sender, from its address and masked subjects. A sender at a personal mailbox domain (gmail.com, outlook.com, yahoo and the like) is never suggested and never sent anywhere. Likely senders become Review items for the inbox's owner (Track, Ignore, Ask later). Each Member can turn discovery off. (Amended after review of #46: a cloud model was allowed before.)
 - **Document types in v1:** bank, card and UPI alerts; bank and card statements; depository CAS; CAMS/KFintech detailed CAS; US broker monthly statements (uploaded); biller emails, which fill in Bill Cycles.
   - **PDF passwords:** PAN, DOB patterns and the like are stored encrypted with a server key.
   - **Uploads:** web drag-and-drop and an iOS file picker.
@@ -29,5 +29,5 @@ From 2027-01-01, Indian banks must email an alert for every electronic transacti
 
 ## Consequences
 
-- Discovery sends the subject lines of likely-finance mail to the configured AI provider.
+- Discovery sends nothing to a cloud AI provider. With a local Discovery model, the masked subject lines of likely-finance mail go to it; otherwise the check in code decides alone, and suggests more senders a model would have ruled out.
 - The server holds tokens to every Member's full mailbox. This is part of the security baseline (where secrets live).

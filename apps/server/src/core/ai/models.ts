@@ -79,6 +79,11 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
 
   return {
     settingOf,
+    /** Whether every model the job may call runs on the family's own machines (ASK-21): local-only, or each provider local. */
+    async local(job: Job) {
+      const { model, localOnly, fallback } = await settingOf(job)
+      return localOnly || [model, ...(fallback ? [fallback] : [])].every((name) => providers[name.split(':')[0] ?? '']?.local === true)
+    },
     /** Sets a job's model. shortcut: no route yet; #62 adds Manage's settings, with the eval each change runs first (ASK-23). */
     async set(job: Job, setting: ModelSetting) {
       const row = { model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback }
