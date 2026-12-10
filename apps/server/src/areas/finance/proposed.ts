@@ -19,6 +19,39 @@ async function propose(capture: NewCapture<AlertFields & { identifier: Identifie
 }
 
 /**
+ * The Accounts an alert's identifier may name, among the inbox's Member's own and the Almirah's at its institution (TXN-8):
+ * those with that identifier; for a partial one, those with an identifier of its type that ends with its digits (TXN-3).
+ */
+const named = (write: Writer<Tables>, personId: string | null, institution: string, identifier: Identifier) =>
+  write
+    .selectFrom('account_identifier')
+    .innerJoin('account', 'account.id', 'account_identifier.account_id')
+    .select(['account.id', 'account.owner_id'])
+    .distinct()
+    .where('account.institution', '=', institution)
+    .where('account_identifier.type', '=', identifier.type)
+    .where('account_identifier.value', identifier.partial ? 'like' : '=', identifier.partial ? `%${identifier.value}` : identifier.value)
+    .where((eb) => eb.or([eb('account.owner_id', '=', personId), eb('account.owner_id', 'is', null)]))
+    .execute()
+
+const hasIdentifier = async (write: Writer<Tables>, accountId: string, { type, value }: Identifier) =>
+  (await write.selectFrom('account_identifier').select('id').where('account_id', '=', accountId).where('type', '=', type).where('value', '=', value).executeTakeFirst()) !== undefined
+
+/**
+ * The Account a partial identifier routes to by itself: the only one it may name, and only once a Member has picked that
+ * Account for those digits before (TXN-3, TXN-9).
+ */
+async function remembered(write: Writer<Tables>, personId: string, institution: string, identifier: Identifier) {
+  const [account, ...others] = await named(write, personId, institution, identifier)
+  return account && others.length === 0 && (await hasIdentifier(write, account.id, identifier)) ? account : undefined
+}
+
+/** A Member picked this Account for an alert with a partial identifier: its digits are remembered on it, so the next such alert routes by itself. */
+export async function rememberPartial(write: Writer<Tables>, accountId: string, { identifier }: AlertFields) {
+  if (identifier?.partial && !(await hasIdentifier(write, accountId, identifier))) await write.insert('account_identifier', { id: newId(), account_id: accountId, type: identifier.type, value: identifier.value })
+}
+
+/**
  * Finance's Captures (ADR 0009): each goes to the one Account its institution and identifier name, among the inbox's
  * Member's own and the Almirah's: another Member's Account is never a match, however visible (TXN-8). Two matches go to
  * Review; none proposes an Account (TXN-6). On its Account it joins the Transaction it matches, or makes one (TXN-10).
@@ -35,19 +68,16 @@ export const capturing: Capturing<AlertFields, Tables> = {
     if (capture.kind.startsWith('finance.upcoming.')) return 'new'
     // TXN-9: an alert that names no account waits for a Member to pick one.
     if (!identifier) return raise(write, capture, 'finance.no-account')
-    const matches = await write
-      .selectFrom('account_identifier')
-      .innerJoin('account', 'account.id', 'account_identifier.account_id')
-      .select(['account.id', 'account.owner_id'])
-      .distinct()
-      .where('account.institution', '=', fields.institution)
-      .where('account_identifier.type', '=', identifier.type)
-      .where('account_identifier.value', '=', identifier.value)
-      .where((eb) => eb.or([eb('account.owner_id', '=', capture.personId), eb('account.owner_id', 'is', null)]))
-      .execute()
+    const readable = { ...capture, fields: { ...fields, amountMinor, date } }
+    // TXN-3: a few last digits may end several identifiers, so they never propose an Account; a Member picks one.
+    if (identifier.partial) {
+      const account = await remembered(write, capture.personId, fields.institution, identifier)
+      return account ? place(write, readable, account) : raise(write, capture, 'finance.no-account')
+    }
+    const matches = await named(write, capture.personId, fields.institution, identifier)
     if (matches.length > 1) return raise(write, capture, 'finance.two-accounts')
     const account = matches[0] ?? (await propose({ ...capture, fields: { ...fields, identifier } }, write))
-    return place(write, { ...capture, fields: { ...fields, amountMinor, date } }, account)
+    return place(write, readable, account)
   },
 }
 

@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
 import { oneTimePasswords } from '../../core/sources/capturing.ts'
-import { startWithAlerts } from '../../test-support.ts'
+import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcCardNoOtp } from './parsers/hdfc-card-no-otp.ts'
+import { iciciAccountCredit } from './parsers/icici-account-credit.ts'
+import { iciciRtgsPayment } from './parsers/icici-rtgs-payment.ts'
 import { iciciSiUpcoming } from './parsers/icici-si-upcoming.ts'
 import { idfcBeneficiaryPaid } from './parsers/idfc-beneficiary-paid.ts'
 import { rules } from './parsers/index.ts'
@@ -68,4 +70,53 @@ test('an upcoming notice whose due day does not exist, or whose amount is zero, 
   await s.arrives({ ...upcoming!, text: upcoming!.text!.replace('INR 274.55', 'INR 0.00') })
   expect((await ashas(s, 'capture')).map((c) => c.status)).toEqual(['review', 'review'])
   expect(await s.get('/api/review')).toEqual({ items: [expect.objectContaining({ kind: 'finance.unreadable' }), expect.objectContaining({ kind: 'finance.unreadable' })] })
+})
+
+/** Asha's confirmed ICICI savings Account whose number ends `account`, from an RTGS alert that names it. */
+async function iciciSavings(s: World, account: string, amount: string) {
+  const [rtgs] = iciciRtgsPayment.fixtures
+  await s.arrives({ ...rtgs!, text: rtgs!.text!.replace('XXXX1234', `XXXX${account}`).replace('Rs. 5,00,000.00', `Rs. ${amount}`) })
+  const { proposed }: { proposed: { id: string; identifiers: { value: string }[] }[] } = await s.get('/api/finance/accounts/proposed')
+  const id = proposed.find((p) => p.identifiers.some((i) => i.value === account))!.id
+  await s.app.request(`/api/finance/accounts/${id}/confirm`, s.signedIn(json('POST', { name: `Made-up ICICI ${account}`, ownerId: s.ashaPerson, private: false })))
+  return id
+}
+
+/** An ICICI credit alert naming the account by its last three digits, `XX<suffix>`, on a day of its own, of an amount as many rupees, so no two are taken for one payment. */
+const credit = (suffix: string, day: string) => {
+  const [alert] = iciciAccountCredit.fixtures
+  return { ...alert!, text: alert!.text!.replace('XX123 has been', `XX${suffix} has been`).replace('INR 1234 on 30-Sep-26', `INR ${Number(day)} on ${day}-Nov-26`) }
+}
+
+interface Items {
+  items: { id: string; kind: string }[]
+}
+const transactionsOf = async (s: World, accountId: string) => (await s.get<{ transactions: { id: string }[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
+
+test('an alert that shows only the last three digits proposes no Account: it goes to Review, offering the Accounts at its bank; once Asha picks one, the digits are remembered and the next such alert goes there by itself (TXN-3, TXN-8, TXN-9)', async () => {
+  const s = await startWithAlerts()
+  const account = await iciciSavings(s, '9123', '1,000.00')
+  await s.arrives(credit('123', '01'))
+  const { proposed }: { proposed: unknown[] } = await s.get('/api/finance/accounts/proposed')
+  expect(proposed).toEqual([])
+  const { items } = await s.get<Items>('/api/review')
+  expect(items).toEqual([{ id: expect.any(String), kind: 'finance.no-account' }])
+  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ accounts: [{ id: account }] })
+  expect((await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(json('POST', { accountId: account })))).status).toBe(200)
+  await s.arrives(credit('123', '02'))
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await transactionsOf(s, account)).toHaveLength(3)
+})
+
+test('a remembered suffix that a second Account at the bank also ends with no longer routes by itself: the alert goes to Review (TXN-3, TXN-8)', async () => {
+  const s = await startWithAlerts()
+  const first = await iciciSavings(s, '9123', '1,000.00')
+  await s.arrives(credit('123', '01'))
+  const [item] = (await s.get<Items>('/api/review')).items
+  await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { accountId: first })))
+  const second = await iciciSavings(s, '8123', '2,000.00')
+  await s.arrives(credit('123', '02'))
+  expect((await s.get<Items>('/api/review')).items.map((i) => i.kind)).toEqual(['finance.no-account'])
+  expect(await transactionsOf(s, first)).toHaveLength(2)
+  expect(await transactionsOf(s, second)).toHaveLength(1)
 })
