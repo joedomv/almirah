@@ -49,21 +49,59 @@ export const capturing: Capturing<AlertFields, Tables> = {
       .execute()
     if (matches.length > 1) return 'review'
     const account = matches[0] ?? (await propose({ ...capture, fields: { ...fields, identifier } }, write))
-    const transactionId = newId()
+    return place(write, { ...capture, fields: { ...fields, amountMinor, date } }, account)
+  },
+}
+
+const DAY = 24 * 60 * 60_000
+/** A `YYYY-MM-DD` day moved by some days. */
+const shifted = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10)
+
+/** A Capture whose amount and date were read: one that can become a Transaction. */
+type Readable = NewCapture<AlertFields & { amountMinor: number; date: string }>
+
+/**
+ * TXN-10, TXN-11: the Transactions a Capture would join, whatever Source it came from: on the same Account, of the same amount
+ * and direction, dated within three days of it, and with the same reference when both carry one.
+ */
+const joinable = (write: Writer<Tables>, accountId: string, { amountMinor, direction, date, reference }: Readable['fields']) =>
+  write
+    .selectFrom('transaction')
+    .select(['id', 'member_set'])
+    .where('account_id', '=', accountId)
+    .where('amount_minor', '=', amountMinor)
+    .where('direction', '=', direction)
+    .where('on_date', '>=', shifted(date, -3))
+    .where('on_date', '<=', shifted(date, 3))
+    .$if(reference !== null, (query) => query.where((eb) => eb.or([eb('reference', 'is', null), eb('reference', '=', reference)])))
+    .execute()
+
+/**
+ * A Capture on its Account: it joins the one Transaction it matches (TXN-10), or makes a new provisional one.
+ * More than one match is a suspected duplicate, for Review (TXN-12).
+ */
+async function place(write: Writer<Tables>, capture: Readable, account: { id: string; owner_id: string | null; holder_id: string | null }): Promise<'merged' | 'review'> {
+  const { fields } = capture
+  const found = await joinable(write, account.id, fields)
+  if (found.length > 1) return 'review'
+  let transactionId = found[0]?.id
+  if (!transactionId) {
+    transactionId = newId()
     await write.insert('transaction', {
       id: transactionId,
       account_id: account.id,
-      on_date: date,
-      amount_minor: amountMinor,
+      on_date: fields.date,
+      amount_minor: fields.amountMinor,
       currency: fields.currency,
       direction: fields.direction,
       description: fields.description,
+      reference: fields.reference,
       spender_id: spenderOf(account.holder_id, account.owner_id, capture.personId),
       status: 'provisional',
     })
-    await write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: capture.id })
-    return 'merged'
-  },
+  }
+  await write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: capture.id })
+  return 'merged'
 }
 
 /** A proposed Account the Viewer may confirm: one held for them, as no other can be seen (TXN-7, TXN-8). */

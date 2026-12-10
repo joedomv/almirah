@@ -91,6 +91,7 @@ test('until Asha confirms it, her proposed Account and its Transaction and Captu
         status: 'provisional',
         originalAmountMinor: null,
         originalCurrency: null,
+        captures: [expect.any(String)],
       },
     ],
   })

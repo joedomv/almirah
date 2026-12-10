@@ -71,4 +71,13 @@ const m0012: Migration = {
   },
 }
 
-export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012 }
+const m0013: Migration = {
+  // Merging (TXN-10 to TXN-15): the reference a Transaction's first Capture carried, and which fields a Member set (TXN-14).
+  up: async (db: Kysely<unknown>) => {
+    await sql`alter table "transaction" add column reference text`.execute(db)
+    // A JSON list of column names, such as ["spender_id","notes"]: a later Capture never changes these.
+    await sql`alter table "transaction" add column member_set text not null default '[]'`.execute(db)
+  },
+}
+
+export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012, '0013_finance_merging': m0013 }

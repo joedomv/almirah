@@ -1,3 +1,4 @@
+import type { Generated } from 'kysely'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
 
 // TXN-2
@@ -40,6 +41,10 @@ export interface FinanceTables {
     status: 'provisional' | 'confirmed'
     original_amount_minor: number | null
     original_currency: string | null
+    /** The reference its first Capture carried, such as a UPI reference: two Captures with different ones never merge (TXN-10). */
+    reference: string | null
+    /** The columns a Member has set, as a JSON list: a later Capture never changes them (TXN-14). */
+    member_set: Generated<string>
   }
   transaction_capture: { id: string; transaction_id: string; capture_id: string }
 }

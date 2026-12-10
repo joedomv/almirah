@@ -269,6 +269,10 @@ export function routes(core: Core) {
           .executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
         const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
+        // TXN-15: the Captures behind each, oldest first.
+        const links = rows.length
+          ? await c.var.scoped.selectFrom('transaction_capture').select(['transaction_id', 'capture_id']).where('transaction_id', 'in', rows.map((row) => row.id)).orderBy('id').execute()
+          : []
         const transactions = rows.map((row) => ({
           id: row.id,
           accountId: row.account_id,
@@ -283,6 +287,7 @@ export function routes(core: Core) {
           status: row.status,
           originalAmountMinor: row.original_amount_minor,
           originalCurrency: row.original_currency,
+          captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
         }))
         return c.json({ transactions }, 200)
       },
