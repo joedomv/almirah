@@ -117,8 +117,16 @@ One occurrence of a Bill, with a due date, an expected amount and a status: upco
 _Avoid_: Instance, installment, period
 
 **Payee**:
-The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees.
+The cleaned-up counterparty of a Transaction, such as Swiggy for "SWIGGY*BLR 5521". Category rules attach to Payees. A Payee is a person or a business.
 _Avoid_: Merchant, vendor, counterparty, beneficiary
+
+**Payee alias**:
+A raw name as an alert or statement writes it, such as "SWIGGY*BLR 5521", and the Payee it is. Only ever said of Payees: an Account's is an Identifier.
+_Avoid_: Raw payee, mapping
+
+**Suggested Category**:
+A Category the Categorise job's model chose, applied at once and marked as a suggestion until a Member sets one.
+_Avoid_: Guess, auto-category
 
 **Balance snapshot**:
 An Account's balance on a given date, taken from a statement, an alert or entered by hand.
