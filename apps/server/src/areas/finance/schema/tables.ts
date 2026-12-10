@@ -1,4 +1,5 @@
 import type { Generated } from 'kysely'
+import type { ReviewTables } from '../../../core/core.ts'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
 
 // TXN-2
@@ -50,6 +51,9 @@ export interface FinanceTables {
   /** The Account a suspected duplicate is about, while its Review item waits (TXN-12). */
   capture_account: { id: string; capture_id: string; account_id: string }
 }
+
+// Finance's tables, the People it names, and the Captures and Review items it reads and raises.
+export type Tables = FinanceTables & ReviewTables & { person: { id: string } }
 
 /** How Finance's tables are seen (ADR 0003): visibility lives on the Account, and everything else inherits it. */
 export const tables: Record<keyof FinanceTables, Declaration> = {

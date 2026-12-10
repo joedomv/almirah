@@ -49,7 +49,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; merged: { transaction: string; capture: string } | undefined }
+type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -67,7 +67,7 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
   // Asha's two Review items, on the server that has them (APP-12): she decides one and dismisses the other.
   'GET /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: undefined },
-  'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.ids.account }) },
+  'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.named ?? 'made-up-account' }) },
   'DELETE /api/review/:id': { path: (here: Here) => `/api/review/${here.reviews[1]}`, body: {} },
   'PATCH /api/finance/transactions/:id': { body: { notes: 'Made-up note' } },
   // The Transaction of Asha's proposal, which her first alert, arriving twice, made from two Captures (TXN-15).
@@ -178,7 +178,9 @@ async function world(privateIds?: Record<string, string>) {
   const reviews = (await db.selectFrom('review_item').select('id').where('person_id', '=', asha.personId).orderBy('id').execute()).map((row: { id: string }) => row.id)
   const link = await db.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').select(['transaction.id', 'transaction_capture.capture_id']).where('transaction.account_id', '=', proposed ?? '').orderBy('transaction_capture.id', 'desc').executeTakeFirst()
   const merged = link && { transaction: link.id, capture: link.capture_id }
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, merged } }
+  // One of the two Accounts her alerts for account ending 9915 name: the one she says the first is about.
+  const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */

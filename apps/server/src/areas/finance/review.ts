@@ -1,0 +1,102 @@
+import { settled } from '../../core/core.ts'
+import type { Writer } from '../../core/visibility/visibility.ts'
+import { candidates, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
+import type { AlertFields } from './parsers/alert.ts'
+import type { Tables } from './schema/tables.ts'
+
+// Finance's Review items (APP-14): the view a Member decides one from, and their decision.
+
+/**
+ * The Accounts a Review decision may put an alert in: those its institution and identifier name among the inbox's Member's
+ * own and the Almirah's, confirmed (TXN-8); with no identifier, any of those (TXN-9).
+ */
+const eligible = (write: Writer<Tables>, personId: string | null, fields: AlertFields) => {
+  const { identifier } = fields
+  return write
+    .selectFrom('account')
+    .select(['account.id', 'account.name', 'account.owner_id'])
+    .where('account.proposed_for', 'is', null)
+    .where((eb) => eb.or([eb('account.owner_id', '=', personId), eb('account.owner_id', 'is', null)]))
+    .$if(identifier !== null, (query) =>
+      query
+        .where('account.institution', '=', fields.institution)
+        .where('account.id', 'in', write.selectFrom('account_identifier').select('account_id').where('type', '=', identifier!.type).where('value', '=', identifier!.value)),
+    )
+    .orderBy('account.id')
+}
+
+/**
+ * A Finance Review item the Viewer may decide, with its Capture's fields, the Account a suspected duplicate is about, and
+ * the Transaction its Capture is behind, if any. Undefined when the Viewer has no such item.
+ */
+async function itemOf(write: Writer<Tables>, id: string) {
+  const item = await write
+    .selectFrom('review_item')
+    .innerJoin('capture', 'capture.id', 'review_item.capture_id')
+    .leftJoin('capture_account', 'capture_account.capture_id', 'capture.id')
+    .leftJoin('transaction_capture', 'transaction_capture.capture_id', 'capture.id')
+    .select(['review_item.id', 'review_item.capture_id', 'review_item.kind', 'capture.fields', 'capture.person_id', 'capture_account.id as about', 'capture_account.account_id', 'transaction_capture.transaction_id as behind'])
+    .where('review_item.id', '=', id)
+    .executeTakeFirst()
+  const kind = reviewKinds.find((known) => known === item?.kind)
+  if (!item || !kind || item.fields === null) return undefined
+  const fields: AlertFields = JSON.parse(item.fields)
+  const { amountMinor, date } = fields
+  // A Capture that can become a Transaction: every kind but `finance.unreadable`.
+  const readable: Readable | undefined = amountMinor === null || date === null ? undefined : { id: item.capture_id, personId: item.person_id, fields: { ...fields, amountMinor, date } }
+  return { ...item, kind, fields, readable }
+}
+
+/** The Account a suspected duplicate is about, as the Viewer sees it. */
+const accountOf = (write: Writer<Tables>, id: string | null) => write.selectFrom('account').select(['id', 'owner_id']).where('id', '=', id ?? '').executeTakeFirst()
+
+/**
+ * What a Member is shown to decide an item (APP-14): the alert as read; the Accounts it may go to (TXN-8, TXN-9); and, for
+ * a suspected duplicate, the Transactions on its Account it may be (TXN-12).
+ */
+export async function reviewView(write: Writer<Tables>, id: string) {
+  const item = await itemOf(write, id)
+  if (!item) return undefined
+  const { kind, fields, readable } = item
+  const accounts = kind === 'finance.no-account' || kind === 'finance.two-accounts' ? await eligible(write, item.person_id, fields).execute() : []
+  const found = kind === 'finance.duplicate' && readable && item.account_id ? (await candidates(write, item.account_id, readable.fields, item.behind ? [item.behind] : [])).all : []
+  return {
+    id: item.id,
+    kind,
+    fields,
+    accounts: accounts.map(({ id, name }) => ({ id, name })),
+    candidates: found.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description })),
+  }
+}
+
+/** A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is, null for a payment of its own (TXN-12). */
+export type Decision = { accountId: string } | { transactionId: string | null }
+
+type Outcome = { refused: 400 | 404; error: string } | { ok: 'merged' | 'review' }
+
+/** Carries out a Member's decision on a Finance Review item. Choosing an Account may raise a new item, for a suspected duplicate there. */
+export async function decide(write: Writer<Tables>, id: string, decision: Decision): Promise<Outcome> {
+  const item = await itemOf(write, id)
+  if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  const { readable } = item
+  if (!readable) return { refused: 400, error: "This alert's amount or date could not be read, so it can only be dismissed." }
+  if (item.kind !== 'finance.duplicate') {
+    if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
+    const account = await eligible(write, item.person_id, item.fields).where('account.id', '=', decision.accountId).executeTakeFirst()
+    if (!account) return { refused: 400, error: 'That is not an Account this alert can go to.' }
+    const status = await place(write, readable, account)
+    await settled(write, item, status)
+    return { ok: status }
+  }
+  if (!('transactionId' in decision)) return { refused: 400, error: 'Say which Transaction it is, as transactionId, or null for a payment of its own.' }
+  const account = await accountOf(write, item.account_id)
+  if (!account || !item.about) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  const { transactionId } = decision
+  const { all } = await candidates(write, account.id, readable.fields, item.behind ? [item.behind] : [])
+  if (transactionId !== null && !all.some((t) => t.id === transactionId)) return { refused: 400, error: 'That Transaction is not one this alert could be.' }
+  if (transactionId !== null) await join(write, readable, account, transactionId)
+  else await link(write, readable.id, await made(write, readable, account))
+  await write.delete('capture_account', item.about)
+  await settled(write, item, 'merged')
+  return { ok: 'merged' }
+}

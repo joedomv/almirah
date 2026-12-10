@@ -41,10 +41,9 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 ### Merging Captures into Transactions
 
-- **TXN-10** A transaction Capture joins an existing Transaction when all of these hold: same Account; same amount; same direction; dates within three days; and matching references when both carry one. Otherwise it creates a new Transaction.
+- **TXN-10** A transaction Capture joins an existing Transaction when all of these hold: same Account; same amount; same direction; dates within three days; and the same reference. A Transaction's reference is the one any of its Captures carries, compared without spaces, hyphens or case. Two different references never merge. When the evidence cannot tell one payment from two, because a reference is missing on one side or both, the Capture goes to Review (TXN-12) rather than merge. With no such Transaction at all, it creates a new Transaction. (Amended after review, 2026-12-10, #43.)
 - **TXN-11** Merging applies to Captures from the same Source as well as different ones, so two emails about one payment make one Transaction.
-- **TXN-12** When more than one Transaction qualifies, the Capture goes to Review as a suspected duplicate.
-  (Built as, #43: a Review item for the Member whose inbox the Capture came from, who alone decides it, as for TXN-8 and TXN-9. A Transaction's reference is the one its first Capture carried. A later Capture that names a card's holder sets the Spender, unless a Member has set it.)
+- **TXN-12** When more than one Transaction qualifies, or the only one does by amount, direction and date with no reference on one side to settle it, the Capture goes to Review as a suspected duplicate. As ADR 0003 says, the item is for the Account's Owner, or for any Full Member when the Almirah owns the Account; while it waits, its Capture is seen as that Account is. An item about a Capture on no Account yet (TXN-8, TXN-9) is for the Member whose inbox it came from. (Amended after review, 2026-12-10, #43. Built as: a later Capture that names a card's holder sets the Spender, unless a Member has set it.)
 - **TXN-13** A Transaction made only from alerts is **provisional**. A statement row that merges into it makes it **confirmed**, and the statement's amount and date replace the alert's.
 - **TXN-14** Fields a Member has set (Payee, Category, Spender, notes, Transfer link) are never changed by a later Capture.
 - **TXN-15** Every Capture stays linked to its Transaction. A Member can undo a merge, which splits the chosen Capture into its own Transaction.

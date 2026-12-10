@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
-import { spenderOf } from './proposed.ts'
+import { spenderOf } from './merging.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import type { FinanceTables } from './schema/tables.ts'
 

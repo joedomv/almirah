@@ -4,8 +4,10 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { decide, memberSet, proposal, reviewView, settle, split, type Decision, type Tables } from './proposed.ts'
-import { accountKinds, type AccountKind } from './schema/tables.ts'
+import { memberSet } from './merging.ts'
+import { proposal, settle, split } from './proposed.ts'
+import { decide, reviewView, type Decision } from './review.ts'
+import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -94,13 +96,13 @@ function checkedConfirmation(body: unknown): string | Confirmation {
   return { ...edit, name: edit.name, ownerId: edit.ownerId, private: edit.private }
 }
 
-/** APP-14: a decision on a Finance Review item: the Account it is about, and the Transaction it is, or null for a new one. */
+/** APP-14: a decision on a Finance Review item: the Account it is about, or the Transaction it is (null for a payment of its own). */
 function checkedDecision(body: unknown): string | Decision {
   const sent = fieldsOf(body)
-  if (typeof sent?.accountId !== 'string') return 'Say which Account it is about, as accountId.'
-  const { transactionId } = sent
-  if (transactionId !== undefined && transactionId !== null && typeof transactionId !== 'string') return 'Set transactionId to a Transaction, or to null for a new one.'
-  return transactionId === undefined ? { accountId: sent.accountId } : { accountId: sent.accountId, transactionId }
+  if (typeof sent?.accountId === 'string') return { accountId: sent.accountId }
+  const { transactionId } = sent ?? {}
+  if (transactionId === null || typeof transactionId === 'string') return { transactionId }
+  return 'Send accountId, or transactionId: a Transaction, or null for a payment of its own.'
 }
 
 /** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50, Transfer links with #44. */
@@ -362,7 +364,7 @@ export function routes(core: Core) {
     )
     // APP-14: Finance's view of one of the Viewer's Review items, and their decision on it. Anyone else's is answered as missing.
     .get('/review/:id', async (c) => {
-      const view = await reviewView(c.var.scoped, c.var.viewer.personId, c.req.param('id'))
+      const view = await reviewView(c.var.scoped, c.req.param('id'))
       return view ? c.json(view, 200) : c.json({ error: 'There is no Review item of yours with that id.' }, 404)
     })
     .post(
@@ -373,7 +375,7 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const decision = c.req.valid('json')
-        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.var.viewer.personId, c.req.param('id'), decision)))
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision)))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
         return c.json({ status: result.ok.ok }, 200)

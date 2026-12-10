@@ -109,8 +109,8 @@ test('a Capture that two Transactions qualify for goes to Review as a suspected 
   const s = await startWithAlerts()
   const { account, item, capture } = await duplicate(s)
   const [newer, older] = await transactionsOf(s, account)
-  expect((await decide(s, item, { accountId: account, transactionId: 'made-up-missing' })).status).toBe(400)
-  expect((await decide(s, item, { accountId: account, transactionId: older!.id })).status).toBe(200)
+  expect((await decide(s, item, { transactionId: 'made-up-missing' })).status).toBe(400)
+  expect((await decide(s, item, { transactionId: older!.id })).status).toBe(200)
   const after = await transactionsOf(s, account)
   expect(after.find((t) => t.id === older!.id)!.captures).toContain(capture)
   expect(after.find((t) => t.id === newer!.id)!.captures).toHaveLength(1)
@@ -120,7 +120,7 @@ test('a Capture that two Transactions qualify for goes to Review as a suspected 
 test('or says it is a payment of its own, which makes a new Transaction (TXN-12)', async () => {
   const s = await startWithAlerts()
   const { account, item } = await duplicate(s)
-  expect((await decide(s, item, { accountId: account, transactionId: null })).status).toBe(200)
+  expect((await decide(s, item, { transactionId: null })).status).toBe(200)
   expect(await transactionsOf(s, account)).toHaveLength(3)
 })
 
@@ -178,4 +178,46 @@ test('undoing a merge splits the chosen Capture into a Transaction of its own; e
   expect(after.map((t) => [t.amountMinor, t.date])).toEqual([[20_000, '2026-12-05'], [20_000, '2026-12-05']])
   // A Transaction's last Capture cannot be split from it.
   expect((await unmerge(merged!.id, { captureId: merged!.captures[0] })).status).toBe(400)
+})
+
+/** The references of the Captures behind each Transaction on an Account, as Asha sees them. */
+async function referencesOn(s: World, account: string) {
+  const captures = new Map((await s.seen(s.ashaPerson, 'capture')).map((c) => [String(c.id), JSON.parse(String(c.fields)).reference]))
+  return (await transactionsOf(s, account)).map((t) => t.captures.map((id) => captures.get(id)))
+}
+
+// Three Captures for 555.00 on one day: A carries no reference, B and C carry different ones. B and C are two payments,
+// so they must never share a Transaction, whatever the order; A cannot be told apart from either, so it never merges.
+const abc = { A: null, B: '100000000031', C: '100000000032' } as const
+test.each(['ABC', 'ACB', 'BAC', 'BCA', 'CAB', 'CBA'])('A, B and C arriving in the order %s: two references never merge, and a match with no reference to settle it goes to Review (TXN-10, TXN-12)', async (order) => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  for (const name of order) await captured(s, { amountMinor: 55_500, reference: abc[name as keyof typeof abc] })
+  const on = (await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))
+  // Nothing was merged automatically: every Transaction has one Capture. A, first, is a Transaction of its own; later, it waits.
+  expect(on.every((refs) => refs.length === 1)).toBe(true)
+  const { items } = await s.get<Items>('/api/review')
+  expect(items.length).toBeGreaterThan(0)
+  expect(items.every((item) => item.kind === 'finance.duplicate')).toBe(true)
+})
+
+test("a Transaction's reference is the one any of its Captures carries: once a Member joins a referenced Capture to one that had none, a different reference no longer matches it (TXN-10)", async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  await captured(s, { amountMinor: 55_500, reference: null })
+  await captured(s, { amountMinor: 55_500, reference: '100000000031' })
+  const [item] = (await s.get<Items>('/api/review')).items
+  const [made] = (await transactionsOf(s, account)).filter((t) => t.amountMinor === 55_500)
+  expect((await decide(s, item!.id, { transactionId: made!.id })).status).toBe(200)
+  await captured(s, { amountMinor: 55_500, reference: '100000000032' })
+  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual(expect.arrayContaining([[null, '100000000031'], ['100000000032']]))
+  expect((await s.get<Items>('/api/review')).items).toEqual([])
+})
+
+test('references written with other spacing, hyphens or case are the same reference (TXN-10)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  await captured(s, { amountMinor: 55_500, reference: 'ab-1234 5678' })
+  await captured(s, { amountMinor: 55_500, reference: 'AB12345678' })
+  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual([['ab-1234 5678', 'AB12345678']])
 })
