@@ -30,11 +30,14 @@ let contacts = 0
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((listener) => listener())
 
+// Written by this module only, so its shape is checked, not each answer.
+const isCopy = (value: unknown): value is Copy =>
+  typeof value === 'object' && value !== null && 'server' in value && typeof value.server === 'string' && 'answers' in value && typeof value.answers === 'object' && value.answers !== null && 'recent' in value && Array.isArray(value.recent)
+
 const parsed = (text: string | null, server: string): Copy => {
   const copy: unknown = JSON.parse(text ?? 'null')
   // A copy made for another server is never served (ADR 0007).
-  if (typeof copy === 'object' && copy !== null && 'server' in copy && copy.server === server && 'answers' in copy && 'recent' in copy) return copy as Copy
-  return { server, answers: {}, recent: [] }
+  return isCopy(copy) && copy.server === server ? copy : { server, answers: {}, recent: [] }
 }
 
 /** The copy for this server, read from the device once. */

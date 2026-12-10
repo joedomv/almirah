@@ -10,7 +10,7 @@ import { createDocuments, type DocumentTables } from './documents.ts'
 import { inflatingPdf, madeUpPdf } from './made-up-pdf.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
-type Listed = { documents: { id: string; name: string; type: string; private: boolean; state: string; source: string }[]; asVisibleToYou: boolean }
+type Listed = { documents: { id: string; name: string; type: string; private: boolean; state: string; source: string; pinned: boolean }[]; asVisibleToYou: boolean }
 
 async function start() {
   const s = await startSignedIn()
@@ -323,7 +323,7 @@ test('a Member pins a Document they see, for themselves alone; unpinning takes i
   const open: { id: string } = await (await s.upload(s.signedIn, await madeUpPdf('Made-up policy'), 'policy.pdf')).json()
   const hidden: { id: string } = await (await s.upload(s.signedIn, await madeUpPdf('Made-up will'), 'will.pdf', { isPrivate: true })).json()
   const pin = (as: As, id: string, method: 'PUT' | 'DELETE') => s.app.request(`/api/documents/${id}/pin`, as({ method }))
-  const pinned = async (as: As) => (await s.list(as)).documents.filter((d) => (d as { pinned?: boolean }).pinned).map((d) => d.id)
+  const pinned = async (as: As) => (await s.list(as)).documents.filter((d) => d.pinned).map((d) => d.id)
 
   expect((await pin(s.asRavi, open.id, 'PUT')).status).toBe(204)
   expect((await pin(s.asRavi, open.id, 'PUT')).status).toBe(204)
