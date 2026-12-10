@@ -123,7 +123,7 @@ export async function startWithAlerts() {
     const member = await s.db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow()
     return s.visibility.scoped<any>(await viewerOf(s.db, member)).selectFrom(table).selectAll().execute()
   }
-  return { ...s, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
+  return { ...s, clock, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
 }
 
 

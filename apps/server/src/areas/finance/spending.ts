@@ -66,6 +66,8 @@ export function totalled(spent: readonly Spent[], home: string, rateOn: Rates) {
 }
 
 export interface Period {
+  /** The month, `YYYY-MM`, and its first and last days. */
+  month: string
   from: string
   to: string
   by: Grouping

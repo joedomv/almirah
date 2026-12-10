@@ -11,6 +11,8 @@ services:
       SETUP_PASSWORD: ${SETUP_PASSWORD:-}
       # The address Members reach the Almirah on (OPS-6). Empty: taken from each request.
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # The Almirah's time zone (OPS-6): periods such as "this month" are its own.
+      TZ: ${TZ:-Asia/Kolkata}
     volumes:
       - ./data:/data
       # The master key, kept apart from the data (OPS-5).

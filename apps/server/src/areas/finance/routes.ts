@@ -8,7 +8,7 @@ import { attach, classify, memberSet, split } from './merging.ts'
 import { proposal, settle } from './proposed.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
-import { groupings, spendingOf, type Period } from './spending.ts'
+import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
@@ -128,21 +128,23 @@ function checkedTransactionEdit(body: unknown): string | TransactionEdit {
   return edit
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
 /**
- * A spending period from a query: `from` and `to` days (this month, by the server's clock in UTC, when left out), `by` a
- * grouping (Account when left out), and `persons`, a scope of Person ids joined by commas.
+ * A spending period from a query: a `month` (this month in the Almirah's time zone when left out, OPS-6), `by` a grouping
+ * (Account when left out), and `persons`, a scope of Person ids joined by commas.
  */
-function checkedPeriod(query: Record<string, string | string[]>, now: number): string | Period {
-  const today = new Date(now).toISOString().slice(0, 10)
-  const { from = `${today.slice(0, 8)}01`, to = today, by = 'account', persons } = query
-  if (typeof from !== 'string' || typeof to !== 'string' || !DAY.test(from) || !DAY.test(to)) return 'Give from and to as days, such as 2026-11-01.'
+function checkedPeriod(query: Record<string, string | string[]>): string | { month?: string; by: Grouping; persons?: string } {
+  const { month, by = 'account', persons } = query
+  if (month !== undefined && (typeof month !== 'string' || !MONTH.test(month))) return 'Give month as a year and a month, such as 2026-11.'
   if (persons !== undefined && typeof persons !== 'string') return 'Give persons once, as Person ids joined by commas.'
   const grouping = groupings.find((known) => known === by)
   if (!grouping) return `by must be one of: ${groupings.join(', ')}.`
-  return { from, to, by: grouping, ...(persons !== undefined && { persons }) }
+  return { by: grouping, ...(month !== undefined && { month }), ...(persons !== undefined && { persons }) }
 }
+
+/** A month, `YYYY-MM`, and its first and last days. */
+const monthOf = (month: string) => ({ month, from: `${month}-01`, to: new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10) })
 
 /** TXN-22: a credit may refund a debit on its own Account, so a refund never names a Transaction on an Account someone cannot see. */
 async function refundable(write: Writer<Tables>, creditId: string, debitId: string) {
@@ -468,10 +470,14 @@ export function routes(core: Core) {
     .get(
       '/spending',
       validator('query', (query, c) => {
-        const period = checkedPeriod(query, core.now())
+        const period = checkedPeriod(query)
         return typeof period === 'string' ? c.json({ error: period }, 400) : period
       }),
-      async (c) => c.json(await spendingOf(c.var.scoped, c.req.valid('query'), await core.homeCurrency()), 200),
+      async (c) => {
+        const { month = core.today().slice(0, 7), ...rest } = c.req.valid('query')
+        const period = { ...rest, ...monthOf(month) }
+        return c.json({ ...(await spendingOf(c.var.scoped, period, await core.homeCurrency())), month: period.month, from: period.from, to: period.to }, 200)
+      },
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.

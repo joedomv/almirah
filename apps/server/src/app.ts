@@ -41,20 +41,22 @@ export interface AppOptions {
   /** Where a generated setup password is printed, when `.env` sets none (HH-2). */
   log?: (line: string) => void
   now?: () => number
+  /** The Almirah's time zone, `TZ` from `.env` (OPS-6); Asia/Kolkata when left out. Periods such as "this month" are its own. */
+  timeZone?: string
   /** The job runner. Left out, the app makes one that is never started, so `/healthz` says unavailable. */
   jobs?: Jobs
   /** How Google is reached (Gmail, OAuth). Tests pass a fake's. */
   googleFetch?: typeof fetch
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, jobs = createJobs({ db, now, log }), googleFetch = fetch }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
   const capturing = createCapturing()
   const documents = createDocuments({ dir: documentsDir, secrets })
-  const core = createCore({ db, auth, visibility, now, capturing, documents })
+  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(reviewTables)

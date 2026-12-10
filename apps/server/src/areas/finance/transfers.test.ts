@@ -70,13 +70,13 @@ test('spending for a period is its debits, by Account; a card bill payment leave
   const s = await startWithAlerts()
   const { savings } = await savingsAndCard(s)
   await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
-  const november = 'from=2026-11-01&to=2026-11-30'
+  const november = 'month=2026-11'
   const before = await spending(s, november)
-  expect(before).toEqual({ currency: 'INR', totalMinor: 45_000, groups: [{ id: savings, name: 'Made-up savings', amountMinor: 45_000 }], unconverted: [], asVisibleToYou: false })
+  expect(before).toEqual({ month: '2026-11', from: '2026-11-01', to: '2026-11-30', currency: 'INR', totalMinor: 45_000, groups: [{ id: savings, name: 'Made-up savings', amountMinor: 45_000 }], unconverted: [], asVisibleToYou: false })
   await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
   expect(await spending(s, november)).toEqual(before)
   // The ₹200 of 5 December is December's.
-  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+  expect((await spending(s, 'month=2026-12')).totalMinor).toBe(20_000)
 })
 
 test("a Transfer is made only by a Member who sees both sides, and to one who sees a side alone it is not there: that side is spending, as visible to them (TXN-18, APP-10)", async () => {
@@ -90,7 +90,7 @@ test("a Transfer is made only by a Member who sees both sides, and to one who se
   const card = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed', s.asRavi)).proposed[0]!.id
   await s.app.request(`/api/finance/accounts/${card}/confirm`, s.asRavi(json('POST', { name: "Made-up Ravi's card", ownerId: s.raviPerson, private: true })))
   const billPaid = paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' })
-  const november = 'from=2026-11-01&to=2026-11-30'
+  const november = 'month=2026-11'
 
   // Asha's inbox: she cannot see the card, so nothing pairs.
   await s.arrives(billPaid)
@@ -123,7 +123,7 @@ test('two debits and one credit of the same amount: the pair the rule made is re
   // nothing is guessed: both count as spending until the Member says.
   expect(first!.transfer).toBeNull()
   expect(second!.transfer).toBeNull()
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2 * 2_875_040)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2 * 2_875_040)
   const { items } = await s.get<Items>('/api/review')
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.transfer' }])
   const view = await s.get<{ candidates: { id: string; accountName: string }[] }>(`/api/finance/review/${items[0]!.id}`)
@@ -135,7 +135,7 @@ test('two debits and one credit of the same amount: the pair the rule made is re
   const after = await transactionsOf(s, savings)
   expect(after.find((t) => t.id === second!.id)!.transfer?.otherId).toBe(credit!.id)
   expect(after.find((t) => t.id === first!.id)!.transfer).toBeNull()
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_040)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2_875_040)
   expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
 })
 
@@ -172,7 +172,7 @@ test("a debit to a clearing corporation is a one-sided Transfer into the Spender
   expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: null, toAccountId: investments })
   // No Transaction is made from no alert: the investment Account's holdings come from its CAS (ADR 0003).
   expect(await transactionsOf(s, investments)).toEqual([])
-  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+  expect((await spending(s, 'month=2026-12')).totalMinor).toBe(20_000)
 })
 
 /** Gives an Account an institution and an identifier, as no screen does yet, so a made-up Capture can name it. */
@@ -191,7 +191,7 @@ test('a real credit that arrives later in the Account a one-sided Transfer went 
   const [credit] = await transactionsOf(s, investments)
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 5_000_000)
   expect(credit!.transfer).toEqual({ id: debit!.transfer!.id, otherId: debit!.id, toAccountId: investments })
-  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+  expect((await spending(s, 'month=2026-12')).totalMinor).toBe(20_000)
 })
 
 test("a one-sided Transfer from a Private Account into a shared one tells someone who sees only the shared one nothing (TXN-18, finding 1)", async () => {
@@ -213,7 +213,7 @@ test('with no investment Account of the Spender, it is ordinary spending (TXN-21
   await added(s, "Made-up Ravi's investments", 'investment', s.raviPerson, s.asRavi)
   await s.arrives(toClearingCorp!)
   expect((await transactionsOf(s, savings)).map((t) => t.transfer)).toEqual([null, null])
-  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(5_020_000)
+  expect((await spending(s, 'month=2026-12')).totalMinor).toBe(5_020_000)
 })
 
 test('with two, the Member picks which one in Review (TXN-19)', async () => {
@@ -229,7 +229,7 @@ test('with two, the Member picks which one in Review (TXN-19)', async () => {
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { accountId: other })))).status).toBe(200)
   expect(await transactionsOf(s, other)).toEqual([])
   expect((await s.seen(s.ashaPerson, 'transfer')).map((t) => String(t.to_account_id))).toEqual([other])
-  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+  expect((await spending(s, 'month=2026-12')).totalMinor).toBe(20_000)
 })
 
 test("an EMI is a one-sided Transfer into the Spender's loan Account, and absent from spending (TXN-19)", async () => {
@@ -241,7 +241,7 @@ test("an EMI is a one-sided Transfer into the Spender's loan Account, and absent
   const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 3_140_000)
   expect(debit!.transfer).toEqual({ id: expect.any(String), otherId: null, toAccountId: loan })
   expect(await transactionsOf(s, loan)).toEqual([])
-  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+  expect((await spending(s, 'month=2026-12')).totalMinor).toBe(20_000)
 })
 
 /** A made-up Capture from Asha's inbox on HDFC savings ending 9914, routed as the fetch job routes one (CAP-16). */
@@ -263,7 +263,7 @@ test('a credit from someone the Account has paid before is a refund, and reduces
   await captured(s, credited(15_000, '2026-11-15', 'Made-up  store', '100000000305'))
   // A credit from someone never paid is income, which spending does not count.
   await captured(s, credited(900_000, '2026-11-20', 'MADE-UP EMPLOYER', '100000000306'))
-  const november = await spending(s, 'from=2026-11-01&to=2026-11-30')
+  const november = await spending(s, 'month=2026-11')
   expect(november).toMatchObject({ totalMinor: 30_000, groups: [{ id: savings, amountMinor: 30_000 }] })
   const refund = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 15_000)
   const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 45_000)
@@ -284,11 +284,11 @@ test('a Member links two Transactions as a Transfer and unlinks it; unlinking ne
   const { id }: { id: string } = await linked.json()
   expect((await transactionsOf(s, card))[0]!.transfer).toEqual({ id, otherId: debit!.id, toAccountId: card })
   expect((await link({ debitId: debit!.id, creditId: credit!.id })).status).toBe(409)
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(0)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(0)
 
   expect((await s.app.request(`/api/finance/transfers/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   expect((await transactionsOf(s, card))[0]!.transfer).toBeNull()
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_000)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2_875_000)
   expect((await s.app.request(`/api/finance/transfers/${id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
 
   // A credit whose Capture is gone (its Member left) is a real Transaction still: unlinking keeps it (finding 2).
@@ -318,9 +318,9 @@ test('a Member links a credit to the purchase it refunds, or unlinks it, and no 
   const edit = (id: string, body: unknown) => s.app.request(`/api/finance/transactions/${id}`, s.signedIn(json('PATCH', body)))
   expect((await edit(credit.id, { refundOf: credit.id })).status).toBe(400)
   expect((await edit(credit.id, { refundOf: purchase.id })).status).toBe(200)
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(30_000)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(30_000)
   expect((await edit(credit.id, { refundOf: null })).status).toBe(200)
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(45_000)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(45_000)
 })
 
 test("a Transaction on a proposed Account is paired once the Account is confirmed, or attached to one (TXN-8, TXN-18)", async () => {
@@ -345,7 +345,7 @@ test('spending by Spender, for a scope of Persons, which narrows and never widen
   await s.arrives(paid({ amount: '450.00', date: '10-12-26', reference: '100000000302', to: 'MADE-UP STORE' }))
   const store = (await transactionsOf(s, (await s.get<{ accounts: { id: string }[] }>('/api/finance/accounts')).accounts[0]!.id)).find((t) => t.amountMinor === 45_000)!
   await s.app.request(`/api/finance/transactions/${store.id}`, s.signedIn(json('PATCH', { spenderId: s.raviPerson })))
-  const december = 'from=2026-12-01&to=2026-12-31&by=spender'
+  const december = 'month=2026-12&by=spender'
   expect((await spending(s, december)).groups).toEqual([
     { id: s.raviPerson, name: 'Ravi Example', amountMinor: 45_000 },
     { id: s.ashaPerson, name: expect.any(String), amountMinor: 20_000 },
@@ -359,7 +359,7 @@ test('a foreign amount with no exchange rate for its day is listed apart, by cur
   const s = await startWithAlerts()
   await confirmed(s, upi!, 'Made-up savings')
   await captured(s, { amountMinor: 1_250, currency: 'USD', date: '2026-12-08', reference: '100000000307' })
-  expect(await spending(s, 'from=2026-12-01&to=2026-12-31')).toMatchObject({ currency: 'INR', totalMinor: 20_000, unconverted: [{ currency: 'USD', amountMinor: 1_250 }] })
+  expect(await spending(s, 'month=2026-12')).toMatchObject({ currency: 'INR', totalMinor: 20_000, unconverted: [{ currency: 'USD', amountMinor: 1_250 }] })
 })
 
 /** An Account of Asha's that a made-up Capture can name, as HDFC Bank account `value`. */
@@ -410,7 +410,7 @@ test("Ravi's salary and Asha's purchase of the same amount, on two Members' Acco
   expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 5_000_000)!.transfer).toBeNull()
   expect((await transactionsOf(s, ravis, s.asRavi))[0]!.transfer).toBeNull()
   expect([await s.get<Items>('/api/review'), await s.get<Items>('/api/review', s.asRavi)]).toEqual([{ items: [] }, { items: [] }])
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(5_000_000)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(5_000_000)
 })
 
 test('after a Member unlinks a pair, a new credit of the same amount does not claim the debit (TXN-14, finding 4)', async () => {
@@ -492,7 +492,7 @@ test('undoing a merge that moves a Transaction out of the three days undoes the 
   const after = await transactionsOf(s, savings)
   expect(after.find((t) => t.id === merged!.id)!.transfer).toBeNull()
   expect(after.find((t) => t.id === split)!.transfer?.otherId).toBe((await transactionsOf(s, card))[0]!.id)
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(2_875_040)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2_875_040)
 })
 
 test('a suspected duplicate the Member says is a payment of its own is classified as any new Transaction is (TXN-12, TXN-18, finding 8)', async () => {
@@ -526,7 +526,7 @@ test('a credit is a refund by itself only within 90 days of a payment to the sam
   await s.arrives(paid({ amount: '500.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
   // ₹5,000 from a party with the same name is more than was paid it: it may be income.
   await captured(s, credited(500_000, '2026-11-15', 'MADE-UP STORE', '100000000305'))
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(50_000)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(50_000)
   const [item] = (await s.get<Items>('/api/review')).items
   expect(item!.kind).toBe('finance.refund')
   const purchase = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 50_000)!
@@ -534,13 +534,13 @@ test('a credit is a refund by itself only within 90 days of a payment to the sam
   expect(view.candidates.map((c) => c.id)).toEqual([purchase.id])
   // The Member says it is no refund: it stays income, and is not asked again.
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
-  expect((await spending(s, 'from=2026-11-01&to=2026-11-30')).totalMinor).toBe(50_000)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(50_000)
   // ₹100 from it four months on is too long after to be sure: Review asks, and the Member says it is the refund.
   await captured(s, credited(10_000, '2027-03-20', 'MADE-UP STORE', '100000000306'))
   const [later] = (await s.get<Items>('/api/review')).items
   expect(later!.kind).toBe('finance.refund')
   expect((await s.app.request(`/api/finance/review/${later!.id}`, s.signedIn(json('POST', { transactionId: purchase.id })))).status).toBe(200)
-  expect((await spending(s, 'from=2027-03-01&to=2027-03-31')).totalMinor).toBe(-10_000)
+  expect((await spending(s, 'month=2027-03')).totalMinor).toBe(-10_000)
 })
 
 test('a payment that was a Transfer is no purchase: a credit from the same name is not its refund (TXN-22, finding 9)', async () => {
@@ -560,12 +560,12 @@ test("a refund counts against the Spender of the purchase it refunds, in the ref
   await s.app.request(`/api/finance/transactions/${purchase.id}`, s.signedIn(json('PATCH', { spenderId: s.raviPerson })))
   // The refund comes in Asha's inbox, in December.
   await captured(s, credited(15_000, '2026-12-02', 'MADE-UP STORE', '100000000305'))
-  const december = await spending(s, 'from=2026-12-01&to=2026-12-31&by=spender')
+  const december = await spending(s, 'month=2026-12&by=spender')
   expect(december.groups).toEqual([
     { id: s.ashaPerson, name: expect.any(String), amountMinor: 20_000 },
     { id: s.raviPerson, name: 'Ravi Example', amountMinor: -15_000 },
   ])
-  expect((await spending(s, `from=2026-12-01&to=2026-12-31&persons=${s.ashaPerson}`)).totalMinor).toBe(20_000)
+  expect((await spending(s, `month=2026-12&persons=${s.ashaPerson}`)).totalMinor).toBe(20_000)
 })
 
 test('when a purchase is merged into another, its refund refunds the one that stays (TXN-22, finding 10)', async () => {
@@ -582,4 +582,13 @@ test('when a purchase is merged into another, its refund refunds the one that st
     await absorb(write, await whole(from.id), await whole('made-up-stays'))
   })
   expect((await transactionsOf(s, savings)).find((t) => t.id === refund.id)).toMatchObject({ refundOf: 'made-up-stays' })
+})
+
+test("this month is the Almirah's own: at 00:30 on 1 December in Kolkata it is December, though UTC still says November (OPS-6, finding 11)", async () => {
+  const s = await startWithAlerts()
+  await confirmed(s, upi!, 'Made-up savings')
+  await captured(s, { amountMinor: 30_000, date: '2026-12-01', description: 'MADE-UP CAFE', reference: '100000000314' })
+  s.clock.now = Date.parse('2026-11-30T19:00:00Z')
+  expect(await spending(s, '')).toMatchObject({ month: '2026-12', from: '2026-12-01', to: '2026-12-31', totalMinor: 50_000 })
+  expect(await spending(s, 'month=2026-11')).toMatchObject({ month: '2026-11', from: '2026-11-01', to: '2026-11-30', totalMinor: 0 })
 })

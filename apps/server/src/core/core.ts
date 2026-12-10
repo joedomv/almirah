@@ -29,6 +29,8 @@ export interface Core {
   now(): number
   /** The Almirah's Home currency, which every total is shown in (TXN-30), whoever the Viewer is. */
   homeCurrency(): Promise<string>
+  /** Today in the Almirah's time zone (`TZ` in `.env`, OPS-6), as `YYYY-MM-DD`: periods such as "this month" start from it. */
+  today(): string
   /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
   captures<F, DB>(area: Capturing<F, DB>): void
   /**
@@ -39,9 +41,15 @@ export interface Core {
   document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string): Promise<DocumentFile | undefined>
 }
 
+/** The Almirah's time zone when `.env` sets no `TZ` (OPS-6). */
+export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
+
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string }): Core {
+  // An unknown zone throws here, at start, rather than on the first total.
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
   return {
+    today: () => day.format(now()),
     captures: capturing.add,
     document: async (read, id) => {
       if (!visibility.issued(read)) throw new Error('core.document reads only through a reader from scoped(viewer), so a Document is seen only as its Viewer may see it (HH-23).')
