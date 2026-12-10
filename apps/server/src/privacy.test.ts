@@ -49,7 +49,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[] }
+type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; merged: { transaction: string; capture: string } | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -69,6 +69,9 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'GET /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: undefined },
   'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.ids.account }) },
   'DELETE /api/review/:id': { path: (here: Here) => `/api/review/${here.reviews[1]}`, body: {} },
+  'PATCH /api/finance/transactions/:id': { body: { notes: 'Made-up note' } },
+  // The Transaction of Asha's proposal, which her first alert, arriving twice, made from two Captures (TXN-15).
+  'POST /api/finance/transactions/:id/unmerge': { path: (here: Here) => `/api/finance/transactions/${here.merged?.transaction}/unmerge`, body: (here: Here) => ({ captureId: here.merged?.capture ?? 'made-up-capture' }) },
   'GET /api/finance/transactions': { path: (here: Here) => `/api/finance/transactions?accountId=${here.ids.account}`, body: undefined },
   // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
   'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
@@ -113,7 +116,8 @@ async function world(privateIds?: Record<string, string>) {
   await s.app.request('/api/sources/gmail/confirm', s.signedIn({ method: 'POST' }))
   const alert = hdfcUpiDebit.fixtures[0]!
   if (privateIds) {
-    google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
+    // Twice, as two emails: they make one Transaction with two Captures (TXN-11).
+    for (let i = 0; i < 2; i++) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
     // Two Private Accounts of Asha's, both named by "account ending 9915": two alerts for it each raise a Review item
     // held for her alone (TXN-8, APP-12).
     const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
@@ -172,7 +176,9 @@ async function world(privateIds?: Record<string, string>) {
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
   const reviews = (await db.selectFrom('review_item').select('id').where('person_id', '=', asha.personId).orderBy('id').execute()).map((row: { id: string }) => row.id)
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews } }
+  const link = await db.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').select(['transaction.id', 'transaction_capture.capture_id']).where('transaction.account_id', '=', proposed ?? '').orderBy('transaction_capture.id', 'desc').executeTakeFirst()
+  const merged = link && { transaction: link.id, capture: link.capture_id }
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, merged } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -348,7 +354,7 @@ test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', (
 })
 
 test("Asha's proposed Account, its Transaction and its Capture reach Ravi, another Full Member, in no answer until she confirms it (TXN-7, acceptance 8)", () => {
-  expect(ashasProposal).toEqual([expect.any(String), expect.any(String), expect.any(String)])
+  expect(ashasProposal).toEqual([expect.any(String), expect.any(String), expect.any(String), expect.any(String)])
   for (const [key, answer] of Object.entries(ravis.with)) for (const id of ashasProposal) expect(answer.raw, key).not.toContain(id)
   // And she, whose inbox it came from, does confirm it in her own run.
   expect(Object.values(ashas).filter((answer) => answer.route === 'POST /api/finance/accounts/:id/confirm').map((answer) => answer.status)).toEqual([200])

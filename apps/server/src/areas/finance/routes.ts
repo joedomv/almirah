@@ -4,7 +4,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { decide, proposal, reviewView, settle, type Decision, type Tables } from './proposed.ts'
+import { decide, memberSet, proposal, reviewView, settle, split, type Decision, type Tables } from './proposed.ts'
 import { accountKinds, type AccountKind } from './schema/tables.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
@@ -101,6 +101,25 @@ function checkedDecision(body: unknown): string | Decision {
   const { transactionId } = sent
   if (transactionId !== undefined && transactionId !== null && typeof transactionId !== 'string') return 'Set transactionId to a Transaction, or to null for a new one.'
   return transactionId === undefined ? { accountId: sent.accountId } : { accountId: sent.accountId, transactionId }
+}
+
+/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50, Transfer links with #44. */
+interface TransactionEdit {
+  spenderId?: string | null
+  notes?: string | null
+}
+
+function checkedTransactionEdit(body: unknown): string | TransactionEdit {
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the changes as a JSON object.'
+  const edit: TransactionEdit = {}
+  for (const key of ['spenderId', 'notes'] as const) {
+    const value = sent[key]
+    if (value === undefined) continue
+    if (value !== null && typeof value !== 'string') return `${key} must be text, or null.`
+    edit[key] = key === 'notes' ? value?.trim() || null : value
+  }
+  return edit
 }
 
 /** The columns an input sets. */
@@ -299,6 +318,46 @@ export function routes(core: Core) {
           captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
         }))
         return c.json({ transactions }, 200)
+      },
+    )
+    // TXN-14: a Member's edits. Each field they set is recorded, and no later Capture changes it.
+    .patch(
+      '/transactions/:id',
+      validator('json', (body: unknown, c) => {
+        const edit = checkedTransactionEdit(body)
+        return typeof edit === 'string' ? c.json({ error: edit }, 400) : edit
+      }),
+      async (c) => {
+        const edit = c.req.valid('json')
+        const { scoped } = c.var
+        if (typeof edit.spenderId === 'string' && !(await scoped.selectFrom('person').select('id').where('id', '=', edit.spenderId).executeTakeFirst())) {
+          return c.json({ error: 'The Spender must be a Person of this Almirah.' }, 400)
+        }
+        const changes = { ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }), ...(edit.notes !== undefined && { notes: edit.notes }) }
+        const result = await written(scoped, {}, () =>
+          scoped.transaction(async (write) => {
+            const set = new Set([...(await memberSet(write, c.req.param('id'))), ...Object.keys(changes)])
+            return write.update('transaction', c.req.param('id'), { ...changes, member_set: JSON.stringify([...set]) })
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
+      },
+    )
+    // TXN-15: undoes a merge, splitting the chosen Capture into a Transaction of its own.
+    .post(
+      '/transactions/:id/unmerge',
+      validator('json', (body: unknown, c) => {
+        const captureId = fieldsOf(body)?.captureId
+        return typeof captureId === 'string' ? { captureId } : c.json({ error: 'Say which Capture to split off, as captureId.' }, 400)
+      }),
+      async (c) => {
+        const { captureId } = c.req.valid('json')
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => split(write, c.req.param('id'), captureId)))
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if (result.ok === undefined) return c.json({ error: 'There is no Transaction with that id.' }, 404)
+        if (typeof result.ok === 'string') return c.json({ error: result.ok }, 400)
+        return c.json({ id: result.ok.id }, 200)
       },
     )
     // APP-14: Finance's view of one of the Viewer's Review items, and their decision on it. Anyone else's is answered as missing.

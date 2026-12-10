@@ -133,3 +133,49 @@ test('a Member can dismiss an item of theirs: the Capture is kept, set aside, an
   expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
   expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ id, status: 'ignored' })])
 })
+
+/** The shared account's identifier now names Ravi as the holder of the card it belongs to, so a later alert says he spent it (TXN-17). */
+async function heldByRavi(s: World, account: string) {
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const [identifier] = await asha.selectFrom('account_identifier').select('id').where('account_id', '=', account).execute()
+  await asha.update('account_identifier', identifier.id, { holder_id: s.raviPerson })
+}
+
+test('without a Member\'s edit, a Capture that merges later can change the Spender: one that names a holder sets it (TXN-17)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  await heldByRavi(s, account)
+  await s.arrives()
+  expect((await transactionsOf(s, account)).map((t) => t.spenderId)).toEqual([s.raviPerson])
+})
+
+test('the Spender and notes a Member set are never changed by a later Capture (TXN-14, acceptance 3)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  const [transaction] = await transactionsOf(s, account)
+  const edit = (body: unknown) => s.app.request(`/api/finance/transactions/${transaction!.id}`, s.signedIn(json('PATCH', body)))
+  expect((await edit({ spenderId: 'made-up-missing' })).status).toBe(400)
+  expect((await edit({ notes: 42 })).status).toBe(400)
+  expect((await s.app.request(`/api/finance/transactions/made-up-missing`, s.signedIn(json('PATCH', { notes: 'Made-up' })))).status).toBe(404)
+  expect((await edit({ spenderId: s.ashaPerson, notes: 'Made-up note: lunch for the team' })).status).toBe(200)
+  await heldByRavi(s, account)
+  await s.arrives()
+  expect(await transactionsOf(s, account)).toEqual([expect.objectContaining({ spenderId: s.ashaPerson, notes: 'Made-up note: lunch for the team', captures: [expect.any(String), expect.any(String)] })])
+})
+
+test('undoing a merge splits the chosen Capture into a Transaction of its own; each Capture stays linked to one (TXN-15, acceptance 4)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  await s.arrives()
+  const [merged] = await transactionsOf(s, account)
+  const second = merged!.captures[1]!
+  const unmerge = (id: string, body: unknown, as = s.signedIn) => s.app.request(`/api/finance/transactions/${id}/unmerge`, as(json('POST', body)))
+  expect((await unmerge(merged!.id, { captureId: 'made-up-missing' })).status).toBe(400)
+  expect((await unmerge('made-up-missing', { captureId: second })).status).toBe(404)
+  expect((await unmerge(merged!.id, { captureId: second })).status).toBe(200)
+  const after = await transactionsOf(s, account)
+  expect(after.map((t) => t.captures)).toEqual(expect.arrayContaining([[merged!.captures[0]], [second]]))
+  expect(after.map((t) => [t.amountMinor, t.date])).toEqual([[20_000, '2026-12-05'], [20_000, '2026-12-05']])
+  // A Transaction's last Capture cannot be split from it.
+  expect((await unmerge(merged!.id, { captureId: merged!.captures[0] })).status).toBe(400)
+})

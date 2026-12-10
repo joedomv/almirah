@@ -17,13 +17,13 @@ export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finan
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** Raises a Review item about the Capture, for the Member whose inbox it came from, who alone sees it (APP-12). */
-async function raise(write: Writer<Tables>, capture: { id: string; personId: string }, kind: ReviewKind) {
+async function raise(write: Writer<Tables>, capture: { id: string; personId: string | null }, kind: ReviewKind) {
   await write.insert('review_item', { id: newId(), capture_id: capture.id, person_id: capture.personId, kind })
   return 'review' as const
 }
 
 /** TXN-17: the card's holder when one is named; else the Account's Owner when that is a Person; else the Member whose inbox it came from. */
-export const spenderOf = (holderId: string | null, ownerId: string | null, inboxPersonId: string) => holderId ?? ownerId ?? inboxPersonId
+export const spenderOf = (holderId: string | null, ownerId: string | null, inboxPersonId: string | null) => holderId ?? ownerId ?? inboxPersonId
 
 /**
  * TXN-6, TXN-7: a new Account for an institution and identifier the Member's Accounts do not have, held for that Member alone:
@@ -73,7 +73,7 @@ const DAY = 24 * 60 * 60_000
 const shifted = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10)
 
 /** A Capture whose amount and date were read: one that can become a Transaction. */
-type Readable = Omit<NewCapture<AlertFields & { amountMinor: number; date: string }>, 'kind'>
+type Readable = Omit<NewCapture<AlertFields & { amountMinor: number; date: string }>, 'kind' | 'personId'> & { personId: string | null }
 
 /**
  * TXN-10, TXN-11: the Transactions a Capture would join, whatever Source it came from: on the same Account, of the same amount
@@ -99,24 +99,54 @@ async function place(write: Writer<Tables>, capture: Readable, account: { id: st
   const { fields } = capture
   const found = chosen === undefined ? (await joinable(write, account.id, fields)).map((t) => t.id) : chosen === null ? [] : [chosen]
   if (found.length > 1) return raise(write, capture, 'finance.duplicate')
-  let transactionId = found[0]
-  if (!transactionId) {
-    transactionId = newId()
-    await write.insert('transaction', {
-      id: transactionId,
-      account_id: account.id,
-      on_date: fields.date,
-      amount_minor: fields.amountMinor,
-      currency: fields.currency,
-      direction: fields.direction,
-      description: fields.description,
-      reference: fields.reference,
-      spender_id: spenderOf(account.holder_id, account.owner_id, capture.personId),
-      status: 'provisional',
-    })
-  }
+  const transactionId = found[0] ?? (await made(write, capture, account))
+  // TXN-17: a card's holder named by a later Capture is the Spender, unless a Member has set one (TXN-14).
+  if (found[0] && account.holder_id && !(await memberSet(write, transactionId)).includes('spender_id')) await write.update('transaction', transactionId, { spender_id: account.holder_id })
   await write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: capture.id })
   return 'merged'
+}
+
+/** A new provisional Transaction from a Capture (TXN-13, TXN-16): returns its id. */
+async function made(write: Writer<Tables>, { personId, fields }: Readable, account: { id: string; owner_id: string | null; holder_id: string | null }) {
+  const id = newId()
+  await write.insert('transaction', {
+    id,
+    account_id: account.id,
+    on_date: fields.date,
+    amount_minor: fields.amountMinor,
+    currency: fields.currency,
+    direction: fields.direction,
+    description: fields.description,
+    reference: fields.reference,
+    spender_id: spenderOf(account.holder_id, account.owner_id, personId),
+    status: 'provisional',
+  })
+  return id
+}
+
+/** TXN-14: the columns of a Transaction a Member has set. */
+export async function memberSet(write: Writer<Tables>, transactionId: string): Promise<string[]> {
+  const row = await write.selectFrom('transaction').select('member_set').where('id', '=', transactionId).executeTakeFirst()
+  return row ? JSON.parse(row.member_set) : []
+}
+
+/**
+ * TXN-15: undoes a merge. The chosen Capture leaves its Transaction for a new one of its own, made from its fields alone.
+ * A string says why not; undefined when the Viewer can see no such Transaction.
+ */
+export async function split(write: Writer<Tables>, transactionId: string, captureId: string): Promise<string | undefined | { id: string }> {
+  const transaction = await write.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select(['transaction.id', 'account.id as account_id', 'account.owner_id']).where('transaction.id', '=', transactionId).executeTakeFirst()
+  if (!transaction) return undefined
+  const links = await write.selectFrom('transaction_capture').innerJoin('capture', 'capture.id', 'transaction_capture.capture_id').select(['transaction_capture.id', 'capture.id as capture_id', 'capture.person_id', 'capture.fields']).where('transaction_capture.transaction_id', '=', transactionId).execute()
+  const link = links.find((l) => l.capture_id === captureId)
+  if (!link) return 'That Capture is not behind this Transaction.'
+  if (links.length < 2) return 'This is the only Capture behind the Transaction, so there is no merge to undo.'
+  const fields: AlertFields | null = link.fields === null ? null : JSON.parse(link.fields)
+  if (!fields || fields.amountMinor === null || fields.date === null) return 'That Capture has no amount or date to make a Transaction from.'
+  // The inbox's Member, or, once the Capture was handed to the Almirah, the Account's Owner (TXN-17).
+  const id = await made(write, { id: captureId, personId: link.person_id ?? transaction.owner_id, fields: { ...fields, amountMinor: fields.amountMinor, date: fields.date } }, { id: transaction.account_id, owner_id: transaction.owner_id, holder_id: null })
+  await write.update('transaction_capture', link.id, { transaction_id: id })
+  return { id }
 }
 
 /** A proposed Account the Viewer may confirm: one held for them, as no other can be seen (TXN-7, TXN-8). */
