@@ -191,8 +191,13 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const message = await box.message(id)
     // The Member may have labelled it Skip since.
     if (!allowed(message, tracked, periodic, labels)) return
-    const body = textOf(message.payload, 'text/plain') ?? textOf(message.payload, 'text/html')
+    const text = textOf(message.payload, 'text/plain')
+    const html = textOf(message.payload, 'text/html')
+    // The Capture keeps the body as it came: the text part, else the HTML one.
+    const body = text ?? html
     const outcome = body === undefined ? 'failed' : 'processed'
+    // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database.
+    const reading = body === undefined ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })
     await db.transaction().execute(async (trx) => {
       const write = visibility.writerIn<SourcesTables>(viewer, trx)
       const live = await write.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
@@ -200,8 +205,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
       if (body === undefined) return
       const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
-      // CAP-16: the rules run as the message arrives; a match is routed to its Area in this same transaction.
-      const reading = capturing.read({ from: header(message.payload, 'From') ?? '', text: body })
+      // A match is routed to its Area in this same transaction.
       const captureId = newId()
       // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
       await write.insert('capture', {

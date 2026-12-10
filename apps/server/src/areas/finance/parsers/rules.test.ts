@@ -9,10 +9,14 @@ describe.each(rules.map((rule) => [rule.id, rule] as const))('rule %s', (_id, ru
     expect(rule.kind).toMatch(/^finance\.[a-z0-9.-]+$/)
   })
 
-  test.each(rule.fixtures.map((fixture, i) => [i + 1, fixture] as const))('fixture %i reads as its fields, and only through this rule (CAP-16)', (_n, fixture) => {
-    const reading = read(rules, { from: fixture.from, text: fixture.text })
-    expect(reading?.rule.id).toBe(rule.id)
-    expect(reading?.fields).toEqual(fixture.fields)
+  test.each(rule.fixtures.map((fixture, i) => [i + 1, fixture] as const))('fixture %i reads as its fields, and no other rule reads it at all (CAP-16)', (_n, fixture) => {
+    expect(read([rule], fixture)?.fields).toEqual(fixture.fields)
+    // Each rule is tried on its own, so the order of the list never decides what a message is.
+    expect(rules.filter((other) => read([other], fixture)).map((other) => other.id)).toEqual([rule.id])
+  })
+
+  test.each((rule.mustNotRead ?? []).map((message, i) => [i + 1, message] as const))('made-up message %i from the same sender, which it must not read, is read by no rule (CAP-16)', (_n, message) => {
+    expect(read(rules, message)).toBeUndefined()
   })
 })
 

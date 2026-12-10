@@ -32,7 +32,7 @@ async function start() {
   await connect(s.signedIn, 'asha@example.test')
   /** An alert arrives in an inbox, Asha's unless named, and the jobs run until nothing is due. */
   const arrives = async (alert = upi!, to = 'asha@example.test') => {
-    google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: clock.now - 60_000 })
+    google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, html: alert.html, date: clock.now - 60_000 })
     clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
   }
@@ -312,4 +312,14 @@ test.each([
   expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ kind: 'finance.alert.hdfc.upi-debit', status: 'review' })])
   expect(await s.seen(s.ashaPerson, 'transaction')).toEqual([])
   expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([])
+})
+
+test('an alert sent as HTML only is read from its words, and its Capture keeps the HTML as it came (CAP-16, CAP-17)', async () => {
+  const s = await start()
+  const html = hdfcUpiDebit.fixtures.find((fixture) => fixture.html)!
+  await s.arrives(html)
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([expect.objectContaining({ transactions: 1 })])
+  const [capture] = await s.seen(s.ashaPerson, 'capture')
+  expect(capture).toMatchObject({ kind: 'finance.alert.hdfc.upi-debit', status: 'merged', raw_text: expect.stringContaining('Rs.<span style="font-weight:bold">350.00</span>') })
+  expect(JSON.parse(capture.fields)).toEqual(html.fields)
 })
