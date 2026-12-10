@@ -166,6 +166,10 @@ _Avoid_: Attachment, file, upload
 The queue of Captures that need a Member's decision: unmatched, low confidence, or a suspected duplicate.
 _Avoid_: Inbox, triage, pending
 
+**Review item**:
+One Capture in Review, raised by the Area its kind names, for the Member it is meant for: they alone see it, and only while they can see its Capture. The Area's view decides it; any item can be dismissed.
+_Avoid_: Task, ticket, alert
+
 **Aggregator**:
 A third-party app that already collects a Person's accounts and holdings, such as INDmoney or a bank's all-accounts view. To the Almirah it is a Source, not a finance engine.
 _Avoid_: Tracker, finance app, finance engine

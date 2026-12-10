@@ -2,7 +2,15 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { DocumentCalls, DocumentItem, Picked } from '../api'
-import { Documents } from './Documents'
+import { DocumentReview, Documents } from './Documents'
+
+vi.mock('expo-router', () => ({
+  Link: ({ href, children, accessibilityLabel }: { href: string; children: React.ReactNode; accessibilityLabel: string }) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
 
 afterEach(cleanup)
 
@@ -72,4 +80,10 @@ test('a locked PDF asks for its password; a wrong one is said in words, a right 
   expect(c.givePassword).toHaveBeenLastCalledWith('made-up-pass')
   // Nothing is locked any more, so nothing asks.
   expect(screen.queryByLabelText('Password for your locked PDFs')).toBeNull()
+})
+
+test('in Notifications, a locked PDF\'s Review item says what it needs and leads to Manage → Documents (CAP-31, APP-14)', () => {
+  render(<DocumentReview item={{ id: 'r1', kind: 'document.needs-password' }} onDecided={vi.fn()} />)
+  expect(screen.getByText('A PDF of yours is locked. Give its password to open it.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Give the password in Documents' }).getAttribute('href')).toBe('/manage/documents')
 })

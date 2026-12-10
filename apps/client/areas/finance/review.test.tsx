@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { Review } from '../../core/review/Review'
+import { Bar } from '../../core/shell/Bar'
+import { SessionProvider } from '../../core/shell/session'
+import { Account } from './Account'
+import { FinanceReview } from './ReviewItem'
+
+vi.mock('expo-router', () => ({
+  usePathname: () => '/notifications',
+  Link: ({ href, children, accessibilityLabel }: any) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
+const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: 'p1', totp: false, guardians: [] }, almirah: { name: 'The Example Family', homeCurrency: 'INR' } }
+const fields = { institution: 'HDFC Bank', identifier: { type: 'account', value: '9914' }, accountKind: 'savings', direction: 'debit', amountMinor: 20_000, currency: 'INR', date: '2026-12-05', description: 'RAVI KUMAR', reference: null }
+const views: Record<string, object> = {
+  r1: { id: 'r1', kind: 'finance.two-accounts', fields, accounts: [{ id: 'a1', name: 'Made-up HDFC savings' }, { id: 'a2', name: 'Made-up deposit' }], candidates: [] },
+  r2: { id: 'r2', kind: 'finance.duplicate', fields, accounts: [], candidates: [{ id: 't1', accountId: 'a1', date: '2026-12-05', amountMinor: 20_000, currency: 'INR', direction: 'debit', description: 'RAVI KUMAR' }] },
+}
+
+/** A made-up server holding two Review items. It refuses a body that does not say it is JSON, as the real one does. */
+function server() {
+  let items = [
+    { id: 'r1', kind: 'finance.two-accounts' },
+    { id: 'r2', kind: 'finance.duplicate' },
+  ]
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    const url = new URL(request.url)
+    const body = request.method === 'GET' ? '' : await request.text()
+    if (request.method !== 'GET') calls.push(`${request.method} ${url.pathname}${body && ' ' + body}`)
+    if (request.method === 'POST' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
+    if (url.pathname === '/api/review') return Response.json({ items })
+    const id = url.pathname.split('/').pop() ?? ''
+    if (request.method === 'GET' && url.pathname.startsWith('/api/finance/review/')) return Response.json(views[id])
+    items = items.filter((item) => item.id !== id)
+    return request.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({ status: 'merged' })
+  })
+  return calls
+}
+const show = (ui: React.ReactElement) => render(<SessionProvider value={{ me, refresh: () => {} }}>{ui}</SessionProvider>)
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('Review lists each item in the view of the Area that raised it: what the alert said and what it needs (APP-11, APP-14, TXN-8, TXN-12)', async () => {
+  server()
+  show(<Review views={{ finance: FinanceReview }} />)
+  expect(await screen.findAllByText('An alert from HDFC Bank account ending 9914: paid INR 200.00 (RAVI KUMAR) on 2026-12-05.')).toHaveLength(2)
+  expect(screen.getByText('The account it names matches more than one of your Accounts. Which one is it?')).toBeTruthy()
+  expect(screen.getByText('It may be a payment that is already recorded. Which is it?')).toBeTruthy()
+  expect(screen.getByRole('radio', { name: 'A payment of its own' })).toBeTruthy()
+})
+
+test('the Member picks the Account, and the item leaves the list; or dismisses one (APP-14, TXN-8)', async () => {
+  const calls = server()
+  show(<Review views={{ finance: FinanceReview }} />)
+  const [first] = await screen.findAllByRole('listitem')
+  const item = within(first!)
+  fireEvent.click(await item.findByRole('radio', { name: 'Made-up HDFC savings' }))
+  fireEvent.click(item.getByRole('button', { name: 'Put it in this Account' }))
+  await vi.waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
+  expect(calls).toEqual(['POST /api/finance/review/r1 {"accountId":"a1"}'])
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(await screen.findByText('Nothing needs a decision.')).toBeTruthy()
+  expect(calls[1]).toBe('DELETE /api/review/r2')
+})
+
+test('a suspected duplicate is said to be a payment of its own, or the Transaction it is (TXN-12)', async () => {
+  const calls = server()
+  show(<Review views={{ finance: FinanceReview }} />)
+  fireEvent.click(await screen.findByRole('radio', { name: 'A payment of its own' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save which payment it is' }))
+  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":null}']))
+})
+
+test('or the Member picks the Transaction it is, and that one is sent (TXN-12)', async () => {
+  const calls = server()
+  show(<Review views={{ finance: FinanceReview }} />)
+  fireEvent.click(await screen.findByRole('radio', { name: '2026-12-05. RAVI KUMAR. INR 200.00' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save which payment it is' }))
+  await vi.waitFor(() => expect(calls).toEqual(['POST /api/finance/review/r2 {"transactionId":"t1"}']))
+})
+
+test('the count on the bar follows a decision at once, without a move to another section (APP-13)', async () => {
+  server()
+  show(
+    <>
+      <Bar wide={false} />
+      <Review views={{ finance: FinanceReview }} />
+    </>,
+  )
+  await screen.findByRole('link', { name: 'Notifications, 2 waiting' })
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Dismiss' }))[0]!)
+  expect(await screen.findByRole('link', { name: 'Notifications, 1 waiting' })).toBeTruthy()
+})
+
+test('an item from an Area this app has no view for still says so, and can be dismissed', async () => {
+  server()
+  show(<Review views={{}} />)
+  expect(await screen.findAllByText('This app cannot show this item yet.')).toHaveLength(2)
+})
+
+test('a Transaction merged from two alerts says so, and the merge can be undone (TXN-15)', async () => {
+  const merged = { id: 't1', accountId: 'a1', date: '2026-12-05', time: null, amountMinor: 20_000, currency: 'INR', direction: 'debit', description: 'RAVI KUMAR', spenderId: 'p1', notes: null, status: 'provisional', originalAmountMinor: null, originalCurrency: null, captures: ['c1', 'c2'] }
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    const url = new URL(request.url)
+    if (request.method === 'POST' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
+    if (request.method === 'POST') calls.push(`${url.pathname} ${await request.text()}`)
+    if (url.pathname === '/api/people') return Response.json({ people: [{ id: 'p1', name: 'Asha Example' }] })
+    if (url.pathname === '/api/finance/accounts') return Response.json({ accounts: [{ id: 'a1', name: 'Made-up HDFC savings', private: false, currency: 'INR', balanceMinor: null, identifiers: [] }], asVisibleToYou: false })
+    if (url.pathname === '/api/finance/transactions') return Response.json({ transactions: calls.length ? [{ ...merged, captures: ['c1'] }, { ...merged, id: 't2', captures: ['c2'] }] : [merged] })
+    return Response.json({ id: 't2' })
+  })
+  show(<Account id="a1" />)
+  expect(await screen.findByText(/Merged from 2 alerts\./)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo merge: make alert 2 of 2026-12-05, INR 200.00, its own Transaction' }))
+  await vi.waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
+  expect(calls).toEqual(['/api/finance/transactions/t1/unmerge {"captureId":"c2"}'])
+})

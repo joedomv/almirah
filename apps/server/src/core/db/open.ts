@@ -59,6 +59,8 @@ export interface Database {
     /** The Document it came from, if any. */
     document_id?: string | null
   }
+  /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
+  review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; locked: Generated<number>; added_at: number }
 }
 

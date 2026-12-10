@@ -1,0 +1,273 @@
+import { newId } from '../../core/db/id.ts'
+import type { Writer } from '../../core/visibility/visibility.ts'
+import type { AlertFields } from './parsers/alert.ts'
+import type { Tables } from './schema/tables.ts'
+
+// Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
+
+/**
+ * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
+ * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); or only to look at an alert whose amount
+ * or date could not be read.
+ */
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.unreadable'] as const
+export type ReviewKind = (typeof reviewKinds)[number]
+
+/** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
+export interface Placed {
+  id: string
+  owner_id: string | null
+}
+
+/** A Capture whose amount and date were read: one that can become a Transaction. `personId` is its inbox's, null once handed to the Almirah. */
+export interface Readable {
+  id: string
+  personId: string | null
+  fields: AlertFields & { amountMinor: number; date: string }
+}
+
+/** A reference as banks write it, without spaces, hyphens or case, so one reference written two ways is one (TXN-10). */
+export const sameReference = (reference: string | null) => reference?.replace(/[ -]/g, '').toUpperCase() || null
+
+/** TXN-17: the card's holder when one is named; else the Account's Owner when that is a Person; else the Member whose inbox it came from. */
+export const spenderOf = (holderId: string | null, ownerId: string | null, inboxPersonId: string | null) => holderId ?? ownerId ?? inboxPersonId
+
+/** The Person the Capture's identifier names as its holder on this Account, if any (TXN-3). */
+async function holderOf(write: Writer<Tables>, accountId: string, { identifier }: AlertFields) {
+  if (!identifier) return null
+  const row = await write
+    .selectFrom('account_identifier')
+    .select('holder_id')
+    .where('account_id', '=', accountId)
+    .where('type', '=', identifier.type)
+    .where('value', '=', identifier.value)
+    .where('holder_id', 'is not', null)
+    .executeTakeFirst()
+  return row?.holder_id ?? null
+}
+
+/** TXN-17, the same however a Capture was placed: by routing, by a Review decision, by undoing a merge, or by confirming its Account. */
+const spenderFor = async (write: Writer<Tables>, account: Placed, capture: { personId: string | null; fields: AlertFields }) =>
+  spenderOf(await holderOf(write, account.id, capture.fields), account.owner_id, capture.personId)
+
+/**
+ * Raises a Review item about a Capture (APP-12, ADR 0003). About an Account, as a suspected duplicate is: for the Account's
+ * Owner, or for any Full Member when the Almirah owns it; while it waits, the Capture is seen as the Account is. About no
+ * Account yet: for the Member whose inbox the Capture came from.
+ */
+export async function raise(write: Writer<Tables>, capture: { id: string; personId: string | null }, kind: ReviewKind, account?: Placed) {
+  if (account) await write.insert('capture_account', { id: newId(), capture_id: capture.id, account_id: account.id })
+  await write.insert('review_item', { id: newId(), capture_id: capture.id, person_id: account ? account.owner_id : capture.personId, kind })
+  await write.update('capture', capture.id, { status: 'review' })
+  return 'review' as const
+}
+
+const DAY = 24 * 60 * 60_000
+/** A `YYYY-MM-DD` day moved by some days, counted in UTC so the device's time zone never matters. */
+const shifted = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10)
+
+/** What a Capture or a Transaction is matched on (TXN-10). */
+type Matched = Pick<AlertFields, 'direction' | 'reference'> & { amountMinor: number; date: string }
+
+/**
+ * TXN-10: the Transactions on an Account a payment may be: the same amount and direction, within three days, and no
+ * different reference. `strong` carry its reference; the others lack one on one side or the other, so nothing settles it.
+ * `except` leaves out Transactions, such as the one a Capture is already behind.
+ */
+export async function candidates(write: Writer<Tables>, accountId: string, { amountMinor, direction, date, reference }: Matched, except: readonly string[] = []) {
+  const ours = sameReference(reference)
+  const all = await write
+    .selectFrom('transaction')
+    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'member_set'])
+    .where('account_id', '=', accountId)
+    .where('amount_minor', '=', amountMinor)
+    .where('direction', '=', direction)
+    .where('on_date', '>=', shifted(date, -3))
+    .where('on_date', '<=', shifted(date, 3))
+    .$if(ours !== null, (query) => query.where((eb) => eb.or([eb('reference', 'is', null), eb('reference', '=', ours)])))
+    .$if(except.length > 0, (query) => query.where('id', 'not in', except))
+    .orderBy('on_date')
+    .orderBy('id')
+    .execute()
+  return { all, strong: all.filter((t) => ours !== null && t.reference === ours) }
+}
+
+/**
+ * A Capture on its Account (TXN-10 to TXN-12): it joins the one Transaction with its reference; a match that no reference
+ * settles, or several, is a suspected duplicate for Review; with no match it is a new provisional Transaction.
+ */
+export async function place(write: Writer<Tables>, capture: Readable, account: Placed): Promise<'merged' | 'review'> {
+  const { all, strong } = await candidates(write, account.id, capture.fields)
+  if (strong.length === 1) return join(write, capture, account, strong[0]!.id)
+  if (all.length > 0) return raise(write, capture, 'finance.duplicate', account)
+  await link(write, capture.id, await made(write, capture, account))
+  return 'merged'
+}
+
+/**
+ * A Capture joins a Transaction (TXN-10): the Transaction takes its reference when it had none, and a holder it names as the
+ * Spender (TXN-17), unless a Member set the Spender (TXN-14).
+ */
+export async function join(write: Writer<Tables>, capture: Readable, account: Placed, transactionId: string) {
+  const transaction = await write.selectFrom('transaction').select(['reference', 'member_set']).where('id', '=', transactionId).executeTakeFirstOrThrow()
+  const reference = sameReference(capture.fields.reference)
+  const holder = await holderOf(write, account.id, capture.fields)
+  const memberSet: string[] = JSON.parse(transaction.member_set)
+  const changes = { ...(transaction.reference === null && reference !== null && { reference }), ...(holder !== null && !memberSet.includes('spender_id') && { spender_id: holder }) }
+  if (Object.keys(changes).length) await write.update('transaction', transactionId, changes)
+  await link(write, capture.id, transactionId)
+  return 'merged' as const
+}
+
+export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })
+
+/** A new provisional Transaction from a Capture (TXN-13, TXN-16): returns its id. */
+export async function made(write: Writer<Tables>, capture: Readable, account: Placed) {
+  const { fields } = capture
+  const id = newId()
+  await write.insert('transaction', {
+    id,
+    account_id: account.id,
+    on_date: fields.date,
+    amount_minor: fields.amountMinor,
+    currency: fields.currency,
+    direction: fields.direction,
+    description: fields.description,
+    reference: sameReference(fields.reference),
+    spender_id: await spenderFor(write, account, capture),
+    status: 'provisional',
+  })
+  return id
+}
+
+/** TXN-14: the columns of a Transaction a Member has set. */
+export async function memberSet(write: Writer<Tables>, transactionId: string): Promise<string[]> {
+  const row = await write.selectFrom('transaction').select('member_set').where('id', '=', transactionId).executeTakeFirst()
+  return row ? JSON.parse(row.member_set) : []
+}
+
+/** The Captures behind a Transaction, oldest link first, with the fields each was read with. */
+async function capturesBehind(write: Writer<Tables>, transactionId: string) {
+  const rows = await write
+    .selectFrom('transaction_capture')
+    .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+    .select(['transaction_capture.id as link', 'capture.id', 'capture.person_id', 'capture.fields'])
+    .where('transaction_capture.transaction_id', '=', transactionId)
+    .orderBy('transaction_capture.id')
+    .execute()
+  return rows.map((row) => ({ link: row.link, id: row.id, personId: row.person_id, fields: row.fields === null ? null : readable(JSON.parse(row.fields)) }))
+}
+
+/** Fields that can make a Transaction: an amount and a date were read. */
+const readable = (fields: AlertFields): Readable['fields'] | null => {
+  const { amountMinor, date } = fields
+  return amountMinor === null || date === null ? null : { ...fields, amountMinor, date }
+}
+
+/**
+ * What the Captures behind a Transaction say, after one has left it (TXN-15): the first one's amount, date and other side,
+ * the reference any of them carries (TXN-10), and its Spender (TXN-17), unless a Member set the Spender (TXN-14).
+ */
+async function rederive(write: Writer<Tables>, transactionId: string, account: Placed) {
+  const behind = await capturesBehind(write, transactionId)
+  const first = behind.find((capture) => capture.fields !== null)
+  if (!first?.fields) return
+  const { fields } = first
+  const reference = behind.map((capture) => sameReference(capture.fields?.reference ?? null)).find((r) => r !== null) ?? null
+  const keepSpender = (await memberSet(write, transactionId)).includes('spender_id')
+  await write.update('transaction', transactionId, {
+    on_date: fields.date,
+    amount_minor: fields.amountMinor,
+    currency: fields.currency,
+    direction: fields.direction,
+    description: fields.description,
+    reference,
+    ...(!keepSpender && { spender_id: await spenderFor(write, account, { personId: first.personId, fields }) }),
+  })
+}
+
+/**
+ * TXN-15: undoes a merge. The chosen Capture leaves its Transaction for a new one of its own, made from its fields alone,
+ * and the Transaction is worked out again from the Captures still behind it. A string says why not; undefined when the
+ * Viewer can see no such Transaction.
+ */
+export async function split(write: Writer<Tables>, transactionId: string, captureId: string): Promise<string | undefined | { id: string }> {
+  const transaction = await write.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select(['account.id', 'account.owner_id']).where('transaction.id', '=', transactionId).executeTakeFirst()
+  if (!transaction) return undefined
+  const account: Placed = { id: transaction.id, owner_id: transaction.owner_id }
+  const behind = await capturesBehind(write, transactionId)
+  const leaving = behind.find((capture) => capture.id === captureId)
+  if (!leaving) return 'That Capture is not behind this Transaction.'
+  if (behind.length < 2) return 'This is the only Capture behind the Transaction, so there is no merge to undo.'
+  if (!leaving.fields) return 'That Capture has no amount or date to make a Transaction from.'
+  const id = await made(write, { id: captureId, personId: leaving.personId, fields: leaving.fields }, account)
+  await write.update('transaction_capture', leaving.link, { transaction_id: id })
+  await rederive(write, transactionId, account)
+  return { id }
+}
+
+/**
+ * A Transaction now on `account`, its Owner perhaps new (TXN-8): its Spender is worked out again from its first Capture
+ * (TXN-17), unless a Member set it (TXN-14).
+ */
+export async function respend(write: Writer<Tables>, transactionId: string, account: Placed) {
+  if ((await memberSet(write, transactionId)).includes('spender_id')) return
+  const first = (await capturesBehind(write, transactionId)).find((capture) => capture.fields !== null)
+  if (first?.fields) await write.update('transaction', transactionId, { spender_id: await spenderFor(write, account, { personId: first.personId, fields: first.fields }) })
+}
+
+/** A Transaction as merging two of them needs it. */
+type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes'> & { member_set: string }
+
+// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50.
+const EDITABLE = ['spender_id', 'notes'] as const
+
+/** Two Transactions disagree when a Member set the same field on both, to different values (TXN-14). */
+export function disagree(one: Whole, other: Whole) {
+  const [a, b]: string[][] = [JSON.parse(one.member_set), JSON.parse(other.member_set)]
+  return EDITABLE.some((column) => a.includes(column) && b.includes(column) && one[column] !== other[column])
+}
+
+/**
+ * Two Transactions are one payment (TXN-8, TXN-12): `from`'s Captures move to `into`, which keeps what a Member set on
+ * either (TXN-14) and takes a reference it lacked; `from` goes. Callers check first that they do not disagree.
+ */
+export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
+  for (const { link } of await capturesBehind(write, from.id)) await write.update('transaction_capture', link, { transaction_id: into.id })
+  const [mine, theirs]: string[][] = [JSON.parse(into.member_set), JSON.parse(from.member_set)]
+  const taken = EDITABLE.filter((column) => theirs.includes(column) && !mine.includes(column))
+  await write.update('transaction', into.id, {
+    ...(into.reference === null && { reference: from.reference }),
+    ...(taken.includes('spender_id') && { spender_id: from.spender_id }),
+    ...(taken.includes('notes') && { notes: from.notes }),
+    member_set: JSON.stringify([...mine, ...taken]),
+  })
+  await write.delete('transaction', from.id)
+}
+
+/**
+ * TXN-8: a proposed Account's Transactions go into the Account its identifier is attached to, each matched as a Capture is
+ * (TXN-10): the one Transaction with its reference takes its Captures, unless their Member edits disagree; with no match it
+ * moves in; anything else moves in and waits in Review as a suspected duplicate (TXN-12). Items waiting about the proposed
+ * Account then wait about the Account, for whoever reviews it.
+ */
+export async function attach(write: Writer<Tables>, from: string, target: Placed) {
+  const moved: string[] = []
+  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
+    const { all, strong } = await candidates(write, target.id, { amountMinor: t.amount_minor, direction: t.direction, date: t.on_date, reference: t.reference }, moved)
+    const only = strong.length === 1 ? strong[0]! : undefined
+    if (only && !disagree(t, only)) {
+      await absorb(write, t, only)
+      continue
+    }
+    await write.update('transaction', t.id, { account_id: target.id })
+    await respend(write, t.id, target)
+    moved.push(t.id)
+    const [first] = await capturesBehind(write, t.id)
+    if (all.length > 0 && first) await raise(write, first, 'finance.duplicate', target)
+  }
+  for (const waiting of await write.selectFrom('capture_account').select(['id', 'capture_id']).where('account_id', '=', from).execute()) {
+    await write.update('capture_account', waiting.id, { account_id: target.id })
+    for (const { id } of await write.selectFrom('review_item').select('id').where('capture_id', '=', waiting.capture_id).execute()) await write.update('review_item', id, { person_id: target.owner_id })
+  }
+}

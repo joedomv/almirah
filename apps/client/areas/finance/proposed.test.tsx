@@ -20,7 +20,7 @@ const people = [
 ]
 const proposal = { id: 'a1', name: 'HDFC Bank ending 9914', institution: 'HDFC Bank', kind: 'savings', currency: 'INR', identifiers: [{ type: 'account', value: '9914', holderId: null }], transactions: 2 }
 const joint = { id: 'a2', name: 'Made-up joint savings', kind: 'savings', institution: 'HDFC Bank', currency: 'INR', ownerId: null, private: false, inTotals: true, balanceMinor: null, balanceOn: null, identifiers: [] }
-const paid = { id: 't1', accountId: 'a2', date: '2026-12-05', time: null, amountMinor: 20_000, currency: 'INR', direction: 'debit', description: 'RAVI KUMAR', spenderId: 'p1', notes: null, status: 'provisional', originalAmountMinor: null, originalCurrency: null }
+const paid = { id: 't1', accountId: 'a2', date: '2026-12-05', time: null, amountMinor: 20_000, currency: 'INR', direction: 'debit', description: 'RAVI KUMAR', spenderId: 'p1', notes: null, status: 'provisional', originalAmountMinor: null, originalCurrency: null, captures: ['c1'] }
 
 /** A made-up server. It refuses a body that does not say it is JSON, as the real one does. */
 function server({ proposed = [proposal] as object[], accounts = [joint] as object[], transactions = [paid] as object[] } = {}) {

@@ -17,10 +17,12 @@ import { openPdf } from './pdf.ts'
 export const MAX_FILE = 25 * 1024 * 1024
 /** A Person's PDF passwords are secrets named with this, then an id; the owner is the Person (ADR 0007). */
 const PASSWORD = 'pdf-password:'
-/** The kind of the Capture made for each Document as it arrives: Review asks for its password while it is locked (CAP-31). */
+/** The kind of the Capture made for each Document as it arrives. */
 export const DOCUMENT = 'document'
+/** The kind of the Review item that asks a locked PDF's Owner for its password (CAP-31). */
+export const NEEDS_PASSWORD = 'document.needs-password'
 
-export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person'>
+export type DocumentTables = Pick<Database, 'document' | 'capture' | 'person' | 'review_item'>
 
 export const documentTables: Record<string, Declaration> = {
   document: { owner: 'owner_id', private: 'private', example: { hash: 'e'.repeat(64), type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
@@ -125,7 +127,9 @@ export function createDocuments({ dir, secrets }: { dir: string; secrets: Secret
       const id = newId()
       await write.insert('document', { id, hash: file.hash, type: file.type, name: file.name, owner_id: ownerId, private: isPrivate ? 1 : 0, source, locked: file.locked ? 1 : 0, added_at: now })
       // Review asks its Owner for the password while it is locked (CAP-31). Private to them, as every new Capture is.
-      await write.insert('capture', { id: newId(), kind: DOCUMENT, person_id: ownerId, private: 1, source, raw_text: file.name, document_id: id, status: file.locked ? 'review' : 'new' })
+      const captureId = newId()
+      await write.insert('capture', { id: captureId, kind: DOCUMENT, person_id: ownerId, private: 1, source, raw_text: file.name, document_id: id, status: file.locked ? 'review' : 'new' })
+      if (file.locked) await write.insert('review_item', { id: newId(), capture_id: captureId, person_id: ownerId, kind: NEEDS_PASSWORD })
       return { id, locked: file.locked, created: true }
     },
   }
@@ -206,8 +210,12 @@ export function documentsRoutes({ core, db, visibility, documents, secrets }: { 
             const write = visibility.writerIn<DocumentTables>(viewer, trx)
             if (!known) await secrets.set(`${PASSWORD}${newId()}`, viewer.personId, password, trx)
             for (const id of opened) await write.update('document', id, { locked: 0 })
-            const waiting = await write.selectFrom('capture').select('id').where('kind', '=', DOCUMENT).where('status', '=', 'review').where('document_id', 'in', opened).execute()
-            for (const capture of waiting) await write.update('capture', capture.id, { status: 'new' })
+            // Their Review items are answered: each Capture is ready to be read.
+            const waiting = await write.selectFrom('review_item').innerJoin('capture', 'capture.id', 'review_item.capture_id').select(['review_item.id', 'review_item.capture_id']).where('review_item.kind', '=', NEEDS_PASSWORD).where('capture.document_id', 'in', opened).execute()
+            for (const item of waiting) {
+              await write.delete('review_item', item.id)
+              await write.update('capture', item.capture_id, { status: 'new' })
+            }
           })
           return c.json({ opened: opened.length }, 200)
         },

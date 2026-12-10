@@ -231,6 +231,52 @@ test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirm
   await account.heading('Made-up HDFC savings')
   await account.see('Account ending 9914')
   expect(await account.list('Transactions')).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert.'])
+
+  /** Mail arrives in Asha's Gmail, and five minutes on, the regular fetch takes it (CAP-9). */
+  const arrives = async (text: string) => {
+    google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: alert.subject, text, date: Date.now() - 60_000 })
+    server.clock.now += 5 * 60_000
+    for (let i = 0; i < 3; i++) await server.jobs.tick()
+  }
+  // The same alert arrives again, as a second email: it joins its Transaction (acceptance 1).
+  await arrives(alert.text!)
+  const again = await ravi.open(link.getAttribute('href') ?? '')
+  await again.see(/Merged from 2 alerts\./)
+  expect(await again.list('Transactions')).toHaveLength(1)
+
+  // She adds a Private savings Account of her own at HDFC Bank, which the same account number names: the identifier is
+  // set directly, as no screen edits identifiers yet.
+  const ashasAccounts = await asha.open('/manage/accounts')
+  await ashasAccounts.type('Name', 'Made-up own savings')
+  await ashasAccounts.press('radio', 'Asha Example')
+  await ashasAccounts.press('switch', 'Private')
+  await ashasAccounts.press('button', 'Add the Account')
+  await ashasAccounts.see(/Made-up own savings\./)
+  const { personId } = await server.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()
+  const forAsha = server.visibility.scoped<any>({ personId, role: 'full', guardianOf: [] })
+  const own: { id: string } = await forAsha.selectFrom('account').select('id').where('name', '=', 'Made-up own savings').executeTakeFirstOrThrow()
+  await forAsha.update('account', own.id, { institution: 'HDFC Bank' })
+  await forAsha.insert('account_identifier', { id: 'made-up-e2e-identifier', account_id: own.id, type: 'account', value: '9914' })
+  // So her next alert names two of her Accounts, and waits for her alone (TXN-8, APP-12): Ravi has nothing waiting.
+  await arrives(alert.text!.replace('Rs.200.00', 'Rs.350.00').replace('no.: 100000000001', 'no.: 100000000021'))
+  const ravisReview = await ravi.open('/notifications')
+  await ravisReview.see('Nothing needs a decision.')
+  expect(ravisReview.page.getByRole('link', { name: 'Notifications' })).toBeTruthy()
+  const review = await asha.open('/notifications')
+  await review.see('The account it names matches more than one of your Accounts. Which one is it?')
+  await review.see('An alert from HDFC Bank account ending 9914: paid INR 350.00 (RAVI KUMAR) on 2026-12-05.')
+  // The bar counts it (APP-13).
+  await review.page.findByRole('link', { name: 'Notifications, 1 waiting' }, { timeout: 20_000 })
+  await review.press('radio', 'Made-up HDFC savings')
+  await review.press('button', 'Put it in this Account')
+  await review.see('Nothing needs a decision.')
+  // And her count clears with it (APP-13).
+  await review.page.findByRole('link', { name: 'Notifications' }, { timeout: 20_000 })
+
+  // Its Transaction is on the Account she chose, for Ravi too.
+  const chosen = await ravi.open(link.getAttribute('href') ?? '')
+  await chosen.see(/Paid INR 350\.00/)
+  expect(await chosen.list('Transactions')).toHaveLength(2)
 }, 120_000)
 
 test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {

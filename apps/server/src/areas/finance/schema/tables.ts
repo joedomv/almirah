@@ -1,3 +1,5 @@
+import type { Generated } from 'kysely'
+import type { ReviewTables } from '../../../core/core.ts'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
 
 // TXN-2
@@ -40,9 +42,18 @@ export interface FinanceTables {
     status: 'provisional' | 'confirmed'
     original_amount_minor: number | null
     original_currency: string | null
+    /** The reference its first Capture carried, such as a UPI reference: two Captures with different ones never merge (TXN-10). */
+    reference: string | null
+    /** The columns a Member has set, as a JSON list: a later Capture never changes them (TXN-14). */
+    member_set: Generated<string>
   }
   transaction_capture: { id: string; transaction_id: string; capture_id: string }
+  /** The Account a suspected duplicate is about, while its Review item waits (TXN-12). */
+  capture_account: { id: string; capture_id: string; account_id: string }
 }
+
+// Finance's tables, the People it names, and the Captures and Review items it reads and raises.
+export type Tables = FinanceTables & ReviewTables & { person: { id: string } }
 
 /** How Finance's tables are seen (ADR 0003): visibility lives on the Account, and everything else inherits it. */
 export const tables: Record<keyof FinanceTables, Declaration> = {
@@ -66,4 +77,6 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   },
   // A Capture behind a Transaction is seen exactly as its Account is (TXN-8). The privacy suite links its example to the example Capture.
   transaction_capture: { inherits: 'transaction', via: 'transaction_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
+  // A suspected duplicate's Capture is seen as the Account it may belong to, so its Review item reaches who reviews that Account (ADR 0003).
+  capture_account: { inherits: 'account', via: 'account_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
 }

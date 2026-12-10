@@ -4,8 +4,10 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { proposal, settle, type Tables } from './proposed.ts'
-import { accountKinds, type AccountKind } from './schema/tables.ts'
+import { attach, memberSet, split } from './merging.ts'
+import { proposal, settle } from './proposed.ts'
+import { decide, reviewView, type Decision } from './review.ts'
+import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -92,6 +94,34 @@ function checkedConfirmation(body: unknown): string | Confirmation {
   if (edit.ownerId === undefined) return 'Set ownerId to a Person, or to null for the Almirah.'
   if (edit.private === undefined) return 'Say whether the Account is Private.'
   return { ...edit, name: edit.name, ownerId: edit.ownerId, private: edit.private }
+}
+
+/** APP-14: a decision on a Finance Review item: the Account it is about, or the Transaction it is (null for a payment of its own). */
+function checkedDecision(body: unknown): string | Decision {
+  const sent = fieldsOf(body)
+  if (typeof sent?.accountId === 'string') return { accountId: sent.accountId }
+  const { transactionId } = sent ?? {}
+  if (transactionId === null || typeof transactionId === 'string') return { transactionId }
+  return 'Send accountId, or transactionId: a Transaction, or null for a payment of its own.'
+}
+
+/** TXN-14: what a Member may set on a Transaction so far. Payee and Category arrive with #50, Transfer links with #44. */
+interface TransactionEdit {
+  spenderId?: string | null
+  notes?: string | null
+}
+
+function checkedTransactionEdit(body: unknown): string | TransactionEdit {
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the changes as a JSON object.'
+  const edit: TransactionEdit = {}
+  for (const key of ['spenderId', 'notes'] as const) {
+    const value = sent[key]
+    if (value === undefined) continue
+    if (value !== null && typeof value !== 'string') return `${key} must be text, or null.`
+    edit[key] = key === 'notes' ? value?.trim() || null : value
+  }
+  return edit
 }
 
 /** The columns an input sets. */
@@ -233,10 +263,17 @@ export function routes(core: Core) {
             if (!proposed) return { refused: 404 as const, error: 'There is no proposed Account of yours with that id.' }
             if (!('accountId' in input)) {
               await write.update('account', proposed.id, { ...columns(input), proposed_for: null })
-              await settle(write, { id: proposed.id, owner_id: input.ownerId }, proposed.id)
+              await settle(write, { id: proposed.id, owner_id: input.ownerId })
               return { id: proposed.id }
             }
-            const target = await write.selectFrom('account').select(['id', 'owner_id', 'institution']).where('id', '=', input.accountId).where('proposed_for', 'is', null).executeTakeFirst()
+            // Only an Account an alert from this inbox could go to: the Member's own or the Almirah's (TXN-8).
+            const target = await write
+              .selectFrom('account')
+              .select(['id', 'owner_id', 'institution'])
+              .where('id', '=', input.accountId)
+              .where('proposed_for', 'is', null)
+              .where((eb) => eb.or([eb('owner_id', '=', c.var.viewer.personId), eb('owner_id', 'is', null)]))
+              .executeTakeFirst()
             if (!target) return { refused: 400 as const, error: 'There is no Account of yours with that id to add it to.' }
             // Later alerts find the Account by its institution and identifier together (TXN-6).
             if (target.institution && target.institution !== proposed.institution) {
@@ -246,7 +283,7 @@ export function routes(core: Core) {
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
               await write.update('account_identifier', id, { account_id: target.id })
             }
-            await settle(write, target, proposed.id)
+            await attach(write, proposed.id, target)
             await write.delete('account', proposed.id)
             return { id: target.id }
           }),
@@ -269,6 +306,10 @@ export function routes(core: Core) {
           .executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
         const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
+        // TXN-15: the Captures behind each, oldest first.
+        const links = rows.length
+          ? await c.var.scoped.selectFrom('transaction_capture').select(['transaction_id', 'capture_id']).where('transaction_id', 'in', rows.map((row) => row.id)).orderBy('id').execute()
+          : []
         const transactions = rows.map((row) => ({
           id: row.id,
           accountId: row.account_id,
@@ -283,8 +324,68 @@ export function routes(core: Core) {
           status: row.status,
           originalAmountMinor: row.original_amount_minor,
           originalCurrency: row.original_currency,
+          captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
         }))
         return c.json({ transactions }, 200)
+      },
+    )
+    // TXN-14: a Member's edits. Each field they set is recorded, and no later Capture changes it.
+    .patch(
+      '/transactions/:id',
+      validator('json', (body: unknown, c) => {
+        const edit = checkedTransactionEdit(body)
+        return typeof edit === 'string' ? c.json({ error: edit }, 400) : edit
+      }),
+      async (c) => {
+        const edit = c.req.valid('json')
+        const { scoped } = c.var
+        if (typeof edit.spenderId === 'string' && !(await scoped.selectFrom('person').select('id').where('id', '=', edit.spenderId).executeTakeFirst())) {
+          return c.json({ error: 'The Spender must be a Person of this Almirah.' }, 400)
+        }
+        const changes = { ...(edit.spenderId !== undefined && { spender_id: edit.spenderId }), ...(edit.notes !== undefined && { notes: edit.notes }) }
+        const result = await written(scoped, {}, () =>
+          scoped.transaction(async (write) => {
+            const set = new Set([...(await memberSet(write, c.req.param('id'))), ...Object.keys(changes)])
+            return write.update('transaction', c.req.param('id'), { ...changes, member_set: JSON.stringify([...set]) })
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
+      },
+    )
+    // TXN-15: undoes a merge, splitting the chosen Capture into a Transaction of its own.
+    .post(
+      '/transactions/:id/unmerge',
+      validator('json', (body: unknown, c) => {
+        const captureId = fieldsOf(body)?.captureId
+        return typeof captureId === 'string' ? { captureId } : c.json({ error: 'Say which Capture to split off, as captureId.' }, 400)
+      }),
+      async (c) => {
+        const { captureId } = c.req.valid('json')
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => split(write, c.req.param('id'), captureId)))
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if (result.ok === undefined) return c.json({ error: 'There is no Transaction with that id.' }, 404)
+        if (typeof result.ok === 'string') return c.json({ error: result.ok }, 400)
+        return c.json({ id: result.ok.id }, 200)
+      },
+    )
+    // APP-14: Finance's view of one of the Viewer's Review items, and their decision on it. Anyone else's is answered as missing.
+    .get('/review/:id', async (c) => {
+      const view = await reviewView(c.var.scoped, c.req.param('id'))
+      return view ? c.json(view, 200) : c.json({ error: 'There is no Review item of yours with that id.' }, 404)
+    })
+    .post(
+      '/review/:id',
+      validator('json', (body: unknown, c) => {
+        const decision = checkedDecision(body)
+        return typeof decision === 'string' ? c.json({ error: decision }, 400) : decision
+      }),
+      async (c) => {
+        const decision = c.req.valid('json')
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.req.param('id'), decision)))
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
+        return c.json({ status: result.ok.ok }, 200)
       },
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.

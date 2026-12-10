@@ -49,6 +49,15 @@ test('the bar shows Home, Ask, Notifications and Manage, and marks the current o
   expect(tabs[0]!.querySelector('[style*="underline"]')).toBeNull()
 })
 
+test('Notifications on the bar carries the count of Review items waiting, as a number and in words (APP-13, APP-23)', async () => {
+  pathname = '/'
+  vi.stubGlobal('fetch', async () => Response.json({ items: [{ id: 'r1', kind: 'finance.no-account' }, { id: 'r2', kind: 'finance.duplicate' }] }))
+  render(<Bar wide={false} />)
+  const notifications = await screen.findByRole('link', { name: 'Notifications, 2 waiting' })
+  expect(notifications.textContent).toContain('(2)')
+  vi.unstubAllGlobals()
+})
+
 test('a Member signs in with their email and password, and is told in words when it fails (HH-7, APP-23)', async () => {
   const onSignIn = vi.fn().mockResolvedValue('The email or password is not right.')
   render(<SignIn onSignIn={onSignIn} onCode={vi.fn()} />)

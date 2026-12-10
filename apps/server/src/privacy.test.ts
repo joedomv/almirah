@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
+import { capturing } from './areas/finance/proposed.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -51,7 +52,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined }
+type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -69,6 +70,13 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // The Account proposed from the alert in Asha's inbox, on the server that has it (TXN-8).
   'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
+  // Asha's two Review items, on the server that has them (APP-12): she decides one and dismisses the other.
+  'GET /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: undefined },
+  'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.named ?? 'made-up-account' }) },
+  'DELETE /api/review/:id': { path: (here: Here) => `/api/review/${here.reviews[1]}`, body: {} },
+  'PATCH /api/finance/transactions/:id': { body: { notes: 'Made-up note' } },
+  // The Transaction of Asha's proposal, which her first alert, arriving twice, made from two Captures (TXN-15).
+  'POST /api/finance/transactions/:id/unmerge': { path: (here: Here) => `/api/finance/transactions/${here.merged?.transaction}/unmerge`, body: (here: Here) => ({ captureId: here.merged?.capture ?? 'made-up-capture' }) },
   'GET /api/finance/transactions': { path: (here: Here) => `/api/finance/transactions?accountId=${here.ids.account}`, body: undefined },
   // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
   'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
@@ -127,12 +135,54 @@ async function world(privateIds?: Record<string, string>) {
   await consentAs('asha@example.test')
   await s.app.request('/api/sources/gmail/confirm', s.signedIn({ method: 'POST' }))
   const alert = hdfcUpiDebit.fixtures[0]!
-  if (privateIds) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
+  if (privateIds) {
+    // Twice, as two emails: they make one Transaction with two Captures (TXN-11).
+    for (let i = 0; i < 2; i++) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
+    // Two Private Accounts of Asha's, both named by "account ending 9915": two alerts for it each raise a Review item
+    // held for her alone (TXN-8, APP-12).
+    const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+    const asha = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
+    for (const name of ['Made-up second savings', 'Made-up third savings']) {
+      const id = newId()
+      await finance.insertInto('account').values({ id, name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', owner_id: asha, private: 1, in_totals: 1, proposed_for: null }).execute()
+      await finance.insertInto('account_identifier').values({ id: newId(), account_id: id, type: 'account', value: '9915', holder_id: null }).execute()
+    }
+    for (const reference of ['100000000011', '100000000012']) {
+      const text = alert.text!.replace('ending 9914', 'ending 9915').replace('no.: 100000000001', `no.: ${reference}`)
+      google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text, date: Date.parse('2026-03-04T09:59:00Z') })
+    }
+  }
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
   // A locked PDF of Asha's, waiting for its password (CAP-31).
   await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: upload(lockedPdf, 'made-up-locked.pdf') }))
+  // Suspected duplicates (TXN-12), each reviewed as ADR 0003 says. A made-up Capture of Asha's, routed as the fetch job
+  // routes one: first one with a reference, then one with none, which its Transaction cannot be told apart from.
+  const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+  const ashaId = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
+  const asAsha = s.visibility.scoped<any>({ personId: ashaId, role: 'full', guardianOf: [] })
+  const routed = async (account: string, reference: string | null, amountMinor = 31_400) => {
+    const id = newId()
+    const fields = { ...alert.fields, identifier: { type: 'account' as const, value: account }, amountMinor, reference }
+    await asAsha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: ashaId, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
+    await asAsha.transaction((write: any) => capturing.route({ id, kind: 'finance.alert.made-up', personId: ashaId, fields }, write))
+  }
+  const accountFor = async (name: string, value: string, owner: string | null) => {
+    const id = newId()
+    await finance.insertInto('account').values({ id, name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', owner_id: owner, private: owner ? 1 : 0, in_totals: 1, proposed_for: null }).execute()
+    await finance.insertInto('account_identifier').values({ id: newId(), account_id: id, type: 'account', value, holder_id: null }).execute()
+  }
+  // On both servers: the Almirah's Account, so the item is for any Full Member who sees it.
+  await accountFor('Made-up family current', '9916', null)
+  for (const reference of ['100000000013', null]) await routed('9916', reference)
+  if (privateIds) {
+    // On the second only: Asha's own Private Account, so the item is for her, its Owner, alone; and her proposed Account
+    // (from the alert above, ending 9914), so the item is hers as the proposal is.
+    await accountFor('Made-up own current', '9917', ashaId)
+    for (const reference of ['100000000014', null]) await routed('9917', reference)
+    await routed('9914', null, alert.fields.amountMinor!)
+  }
   // And another account Asha agreed to on Google, waiting for her to confirm it (CAP-1).
   await consentAs('asha-other@example.test')
   const db: Kysely<any> = s.db // the suite walks every table by name
@@ -159,7 +209,7 @@ async function world(privateIds?: Record<string, string>) {
         if ('private' in declaration && declaration.private) row[declaration.private] = isPrivate ? 1 : 0
       }
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
-      if (table === 'transaction_capture') row.capture_id = ids.capture
+      if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
       // Asha's own Gmail is really connected, and a Person has one connection.
       if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId
@@ -179,7 +229,16 @@ async function world(privateIds?: Record<string, string>) {
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed } }
+  const items: { id: string; kind: string; person_id: string | null }[] = await db.selectFrom('review_item').select(['id', 'kind', 'person_id']).orderBy('id').execute()
+  const reviews = items.filter((item) => item.kind === 'finance.two-accounts').map((item) => item.id)
+  const duplicates = items.filter((item) => item.kind === 'finance.duplicate')
+  const held = duplicates.filter((item) => item.person_id === asha.personId).map((item) => item.id)
+  const almirahs = duplicates.filter((item) => item.person_id === null).map((item) => item.id)
+  const link = await db.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').select(['transaction.id', 'transaction_capture.capture_id']).where('transaction.account_id', '=', proposed ?? '').orderBy('transaction_capture.id', 'desc').executeTakeFirst()
+  const merged = link && { transaction: link.id, capture: link.capture_id }
+  // One of the two Accounts her alerts for account ending 9915 name: the one she says the first is about.
+  const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -286,6 +345,19 @@ const notKavis = await Promise.all(
     return all.filter((row) => !seen.has(row.id)).map((row) => String(row.id))
   }),
 )
+// Who sees the suspected duplicates, read before Asha's run ends with her leaving, which deletes her Private Captures (HH-28).
+const meeraAsGuardian = withPrivate.visibility.scoped<any>({ personId: withPrivate.here.meera, role: 'full', guardianOf: [withPrivate.asha.personId] })
+const guarded = {
+  account: await meeraAsGuardian.selectFrom('account').select('name').where('name', '=', 'Made-up own current').execute(),
+  items: await meeraAsGuardian.selectFrom('review_item').select('id').where('id', 'in', withPrivate.here.held.length ? withPrivate.here.held : ['none']).execute(),
+}
+const almirahItems = await Promise.all(
+  [without, withPrivate].map(async (world) => ({
+    item: world.here.almirahs[0],
+    full: await Promise.all([world.ravi.personId, world.here.meera].map(async (personId) => (await world.visibility.scoped<any>({ personId, role: 'full', guardianOf: [] }).selectFrom('review_item').select('id').execute()).map((row: { id: string }) => row.id))),
+    limited: await world.visibility.scoped<any>({ personId: world.kavi, role: 'limited', guardianOf: [] }).selectFrom('review_item').select('id').execute(),
+  })),
+)
 const ashas = await answers(withPrivate, withPrivate.signedIn)
 
 test('every table in the database is declared, or is left out on purpose with a reason (HH-24)', async () => {
@@ -356,10 +428,40 @@ test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', (
 })
 
 test("Asha's proposed Account, its Transaction and its Capture reach Ravi, another Full Member, in no answer until she confirms it (TXN-7, acceptance 8)", () => {
-  expect(ashasProposal).toEqual([expect.any(String), expect.any(String), expect.any(String)])
+  expect(ashasProposal).toEqual([expect.any(String), expect.any(String), expect.any(String), expect.any(String)])
   for (const [key, answer] of Object.entries(ravis.with)) for (const id of ashasProposal) expect(answer.raw, key).not.toContain(id)
   // And she, whose inbox it came from, does confirm it in her own run.
   expect(Object.values(ashas).filter((answer) => answer.route === 'POST /api/finance/accounts/:id/confirm').map((answer) => answer.status)).toEqual([200])
+})
+
+test("Asha's Review items reach nobody else: not Ravi, a Full Member, in any answer, and not Meera (APP-12)", async () => {
+  expect(withPrivate.here.reviews).toHaveLength(2)
+  const items = await withPrivate.db.selectFrom('review_item').select(['id', 'capture_id']).where('id', 'in', withPrivate.here.reviews).execute()
+  const ids = items.flatMap((item) => [item.id, item.capture_id])
+  for (const [key, answer] of Object.entries(ravis.with)) for (const id of ids) expect(answer.raw, key).not.toContain(id)
+  // Not even were Meera her Guardian.
+  const meera = { personId: withPrivate.here.meera, role: 'full' as const, guardianOf: [withPrivate.asha.personId] }
+  expect(await withPrivate.visibility.scoped<any>(meera).selectFrom('review_item').select('id').where('id', 'in', withPrivate.here.reviews).execute()).toEqual([])
+  // She sees both, and decides one and dismisses the other in her own run.
+  expect(JSON.parse(ashas['GET /api/review']!.raw).items.map((item: { id: string }) => item.id)).toEqual(expect.arrayContaining(withPrivate.here.reviews))
+  expect(Object.values(ashas).filter((answer) => ['POST /api/finance/review/:id', 'DELETE /api/review/:id'].includes(answer.route)).map((answer) => answer.status).sort()).toEqual([200, 204])
+})
+
+test("a suspected duplicate on Asha's own Account or her proposed Account is hers alone: not Ravi's in any answer, and not Meera's, though as her Guardian Meera sees the Account (ADR 0003, APP-12)", async () => {
+  expect(withPrivate.here.held).toHaveLength(2)
+  for (const [key, answer] of Object.entries(ravis.with)) for (const id of withPrivate.here.held) expect(answer.raw, key).not.toContain(id)
+  expect(guarded.account).toHaveLength(1)
+  expect(guarded.items).toEqual([])
+  expect(JSON.parse(ashas['GET /api/review']!.raw).items.map((item: { id: string }) => item.id)).toEqual(expect.arrayContaining(withPrivate.here.held))
+})
+
+test('a suspected duplicate on an Account the Almirah owns is for any Full Member to decide, Ravi and Meera alike, and for no Limited Member (ADR 0003, APP-12)', async () => {
+  for (const { item, full, limited } of almirahItems) {
+    expect(item).toEqual(expect.any(String))
+    for (const seen of full) expect(seen).toContain(item)
+    expect(limited).toEqual([])
+  }
+  expect(JSON.parse(ravis.with['GET /api/review']!.raw).items.map((item: { id: string }) => item.id)).toEqual(expect.arrayContaining(withPrivate.here.almirahs))
 })
 
 test("the records are real: Asha's own answers and totals hold them, and Ravi's total is labelled", () => {

@@ -10,6 +10,11 @@ import { openDatabase } from './core/db/open.ts'
 import { createJobs } from './core/jobs/jobs.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 import { createVisibility } from './core/visibility/visibility.ts'
+import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
+import { viewerOf } from './core/people/viewer.ts'
+import { ALMIRAH } from './core/secrets/secrets.ts'
+import { addressOf } from './core/sources/capturing.ts'
+import { createFakeGoogle } from './core/sources/fake-google.ts'
 
 /** A request's init, with its headers as a plain record so a test can read them back. */
 type Signed = RequestInit & { headers: Record<string, string> }
@@ -76,7 +81,46 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
 export { madeUpPdf } from './core/documents/made-up-pdf.ts'
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
-export { createFakeGoogle } from './core/sources/fake-google.ts'
+export { createFakeGoogle }
 
 /** A parsing rule with its made-up fixtures, for tests that deliver a real wording as mail (CAP-20). */
-export { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
+export { hdfcUpiDebit }
+
+/** A JSON request's init, for `app.request`. */
+export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+
+/** Asha and Ravi, both Full Members; Asha's Gmail is connected and HDFC Bank's two domains are Tracked. */
+export async function startWithAlerts() {
+  const google = createFakeGoogle()
+  const clock = { now: Date.parse('2026-12-06T10:00:00Z') }
+  const s = await startSignedIn(() => clock.now, undefined, undefined, google.fetch)
+  const asRavi = await s.join()
+  await s.secrets.set('google-client-id', ALMIRAH, google.clientId)
+  await s.secrets.set('google-client-secret', ALMIRAH, google.clientSecret)
+  for (const address of ['hdfcbank.bank.in', 'hdfcbank.net']) await s.app.request('/api/sources/senders', s.signedIn(jsonInit('POST', { address, area: 'finance' })))
+  type As = typeof s.signedIn
+  /** The Member signed in as `as` connects the Gmail at `address` (CAP-1). */
+  const connect = async (as: As, address: string) => {
+    const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', as(jsonInit('POST')))).json()
+    const state = new URL(started.url).searchParams.get('state') ?? ''
+    await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent(address, started.url) })}`)
+    await s.app.request('/api/sources/gmail/confirm', as(jsonInit('POST')))
+  }
+  await connect(s.signedIn, 'asha@example.test')
+  /** An alert arrives in an inbox, Asha's unless named, and the jobs run until nothing is due. */
+  const arrives = async (alert = hdfcUpiDebit.fixtures[0]!, to = 'asha@example.test') => {
+    google.deliver(to, { from: addressOf(alert.from), subject: alert.subject, text: alert.text, html: alert.html, date: clock.now - 60_000 })
+    clock.now += 5 * 60_000
+    for (let i = 0; i < 5; i++) await s.jobs.tick()
+  }
+  const get = async <T>(path: string, as: As = s.signedIn): Promise<T> => (await s.app.request(path, as())).json()
+  const ashaPerson = (await get<{ member: { personId: string } }>('/api/me')).member.personId
+  const raviPerson = (await get<{ member: { personId: string } }>('/api/me', asRavi)).member.personId
+  /** What a Person can read of a table through scoped(viewer), with the Viewer built as the server builds it. */
+  const seen = async (personId: string, table: string) => {
+    const member = await s.db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow()
+    return s.visibility.scoped<any>(await viewerOf(s.db, member)).selectFrom(table).selectAll().execute()
+  }
+  return { ...s, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen }
+}
+

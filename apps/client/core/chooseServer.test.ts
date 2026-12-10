@@ -10,6 +10,9 @@ vi.mock('./device', () => ({
   passkeysWork: false,
   leaveInvite: () => {},
   openedInvite: () => null,
+  pickFile: async () => null,
+  onDroppedFile: () => () => {},
+  downloadFile: null,
   savedServer: async () => null,
   saveServer: async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))

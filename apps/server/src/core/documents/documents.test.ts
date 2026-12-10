@@ -91,6 +91,9 @@ test('a locked PDF waits for its password, which opens it and every other it fit
   // Asked for in Review: a Capture of the Document, waiting for its Owner.
   const waiting = await s.db.selectFrom('capture').select(['kind', 'status', 'document_id']).execute()
   expect(waiting).toEqual([{ kind: 'document', status: 'review', document_id: expect.any(String) }])
+  const review = async (as: As) => ((await (await s.app.request('/api/review', as())).json()) as { items: { kind: string }[] }).items
+  expect(await review(s.signedIn)).toEqual([expect.objectContaining({ kind: 'document.needs-password' })])
+  expect(await review(s.asRavi)).toEqual([])
   // A password that opens none of their locked Documents is refused and not kept.
   expect((await s.givePassword(s.signedIn, 'made-up-wrong')).status).toBe(422)
   const asha = await personOf(s, 'asha@example.test')
@@ -101,6 +104,7 @@ test('a locked PDF waits for its password, which opens it and every other it fit
   expect(JSON.parse(answer)).toEqual({ opened: 1 })
   expect((await s.list(s.signedIn)).documents).toEqual([expect.objectContaining({ locked: false })])
   expect(await s.db.selectFrom('capture').select('status').execute()).toEqual([{ status: 'new' }])
+  expect(await review(s.signedIn)).toEqual([])
   // Kept as the Person's secret, encrypted; no answer and no row holds it in the clear.
   expect(await s.secrets.names(asha)).toEqual([expect.stringMatching(/^pdf-password:/)])
   const rows = await s.db.selectFrom('secret').select('encrypted_value').execute()

@@ -1,6 +1,8 @@
+import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Platform, View } from 'react-native'
 import type { DocumentCalls, DocumentItem, Picked } from '../api'
+import type { ReviewView } from '../review/Review'
 import { AsVisibleToYou, Body, Button, Field, Lock, Problem, PRIVATE_MEANS, Screen, Toggle, useNewest, useSubmit } from '../ui'
 
 /** Manage → Documents: upload a file (CAP-29), see the Documents visible to you, and open locked PDFs with their password (CAP-31). */
@@ -83,3 +85,13 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
     </Screen>
   )
 }
+
+/** Notifications' view of a `document.needs-password` item: the password is given in Manage → Documents, which answers the item (CAP-31). */
+export const DocumentReview: ReviewView = () => (
+  <View style={{ gap: 8 }}>
+    <Body>A PDF of yours is locked. Give its password to open it.</Body>
+    <Link href="/manage/documents" accessibilityLabel="Give the password in Documents">
+      <Body>Give the password in Documents</Body>
+    </Link>
+  </View>
+)
