@@ -10,6 +10,7 @@ import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
 import { proposal, settle } from './proposed.ts'
+import { questioned } from './questions.ts'
 import { decide, reviewView, type Decision } from './review.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
@@ -456,6 +457,8 @@ export function routes(core: Core) {
             if (edit.refundOf !== undefined || edit.payeeId !== undefined) await repaid(write, [id, ...[before.refund_of, edit.refundOf].filter((t): t is string => typeof t === 'string')])
             // A new Payee, Category or purchase refunded: its Category is worked out again (TXN-22, review finding 6).
             if (edit.payeeId !== undefined || edit.categoryId !== undefined || edit.refundOf !== undefined) await corrected(write, id, edit.always === true)
+            // CAT-13: a new Spender is asked, and no longer the old one, when the Viewer was (the new one's at their next hourly run).
+            else if (edit.spenderId !== undefined) await questioned(write)
             return true
           }),
         )

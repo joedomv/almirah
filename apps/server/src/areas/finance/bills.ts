@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { payeeFor, sideOf } from './categorising.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
+import { questioned } from './questions.ts'
 import { transferOf } from './transfers.ts'
 import type { AccountKind, BillKind, Every, Tables } from './schema/tables.ts'
 
@@ -156,9 +157,13 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
 /** In a Transaction's `member_set`: a Member said it pays no Cycle, so code never matches it (CAT-26). */
 export const PAYS_NONE = 'cycle'
 
-/** CAT-24: after a Transfer is linked or unlinked, each of its legs is matched again as the payment it now is (review finding 5). */
+/**
+ * CAT-24: after a Transfer is linked or unlinked, each of its legs is matched again as the payment it now is (review finding 5).
+ * What the Member is asked follows (CAT-13): a Transfer, a refund or a Cycle's payment is not asked about.
+ */
 export async function repaid(write: Writer<Tables>, transactionIds: readonly string[]) {
   for (const id of transactionIds) await paying(write, id)
+  await questioned(write)
 }
 
 /** CAT-24: the Cycles a Transaction may pay, as its Review item shows them, with their Bills' names. */
@@ -188,6 +193,8 @@ export async function settleCycle(write: Writer<Tables>, cycleId: string, status
     }
   }
   await write.update('cycle', cycle.id, { status, transaction_id: status === 'paid' ? transactionId : null, set_by: 'member' })
+  // CAT-13: a payment that pays a Cycle is not asked about; one that no longer does may be.
+  await questioned(write)
   return true
 }
 

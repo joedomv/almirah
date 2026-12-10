@@ -68,4 +68,6 @@ export async function resided(write: Writer<Tables>, accountId: string) {
     await named(write, id)
     await categorised(write, id)
   }
+  // CAT-13: their Payees are new ones, so what the Member is asked follows.
+  await questioned(write)
 }

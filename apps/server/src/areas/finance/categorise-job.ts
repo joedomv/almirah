@@ -3,6 +3,7 @@ import { Refused, type Writer } from '../../core/visibility/visibility.ts'
 import { categoriesOf } from './catalogue.ts'
 import { categorise, named, onSide } from './categorising.ts'
 import { categorised } from './merging.ts'
+import { questioned } from './questions.ts'
 import type { Tables } from './schema/tables.ts'
 
 // The Categorise job (CAT-2, CAT-7, CAT-8; ADR 0014): what code can settle, then the model step, hourly.
@@ -26,6 +27,8 @@ const CATCH_UP = 200
  * (`answered`). When the model cannot be asked, `ask` throws and the rest waits for the next run.
  */
 export async function categoriseRun({ scoped, names, localOnly, ask }: ModelRun<Tables>) {
+  // CAT-13: the Member's own questions, for what other Members changed or saw first since their last write (no model).
+  await scoped.transaction(questioned)
   for (const { id } of await nameless(scoped)) {
     await scoped.transaction(async (write) => {
       await named(write, id)

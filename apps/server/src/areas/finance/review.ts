@@ -6,7 +6,7 @@ import { absorb, candidates, categorised, classify, disagree, join, link, made, 
 import { corrected, refusal } from './payees.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
-import { answeredFor, questionsOf } from './questions.ts'
+import { answeredFor, questioned, questionsOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
@@ -244,7 +244,11 @@ async function decideCategory(write: Writer<Tables>, item: { id: string; capture
 async function decideQuestion(write: Writer<Tables>, item: { capture_id: string }, decision: Decision): Promise<Outcome> {
   if (!('categoryId' in decision) || decision.payeeId === undefined) return { refused: 400, error: 'Say who it is about, as payeeId, and what it was for, as categoryId.' }
   const payments = await answeredFor(write, item.capture_id, decision.payeeId)
-  if (!payments) return { refused: 409, error: 'That was already answered, or is no longer asked.' }
+  if (!payments) {
+    // It no longer asks that: what it still asks, if anything, is worked out again.
+    await questioned(write)
+    return { refused: 409, error: 'That was already answered, or is no longer asked.' }
+  }
   const refused = await refusal(write, payments[0]!, { categoryId: decision.categoryId })
   if (refused) return { refused: 400, error: refused }
   for (const id of payments) {
