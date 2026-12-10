@@ -16,8 +16,8 @@ Let a Member ask about the family's money in plain language and get an answer wh
 ### Asking
 
 - **ASK-1** A Member types a question on the Ask screen and receives an answer in text.
-- **ASK-2** "Ask about this" on an Account, Transaction, Bill or Holding opens Ask with that record given to the model as context.
-- **ASK-3** The model answers by calling tools, for at most five steps. If it has no answer by then, it says so. It never answers from memory of earlier chats' data.
+- **ASK-2** "Ask about this" on an Account, Transaction, Bill or Holding opens Ask with that record given to the model as context. (Built as, #60: on an Account and on each Transaction; Bills and Holdings when they exist. The record is read as the Viewer, described in code, and linked; its numbers count as a tool result's for ASK-11.)
+- **ASK-3** The model answers by calling tools, for at most five steps. If it has no answer by then, it says so. It never answers from memory of earlier chats' data. (Built as, #60: a step is one model call, and one step may run at most five tool calls. After the fifth, or a reply cut off, the server answers "I could not answer this in 5 steps", not the model. A question is sent with its own conversation's earlier questions and answers only.)
 - **ASK-4** In v1 the model cannot change anything. Every tool is read-only.
 
 ### Tools
@@ -37,27 +37,27 @@ Let a Member ask about the family's money in plain language and get an answer wh
 
 - **ASK-6** Every tool takes a **scope**: one or more Persons, or the Almirah. Spending tools apply it to Spender. `accounts`, `net_worth` and `holdings` apply it to Owner.
 - **ASK-7** Every tool call runs as the asking Member's Viewer, through `scoped(viewer)`. For a Limited Member, every scope resolves to themselves.
-- **ASK-8** Tool inputs are validated against a schema. An invalid call is returned to the model as an error it can correct.
+- **ASK-8** Tool inputs are validated against a schema. An invalid call is returned to the model as an error it can correct. (Built as, #60: each tool checks its input in code; unknown fields, an unknown tool and a Person not in the Viewer's list are errors too. A scope can only narrow what the Viewer sees, since every read is through `scoped(viewer)`.)
 - **ASK-9** A tool returns aggregates by default, and rows only when asked, to keep results small.
 - **ASK-10** A result that leaves out records the Viewer cannot see carries the flag "as visible to you", and the answer repeats it.
 
 ### Numbers and citations
 
-- **ASK-11** Every calculation is done in a tool. The answer may contain only numbers that appear in a tool result. An answer with any other number is replaced by a message that the answer could not be verified.
-- **ASK-12** An answer links to the Accounts, Transactions, Bills or Holdings it used.
+- **ASK-11** Every calculation is done in a tool. The answer may contain only numbers that appear in a tool result. An answer with any other number is replaced by a message that the answer could not be verified. (Built as, #60: a number is any run of digits, with its grouping commas and decimals, compared by value, so "₹1,000.00" matches "1000.00" and "1" matches "01"; dates and years count. The numbers allowed are those in the results of this question's successful tool calls and in an "Ask about this" record; not the question's own. Numbers written in words are not checked. The Member sees "This answer could not be verified…", and that is what is kept.)
+- **ASK-12** An answer links to the Accounts, Transactions, Bills or Holdings it used. (Built as, #60: the links are the records the tools read, never anything the model names, and each is checked through `scoped(viewer)` again whenever it is shown, so a record made Private later drops out of an old answer.)
 - **ASK-13** "How I got this" shows each tool call and its result.
 - **ASK-14** Asked for a recommendation, the model describes what the data shows and says it cannot recommend.
 
 ### What leaves the server
 
 - **ASK-15** A model receives the question, the conversation so far, and tool results. Tool results carry dates, amounts, Payees, Categories and Account names.
-- **ASK-16** Account and card numbers are masked in tool results ("ICICI ••12"). A PAN, a raw email, a Document, a password or a token is never sent.
-- **ASK-17** Each Member can turn AI off for themselves. With it off, the Ask screen says so and sends nothing.
+- **ASK-16** Account and card numbers are masked in tool results ("ICICI ••12"). A PAN, a raw email, a Document, a password or a token is never sent. (Built as, #60: the question, earlier messages and every name in a result go through `masked` (#45): numbers of 9 digits or more keep their last four as `XXXX1234`, PANs, email and UPI addresses and links are hidden. Persons, and Payees that are or may be a person (CAT-3), are sent as Handles ("Person A", "Payee B") and named again in the answer the Member reads. A question that looks like it holds a password or code is refused unless Ask is local-only. Results carry no ids. Shortcut: a person-Payee's name typed in the question itself is sent as typed.)
+- **ASK-17** Each Member can turn AI off for themselves. With it off, the Ask screen says so and sends nothing. (Built as, #60: a switch on the Ask screen, `GET`/`PUT /api/ask/ai`, stored in `member_ai.ai`.)
 
 ### Chat history
 
-- **ASK-18** A conversation is stored for its Member, Private to them. They can delete any conversation, or all of them.
-- **ASK-19** A stored conversation keeps the question, the answer and the links. It does not keep tool results.
+- **ASK-18** A conversation is stored for its Member, Private to them. They can delete any conversation, or all of them. (Built as, #60: held for its Member alone, so not even their Guardian sees it or counts it. Deleting removes its rows, and the database overwrites deleted content (`secure_delete`); snapshots already taken keep it until they age out.)
+- **ASK-19** A stored conversation keeps the question, the answer and the links. It does not keep tool results. (Built as, #60: and which Handle stood for which name, so a later question in it sends the same Handles.)
 
 ### Models
 
@@ -78,8 +78,8 @@ Let a Member ask about the family's money in plain language and get an answer wh
 
 | Table | Holds | Visibility |
 |---|---|---|
-| `conversation` | Member, title, created at | Private to the Member |
-| `message` | conversation, question or answer, links | Private to the Member |
+| `conversation` | Member, title, created at | Private to the Member, held for them alone: no Guardian |
+| `message` | conversation, question, answer, links, the Handles used | as its conversation |
 | `model_setting` | job, `provider:model`, local-only, fallback allowed | shared by the Almirah |
 | `model_usage` | job, month, tokens, cost | shared by the Almirah |
 | `member_ai` | Member, AI on or off, discovery on or off | visible to that Member |
@@ -90,7 +90,8 @@ Provider keys are secrets (see *Backups and operations*).
 
 | Endpoint | Does |
 |---|---|
-| `POST /api/ask` | Ask a question; the answer streams back |
+| `POST /api/ask` | Ask a question (`question`, optional `conversationId`, or `about: { table, id }`); answers `{ answer, verified, links, steps, asVisibleToYou }` whole (open question 2) |
+| `GET`, `PUT /api/ask/ai` | The asking Member's AI switch (ASK-17) |
 | `GET /api/ask/conversations`, `DELETE /:id`, `DELETE` | History |
 | `GET /api/settings/models`, `PUT /:job` | Model settings; `PUT` runs the eval first |
 | `GET /api/settings/usage` | This month's spend against the cap |
@@ -116,5 +117,5 @@ Provider keys are secrets (see *Backups and operations*).
 ## Open questions
 
 1. **The cap's default.** No amount has been chosen. Proposal: $10 a month, shown in Manage.
-2. **Streaming on the Ask screen** is assumed. It should be confirmed against the client stack at build time.
+2. **Streaming on the Ask screen** is assumed. It should be confirmed against the client stack at build time. **Decided in build (#60), owner to confirm:** no streaming. ASK-11 needs the whole answer before any of it is shown, so the answer comes back whole.
 3. **Local models for Ask.** Research found small local models are noticeably weaker at multi-step tool use. The eval score in ASK-23 is how a self-hoster finds out.
