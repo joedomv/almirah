@@ -11,7 +11,11 @@ const MAX_ROWS = 50
 export const decimal = (minor: number) => `${minor < 0 ? '-' : ''}${Math.floor(Math.abs(minor) / 100)}.${String(Math.abs(minor) % 100).padStart(2, '0')}`
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
-const isDay = (value: unknown): value is string => typeof value === 'string' && DAY.test(value) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
+/** A day that exists: "2026-02-30" parses to another day, and "2026-12-32" to none. */
+const isDay = (value: unknown): value is string => {
+  const time = typeof value === 'string' && DAY.test(value) ? Date.parse(`${value}T00:00:00Z`) : NaN
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(String(value))
+}
 
 const accountPath = (id: string) => `/manage/account?id=${id}`
 

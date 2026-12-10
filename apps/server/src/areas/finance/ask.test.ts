@@ -211,3 +211,89 @@ test("a Limited Member's every scope is themselves, whatever the model asks for 
   expect(body.steps[0]!.result).toMatchObject({ total: '300.00', groups: [{ name: 'Uncategorised', amount: '300.00' }] })
   expect(body.answer).toBe('You spent ₹300.00 in December 2026. As visible to you.')
 })
+
+test('a stored answer keeps only the links its Member still sees, checked again on every read (ASK-12, ASK-19)', async () => {
+  const s = await startWithAlerts({ asker: fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.')) })
+  const account = await december(s)
+  await ask(s, 'How much did we spend in December?', s.asRavi)
+  type Listed = { conversations: { messages: { answer: string; links: { id: string }[] }[] }[] }
+  expect((await s.get<Listed>('/api/ask/conversations', s.asRavi)).conversations[0]!.messages[0]!.links.map((link) => link.id)).toEqual([account])
+  // Asha makes her Account Private: Ravi's old answer no longer links to it.
+  await s.app.request(`/api/finance/accounts/${account}`, s.signedIn(json('PATCH', { private: true })))
+  expect((await s.get<Listed>('/api/ask/conversations', s.asRavi)).conversations[0]!.messages[0]!.links).toEqual([])
+  // What is kept is the question, the answer and the links, never a tool result (ASK-19).
+  const [kept] = await s.db.selectFrom('message').selectAll().execute()
+  expect(JSON.stringify(kept)).not.toMatch(/groups|Food delivery|1000\.00/)
+})
+
+test("a conversation is its Member's alone: another cannot read, continue or delete it (ASK-18)", async () => {
+  const asker = fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.'))
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  const { conversationId } = (await ask(s, 'A made-up question of Asha?')).body
+  expect((await s.get<{ conversations: unknown[] }>('/api/ask/conversations', s.asRavi)).conversations).toEqual([])
+  const before = asker.requests.length
+  expect((await ask(s, 'And then?', s.asRavi, { conversationId })).status).toBe(404)
+  expect(asker.requests).toHaveLength(before)
+  expect((await s.app.request(`/api/ask/conversations/${conversationId}`, s.asRavi({ method: 'DELETE' }))).status).toBe(404)
+  await s.app.request('/api/ask/conversations', s.asRavi({ method: 'DELETE' }))
+  expect((await s.get<{ conversations: unknown[] }>('/api/ask/conversations')).conversations).toHaveLength(1)
+})
+
+test('the model is sent the conversation so far, names withheld again, and nothing of any other conversation (ASK-3, ASK-15)', async () => {
+  const asker = fakeAsker(summingThen('Person A spent ₹1,000.00 in December 2026.'))
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  const { conversationId, answer } = (await ask(s, 'What did Asha spend on made-up thing one?')).body
+  expect(answer).toBe('Asha Example spent ₹1,000.00 in December 2026.')
+  await ask(s, 'A made-up second conversation?')
+  expect(asker.requests.at(-2)).not.toContain('made-up thing one')
+  await ask(s, 'And made-up thing two?', s.signedIn, { conversationId })
+  const continued = asker.requests.at(-2)!
+  expect(continued).toContain('made-up thing one')
+  expect(continued).toContain('Person A spent')
+  expect(continued).not.toContain('Asha')
+  expect(continued).not.toContain('second conversation')
+})
+
+test('"Ask about this" gives the model the Transaction; its numbers may be in the answer, and it is linked (ASK-2)', async () => {
+  const asker = fakeAsker(() => ({ text: 'That was ₹500.00 to Swiggy on 2026-12-05.' }))
+  const s = await startWithAlerts({ asker })
+  const account = await december(s)
+  const { transactions } = await s.get<{ transactions: { id: string; amountMinor: number }[] }>(`/api/finance/transactions?accountId=${account}`)
+  const swiggy = transactions.find((t) => t.amountMinor === 500_00)!
+  const { body } = await ask(s, 'What was this?', s.signedIn, { about: { table: 'transaction', id: swiggy.id } })
+  expect(body).toMatchObject({ answer: 'That was ₹500.00 to Swiggy on 2026-12-05.', verified: true })
+  expect(body.links).toEqual([expect.objectContaining({ table: 'transaction', id: swiggy.id, path: `/manage/account?id=${account}` })])
+  expect(asker.requests[0]).toContain('a debit of 500.00 INR on 2026-12-05')
+  // A record the Member cannot see is no record, and nothing is sent.
+  const hidden = await accountWithSpend(s, s.signedIn, { name: 'Made-up hidden wallet', ownerId: s.ashaPerson, isPrivate: true, amountMinor: 777_00 })
+  expect((await ask(s, 'What is this?', s.asRavi, { about: { table: 'account', id: hidden } })).status).toBe(404)
+  expect((await ask(s, 'What is this?', s.signedIn, { about: { table: 'secret', id: 'x' } })).status).toBe(404)
+  expect(asker.requests).toHaveLength(1)
+})
+
+test('an invalid tool call comes back to the model as an error it corrects (ASK-8)', async () => {
+  const asker = fakeAsker(({ step }) =>
+    step === 1 ? { calls: [{ name: 'spending_summary', input: { ...decemberByCategory, to: '2026-12-32' } }] } : step === 2 ? { calls: [{ name: 'spending_summary', input: decemberByCategory }] } : { text: 'You spent ₹1,000.00 in December 2026.' },
+  )
+  const s = await startWithAlerts({ asker })
+  await december(s)
+  const { body } = await ask(s, 'How much did we spend in December?')
+  expect(body.steps[0]!.result).toEqual({ error: 'from and to must be days, written YYYY-MM-DD.' })
+  expect(asker.requests[1]).toContain('from and to must be days')
+  expect(body).toMatchObject({ answer: 'You spent ₹1,000.00 in December 2026.', verified: true })
+})
+
+test('the model is offered only read-only tools and told it cannot recommend; with no model to answer, Ask says so (ASK-4, ASK-14)', async () => {
+  const asker = fakeAsker(() => ({ text: 'I cannot recommend; the data shows nothing more.' }))
+  const s = await startWithAlerts({ asker })
+  await ask(s, 'Should I buy a made-up thing?')
+  const [request] = asker.requests
+  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['spending_summary'])
+  expect(request).toContain('say that you cannot recommend')
+  await s.models.set('ask', { model: 'nobody:model', localOnly: false, fallback: null })
+  const down = await ask(s, 'How much did we spend?')
+  expect(down.status).toBe(503)
+  expect((await s.get<{ conversations: unknown[] }>('/api/ask/conversations')).conversations).toHaveLength(1)
+})
