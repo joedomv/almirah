@@ -139,7 +139,7 @@ An email sender whose messages the Almirah reads, on one list shared by all Memb
 _Avoid_: Filter, whitelist, known sender
 
 **Verdict**:
-What the hourly job does with mail no rule read, remembered per sender and normalised subject on one table shared by the Almirah: read it, or ignore it. Decided by a rule, the keyword check, a model, or a Member, who can override it in Manage → Sources. A subject a model has read 5 bodies under is flagged "needs a rule".
+What the hourly job does with mail no rule read, remembered per sender and normalised subject on one table shared by the Almirah: read it, or ignore it. Decided by a rule, the keyword check, a model, or a Member, who can override it in Manage → Sources, where each Member sees the subjects of their own inbox and only a count of others'. A subject a model has read 5 bodies under is flagged "needs a rule".
 _Avoid_: Classification, label, filter
 
 **Parse fallback**:
