@@ -18,7 +18,7 @@ async function unchosen() {
     const body: { state: string } = await (await s.app.request('/api/backups/targets', s.signedIn())).json()
     return body.state
   }
-  return { ...s, state }
+  return { ...s, google, state }
 }
 
 test('connecting Gmail is refused until a backup target is chosen or "later" is picked, and "later" leaves a warning (APP-26, app shell acceptance 6 and 7)', async () => {
@@ -31,6 +31,23 @@ test('connecting Gmail is refused until a backup target is chosen or "later" is 
   expect((await s.app.request('/api/backups/later', s.signedIn(jsonInit('POST')))).status).toBe(204)
   expect(await s.state()).toBe('later')
   expect((await s.app.request('/api/sources/gmail/connect', s.signedIn(jsonInit('POST')))).status).toBe(200)
+})
+
+test('confirming a Gmail account is refused too once backups stop being set up, and nothing is connected (review finding 14, APP-26)', async () => {
+  const s = await unchosen()
+  const remote = mkdtempSync(join(tmpdir(), 'almirah-remote-'))
+  await s.app.request('/api/backups/password', s.signedIn(jsonInit('POST', { password: 'made-up backup words', saved: true })))
+  const { id }: { id: string } = await (await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name: 'Made-up USB disk', config: 'type = local', folder: remote })))).json()
+  expect(await s.state()).toBe('ready')
+  const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(jsonInit('POST')))).json()
+  const state = new URL(started.url).searchParams.get('state') ?? ''
+  await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: s.google.consent('asha@example.test', started.url) })}`)
+  // The last target goes before the Member confirms.
+  await s.app.request(`/api/backups/targets/${id}`, s.signedIn({ method: 'DELETE' }))
+  expect(await s.state()).toBe('none')
+  const confirm = await s.app.request('/api/sources/gmail/confirm', s.signedIn(jsonInit('POST')))
+  expect(confirm.status).toBe(409)
+  expect(await s.db.selectFrom('gmail_connection').selectAll().execute()).toEqual([])
 })
 
 test('only a Full Member chooses backups (HH-29, OPS-14)', async () => {
