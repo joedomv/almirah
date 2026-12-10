@@ -1,0 +1,61 @@
+import type { Rule } from '../../../core/core.ts'
+import { dated, minorUnits, type AlertFields } from './alert.ts'
+import { HDFC, HDFC_CARD_HELP, hdfcCardHelp, hdfcLayout, inHdfcLayout } from './banks.ts'
+
+// The real wording, seen 2026-12-06; every amount, merchant, card, time and authorization code here is made up.
+const alert = (amount: string, merchant: string, date: string, code: string) =>
+  inHdfcLayout(
+    `Dear Customer, Thank you for using your HDFC Bank Card *XX7302* for *Rs. ${amount}* at *${merchant}* on *${date} 16:45:45*. *Authorization code:* ${code} Please note that this transaction was conducted *without OTP/PIN.*${hdfcCardHelp('7302')}`,
+  )
+
+// Titled "…without OTP", yet a card spend: read from its body (CAP-18, acceptance 4).
+const SUBJECT = 'A charge just happened on your Credit Card without OTP'
+
+const fields = (amountMinor: number, description: string, date: string, reference: string): AlertFields => ({
+  institution: 'HDFC Bank',
+  identifier: { type: 'card', value: '7302' },
+  accountKind: 'credit_card',
+  direction: 'debit',
+  amountMinor,
+  currency: 'INR',
+  date,
+  description,
+  reference,
+})
+
+/** HDFC Bank: a card spend made without an OTP or PIN, such as a recurring charge. Its authorization code is its reference. */
+export const hdfcCardNoOtp: Rule<AlertFields> = {
+  id: 'hdfc.card-no-otp',
+  kind: 'finance.alert.hdfc.card-no-otp',
+  from: HDFC,
+  pattern: hdfcLayout(
+    [
+      String.raw`Dear Customer, Thank you for using your HDFC Bank Card XX(?<card>\d{4}) for Rs\.? ?(?<amount>[\d,.]{1,20}) `,
+      String.raw`at (?<description>[^©]{1,100}?) on (?<day>\d{2})-(?<month>\d{2})-(?<year>\d{4}) \d{2}:\d{2}:\d{2} ?\. `,
+      String.raw`Authorization code: (?<reference>\w{1,20}) Please note that this transaction was conducted without OTP/PIN\.`,
+      HDFC_CARD_HELP,
+    ].join(''),
+  ),
+  fields: (g) => ({
+    institution: 'HDFC Bank',
+    identifier: { type: 'card', value: g.card! },
+    accountKind: 'credit_card',
+    direction: 'debit',
+    amountMinor: minorUnits(g.amount!),
+    currency: 'INR',
+    date: dated(g.day!, g.month!, g.year!),
+    description: g.description!,
+    reference: g.reference!,
+  }),
+  fixtures: [
+    { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('1499.5', 'OFFICESUITE', '03-12-2026', '012345'), fields: fields(149_950, 'OFFICESUITE', '2026-12-03', '012345') },
+    { from: 'alerts@hdfcbank.net', subject: SUBJECT, text: alert('12,000', 'SAMPLE STREAMING CO', '30-11-2026', 'A1B2C3'), fields: fields(1_200_000, 'SAMPLE STREAMING CO', '2026-11-30', 'A1B2C3') },
+  ],
+  mustNotRead: [
+    {
+      from: 'alerts@hdfcbank.bank.in',
+      subject: 'Charges made without OTP this month',
+      text: `Dear Customer, these charges were made without OTP. ${alert('1499.5', 'OFFICESUITE', '03-12-2026', '012345')}`,
+    },
+  ],
+}
