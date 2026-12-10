@@ -376,7 +376,7 @@ test("a Limited Member connects, reads and disconnects only their own Gmail; the
   await s.work()
   const kavi = await viewerOf(s, 'kavi@example.test')
   expect(await s.visibility.scoped<any>(kavi).selectFrom('capture').select('person_id').execute()).toEqual([{ person_id: kavi.personId }])
-  expect(((await (await s.app.request('/api/sources/senders', asKavi())).json()) as { senders: unknown[] }).senders).toEqual([])
+  expect(await (await s.app.request('/api/sources/senders', asKavi())).json()).toMatchObject({ senders: [] })
 
   expect((await s.app.request('/api/sources/gmail', asKavi({ method: 'DELETE' }))).status).toBe(204)
   expect((await s.connections()).connections.map(({ name, status }) => ({ name, status }))).toEqual([
@@ -563,7 +563,7 @@ test('tracking a sender and queueing its backfill happen together, so a retry af
   }
   expect((await s.track('made-up-bank.example')).status).toBe(500)
   s.jobs.enqueue = enqueue
-  expect(((await (await s.app.request('/api/sources/senders', s.signedIn())).json()) as { senders: unknown[] }).senders).toEqual([])
+  expect(await (await s.app.request('/api/sources/senders', s.signedIn())).json()).toMatchObject({ senders: [] })
   expect((await s.track('made-up-bank.example')).status).toBe(201)
   await s.work()
   expect(s.google.labelsOf(ASHA, mine)).toContain('Almirah/Processed')
