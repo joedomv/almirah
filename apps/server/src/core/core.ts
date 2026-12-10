@@ -3,6 +3,7 @@ import type { Db } from './db/open.ts'
 import type { Auth } from './people/auth.ts'
 import { declaresRole, FULL_MEMBERS_ONLY } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
+import { createCapturing, type Captures, type Capturing } from './sources/capturing.ts'
 import type { Declaration, Scoped, Viewer, Visibility } from './visibility/visibility.ts'
 
 /** What a route behind `core.signedIn()` finds on `c.var`. */
@@ -25,11 +26,14 @@ export interface Core {
    */
   signedIn<DB>(needs?: 'member' | 'full'): MiddlewareHandler<SignedIn<DB>>
   now(): number
+  /** The Area's parsing rules, and the handler its Captures are routed to by kind (CAP-16, ADR 0009). */
+  captures<F, DB>(area: Capturing<F, DB>): void
 }
 
 /** `db` only builds each request's Viewer (`viewerOf`): nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now }: { db: Db; auth: Auth; visibility: Visibility; now: () => number }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing() }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures }): Core {
   return {
+    captures: capturing.add,
     declare: visibility.declare,
     declared: visibility.declared,
     now,

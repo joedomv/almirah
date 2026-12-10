@@ -11,6 +11,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
+import { addressOf, type Captures } from './capturing.ts'
 import { consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
 
 const MINUTE = 60_000
@@ -79,6 +80,8 @@ class Gone extends SafeError {}
 export interface SourcesOptions {
   db: Db
   core: Core
+  /** The Areas' rules, run on each message as it arrives (CAP-16). */
+  capturing: Captures
   visibility: Visibility
   secrets: Secrets
   jobs: Jobs
@@ -94,7 +97,7 @@ export interface SourcesOptions {
  * Routes and jobs read and write records through a Viewer's scope: the fetch job acts as the Member whose inbox it reads.
  * The database is used directly only for the fetch job's own bookkeeping (`message_seen`) and to find active Members.
  */
-export async function sourcesRoutes({ db, core, visibility, secrets, jobs, googleFetch, publicUrl, log, now }: SourcesOptions) {
+export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, googleFetch, publicUrl, log, now }: SourcesOptions) {
   // Consent started, by OAuth `state`: which Person is connecting, and where Google sends them back.
   const started = new Map<string, { personId: string; redirectUri: string; until: number }>()
   // Consent given on Google, waiting for its Member to confirm the account in the app (CAP-1). Held in memory only.
@@ -171,8 +174,7 @@ export async function sourcesRoutes({ db, core, visibility, secrets, jobs, googl
   const allowed = (message: Message, tracked: string[], periodic: boolean, labels: Labels) => {
     const on = message.labelIds ?? []
     if (on.includes(labels.skip)) return false
-    const from = header(message.payload, 'From') ?? ''
-    const address = (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase()
+    const address = addressOf(header(message.payload, 'From') ?? '')
     const fromTracked = tracked.some((sender) => (sender.includes('@') ? address === sender : address.endsWith(`@${sender}`) || address.endsWith(`.${sender}`)))
     return fromTracked || (periodic && on.includes(labels.include))
   }
@@ -198,8 +200,23 @@ export async function sourcesRoutes({ db, core, visibility, secrets, jobs, googl
       await trx.insertInto('message_seen').values({ id: newId(), person_id: job.personId, message_id: messageId, outcome }).execute()
       if (body === undefined) return
       const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
-      // CAP-14: the Person is the inbox's.
-      await write.insert('capture', { id: newId(), kind: UNMATCHED, person_id: job.personId, private: 1, source: 'gmail', raw_text: `${heading}\n\n${body}`, fields: null, produced_by: null })
+      // CAP-16: the rules run as the message arrives; a match is routed to its Area in this same transaction.
+      const reading = capturing.read({ from: header(message.payload, 'From') ?? '', text: body })
+      const captureId = newId()
+      // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
+      await write.insert('capture', {
+        id: captureId,
+        kind: reading?.rule.kind ?? UNMATCHED,
+        person_id: job.personId,
+        private: 1,
+        source: 'gmail',
+        raw_text: `${heading}\n\n${body}`,
+        fields: reading ? JSON.stringify(reading.fields) : null,
+        produced_by: reading ? `rule:${reading.rule.id}` : null,
+      })
+      if (!reading) return
+      const status = await reading.area.route({ id: captureId, kind: reading.rule.kind, personId: job.personId, fields: reading.fields }, visibility.writerIn(viewer, trx))
+      await write.update('capture', captureId, { status })
     })
     // CAP-13, after the commit: a label that fails to stick only means the message is found, and dropped, again.
     await box.label(id, labels[outcome])

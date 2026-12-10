@@ -4,7 +4,8 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { accountKinds, type AccountKind, type FinanceTables } from './schema/tables.ts'
+import { proposedTo, settle, type Tables } from './proposed.ts'
+import { accountKinds, type AccountKind } from './schema/tables.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
 const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
@@ -79,6 +80,20 @@ function checkedNew(body: unknown): string | AccountInput {
   return { ...edit, name, kind, ownerId, currency, balanceMinor }
 }
 
+/** TXN-8: what a Member sends to confirm a proposed Account: a name, an Owner and a Private setting; or an Account it belongs to. */
+type Confirmation = { accountId: string } | (AccountEdit & { name: string; ownerId: string | null; private: boolean })
+
+function checkedConfirmation(body: unknown): string | Confirmation {
+  const sent = fieldsOf(body)
+  if (typeof sent?.accountId === 'string') return { accountId: sent.accountId }
+  const edit = checkedEdit(body)
+  if (typeof edit === 'string') return edit
+  if (edit.name === undefined) return 'Give the Account a name.'
+  if (edit.ownerId === undefined) return 'Set ownerId to a Person, or to null for the Almirah.'
+  if (edit.private === undefined) return 'Say whether the Account is Private.'
+  return { ...edit, name: edit.name, ownerId: edit.ownerId, private: edit.private }
+}
+
 /** The columns an input sets. */
 const columns = (input: AccountEdit) => ({
   ...(input.name !== undefined && { name: input.name }),
@@ -103,8 +118,10 @@ async function accounts(scoped: Scoped<Tables>) {
     .selectFrom('account')
     .selectAll('account')
     .select((eb) => [newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'), newest(eb).select('balance_snapshot.on_date').as('balance_on')])
+    .where('account.proposed', '=', 0)
     .orderBy('account.id')
     .execute()
+  const identifiers = await identifiersOf(scoped, rows.map((row) => row.id))
   return rows.map((row) => ({
     id: row.id,
     name: row.name,
@@ -116,11 +133,17 @@ async function accounts(scoped: Scoped<Tables>) {
     inTotals: row.in_totals === 1,
     balanceMinor: row.balance_minor,
     balanceOn: row.balance_on,
+    identifiers: identifiers(row.id),
   }))
 }
 
-// Finance's own tables, and the People it names as Owners.
-type Tables = FinanceTables & { person: { id: string } }
+/** TXN-3: the identifiers of some Accounts, by Account. */
+async function identifiersOf(scoped: Scoped<Tables>, accountIds: string[]) {
+  const rows = accountIds.length
+    ? await scoped.selectFrom('account_identifier').select(['account_id', 'type', 'value', 'holder_id']).where('account_id', 'in', accountIds).orderBy('id').execute()
+    : []
+  return (accountId: string) => rows.filter((row) => row.account_id === accountId).map(({ type, value, holder_id }) => ({ type, value, holderId: holder_id }))
+}
 
 /** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
 async function written<T>(scoped: Scoped<Tables>, edit: AccountEdit, write: () => Promise<T>): Promise<{ ok: T } | { error: string; status: 400 | 403 }> {
@@ -154,7 +177,7 @@ export function routes(core: Core) {
         // The Account and its first balance are saved together or not at all.
         const result = await written(c.var.scoped, input, () =>
           c.var.scoped.transaction(async (write) => {
-            await write.insert('account', { id, institution: null, private: 0, in_totals: 1, currency: input.currency, ...columns(input), name: input.name, kind: input.kind, owner_id: input.ownerId })
+            await write.insert('account', { id, institution: null, private: 0, in_totals: 1, proposed: 0, currency: input.currency, ...columns(input), name: input.name, kind: input.kind, owner_id: input.ownerId })
             if (balanceMinor !== null) {
               const on_date = new Date(core.now()).toISOString().slice(0, 10)
               await write.insert('balance_snapshot', { id: newId(), account_id: id, on_date, amount_minor: balanceMinor, source: 'member' })
@@ -172,11 +195,93 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const edit = c.req.valid('json')
+        // A proposed Account changes only by being confirmed (TXN-8).
+        if (await c.var.scoped.selectFrom('account').select('id').where('id', '=', c.req.param('id')).where('proposed', '=', 1).executeTakeFirst()) {
+          return c.json({ error: 'Confirm this proposed Account first.' }, 409)
+        }
         const result = await written(c.var.scoped, edit, () => c.var.scoped.update('account', c.req.param('id'), columns(edit)))
         if ('error' in result) return c.json({ error: result.error }, result.status)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
       },
     )
+    // TXN-6, TXN-7: the Accounts proposed to this Member from their own inbox, waiting for them.
+    .get('/accounts/proposed', async (c) => {
+      const rows = await c.var.scoped
+        .selectFrom('account')
+        .select(['account.id', 'account.name', 'account.institution', 'account.kind', 'account.currency'])
+        .select((eb) => eb.selectFrom('transaction').whereRef('transaction.account_id', '=', 'account.id').select((count) => count.fn.countAll<number>().as('n')).as('transactions'))
+        .where('account.proposed', '=', 1)
+        .where('account.owner_id', '=', c.var.viewer.personId)
+        .orderBy('account.id')
+        .execute()
+      const identifiers = await identifiersOf(c.var.scoped, rows.map((row) => row.id))
+      return c.json({ proposed: rows.map((row) => ({ ...row, transactions: Number(row.transactions ?? 0), identifiers: identifiers(row.id) })) }, 200)
+    })
+    // TXN-8: the Member names it, gives it an Owner and a Private setting; or it is one of their Accounts already, which takes its identifier and Transactions.
+    .post(
+      '/accounts/:id/confirm',
+      validator('json', (body: unknown, c) => {
+        const input = checkedConfirmation(body)
+        return typeof input === 'string' ? c.json({ error: input }, 400) : input
+      }),
+      async (c) => {
+        const input = c.req.valid('json')
+        const { scoped, viewer } = c.var
+        const result = await written(scoped, 'accountId' in input ? {} : input, () =>
+          scoped.transaction(async (write) => {
+            const proposed = await proposedTo(write, viewer.personId, c.req.param('id'))
+            if (!proposed) return { status: 404 as const }
+            if (!('accountId' in input)) {
+              await write.update('account', proposed.id, { ...columns(input), proposed: 0 })
+              await settle(write, { id: proposed.id, owner_id: input.ownerId, private: input.private ? 1 : 0 }, proposed.id)
+              return { id: proposed.id }
+            }
+            const target = await write.selectFrom('account').select(['id', 'owner_id', 'private']).where('id', '=', input.accountId).where('proposed', '=', 0).executeTakeFirst()
+            if (!target) return { status: 400 as const }
+            for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
+              await write.update('account_identifier', id, { account_id: target.id })
+            }
+            await settle(write, target, proposed.id)
+            await write.delete('account', proposed.id)
+            return { id: target.id }
+          }),
+        )
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if ('status' in result.ok) {
+          return result.ok.status === 404 ? c.json({ error: 'There is no proposed Account of yours with that id.' }, 404) : c.json({ error: 'There is no Account of yours with that id to add it to.' }, 400)
+        }
+        return c.json({ id: result.ok.id }, 200)
+      },
+    )
+    // TXN-16: an Account's Transactions, newest first. A proposed Account's only for the Member it is proposed to (TXN-7).
+    .get('/transactions', async (c) => {
+      const accountId = c.req.query('accountId')
+      if (!accountId) return c.json({ error: 'Say which Account, as ?accountId=.' }, 400)
+      const account = await c.var.scoped
+        .selectFrom('account')
+        .select('id')
+        .where('id', '=', accountId)
+        .where((eb) => eb.or([eb('proposed', '=', 0), eb('owner_id', '=', c.var.viewer.personId)]))
+        .executeTakeFirst()
+      if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
+      const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
+      const transactions = rows.map((row) => ({
+        id: row.id,
+        accountId: row.account_id,
+        date: row.on_date,
+        time: row.at_time,
+        amountMinor: row.amount_minor,
+        currency: row.currency,
+        direction: row.direction,
+        description: row.description,
+        spenderId: row.spender_id,
+        notes: row.notes,
+        status: row.status,
+        originalAmountMinor: row.original_amount_minor,
+        originalCurrency: row.original_currency,
+      }))
+      return c.json({ transactions }, 200)
+    })
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.
     .get('/net-worth', async (c) => {

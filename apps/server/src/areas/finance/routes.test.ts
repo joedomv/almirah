@@ -39,6 +39,7 @@ test('a Member adds an Account by hand, with a kind, an Owner and a balance (TXN
       inTotals: true,
       balanceMinor: 1_250_000,
       balanceOn: '2026-03-04',
+      identifiers: [],
     },
   ])
   expect(body.asVisibleToYou).toBe(false)

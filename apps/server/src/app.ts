@@ -17,6 +17,7 @@ import { createVisibility, type Visibility } from './core/visibility/visibility.
 import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
 import type { Secrets } from './core/secrets/secrets.ts'
+import { createCapturing } from './core/sources/capturing.ts'
 import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
@@ -46,7 +47,9 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
-  const core = createCore({ db, auth, visibility, now })
+  // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
+  const capturing = createCapturing()
+  const core = createCore({ db, auth, visibility, now, capturing })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   // Read once at start, so the route below holds a string and not the database (HH-23).
@@ -75,7 +78,7 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
     .route('/api/people', peopleRoutes(core))
     .route('/api/members', membersRoutes(core))
     .route('/api/members', leaveRoutes({ core, db, visibility }))
-    .route('/api/sources', await sourcesRoutes({ db, core, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
+    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
 

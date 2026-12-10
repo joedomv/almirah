@@ -30,4 +30,45 @@ const m0007: Migration = {
   },
 }
 
-export const migrations: Record<string, Migration> = { '0007_finance_account': m0007 }
+const m0012: Migration = {
+  // Proposed Accounts (TXN-6 to TXN-8), identifiers (TXN-3), and Transactions with the Captures behind them (TXN-16).
+  up: async (db: Kysely<unknown>) => {
+    // A proposed Account is Private to the Member whose inbox it came from, its Owner, until they confirm it (TXN-7).
+    await sql`alter table account add column proposed integer not null default 0 check (proposed = 0 or (proposed = 1 and private = 1))`.execute(db)
+    // The kinds of identifier as this migration shipped them (TXN-3). `holder_id` names the Person who holds a card.
+    await sql`create table account_identifier (
+      id text not null primary key,
+      account_id text not null references account (id),
+      type text not null check (type in ('account', 'card', 'upi', 'tag')),
+      value text not null,
+      holder_id text references person (id)
+    )`.execute(db)
+    await sql`create index account_identifier_value_idx on account_identifier (type, value)`.execute(db)
+    // The Payee and the Category (TXN-16) arrive as columns with their own tables (#50).
+    await sql`create table "transaction" (
+      id text not null primary key,
+      account_id text not null references account (id),
+      on_date text not null,
+      at_time text,
+      amount_minor integer not null,
+      currency text not null,
+      direction text not null check (direction in ('debit', 'credit')),
+      description text,
+      spender_id text references person (id),
+      notes text,
+      status text not null default 'provisional' check (status in ('provisional', 'confirmed')),
+      original_amount_minor integer,
+      original_currency text
+    )`.execute(db)
+    await sql`create index transaction_account_idx on "transaction" (account_id, on_date)`.execute(db)
+    // Every Capture stays linked to its Transaction (TXN-15).
+    await sql`create table transaction_capture (
+      id text not null primary key,
+      transaction_id text not null references "transaction" (id),
+      capture_id text not null references capture (id)
+    )`.execute(db)
+    await sql`create index transaction_capture_capture_idx on transaction_capture (capture_id)`.execute(db)
+  },
+}
+
+export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012 }

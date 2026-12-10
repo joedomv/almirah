@@ -4,8 +4,12 @@ import type { Declaration } from '../../../core/visibility/visibility.ts'
 export const accountKinds = ['savings', 'credit_card', 'deposit', 'loan', 'overdraft_loan', 'wallet', 'investment', 'retirement', 'cash', 'other_asset'] as const
 export type AccountKind = (typeof accountKinds)[number]
 
+// TXN-3: an account's or a card's last four digits, a UPI ID, or a tag number.
+export const identifierTypes = ['account', 'card', 'upi', 'tag'] as const
+export type IdentifierType = (typeof identifierTypes)[number]
+
 export interface FinanceTables {
-  // shortcut: identifiers (TXN-3) and the loan fields (TXN-4) are not here yet; they arrive with the tickets that route Captures and track loans.
+  // shortcut: the loan fields (TXN-4) are not here yet; they arrive with the ticket that tracks loans.
   account: {
     id: string
     name: string
@@ -16,8 +20,28 @@ export interface FinanceTables {
     owner_id: string | null
     private: number
     in_totals: number
+    /** 1 while it waits for its Member to confirm it (TXN-6 to TXN-8). */
+    proposed: number
   }
   balance_snapshot: { id: string; account_id: string; on_date: string; amount_minor: number; source: string }
+  account_identifier: { id: string; account_id: string; type: IdentifierType; value: string; holder_id: string | null }
+  transaction: {
+    id: string
+    account_id: string
+    on_date: string
+    at_time: string | null
+    amount_minor: number
+    currency: string
+    direction: 'debit' | 'credit'
+    /** The other side, as the Capture wrote it. */
+    description: string | null
+    spender_id: string | null
+    notes: string | null
+    status: 'provisional' | 'confirmed'
+    original_amount_minor: number | null
+    original_currency: string | null
+  }
+  transaction_capture: { id: string; transaction_id: string; capture_id: string }
 }
 
 /** How Finance's tables are seen (ADR 0003): visibility lives on the Account, and everything else inherits it. */
@@ -32,4 +56,12 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     via: 'account_id',
     example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
   },
+  account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
+  transaction: {
+    inherits: 'account',
+    via: 'account_id',
+    example: { on_date: '2026-01-02', amount_minor: 12_345, currency: 'INR', direction: 'debit', description: 'MADE-UP STORE', status: 'provisional' },
+  },
+  // The privacy suite links its example to the example Capture.
+  transaction_capture: { inherits: 'transaction', via: 'transaction_id', example: {} },
 }

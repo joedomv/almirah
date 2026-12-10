@@ -8,12 +8,12 @@ const inHdfcLayout = (message: string) =>
   ` HDFC BANK\n\n| |\n| [](https://example.invalid/t/abc%2Fdef) |\n\n| |\n| |\n| ${message} |\n| |\n| For more details on Service charges and Fees, [* click here.*](https://example.invalid/t/xyz) |\n| © HDFC Bank |`
 
 // The real wording, seen 2026-12-06; every amount, name, account, VPA, reference and phone number here is made up.
-const alert = (amount: string, vpa: string, payee: string, date: string, reference: string) =>
+const alert = (amount: string, vpa: string, description: string, date: string, reference: string) =>
   inHdfcLayout(
-    `Dear Customer, Greetings from HDFC Bank! Rs.${amount} is debited from your account ending 9914 towards VPA ${vpa} (${payee}) on ${date}. UPI transaction reference no.: ${reference}. If you did not authorize this transaction, please report it immediately at: a. When in India (Toll free): 1800 258 6161 b. When abroad: 9122 61606160 c. Or SMS 'BLOCK UPI' to 7300000001. Warm regards, HDFC Bank`,
+    `Dear Customer, Greetings from HDFC Bank! Rs.${amount} is debited from your account ending 9914 towards VPA ${vpa} (${description}) on ${date}. UPI transaction reference no.: ${reference}. If you did not authorize this transaction, please report it immediately at: a. When in India (Toll free): 1800 258 6161 b. When abroad: 9122 61606160 c. Or SMS 'BLOCK UPI' to 7300000001. Warm regards, HDFC Bank`,
   )
 
-const fields = (amountMinor: number, payee: string, date: string, reference: string): AlertFields => ({
+const fields = (amountMinor: number, description: string, date: string, reference: string): AlertFields => ({
   institution: 'HDFC Bank',
   identifier: { type: 'account', value: '9914' },
   accountKind: 'savings',
@@ -21,7 +21,7 @@ const fields = (amountMinor: number, payee: string, date: string, reference: str
   amountMinor,
   currency: 'INR',
   date,
-  payee,
+  description,
   reference,
 })
 
@@ -31,7 +31,7 @@ export const hdfcUpiDebit: Rule<AlertFields> = {
   kind: 'finance.alert.hdfc.upi-debit',
   from: HDFC,
   pattern:
-    /Rs\.? ?(?<amount>[\d,]+(?:\.\d+)?) is debited from your account ending (?<account>\d{4}) towards VPA \S+ \((?<payee>.+?)\) on (?<date>\d{2}-\d{2}-\d{2})\. UPI transaction reference no\.: (?<reference>\d+)\./,
+    /Rs\.? ?(?<amount>[\d,]+(?:\.\d+)?) is debited from your account ending (?<account>\d{4}) towards VPA \S+ \((?<description>.+?)\) on (?<date>\d{2}-\d{2}-\d{2})\. UPI transaction reference no\.: (?<reference>\d+)\./,
   fields: (g) => ({
     institution: 'HDFC Bank',
     identifier: { type: 'account', value: g.account! },
@@ -40,7 +40,7 @@ export const hdfcUpiDebit: Rule<AlertFields> = {
     amountMinor: minorUnits(g.amount!),
     currency: 'INR',
     date: dayFirst(g.date!),
-    payee: g.payee!,
+    description: g.description!,
     reference: g.reference!,
   }),
   fixtures: [

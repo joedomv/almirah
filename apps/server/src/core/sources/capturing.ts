@@ -59,3 +59,25 @@ export function read<F>(rules: readonly Rule<F>[], message: { from: string; text
   }
   return undefined
 }
+
+/** The Areas that capture, and their rules (ADR 0009): the fetch job asks it to read each message. */
+export function createCapturing() {
+  const areas: Capturing<unknown, unknown>[] = []
+  return {
+    /** CAP-15: an Area's kinds start with its name, so a Capture is routed back to the Area whose rule read it. */
+    add<F, DB>(area: Capturing<F, DB>) {
+      const stray = area.rules.find((rule) => !rule.kind.startsWith(`${area.area}.`))
+      if (stray) throw new Error(`Rule ${stray.id} has kind ${stray.kind}, outside the ${area.area} Area.`)
+      areas.push(area)
+    },
+    /** The Area and rule that read a message, and the fields read; undefined when no rule does (CAP-16). */
+    read(message: { from: string; text: string }) {
+      for (const area of areas) {
+        const reading = read(area.rules, message)
+        if (reading) return { area, ...reading }
+      }
+      return undefined
+    },
+  }
+}
+export type Captures = ReturnType<typeof createCapturing>

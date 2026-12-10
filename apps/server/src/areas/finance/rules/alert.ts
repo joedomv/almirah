@@ -1,8 +1,4 @@
-import type { AccountKind } from '../schema/tables.ts'
-
-/** TXN-3: what an identifier is. */
-export const identifierTypes = ['account', 'card', 'upi', 'tag'] as const
-export type IdentifierType = (typeof identifierTypes)[number]
+import type { AccountKind, IdentifierType } from '../schema/tables.ts'
 
 /** What Finance reads from an alert: the fields of a Capture of a `finance.alert.*` kind (CAP-17). */
 export interface AlertFields {
@@ -17,8 +13,8 @@ export interface AlertFields {
   currency: string
   /** The day, as `YYYY-MM-DD`. */
   date: string
-  /** The other side, as the alert names it. */
-  payee: string | null
+  /** The other side, as the alert writes it. The Payee is found from it later (#50). */
+  description: string | null
   reference: string | null
 }
 
