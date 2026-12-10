@@ -1,5 +1,6 @@
 import { sql, type Kysely } from 'kysely'
 import type { Migration } from 'kysely/migration'
+import { newId } from '../../../core/db/id.ts'
 
 // Finance's migrations. They share one number sequence with the core's (`core/db/migrations/`), because they run in name order.
 const m0007: Migration = {
@@ -77,7 +78,37 @@ const m0013: Migration = {
     await sql`alter table "transaction" add column reference text`.execute(db)
     // A JSON list of column names, such as ["spender_id","notes"]: a later Capture never changes these.
     await sql`alter table "transaction" add column member_set text not null default '[]'`.execute(db)
+    // Transactions made before merging take the first reference their Captures carry, compared as `sameReference` writes it.
+    await sql`update "transaction" set reference = (
+      select upper(replace(replace(json_extract(capture.fields, '$.reference'), ' ', ''), '-', ''))
+      from transaction_capture join capture on capture.id = transaction_capture.capture_id
+      where transaction_capture.transaction_id = "transaction".id and json_extract(capture.fields, '$.reference') is not null
+      order by transaction_capture.id limit 1
+    )`.execute(db)
   },
 }
 
-export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012, '0013_finance_merging': m0013 }
+const m0015: Migration = {
+  // Review items (APP-11 to APP-14), after the core's `0014_review` made their table.
+  up: async (db: Kysely<unknown>) => {
+    // The Account a suspected duplicate is about (TXN-12): while it waits, its Capture is seen as that Account is (ADR 0003).
+    await sql`create table capture_account (
+      id text not null primary key,
+      capture_id text not null unique references capture (id) on delete cascade,
+      account_id text not null references account (id)
+    )`.execute(db)
+    // A Capture #41 left waiting in Review gets its item, for the Member whose inbox it came from. #41 sent to Review only
+    // an alert whose amount or date was not read, one naming no account, and one naming two Accounts.
+    const { rows } = await sql<{ id: string; person_id: string | null; unread: number; named: number }>`
+      select id, person_id,
+        json_extract(fields, '$.amountMinor') is null or json_extract(fields, '$.date') is null as unread,
+        json_type(fields, '$.identifier') = 'object' as named
+      from capture where status = 'review' and kind like 'finance.%' and fields is not null`.execute(db)
+    for (const capture of rows) {
+      const kind = capture.unread ? 'finance.unreadable' : capture.named ? 'finance.two-accounts' : 'finance.no-account'
+      await sql`insert into review_item (id, capture_id, person_id, kind) values (${newId()}, ${capture.id}, ${capture.person_id}, ${kind})`.execute(db)
+    }
+  },
+}
+
+export const migrations: Record<string, Migration> = { '0007_finance_account': m0007, '0012_finance_transactions': m0012, '0013_finance_merging': m0013, '0015_finance_review': m0015 }

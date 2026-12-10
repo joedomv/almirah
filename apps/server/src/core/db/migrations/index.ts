@@ -24,6 +24,6 @@ export const migrations: Record<string, Migration> = {
   '0009_roles_and_guardians': m0009,
   '0010_jobs': m0010,
   '0011_sources': m0011,
-  // 0012 and 0013 are Finance's.
+  // 0012, 0013 and 0015 are Finance's.
   '0014_review': m0014,
 }

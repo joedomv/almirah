@@ -161,7 +161,7 @@ async function world(privateIds?: Record<string, string>) {
         if ('private' in declaration && declaration.private) row[declaration.private] = isPrivate ? 1 : 0
       }
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
-      if (table === 'transaction_capture') row.capture_id = ids.capture
+      if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
       // Asha's own Gmail is really connected, and a Person has one connection.
       if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId

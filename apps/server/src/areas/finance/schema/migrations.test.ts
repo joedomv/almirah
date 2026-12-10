@@ -27,3 +27,46 @@ test('the database itself refuses a Private Account owned by the Almirah (HH-22)
   const insert = sql`insert into account (id, name, kind, currency, owner_id, private) values ('a1', 'Made-up', 'cash', 'INR', null, 1)`.execute(db)
   await expect(insert).rejects.toThrow(/CHECK constraint failed/)
 })
+
+/** A database as #41 left it (migrations up to 0012): Asha, an HDFC Account, and what the caller adds; then upgraded to now. */
+async function upgradedFrom0012(scene: (old: Awaited<ReturnType<typeof openDatabase>>) => Promise<void>) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
+  const upTo0012 = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < '0013'))
+  const old = await openDatabase({ dataDir, version: '1.0.0', migrations: upTo0012 })
+  await sql`insert into person (id, name) values ('p1', 'Asha Example')`.execute(old)
+  await sql`insert into account (id, name, kind, institution, currency, owner_id) values ('a1', 'Made-up savings', 'savings', 'HDFC Bank', 'INR', null)`.execute(old)
+  await scene(old)
+  await old.destroy()
+  return openDatabase({ dataDir, version: '1.1.0', migrations })
+}
+
+const alertFields = (changes: Record<string, unknown>) =>
+  JSON.stringify({ institution: 'HDFC Bank', identifier: { type: 'account', value: '9914' }, accountKind: 'savings', direction: 'debit', amountMinor: 20_000, currency: 'INR', date: '2026-12-05', description: 'MADE-UP SHOP', reference: '100000000001', ...changes })
+
+test("upgrading from #41, each Transaction takes the reference its Captures carry, as merging compares it (TXN-10)", async () => {
+  const db = await upgradedFrom0012(async (old) => {
+    for (const [transaction, reference] of [['t1', 'ab 12-34'], ['t2', null]] as const) {
+      await sql`insert into "transaction" (id, account_id, on_date, amount_minor, currency, direction) values (${transaction}, 'a1', '2026-12-05', 20000, 'INR', 'debit')`.execute(old)
+      await sql`insert into capture (id, kind, person_id, private, source, raw_text, fields, status) values (${`c-${transaction}`}, 'finance.alert.hdfc.upi-debit', 'p1', 0, 'gmail', 'Made-up', ${alertFields({ reference })}, 'merged')`.execute(old)
+      await sql`insert into transaction_capture (id, transaction_id, capture_id) values (${`l-${transaction}`}, ${transaction}, ${`c-${transaction}`})`.execute(old)
+    }
+  })
+  expect((await sql<{ id: string; reference: string | null }>`select id, reference from "transaction" order by id`.execute(db)).rows).toEqual([
+    { id: 't1', reference: 'AB1234' },
+    { id: 't2', reference: null },
+  ])
+})
+
+test('upgrading from #41, every Finance Capture waiting in Review gets its Review item, for the Member whose inbox it came from (APP-11)', async () => {
+  const db = await upgradedFrom0012(async (old) => {
+    const waiting = { 'c-none': { identifier: null }, 'c-unread': { amountMinor: null }, 'c-two': {}, 'c-merged': {} }
+    for (const [id, changes] of Object.entries(waiting)) {
+      await sql`insert into capture (id, kind, person_id, private, source, raw_text, fields, status) values (${id}, 'finance.alert.hdfc.upi-debit', 'p1', 1, 'gmail', 'Made-up', ${alertFields(changes)}, ${id === 'c-merged' ? 'merged' : 'review'})`.execute(old)
+    }
+  })
+  expect((await sql`select capture_id, person_id, kind from review_item order by capture_id`.execute(db)).rows).toEqual([
+    { capture_id: 'c-none', person_id: 'p1', kind: 'finance.no-account' },
+    { capture_id: 'c-two', person_id: 'p1', kind: 'finance.two-accounts' },
+    { capture_id: 'c-unread', person_id: 'p1', kind: 'finance.unreadable' },
+  ])
+})

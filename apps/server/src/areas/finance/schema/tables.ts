@@ -47,6 +47,8 @@ export interface FinanceTables {
     member_set: Generated<string>
   }
   transaction_capture: { id: string; transaction_id: string; capture_id: string }
+  /** The Account a suspected duplicate is about, while its Review item waits (TXN-12). */
+  capture_account: { id: string; capture_id: string; account_id: string }
 }
 
 /** How Finance's tables are seen (ADR 0003): visibility lives on the Account, and everything else inherits it. */
@@ -71,4 +73,6 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   },
   // A Capture behind a Transaction is seen exactly as its Account is (TXN-8). The privacy suite links its example to the example Capture.
   transaction_capture: { inherits: 'transaction', via: 'transaction_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
+  // A suspected duplicate's Capture is seen as the Account it may belong to, so its Review item reaches who reviews that Account (ADR 0003).
+  capture_account: { inherits: 'account', via: 'account_id', governs: { table: 'capture', via: 'capture_id' }, example: {} },
 }
