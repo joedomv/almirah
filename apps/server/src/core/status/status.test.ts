@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import { SafeError } from '../safe-error.ts'
 import { startSignedIn } from '../../test-support.ts'
+import { releaseCheck } from './status.ts'
+import { statfs } from 'node:fs/promises'
 
 const MINUTE = 60_000
 
@@ -8,6 +10,7 @@ const MINUTE = 60_000
 type Status = {
   version: string
   newerRelease: string | null
+  releaseChecked: boolean
   freeBytes: number
   targets: { name: string; lastSnapshotAt: number | null; lastCopyAt: number | null }[]
   connections: { name: string; address: string; status: string }[]
@@ -56,4 +59,46 @@ test('Status shows each target\'s last Snapshot and Document copy, and each Memb
   const sources: { connections: Status['connections'] } = await (await s.app.request('/api/sources/gmail', s.signedIn())).json()
   expect(status.connections).toEqual(sources.connections.map(({ name, address, status }) => ({ name, address, status })))
   expect(status.connections).toMatchObject([{ address: 'made-up@example.test', status: 'rejected' }])
+})
+
+test('Status shows the running version as /api/version does, the free space where the data is kept, and no prices yet (OPS-30, OPS-35)', async () => {
+  const s = await startSignedIn()
+  const status = await statusOf(s)
+  const { version }: { version: string } = await (await s.app.request('/api/version')).json()
+  expect(status.version).toBe(version)
+  const disk = await statfs(s.dataDir)
+  expect(status.freeBytes).toBeGreaterThan(0)
+  expect(Math.abs(status.freeBytes - disk.bavail * disk.bsize)).toBeLessThan(256 * 1024 * 1024)
+  expect(status.latestPrices).toBeNull()
+  // A test server never asks GitHub: the release is "not checked".
+  expect(status.releaseChecked).toBe(false)
+  expect(status.newerRelease).toBeNull()
+})
+
+test('the release check asks GitHub for the latest release at most once a day, and says only whether it is newer (OPS-30)', async () => {
+  const asked: string[] = []
+  let tag = 'v0.2.0'
+  const fake = async (url: string | URL | Request) => {
+    asked.push(String(url))
+    return Response.json({ tag_name: tag })
+  }
+  const clock = { now: 0 }
+  const check = releaseCheck(fake, () => clock.now)
+  expect(await check('0.1.0')).toEqual({ releaseChecked: true, newerRelease: '0.2.0' })
+  expect(await check('0.2.0')).toEqual({ releaseChecked: true, newerRelease: null })
+  expect(await check('0.10.0')).toEqual({ releaseChecked: true, newerRelease: null })
+  expect(asked).toEqual(['https://api.github.com/repos/joedomv/almirah/releases/latest'])
+  tag = 'v0.11.0'
+  clock.now += 24 * 60 * MINUTE
+  expect(await check('0.10.0')).toEqual({ releaseChecked: true, newerRelease: '0.11.0' })
+  expect(asked).toHaveLength(2)
+})
+
+test('the release check says "not checked" when GitHub cannot be reached or answers nonsense, and nothing is published yet is not newer (OPS-30)', async () => {
+  const down = releaseCheck(async () => Promise.reject(new TypeError('fetch failed')), () => 0)
+  expect(await down('0.1.0')).toEqual({ releaseChecked: false, newerRelease: null })
+  const odd = releaseCheck(async () => Response.json({ tag_name: '<script>' }), () => 0)
+  expect(await odd('0.1.0')).toEqual({ releaseChecked: false, newerRelease: null })
+  const none = releaseCheck(async () => new Response('Not Found', { status: 404 }), () => 0)
+  expect(await none('0.1.0')).toEqual({ releaseChecked: true, newerRelease: null })
 })
