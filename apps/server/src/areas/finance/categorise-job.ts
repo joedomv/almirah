@@ -151,7 +151,8 @@ const nameless = (read: Pick<Writer<Tables>, 'selectFrom'>) =>
 /**
  * Transactions whose Category lags their Payee: a rule it does not carry, or carries as a suggestion (CAT-9, review finding
  * 11), or a suggestion while it has none (CAT-8). Not one whose Category a Member set (TXN-14), a refund (it follows its
- * purchase), or a Transfer (CAT-6).
+ * purchase), a Transfer (CAT-6), or a payment to a person, or a name that may be one, that paid a Bill's Cycle, as the rule
+ * left it when it was set (review finding 4).
  */
 const lagging = (read: Pick<Writer<Tables>, 'selectFrom'>) =>
   read
@@ -166,6 +167,7 @@ const lagging = (read: Pick<Writer<Tables>, 'selectFrom'>) =>
     )
     .where('transaction.member_set', 'not like', '%"category_id"%')
     .where('transaction.refund_of', 'is', null)
+    .where((eb) => eb.or([eb('payee.kind', '=', 'business'), eb('transaction.id', 'not in', read.selectFrom('cycle').select('transaction_id').where('transaction_id', 'is not', null))]))
     .where('transaction.id', 'not in', read.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', read.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
     .limit(500)

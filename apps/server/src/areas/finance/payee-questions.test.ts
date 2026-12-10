@@ -319,3 +319,22 @@ test("what a Member said of people on a Private Account does not rank the answer
   const meera = (await questionsOf(s)).flatMap((i) => i.questions).find((q) => q.payee.name === 'Meera Iyer')!
   expect(meera.likeliest[0]!.name).toBe('Education › Tuition & coaching')
 })
+
+test("\"always for this person\" leaves a payment of theirs that paid a Bill's Cycle as it was, at once and at the hourly catch-up (CAT-9, review finding 4)", async () => {
+  const s = await startWithAlerts()
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '05-12-26' }))
+  const [item] = await questionsOf(s)
+  const payeeId = item!.questions[0]!.payee.id
+  expect((await s.app.request('/api/finance/bills', s.signedIn(json('POST', { accountId: account, every: 'month', fixed: true, name: 'Made-up tuition', payeeId, expectedMinor: 700_00, dueOn: '2026-12-20' })))).status).toBe(201)
+  await s.arrives(paid({ to: 'AARAV MEHTA', date: '20-12-26', amount: '700.00' }))
+  const [again] = await questionsOf(s)
+  expect((await answer(s, again!.id, again!.questions[0]!, await categoryId(s, 'Home & Family › Gifts & occasions'), true)).status).toBe(200)
+  const byAmount = async () => {
+    const { transactions } = await s.get<{ transactions: { description: string; amountMinor: number; category: { name: string } | null }[] }>(`/api/finance/transactions?accountId=${account}`)
+    return Object.fromEntries(transactions.filter((t) => t.description === 'AARAV MEHTA').map((t) => [t.amountMinor, t.category?.name]))
+  }
+  expect(await byAmount()).toEqual({ 50000: 'Home & Family › Gifts & occasions', 70000: 'Uncategorised › People' })
+  await s.hourly()
+  expect(await byAmount()).toEqual({ 50000: 'Home & Family › Gifts & occasions', 70000: 'Uncategorised › People' })
+})
