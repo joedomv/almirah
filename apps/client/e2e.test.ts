@@ -226,6 +226,52 @@ test('an HDFC alert in her Gmail proposes an Account only Asha sees; she confirm
   expect(await account.list('Transactions')).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert.'])
 }, 120_000)
 
+test('the same payment, alerted twice, is one Transaction; an alert naming two of her Accounts waits in Asha\'s Notifications until she decides it', async () => {
+  const asha = browser()
+  const ravi = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  await signIn(ravi, 'ravi@example.test', 'made-up correct staple')
+  /** Mail arrives in Asha's Gmail, and five minutes on, the regular fetch takes it (CAP-9). */
+  const arrives = async (text: string) => {
+    google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: hdfcUpiDebit.fixtures[0]!.subject, text, date: Date.now() - 60_000 })
+    server.clock.now += 5 * 60_000
+    for (let i = 0; i < 3; i++) await server.jobs.tick()
+  }
+
+  // The alert she confirmed an Account from above arrives again, as a second email: it joins its Transaction (acceptance 1).
+  const alert = hdfcUpiDebit.fixtures[0]!.text!
+  await arrives(alert)
+  const accounts = await ravi.open('/manage/accounts')
+  const link = await accounts.page.findByRole('link', { name: 'Transactions of Made-up HDFC savings' }, { timeout: 20_000 })
+  const account = await ravi.open(link.getAttribute('href') ?? '')
+  await account.see(/Merged from 2 alerts\./)
+  expect(await account.list('Transactions')).toHaveLength(1)
+
+  // Her Private deposit is named by the same account number at HDFC Bank: set directly, as no screen edits identifiers yet.
+  const { personId } = await server.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()
+  const forAsha = server.visibility.scoped<any>({ personId, role: 'full', guardianOf: [] })
+  const deposit: { id: string } = await forAsha.selectFrom('account').select('id').where('name', '=', 'Made-up rainy day deposit').executeTakeFirstOrThrow()
+  await forAsha.update('account', deposit.id, { institution: 'HDFC Bank' })
+  await forAsha.insert('account_identifier', { id: 'made-up-e2e-identifier', account_id: deposit.id, type: 'account', value: '9914' })
+  // So her next alert names two of her Accounts, and waits for her (TXN-8, APP-12).
+  await arrives(alert.replace('Rs.200.00', 'Rs.350.00').replace('no.: 100000000001', 'no.: 100000000021'))
+  const ravisNotices = await ravi.open('/notifications')
+  await ravisNotices.see('Nothing needs a decision.')
+  const notices = await asha.open('/notifications')
+  await notices.see('The account it names matches more than one of your Accounts. Which one is it?')
+  await notices.see('An alert from HDFC Bank account ending 9914: paid INR 350.00 (RAVI KUMAR) on 2026-12-05.')
+  // The bar counts it (APP-13).
+  await notices.page.findByRole('link', { name: 'Notifications, 1 waiting' }, { timeout: 20_000 })
+  await notices.press('radio', 'Made-up HDFC savings')
+  await notices.press('button', 'Put it in this Account')
+  await notices.see('Nothing needs a decision.')
+
+  // Its Transaction is on the Account she chose, for Ravi too.
+  const after = await ravi.open(link.getAttribute('href') ?? '')
+  await after.see(/Paid INR 350\.00/)
+  expect(await after.list('Transactions')).toHaveLength(2)
+}, 120_000)
+
 test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {
   const asha = browser()
   const mira = browser()
