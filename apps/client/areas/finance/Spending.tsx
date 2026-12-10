@@ -83,7 +83,8 @@ export function Spending() {
       {loaded && (
         <>
           <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
-            {`Spent in ${loaded.month}: ${money(loaded.totalMinor, loaded.currency)}`}
+            {/* Acceptance 8: with nothing spent, it says so in words, with no figure. */}
+            {loaded.groups.length || loaded.unconverted.length ? `Spent in ${loaded.month}: ${money(loaded.totalMinor, loaded.currency)}` : `Spent in ${loaded.month}: nothing`}
           </Text>
           <AsVisibleToYou when={loaded.asVisibleToYou} />
           {loaded.groups.length === 0 && <Body>No spending in this month.</Body>}
