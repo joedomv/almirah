@@ -42,21 +42,48 @@ export const saveDownload = async (url: string, name: string, _headers: Record<s
 }
 
 /**
- * The offline copy (APP-19, ADR 0007) lives in this page's memory only, never in the browser's storage: the web app
+ * The Offline copy (APP-19, ADR 0007) lives in this page's memory only, never in the browser's storage: the web app
  * cannot open without its server anyway, and a copy kept on disk would outlive the tab on a shared computer.
  */
 let copy: string | null = null
+// The Member this tab's session belongs to, as the server last said, with the server.
+let member: { server: string; personId: string } | null = null
 export const loadCopy = async (): Promise<string | null> => copy
 export const saveCopy = async (text: string): Promise<void> => {
   copy = text
 }
 export const eraseCopy = async (): Promise<void> => {
   copy = null
+  member = null
   documents.clear()
 }
+export const rememberMember = async (server: string, personId: string): Promise<void> => {
+  member = { server, personId }
+}
+export const rememberedMember = async (server: string): Promise<string | null> => (member?.server === server ? member.personId : null)
 
 /** The browser holds the session in its HTTP-only cookie, which only the server can clear. */
 export const forgetSession = async (): Promise<void> => {}
+
+// A sign-out the server has not heard of yet, in this tab only: the cookie stays until it has (APP-22).
+let signingOut = false
+export const pendingSignOut = async (): Promise<boolean> => signingOut
+export const setPendingSignOut = async (pending: boolean): Promise<void> => {
+  signingOut = pending
+}
+
+/** Said after signing out with the server unreachable (#63 review finding 4). */
+export const SIGNED_OUT_OFFLINE =
+  'Signed out on this device: the copy of your data kept in this tab is erased from this device. The server could not be reached, so your session still exists on the server. Closing this tab does not end it: sign out again when you are online, or sign this browser out under Devices and sign-in from another device.'
+
+// Other tabs of this browser share the session cookie: a session ending in one ends this one's copy too. Only the word
+// "changed" is sent, never data (#63 review finding 1).
+const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('almirah-session')
+export const sessionChanged = (): void => tabs?.postMessage('changed')
+export const onSessionChanged = (listener: () => void): (() => void) => {
+  tabs?.addEventListener('message', listener)
+  return () => tabs?.removeEventListener('message', listener)
+}
 
 /** The kinds of file a Document can be (CAP-29). */
 const KEPT = 'application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg'
@@ -94,14 +121,19 @@ export const onDroppedFile = (take: (file: Chosen) => void): (() => void) => {
   }
 }
 
-// APP-21: the Documents this device keeps, by id, in this page's memory with the rest of the copy.
-const documents = new Map<string, Blob>()
+// APP-21: the Documents this device keeps, by id, in this page's memory with the rest of the copy, each with the SHA-256 of
+// its bytes, worked out as it is kept: bytes in this page's memory cannot change after that.
+const documents = new Map<string, { blob: Blob; digest: string }>()
 
 export const keepDocument = async (id: string, type: string, bytes: ArrayBuffer): Promise<void> => {
-  documents.set(id, new Blob([bytes], { type }))
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  documents.set(id, { blob: new Blob([bytes], { type }), digest })
 }
 
 export const keptDocuments = async (): Promise<string[]> => [...documents.keys()]
+
+/** The SHA-256 of a kept Document's bytes, in hex; null when it is not kept. */
+export const digestOf = async (id: string): Promise<string | null> => documents.get(id)?.digest ?? null
 
 export const dropDocument = async (id: string): Promise<void> => {
   documents.delete(id)
@@ -109,7 +141,7 @@ export const dropDocument = async (id: string): Promise<void> => {
 
 /** Hands a kept Document to the browser to save or show, under its own name. False when it is not kept. */
 export const openKept = async (id: string, name: string, _type: string): Promise<boolean> => {
-  const blob = documents.get(id)
+  const blob = documents.get(id)?.blob
   if (!blob) return false
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)

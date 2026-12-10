@@ -18,6 +18,10 @@ vi.mock('./device', () => ({
   saveCopy: async () => {},
   eraseCopy: async () => {},
   forgetSession: async () => {},
+  rememberMember: async () => {},
+  rememberedMember: async () => null,
+  onSessionChanged: () => () => {},
+  sessionChanged: () => {},
   savedServer: async () => null,
   saveServer: async () => {
     await new Promise<void>((resolve) => (keychain.saved = resolve))

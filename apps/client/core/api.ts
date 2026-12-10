@@ -1,10 +1,10 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, dropDocument, forgetSession, keepDocument, keptDocuments, openKept, leaveInvite, onDroppedFile, openedInvite, passkeysWork, pickFile, saveDownload, savedServer, saveServer, session } from './device'
-import { dropCopy, offline, recentDocuments, throughCopy } from './copy'
+import { auth, changesServer, digestOf, dropDocument, forgetSession, keepDocument, keptDocuments, leaveInvite, onDroppedFile, openedInvite, openKept, passkeysWork, pendingSignOut, pickFile, saveDownload, savedServer, saveServer, session, setPendingSignOut, SIGNED_OUT_OFFLINE } from './device'
+import { deviceWrite, endSession, forgetAll, keptUsable, offline, onReached, recentDocuments, sessionGeneration, throughCopy } from './copy'
 import type { ServerLink } from './sign-in/serverLink'
 
-export { contactsRegained, dropCopy, offline, onOffline } from './copy'
+export { contactsRegained, endSession, expireIfDue, Offline, offline, onOffline, onSessionEnd } from './copy'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
 let server = ''
@@ -58,7 +58,8 @@ export interface Safety {
   confirmTotp(code: string): Outcome
   stopTotp(password: string): Outcome
   resetLink(email: string): Promise<{ link: string } | { problem: string }>
-  signOut(): Promise<void>
+  /** Ends the session on this device; with the server unreachable, the words that say what was and was not done. */
+  signOut(): Promise<string | null>
   changePassword(current: string, next: string): Outcome
   /** Saves the Member's Private records on this device (HH-28). Changes nothing on the server. */
   saveArchive(): Promise<Saved | { problem: string }>
@@ -93,7 +94,7 @@ export async function loadServer(): Promise<boolean> {
 
 /** Points the app at a server. The address is used only once it is saved and the old session cleared, so no request carries one to the other. */
 export async function chooseServer(link: ServerLink): Promise<void> {
-  await dropCopy()
+  await forgetAll()
   await saveServer(link)
   server = link.server
 }
@@ -101,6 +102,7 @@ export async function chooseServer(link: ServerLink): Promise<void> {
 /** Forgets the server for this run, so the app asks for one again. Only where `changesServer`: the web is served by its server. */
 export function leaveServer(): void {
   server = ''
+  forgetAll().catch(() => undefined)
 }
 
 export { changesServer }
@@ -166,14 +168,7 @@ export const safety: Safety = {
     return 'link' in body ? { link: body.link } : { problem: body.error }
   },
   // The copy goes first, so it is gone even when the server cannot be told (APP-22).
-  signOut: async () => {
-    await dropCopy()
-    try {
-      await auth(server).signOut()
-    } finally {
-      await forgetSession()
-    }
-  },
+  signOut: () => endSession(async () => ((await toldServer()) ? null : SIGNED_OUT_OFFLINE)),
   changePassword: async (current, next) => {
     const { error } = await auth(server).changePassword({ currentPassword: current, newPassword: next })
     return error?.status === 400 && /password/i.test(error.message ?? '') ? 'That is not your current password, or the new one is too short.' : said(error)
@@ -190,7 +185,10 @@ export const safety: Safety = {
   },
   leave: async (digest, owners) => {
     const res = await api().api.members.me.leave.$post({ json: { digest, owners } })
-    return res.ok ? null : ((await refusal(res)) ?? 'Leaving failed. Try again.')
+    if (!res.ok) return (await refusal(res)) ?? 'Leaving failed. Try again.'
+    // The login is gone: so is everything this device kept for it, before anything else is asked (#63 review finding 3).
+    await endSession()
+    return null
   },
 }
 
@@ -215,13 +213,41 @@ export interface DocumentCalls {
   open(document: DocumentItem): Promise<string | null>
   /** Pins or unpins a Document for this Member, so their devices keep it (APP-21). */
   pin(document: DocumentItem, pinned: boolean): Promise<string | null>
+  /** Which of these this device holds, each checked against its hash, and whether the space for them is full (APP-21). */
+  kept(documents: DocumentItem[]): Promise<{ ids: Set<string>; full: boolean }>
+  /** Calls `listener` whenever what this device keeps changes, until the returned function is called. */
+  onKept(listener: () => void): () => void
 }
 
 /** APP-21: how many of the Documents last opened a device keeps, besides the pinned ones. */
 const RECENT = 20
+/** APP-21: the space pinned and recently opened Documents may take on a device, together. Pins come first. */
+export const KEPT_BYTES = 200 * 1024 * 1024
 const NOT_KEPT = 'This Document is not kept on this device. It opens once the server can be reached.'
-// The Member's pins, as the server last listed them.
-let pins: string[] = []
+const UNOPENED = 'This Document could not be opened. Try again.'
+// The Documents as last listed, and whether the last plan left any out for want of space.
+let listed: DocumentItem[] = []
+let full = false
+// The latest work on what this device keeps, for tests to wait on.
+let keepWork: Promise<unknown> = Promise.resolve()
+/** Resolves once the latest work on kept Documents is done. */
+export const keeping = (): Promise<unknown> => keepWork
+const keptListeners = new Set<() => void>()
+const keptChanged = () => keptListeners.forEach((listener) => listener())
+
+/** What this device keeps: the pinned ones, then the last opened, newest first, while they fit in `KEPT_BYTES` together. */
+function plan(documents: DocumentItem[], recent: string[]): { keep: DocumentItem[]; full: boolean } {
+  const byId = new Map(documents.map((document) => [document.id, document]))
+  const recentOnes = recent.map((id) => byId.get(id)).filter((document) => document !== undefined && !document.pinned)
+  const keep: DocumentItem[] = []
+  let total = 0
+  for (const document of [...documents.filter((d) => d.pinned), ...recentOnes]) {
+    if (!document || total + document.size > KEPT_BYTES) continue
+    keep.push(document)
+    total += document.size
+  }
+  return { keep, full: keep.length < documents.filter((d) => d.pinned).length + recentOnes.length }
+}
 
 /** A Document's file: null when the server refuses it. Throws when the server cannot be reached. */
 async function fileOf(id: string): Promise<ArrayBuffer | null> {
@@ -229,24 +255,67 @@ async function fileOf(id: string): Promise<ArrayBuffer | null> {
   return res.ok ? res.arrayBuffer() : null
 }
 
-/** Keeps the pinned and the recently opened Documents on this device, and no other (APP-21). */
-async function keepOnly(): Promise<void> {
-  const keep = new Set([...pins, ...(await recentDocuments(server))])
-  for (const id of await keptDocuments()) if (!keep.has(id)) await dropDocument(id)
+/** Whether this device holds the Document's own bytes: its file is there and its SHA-256 is the Document's (#63 review finding 11). */
+const verified = async (document: DocumentItem) => (await digestOf(document.id).catch(() => null)) === document.hash
+
+/** Keeps a file on this device, if its session is still the current one and its bytes are the Document's; else it is not kept. */
+async function keepChecked(started: number, document: DocumentItem, bytes: ArrayBuffer): Promise<boolean> {
+  await deviceWrite(started, () => keepDocument(document.id, document.type, bytes))
+  if (await verified(document)) return true
+  await deviceWrite(started, () => dropDocument(document.id))
+  return false
 }
 
-/** After the server listed the Documents: fetches each pinned one not yet kept, and lets go of what the Member no longer sees. */
+/** Lets go of every kept file the plan no longer wants: first, so a fetch that fails afterwards leaves nothing behind (#63 review finding 10). */
+async function keepOnly(started: number, documents: DocumentItem[]): Promise<DocumentItem[]> {
+  const listedIds = new Set(documents.map((document) => document.id))
+  const recent = await recentDocuments(server, (ids) => ids.filter((id) => listedIds.has(id)))
+  const planned = plan(documents, recent)
+  full = planned.full
+  const wanted = new Set(planned.keep.map((document) => document.id))
+  for (const id of await keptDocuments()) if (!wanted.has(id)) await deviceWrite(started, () => dropDocument(id))
+  return planned.keep
+}
+
+/** After the server listed the Documents: drops what is no longer wanted, then fetches each pinned one not yet kept whole. */
 async function keepListed(documents: DocumentItem[]): Promise<void> {
-  const listed = new Set(documents.map((document) => document.id))
-  pins = documents.filter((document) => document.pinned).map((document) => document.id)
-  await recentDocuments(server, (ids) => ids.filter((id) => listed.has(id)))
-  const kept = new Set(await keptDocuments())
-  for (const document of documents) {
-    if (!document.pinned || kept.has(document.id)) continue
-    const bytes = await fileOf(document.id)
-    if (bytes) await keepDocument(document.id, document.type, bytes)
+  const started = sessionGeneration()
+  const keep = await keepOnly(started, documents)
+  keptChanged()
+  for (const document of keep) {
+    if (!document.pinned || (await verified(document))) continue
+    const bytes = await fileOf(document.id).catch(() => null)
+    if (bytes) await keepChecked(started, document, bytes)
   }
-  await keepOnly()
+  keptChanged()
+}
+
+/** A Document opened, by either way: it counts as the most recently opened (#63 review finding 13). */
+const opened = (id: string) => recentDocuments(server, (ids) => [id, ...ids.filter((kept) => kept !== id)].slice(0, RECENT))
+
+async function openDocument(document: DocumentItem): Promise<string | null> {
+  const { id, name, type } = document
+  const started = sessionGeneration()
+  let bytes: ArrayBuffer | null
+  try {
+    bytes = await fileOf(id)
+  } catch {
+    // Offline: only from this Member's copy before it expires, and only a file that is the Document's own (#63 review findings 8, 11).
+    if (!(await keptUsable(server)) || !(await verified(document)) || !(await openKept(id, name, type))) return NOT_KEPT
+    await opened(id)
+    return null
+  }
+  if (!bytes || !(await keepChecked(started, document, bytes))) {
+    // Not the Member's to see, or not its own bytes: not kept either.
+    await recentDocuments(server, (ids) => ids.filter((kept) => kept !== id))
+    await deviceWrite(started, () => dropDocument(id))
+    return UNOPENED
+  }
+  await opened(id)
+  const shown = await openKept(id, name, type)
+  await keepOnly(started, listed.some((d) => d.id === id) ? listed : [...listed, document])
+  keptChanged()
+  return shown ? null : UNOPENED
 }
 
 export const documentCalls: DocumentCalls = {
@@ -254,8 +323,9 @@ export const documentCalls: DocumentCalls = {
     const res = await api().api.documents.$get()
     if (!res.ok) throw new Error()
     const answer = await res.json()
-    // Only an answer from the server changes what is kept: offline, the device keeps what it has.
-    if (!offline()) void keepListed(answer.documents).catch(() => undefined)
+    listed = answer.documents
+    // Only while the server is reached does the list change what is kept: offline, the device keeps what it has.
+    if (!offline()) keepWork = keepListed(answer.documents).catch(() => undefined)
     return answer
   },
   pick: pickFile,
@@ -272,29 +342,47 @@ export const documentCalls: DocumentCalls = {
     const res = await api().api.documents.passwords.$post({ json: { password } })
     return res.ok ? null : ((await refusal(res)) ?? 'The password could not be tried. Try again.')
   },
-  open: async ({ id, name, type }) => {
-    let bytes: ArrayBuffer | null
-    try {
-      bytes = await fileOf(id)
-    } catch {
-      return (await openKept(id, name, type)) ? null : NOT_KEPT
-    }
-    if (!bytes) {
-      // No longer the Member's to see: not kept either.
-      await recentDocuments(server, (ids) => ids.filter((kept) => kept !== id))
-      await dropDocument(id)
-      return 'This Document could not be opened. Try again.'
-    }
-    await keepDocument(id, type, bytes)
-    await recentDocuments(server, (ids) => [id, ...ids.filter((kept) => kept !== id)].slice(0, RECENT))
-    await keepOnly()
-    return (await openKept(id, name, type)) ? null : 'This Document could not be opened. Try again.'
+  open: (document) => {
+    const work = openDocument(document)
+    keepWork = work
+    return work
   },
   pin: async ({ id }, pinned) => {
     const pin = api().api.documents[':id'].pin
     const res = pinned ? await pin.$put({ param: { id } }) : await pin.$delete({ param: { id } })
     return res.ok ? null : ((await refusal(res)) ?? 'That could not be saved. Try again.')
   },
+  kept: async (documents) => {
+    const ids = new Set<string>()
+    for (const document of documents) if (await verified(document)) ids.add(document.id)
+    return { ids, full }
+  },
+  onKept: (listener) => {
+    keptListeners.add(listener)
+    return () => void keptListeners.delete(listener)
+  },
+}
+
+// Each time the server is reached again, what is kept is checked against a fresh list, before anything is fetched (#63 review finding 10).
+onReached(() => void documentCalls.list().catch(() => undefined))
+
+/**
+ * Signs this device out on the server. True once the server has answered (any answer: a session it no longer has is
+ * ended too); then the session is dropped from this device. Unreachable, the sign-out waits for the next contact (APP-22).
+ */
+async function toldServer(): Promise<boolean> {
+  const { error } = await auth(server)
+    .signOut()
+    .catch((e: unknown) => ({ error: e }))
+  const answered = !error || (typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number' && error.status > 0)
+  await setPendingSignOut(!answered)
+  if (answered) await forgetSession()
+  return answered
+}
+
+/** A sign-out made offline is finished before anything else is asked: throws while the server still cannot be reached. */
+export async function finishSignOut(): Promise<void> {
+  if ((await pendingSignOut()) && !(await toldServer())) throw new Error('The server could not be reached.')
 }
 
 /** First run from the app (HH-6): creates the Almirah and the first Member, then signs in. */

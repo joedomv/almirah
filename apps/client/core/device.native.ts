@@ -99,35 +99,75 @@ export const scheduleReminders = (reminders: readonly { id: string; at: string; 
 }
 
 /**
- * The offline copy (APP-19, ADR 0007): files in the app's own Caches folder, which iOS leaves out of iCloud and computer
- * backups, protected by iOS Data Protection: encrypted under a key tied to the passcode, unreadable until the phone is
- * first unlocked after a restart. Erased on sign-out, a lost session and another server.
+ * The Offline copy (APP-19, ADR 0007): files in the app's own Caches folder, which iOS leaves out of iCloud and computer
+ * backups and may empty when storage runs low. They have iOS Data Protection's default class (Complete Until First User
+ * Authentication): encrypted under a key tied to the passcode, unreadable until the phone is first unlocked after a
+ * restart. The app adds no encryption of its own. Erased whenever a session ends on this device and for another server.
  */
 const COPY = new Directory(Paths.cache, 'almirah-copy')
 const ANSWERS = new File(COPY, 'answers.json')
+// The Member this device's session belongs to, kept in the Keychain beside the session itself (#63 review finding 1).
+const MEMBER_KEY = 'almirah.member'
+const SIGN_OUT_KEY = 'almirah.sign-out-pending'
+
+/** Writes a file whole or not at all: to a new file first, then moved over the old one (#63 review finding 12). */
+async function writeWhole(file: File, content: string | Uint8Array): Promise<void> {
+  const next = new File(file.parentDirectory, `${file.name}.new`)
+  await next.write(content)
+  await next.move(file, { overwrite: true })
+}
 
 export const loadCopy = async (): Promise<string | null> => (ANSWERS.exists ? ANSWERS.text() : null)
 
 export const saveCopy = async (text: string): Promise<void> => {
   COPY.create({ idempotent: true })
-  await ANSWERS.write(text)
+  await writeWhole(ANSWERS, text)
 }
 
 export const eraseCopy = async (): Promise<void> => {
+  await SecureStore.deleteItemAsync(MEMBER_KEY)
   if (COPY.exists) COPY.delete()
 }
+
+export const rememberMember = async (server: string, personId: string): Promise<void> => {
+  await SecureStore.setItemAsync(MEMBER_KEY, JSON.stringify({ server, personId }))
+}
+
+export const rememberedMember = async (server: string): Promise<string | null> => {
+  const remembered: unknown = JSON.parse((await SecureStore.getItemAsync(MEMBER_KEY)) ?? 'null')
+  return typeof remembered === 'object' && remembered !== null && 'server' in remembered && remembered.server === server && 'personId' in remembered && typeof remembered.personId === 'string' ? remembered.personId : null
+}
+
+// A sign-out the server has not heard of yet: the session stays in the Keychain, unused, until the server has (APP-22).
+export const pendingSignOut = async (): Promise<boolean> => (await SecureStore.getItemAsync(SIGN_OUT_KEY)) === 'yes'
+export const setPendingSignOut = async (pending: boolean): Promise<void> => {
+  if (pending) await SecureStore.setItemAsync(SIGN_OUT_KEY, 'yes')
+  else await SecureStore.deleteItemAsync(SIGN_OUT_KEY)
+}
+
+/** Said after signing out with the server unreachable (#63 review finding 4). */
+export const SIGNED_OUT_OFFLINE =
+  'Signed out on this device: the copy of your data and the Documents kept here are erased from this device. The server could not be reached, so your session still exists on the server until this device next connects, when Almirah ends it, or until you sign this device out under Devices and sign-in from another device.'
+
+/** The iOS app runs once: no other tab to tell. */
+export const sessionChanged = (): void => {}
+export const onSessionChanged = (_listener: () => void): (() => void) => () => {}
 
 // APP-21: the Documents this device keeps, each as `<id>.<extension>` beside the copy, so they go with it.
 const DOCUMENTS = new Directory(COPY, 'documents')
 const EXTENSION: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }
 const kept = (id: string, type: string) => new File(DOCUMENTS, `${id}.${EXTENSION[type] ?? 'bin'}`)
+const keptFile = (id: string) => (DOCUMENTS.exists ? DOCUMENTS.list().find((file): file is File => file instanceof File && file.name.startsWith(`${id}.`) && !file.name.endsWith('.new')) : undefined)
 
 export const keepDocument = async (id: string, type: string, bytes: ArrayBuffer): Promise<void> => {
   DOCUMENTS.create({ intermediates: true, idempotent: true })
-  await kept(id, type).write(new Uint8Array(bytes))
+  await writeWhole(kept(id, type), new Uint8Array(bytes))
 }
 
-export const keptDocuments = async (): Promise<string[]> => (DOCUMENTS.exists ? DOCUMENTS.list().map((file) => file.name.replace(/\.[^.]*$/, '')) : [])
+export const keptDocuments = async (): Promise<string[]> => (DOCUMENTS.exists ? DOCUMENTS.list().filter((file) => !file.name.endsWith('.new')).map((file) => file.name.replace(/\..*$/, '')) : [])
+
+/** The SHA-256 of a kept Document's bytes, in hex, worked out by iOS itself; null when it is not kept. */
+export const digestOf = async (id: string): Promise<string | null> => (await keptFile(id)?.digest('SHA-256')) ?? null
 
 export const dropDocument = async (id: string): Promise<void> => {
   if (DOCUMENTS.exists) for (const file of DOCUMENTS.list()) if (file.name.startsWith(`${id}.`)) file.delete()

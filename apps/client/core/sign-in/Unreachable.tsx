@@ -5,8 +5,8 @@ export function Unreachable({ onRetry, onChangeServer }: { onRetry: () => void; 
   return (
     <Screen title="Almirah">
       <Body>The server cannot be reached.</Body>
-      <Button label="Try again" onPress={onRetry} />
-      {onChangeServer && <Button label="Use another server" onPress={onChangeServer} />}
+      <Button label="Try again" onPress={onRetry} worksOffline />
+      {onChangeServer && <Button label="Use another server" onPress={onChangeServer} worksOffline />}
     </Screen>
   )
 }

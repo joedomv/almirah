@@ -15,3 +15,6 @@ export const useMe = (): Me => useSession().me
 
 /** Asks the server again who is signed in on this device: call it after signing out. */
 export const useRefresh = (): (() => void) => useSession().refresh
+
+/** Whether this is a signed-in screen: only there is anything locked while offline (APP-20). */
+export const useSignedIn = (): boolean => useContext(Session) !== null

@@ -15,8 +15,8 @@ vi.mock('expo-router', () => ({
 
 afterEach(cleanup)
 
-const statement: DocumentItem = { id: 'd1', name: 'made-up-statement.pdf', type: 'application/pdf', ownerId: 'p1', private: false, state: 'open', source: 'upload', addedAt: 0, pinned: false }
-const locked: DocumentItem = { id: 'd2', name: 'made-up-locked.pdf', type: 'application/pdf', ownerId: 'p1', private: true, state: 'locked', source: 'gmail', addedAt: 0, pinned: false }
+const statement: DocumentItem = { id: 'd1', name: 'made-up-statement.pdf', type: 'application/pdf', ownerId: 'p1', private: false, state: 'open', source: 'upload', addedAt: 0, pinned: false, hash: '', size: 0 }
+const locked: DocumentItem = { id: 'd2', name: 'made-up-locked.pdf', type: 'application/pdf', ownerId: 'p1', private: true, state: 'locked', source: 'gmail', addedAt: 0, pinned: false, hash: '', size: 0 }
 const broken: DocumentItem = { ...statement, id: 'd4', name: 'made-up-broken.pdf', state: 'unreadable' }
 const picked: Picked = { name: 'made-up-new.pdf', addTo: vi.fn() }
 
@@ -29,6 +29,8 @@ const calls = (over: Partial<DocumentCalls> = {}): DocumentCalls => ({
   givePassword: vi.fn().mockResolvedValue(null),
   open: vi.fn().mockResolvedValue(null),
   pin: vi.fn().mockResolvedValue(null),
+  kept: vi.fn().mockResolvedValue({ ids: new Set(), full: false }),
+  onKept: vi.fn().mockReturnValue(() => {}),
   ...over,
 })
 

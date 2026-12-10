@@ -25,6 +25,15 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
 
   const load = useCallback(() => newest(calls.list(), setList, () => setLoadProblem('Your Documents could not be loaded. Try again.')), [calls, newest])
   useEffect(load, [load])
+  // APP-21: which are really on this device, checked again whenever what it keeps changes (#63 review finding 11).
+  const [kept, setKept] = useState<{ ids: Set<string>; full: boolean }>({ ids: new Set(), full: false })
+  const keptNewest = useNewest()
+  useEffect(() => {
+    if (!list) return
+    const check = () => keptNewest(calls.kept(list.documents), setKept, () => undefined)
+    check()
+    return calls.onKept(check)
+  }, [calls, list, keptNewest])
 
   const { submit } = sending
   const send = useCallback(
@@ -77,6 +86,7 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
       <Problem>{loadProblem}</Problem>
       {list && <AsVisibleToYou when={list.asVisibleToYou} />}
       <Problem>{viewing.problem ?? pinning.problem}</Problem>
+      {kept.full && <Body>Pinned and recently opened Documents fill the 200 MB this device keeps for them, so some are not kept. Unpin some to keep others.</Body>}
       {list?.documents.length === 0 && <Body>No Documents yet.</Body>}
       {list?.documents.map((document) => (
         <View key={document.id} role="group" aria-label={document.name} style={{ gap: 4 }}>
@@ -88,7 +98,7 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
             {document.source === 'gmail' ? 'From Gmail' : 'Uploaded'}
             {said[document.state]}
           </Body>
-          {document.pinned && <Body>Pinned: kept on this device</Body>}
+          {kept.ids.has(document.id) ? <Body>Kept on this device</Body> : document.pinned && <Body>Pinned. Will be kept when this device is next online</Body>}
           <Button label={`Open ${document.name}`} onPress={() => viewing.submit(() => calls.open(document))} disabled={viewing.busy} worksOffline />
           <Button
             label={`${document.pinned ? 'Unpin' : 'Pin'} ${document.name}`}

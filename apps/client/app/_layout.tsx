@@ -2,7 +2,7 @@ import { Slot } from 'expo-router'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { acceptInvite, changesServer, contactsRegained, onOffline, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
+import { acceptInvite, changesServer, contactsRegained, finishSignOut, onOffline, onSessionEnd, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
 import { BillReminders } from '../areas/finance/BillReminders'
 import { Bar } from '../core/shell/Bar'
 import { OfflineNotice } from '../core/shell/Offline'
@@ -12,7 +12,7 @@ import { Connect } from '../core/sign-in/Connect'
 import { Setup } from '../core/sign-in/Setup'
 import { SignIn } from '../core/sign-in/SignIn'
 import { Unreachable } from '../core/sign-in/Unreachable'
-import { Screen } from '../core/ui'
+import { Body, Screen } from '../core/ui'
 
 type State =
   | { at: 'loading' | 'connect' | 'signIn' | 'unreachable' }
@@ -24,6 +24,8 @@ export default function Root() {
   const wide = useWindowDimensions().width >= 768
   // Each time the server is reached again after the offline copy was shown, the screens load afresh (APP-19).
   const regained = useSyncExternalStore(onOffline, contactsRegained)
+  // What a session that just ended on this device leaves to say, such as an offline sign-out's (#63 review finding 4).
+  const [notice, setNotice] = useState<string | null>(null)
 
   // Works out where this device stands: no server yet, not signed in, or signed in. A server that does not answer is said.
   const refresh = (): void => {
@@ -32,12 +34,24 @@ export default function Root() {
       // An invite link opened in the browser goes to the join screen, until it has been used here (HH-15).
       const invite = openedInvite()
       if (invite) return { at: 'invite', token: invite }
+      // A sign-out the server has not heard of is told first, so the session it ends is never used again (APP-22).
+      await finishSignOut()
       const signedIn = await me()
       return signedIn ? { at: 'home', me: signedIn } : { at: 'signIn' }
     }
     where().then(setState, () => setState({ at: 'unreachable' }))
   }
   useEffect(refresh, [])
+  // A session ending on this device takes the signed-in screens down at once (#63 review finding 3).
+  useEffect(
+    () =>
+      onSessionEnd((said) => {
+        setNotice(said)
+        setState({ at: 'loading' })
+        refresh()
+      }),
+    [],
+  )
 
   const passkey = signInWithPasskey
   const then = <T,>(problem: T) => {
@@ -91,16 +105,22 @@ export default function Root() {
           />
         )}
         {state.at === 'home' && (
-          <SessionProvider value={{ me: state.me, refresh }}>
+          // Each time the server is reached again, or the copy expires, every signed-in screen loads afresh (APP-19).
+          <SessionProvider key={regained} value={{ me: state.me, refresh }}>
             <Bar wide={wide} />
             {/* CAT-27: the phone reminds the Member of what is due, again on every move between sections. */}
             <BillReminders />
-            <View key={regained} style={{ flex: 1 }}>
+            <View style={{ flex: 1 }}>
               {/* APP-19, APP-20: offline, how old the copy is and why nothing can be changed. */}
               <OfflineNotice onRetry={refresh} />
               <Slot />
             </View>
           </SessionProvider>
+        )}
+        {notice && state.at !== 'home' && (
+          <View role="status" style={{ padding: 16, alignSelf: 'center', maxWidth: 480 }}>
+            <Body>{notice}</Body>
+          </View>
         )}
       </SafeAreaView>
     </SafeAreaProvider>

@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Platform, Pressable, Text, TextInput, View, type TextInputProps, type TextStyle } from 'react-native'
 import { offline, onOffline } from './copy'
+import { useSignedIn } from './shell/session'
 
 // APP-23: text follows the reader's text size. iOS scales points by itself; the web needs rem.
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- react-native-web takes a rem string where React Native's types say number
@@ -35,20 +36,31 @@ export function Field({ label, ...input }: { label: string } & TextInputProps) {
   )
 }
 
-/** Null while the server is reached; offline, when the copy shown was last updated (APP-19). */
-export const useOffline = (): { updated: number } | null => useSyncExternalStore(onOffline, offline)
+/** Null while the server is reached; offline, when the copy shown was last updated, if it is shown (APP-19). */
+export const useOffline = (): { updated: number | null } | null => useSyncExternalStore(onOffline, offline)
+
+/** Whether changes are locked here: offline, on a signed-in screen (APP-20). Sign-in itself never is. */
+export function useLocked(): boolean {
+  const offline = useOffline()
+  const signedIn = useSignedIn()
+  return offline !== null && signedIn
+}
+
+const OFFLINE_HINT = 'Offline: nothing can be changed until the server can be reached.'
 
 /**
  * A button. Offline it is disabled (APP-20), unless it `worksOffline`: it changes nothing on the server, or only this device (signing out).
  */
 export function Button({ label, onPress, disabled: refused, worksOffline = false }: { label: string; onPress: () => void; disabled?: boolean; worksOffline?: boolean }) {
-  const offline = useOffline() !== null
+  const offline = useLocked()
   const disabled = refused || (offline && !worksOffline)
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
+      // VoiceOver says why it cannot be used (#63 review finding 6).
+      accessibilityHint={offline && !worksOffline ? OFFLINE_HINT : undefined}
       disabled={disabled}
       onPress={onPress}
       style={{ borderWidth: 2, borderRadius: 6, padding: 12, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}
@@ -135,7 +147,7 @@ export function Choice<T extends string>({ label, options, value, onChange }: { 
 /** An on-or-off setting, shown as a ticked or empty box with its name (APP-23). */
 export function Toggle({ label, value, onChange, disabled: refused }: { label: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   // Offline a switch is disabled too: some save as soon as they are switched (APP-20).
-  const offline = useOffline() !== null
+  const offline = useLocked()
   const disabled = refused || offline
   return (
     <Pressable role="switch" aria-checked={value} aria-disabled={disabled} disabled={disabled} accessibilityLabel={label} onPress={() => onChange(!value)} style={{ padding: 8 }}>

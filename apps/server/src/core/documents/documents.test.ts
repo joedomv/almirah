@@ -11,7 +11,7 @@ import { createDocuments, type DocumentTables } from './documents.ts'
 import { inflatingPdf, madeUpPdf } from './made-up-pdf.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
-type Listed = { documents: { id: string; name: string; type: string; private: boolean; state: string; source: string; pinned: boolean }[]; asVisibleToYou: boolean }
+type Listed = { documents: { id: string; name: string; type: string; private: boolean; state: string; source: string; pinned: boolean; hash: string; size: number }[]; asVisibleToYou: boolean }
 
 async function start() {
   const s = await startSignedIn()
@@ -353,6 +353,6 @@ test("the list gives each Document's SHA-256 and size, so a device can check the
   const s = await start()
   const pdf = await madeUpPdf('Made-up kept policy')
   await s.upload(s.signedIn, pdf, 'policy.pdf')
-  const [listed] = (await s.list(s.signedIn)).documents as unknown as { hash: string; size: number }[]
+  const [listed] = (await s.list(s.signedIn)).documents
   expect(listed).toEqual(expect.objectContaining({ hash: createHash('sha256').update(pdf).digest('hex'), size: pdf.length }))
 })

@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Home from '../../app/index'
 import { fakeFetch, settled } from '../../test-support'
-import { dropCopy, me, type Me } from '../api'
+import { endSession, me, type Me } from '../api'
 import { OfflineNotice } from './Offline'
 import { SessionProvider } from './session'
 
@@ -40,7 +40,7 @@ const shell = () =>
     </SessionProvider>,
   )
 
-beforeEach(() => dropCopy())
+beforeEach(() => endSession())
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
