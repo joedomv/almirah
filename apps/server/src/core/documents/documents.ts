@@ -37,11 +37,23 @@ export const documentTables: Record<string, Declaration> = {
   document: { owner: 'owner_id', private: 'private', example: { hash: 'e'.repeat(64), type: 'application/pdf', name: 'made-up.pdf', source: 'upload', added_at: 0 } },
 }
 
-/** The kinds of file kept, each known by its first bytes and its file name's extension. */
+const startsWith = (bytes: Uint8Array, at: number, expected: number[]) => expected.every((byte, i) => bytes[at + i] === byte)
+const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
+
+/**
+ * The kinds of file kept, each known by its first bytes, its file name's extension, and a bounded check that it is whole
+ * (review finding 12): a PNG's first chunk is its 13-byte IHDR and its last is IEND; a JPEG starts with SOI and ends with
+ * EOI. A PDF is checked by opening it, in its child process.
+ */
 const KINDS = [
-  { type: 'application/pdf', extensions: ['pdf'], magic: [0x25, 0x50, 0x44, 0x46, 0x2d] },
-  { type: 'image/png', extensions: ['png'], magic: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
-  { type: 'image/jpeg', extensions: ['jpg', 'jpeg'], magic: [0xff, 0xd8, 0xff] },
+  { type: 'application/pdf', extensions: ['pdf'], magic: [0x25, 0x50, 0x44, 0x46, 0x2d], whole: () => true },
+  {
+    type: 'image/png',
+    extensions: ['png'],
+    magic: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    whole: (b: Uint8Array) => b.length >= 8 + 25 + 12 && startsWith(b, 8, [0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]) && startsWith(b, b.length - 12, PNG_END),
+  },
+  { type: 'image/jpeg', extensions: ['jpg', 'jpeg'], magic: [0xff, 0xd8, 0xff], whole: (b: Uint8Array) => b.length >= 6 && b[b.length - 2] === 0xff && b[b.length - 1] === 0xd9 },
 ]
 
 /** A Document's file as an Area reads it: its bytes as kept, its state, and for an open PDF its text. Never a password. */
@@ -80,7 +92,8 @@ export interface Checked {
 /** The name a Member sees: the last part of what they sent, printable, never a path. */
 const nameOf = (sent: string, type: string) => {
   const last = sent.split(/[/\\]/).pop() ?? ''
-  const clean = last.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 200)
+  // Cut by characters, not UTF-16 units, so an emoji is never split; and any lone half of one is replaced (review finding 13).
+  const clean = [...last.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim()].slice(0, 200).join('')
   return clean || `document.${KINDS.find((k) => k.type === type)?.extensions[0] ?? 'bin'}`
 }
 
@@ -176,6 +189,7 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
       if (bytes.length > MAX_FILE) throw new Unfit('The file is larger than 25 MB.', 413)
       const kind = KINDS.find((k) => k.magic.every((byte, i) => bytes[i] === byte))
       if (!kind) throw new Unfit('Only PDF, PNG and JPEG files can be kept.')
+      if (!kind.whole(bytes)) throw new Unfit('The file is cut short or damaged.')
       const extension = /\.([^.]+)$/.exec(sentName)?.[1]?.toLowerCase()
       const claimed = claimedType.split(';')[0]?.trim().toLowerCase()
       if ((extension && !kind.extensions.includes(extension)) || (claimed && claimed !== 'application/octet-stream' && claimed !== kind.type)) {

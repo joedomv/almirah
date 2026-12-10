@@ -203,7 +203,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const attached: { bytes: Uint8Array; name: string; type: string }[] = []
     for (const attachment of attachmentsOf(message.payload)) {
       if (attachment.size > MAX_FILE) continue
-      attached.push({ bytes: await box.attachment(id, attachment.id), name: attachment.name, type: attachment.type })
+      const bytes = 'id' in attachment ? await box.attachment(id, attachment.id) : Buffer.from(attachment.data, 'base64url')
+      attached.push({ bytes, name: attachment.name, type: attachment.type })
     }
     // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database.
     const reading = body === undefined ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })

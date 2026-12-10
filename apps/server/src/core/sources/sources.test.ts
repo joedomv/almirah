@@ -651,3 +651,14 @@ test("a fetched message's attachments are kept as Documents, owned by the inbox'
   // The message itself is a Capture as before, beside one for each Document.
   expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'new'], ['document', 'review'], ['unmatched', 'new']])
 })
+
+test('an attachment Gmail delivers inline, in the part itself, is kept like one fetched by its id (review finding 11)', async () => {
+  const s = await start()
+  await s.track('hdfcbank.bank.in')
+  await s.connect(s.signedIn, ASHA)
+  const statement = await madeUpPdf('Made-up inline statement')
+  s.deliver(ASHA, { from: 'statements@hdfcbank.bank.in', subject: 'Made-up statement', attachments: [{ name: 'inline.pdf', type: 'application/pdf', bytes: statement, inline: true }] })
+  await s.work()
+  const documents = await s.visibility.scoped<any>(await viewerOf(s, ASHA)).selectFrom('document').select(['name', 'state']).execute()
+  expect(documents).toEqual([{ name: 'inline.pdf', state: 'open' }])
+})

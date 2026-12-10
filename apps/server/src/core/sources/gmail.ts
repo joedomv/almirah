@@ -126,9 +126,13 @@ export function textOf(part: MessagePart | undefined, mimeType: string): string 
   return undefined
 }
 
-/** Every attached file of a message, depth first: its name, its declared type, its size and the id to fetch it by. */
-export function attachmentsOf(part: MessagePart | undefined): { name: string; type: string; size: number; id: string }[] {
+/**
+ * Every attached file of a message, depth first: its name, its declared type, its size, and either the id to fetch it by
+ * or its bytes, base64url, when Gmail sends them in the part itself (MessagePartBody; review finding 11).
+ */
+export function attachmentsOf(part: MessagePart | undefined): ({ name: string; type: string; size: number } & ({ id: string } | { data: string }))[] {
   if (!part) return []
-  const own = part.filename && part.body?.attachmentId ? [{ name: part.filename, type: part.mimeType ?? '', size: part.body.size ?? 0, id: part.body.attachmentId }] : []
+  const file = { name: part.filename ?? '', type: part.mimeType ?? '', size: part.body?.size ?? 0 }
+  const own = !part.filename ? [] : part.body?.attachmentId ? [{ ...file, id: part.body.attachmentId }] : part.body?.data !== undefined ? [{ ...file, data: part.body.data }] : []
   return [...own, ...(part.parts ?? []).flatMap(attachmentsOf)]
 }

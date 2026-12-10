@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from 'node:zlib'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -262,4 +263,43 @@ test("a password whose check outlasts its Member's leaving is not kept (review f
   expect(left.status).toBe(200)
   expect(given.status).not.toBe(200)
   expect(await s.secrets.names(ravi)).toEqual([])
+})
+
+/** A one-pixel PNG, made here: signature, IHDR, IDAT and IEND, each chunk with its CRC. */
+const madeUpPng = () => {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(data.length)
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body))
+    return Buffer.concat([length, body, crc])
+  }
+  const header = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.from([0, 0]))), chunk('IEND', Buffer.alloc(0))])
+}
+
+test('a PNG or JPEG is kept only when it is whole: its signature, its first and its last part (review finding 12)', async () => {
+  const s = await start()
+  const png = madeUpPng()
+  expect((await s.upload(s.signedIn, png, 'pixel.png')).status).toBe(201)
+  expect((await s.upload(s.signedIn, png.subarray(0, 8), 'signature-only.png')).status).toBe(415)
+  expect((await s.upload(s.signedIn, png.subarray(0, png.length - 12), 'no-end.png')).status).toBe(415)
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9])
+  expect((await s.upload(s.signedIn, jpeg, 'tiny.jpg')).status).toBe(201)
+  expect((await s.upload(s.signedIn, jpeg.subarray(0, 3), 'start-only.jpg')).status).toBe(415)
+  expect((await s.upload(s.signedIn, jpeg.subarray(0, jpeg.length - 2), 'no-end.jpg')).status).toBe(415)
+})
+
+test('a long name is cut between characters, never inside one, so its download still works (review finding 13)', async () => {
+  const s = await start()
+  // 199 letters, then an emoji: two UTF-16 units across the 200th character.
+  const name = `${'a'.repeat(199)}\u{1F4C4}${'b'.repeat(10)}.pdf`
+  const { id }: { id: string } = await (await s.upload(s.signedIn, await madeUpPdf('Made-up long name'), name)).json()
+  const listed = (await s.list(s.signedIn)).documents[0]!.name
+  expect([...listed]).toHaveLength(200)
+  expect(listed.endsWith('\u{1F4C4}')).toBe(true)
+  const file = await s.app.request(`/api/documents/${id}/file`, s.signedIn())
+  expect(file.status).toBe(200)
+  expect(decodeURIComponent(file.headers.get('content-disposition')!.split("''")[1]!)).toBe(listed)
 })

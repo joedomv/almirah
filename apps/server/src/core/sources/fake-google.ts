@@ -33,8 +33,11 @@ export interface Delivery {
   labels?: string[]
   /** Epoch milliseconds. */
   date: number
-  /** Files attached, each fetched apart from the message (users.messages.attachments.get). */
-  attachments?: { name: string; type: string; bytes: Uint8Array }[]
+  /**
+   * Files attached, each fetched apart from the message (users.messages.attachments.get); with `inline`, its bytes are in
+   * the part itself (`body.data`), as Gmail may send a small one (MessagePartBody).
+   */
+  attachments?: { name: string; type: string; bytes: Uint8Array; inline?: boolean }[]
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -240,7 +243,8 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       // Like Gmail, an attachment's part names it and gives an id to fetch it by, never its bytes.
       const attachments = new Map((delivery.attachments ?? []).map((file, i) => [`made-up-attachment-${i}`, Buffer.from(file.bytes).toString('base64url')]))
       for (const [i, file] of (delivery.attachments ?? []).entries()) {
-        parts.push({ partId: String(2 + i), mimeType: file.type, filename: file.name, headers: [], body: { size: file.bytes.length, attachmentId: `made-up-attachment-${i}` } })
+        const body = file.inline ? { size: file.bytes.length, data: Buffer.from(file.bytes).toString('base64url') } : { size: file.bytes.length, attachmentId: `made-up-attachment-${i}` }
+        parts.push({ partId: String(2 + i), mimeType: file.type, filename: file.name, headers: [], body })
       }
       box.messages.push({
         id,
