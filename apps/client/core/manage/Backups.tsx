@@ -7,17 +7,18 @@ import { Body, Button, Field, Problem, Screen, Toggle, useNewest, useSubmit } fr
 /** Who can read a restored Snapshot (review finding 13): said before the password is set, and with how to restore. */
 const WHO_CAN_RESTORE = "A Snapshot holds every Member's records, Private ones included, and the master key: anyone with the backup password and access to a target can restore the whole Almirah."
 
-const when = (at: number | null) => (at === null ? null : new Date(at).toLocaleString())
+/** A time in the Almirah's time zone, named, so every device shows the same day (OPS-6). */
+const when = (at: number, timeZone: string) => `${new Date(at).toLocaleString(undefined, { timeZone })} (${timeZone})`
 
 /** How a target is doing, in words (APP-23, OPS-35). */
-export function TargetState({ target }: { target: Omit<BackupTarget, 'id' | 'folder'> }) {
-  const status = target.failing ? 'Failing for over a day' : target.failingSince !== null ? `Failing since ${when(target.failingSince)}` : 'Working'
+export function TargetState({ target, timeZone }: { target: Omit<BackupTarget, 'id' | 'folder'>; timeZone: string }) {
+  const status = target.failing ? 'Failing for over a day' : target.failingSince !== null ? `Failing since ${when(target.failingSince, timeZone)}` : 'Working'
   return (
     <>
       <Body>{status}</Body>
-      <Body>{target.lastSnapshotAt === null ? 'No snapshot yet' : `Last snapshot: ${when(target.lastSnapshotAt)}`}</Body>
-      <Body>{target.lastCopyAt === null ? 'No Document copied yet' : `Last Document copied: ${when(target.lastCopyAt)}`}</Body>
-      {target.checkedAt !== null && <Body>{target.missing ? `${target.missing} Documents missing from it at the last check; they are being sent again` : `Every Document was on it at the last check, ${when(target.checkedAt)}`}</Body>}
+      <Body>{target.lastSnapshotAt === null ? 'No snapshot yet' : `Last snapshot: ${when(target.lastSnapshotAt, timeZone)}`}</Body>
+      <Body>{target.lastCopyAt === null ? 'No Document copied yet' : `Last Document copied: ${when(target.lastCopyAt, timeZone)}`}</Body>
+      {target.checkedAt !== null && <Body>{target.missing ? `${target.missing} Documents missing from it at the last check; they are being sent again` : `Every Document was on it at the last check, ${when(target.checkedAt, timeZone)}`}</Body>}
     </>
   )
 }
@@ -73,7 +74,7 @@ export function Backups({ calls }: { calls: BackupCalls }) {
           <Body>
             {t.name}: {t.folder}
           </Body>
-          <TargetState target={t} />
+          <TargetState target={t} timeZone={status.timeZone} />
           <Button label={`Remove ${t.name}`} disabled={action.busy} onPress={() => change(() => calls.removeTarget(t.id))} />
         </View>
       ))}

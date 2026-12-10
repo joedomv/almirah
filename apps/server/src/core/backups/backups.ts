@@ -336,7 +336,7 @@ export async function scheduleBackups(jobs: Jobs, backups: Backups) {
 const fieldsOf = (body: unknown): Record<string, unknown> | undefined => (typeof body === 'object' && body !== null ? { ...body } : undefined)
 
 /** `/api/backups`: Manage → Backups (OPS-14 to OPS-16, APP-26). Only a Full Member manages backups (HH-29). */
-export function backupsRoutes({ core, db, visibility, secrets, backups }: { core: Core; db: Db; visibility: Visibility; secrets: Secrets; backups: Backups }) {
+export function backupsRoutes({ core, db, visibility, secrets, backups, timeZone }: { core: Core; db: Db; visibility: Visibility; secrets: Secrets; backups: Backups; timeZone: string }) {
   const passwordSet = async () => (await secrets.names(ALMIRAH)).includes(PASSWORD)
   return (
     new Hono<SignedIn<BackupTables>>()
@@ -358,7 +358,7 @@ export function backupsRoutes({ core, db, visibility, secrets, backups }: { core
         const isSet = await passwordSet()
         const almirah = await c.var.scoped.selectFrom('almirah').select('backups_later').executeTakeFirst()
         const state: BackupState = rows.length && isSet ? 'ready' : almirah?.backups_later ? 'later' : 'none'
-        return c.json({ state, passwordSet: isSet, targets }, 200)
+        return c.json({ state, passwordSet: isSet, targets, timeZone }, 200)
       })
       // APP-26: "later". Connecting a Source is allowed, and Home warns until backups are set up.
       .post('/later', async (c) => {

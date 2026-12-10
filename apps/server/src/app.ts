@@ -2,7 +2,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { sql } from 'kysely'
 import * as finance from './areas/finance/register.ts'
-import { createCore } from './core/core.ts'
+import { ALMIRAH_TIME_ZONE, createCore } from './core/core.ts'
 import { createDocuments, documentsRoutes, documentTables } from './core/documents/documents.ts'
 import { migrations as coreMigrations } from './core/db/migrations/index.ts'
 import type { Db } from './core/db/open.ts'
@@ -28,7 +28,7 @@ import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
 import { askRoutes, askTables, createAskRegistry } from './core/ask/ask.ts'
-import { notChecked, statusRoutes, type Release } from './core/status/status.ts'
+import { releaseOff, statusRoutes, type Release } from './core/status/status.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -59,11 +59,11 @@ export interface AppOptions {
   backups?: Backups
   /** The model each AI job uses (ASK-20). Left out, the default providers, with Ollama on this machine. */
   models?: Models
-  /** Whether a newer release exists (OPS-30). Left out, it is never checked: tests never reach GitHub. */
+  /** Whether a newer release exists (OPS-30). Left out, checks are off and GitHub is never contacted. */
   release?: (version: string) => Promise<Release>
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), release = notChecked, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), release = releaseOff, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
@@ -116,10 +116,10 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
     .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
-    .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
+    .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
-    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: noPricesYet }))
+    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: noPricesYet, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 

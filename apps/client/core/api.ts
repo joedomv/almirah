@@ -265,7 +265,7 @@ export { leaveInvite, openedInvite }
 /** A backup target as Manage → Backups shows it (OPS-14, OPS-35). Its rclone configuration is never sent back. */
 export type BackupTarget = { id: string; name: string; folder: string; lastSnapshotAt: number | null; lastCopyAt: number | null; failingSince: number | null; failing: boolean; checkedAt: number | null; missing: number | null }
 /** Where backups stand (APP-26), whether the password is set (OPS-16), and each target. */
-export type BackupStatus = { state: 'ready' | 'later' | 'none'; passwordSet: boolean; targets: BackupTarget[] }
+export type BackupStatus = { state: 'ready' | 'later' | 'none'; passwordSet: boolean; targets: BackupTarget[]; timeZone: string }
 
 /** Manage → Backups' server calls. Each change resolves to null, or the problem in words. */
 export interface BackupCalls {
