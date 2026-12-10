@@ -59,8 +59,9 @@ test.each([
 async function captured(s: World, fields: Record<string, unknown>) {
   const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
   const id = `made-up-capture-${Math.random()}`
-  await asha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert' })
-  const status = await asha.transaction((write) => capturing.route({ id, kind: 'finance.alert.made-up', personId: s.ashaPerson, fields: { ...upi!.fields, ...fields } }, write))
+  const all = { ...upi!.fields, ...fields }
+  await asha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(all) })
+  const status = await asha.transaction((write) => capturing.route({ id, kind: 'finance.alert.made-up', personId: s.ashaPerson, fields: all }, write))
   return { id, status }
 }
 
@@ -76,4 +77,59 @@ test('a Capture that names no account raises a Review item for its Member alone,
   expect(await s.get<Items>('/api/review', s.asRavi)).toEqual({ items: [] })
   expect(await s.seen(s.ashaPerson, 'transaction')).toEqual([])
   expect(await s.seen(s.ashaPerson, 'account')).toEqual([])
+})
+
+const decide = (s: World, id: string, body: unknown, as = s.signedIn) => s.app.request(`/api/finance/review/${id}`, as(json('POST', body)))
+
+test('deciding which Account an alert that names none is about makes its Transaction there, and the item goes; nobody else may decide it (TXN-9, APP-14)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  await captured(s, { identifier: null, amountMinor: 99_900, reference: '100000000077' })
+  const [item] = (await s.get<Items>('/api/review')).items
+  // Ravi sees the Account, but the item is not his: to him it does not exist.
+  expect((await decide(s, item!.id, { accountId: account }, s.asRavi)).status).toBe(404)
+  expect((await decide(s, item!.id, { accountId: 'made-up-missing' })).status).toBe(400)
+  expect((await decide(s, item!.id, { accountId: account })).status).toBe(200)
+  expect((await transactionsOf(s, account)).map((t) => t.amountMinor)).toEqual([99_900, 20_000])
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+/** Two payments of the same amount on one day, then an alert with no reference that could be either: a suspected duplicate. */
+async function duplicate(s: World) {
+  const account = await shared(s)
+  await s.arrives(changed({ reference: '100000000002' }))
+  const { status, id } = await captured(s, { reference: null })
+  expect(status).toBe('review')
+  const { items } = await s.get<Items>('/api/review')
+  expect(items).toEqual([{ id: expect.any(String), kind: 'finance.duplicate' }])
+  return { account, item: items[0]!.id, capture: id }
+}
+
+test('a Capture that two Transactions qualify for goes to Review as a suspected duplicate; the Member says which one it is (TXN-12)', async () => {
+  const s = await startWithAlerts()
+  const { account, item, capture } = await duplicate(s)
+  const [newer, older] = await transactionsOf(s, account)
+  expect((await decide(s, item, { accountId: account, transactionId: 'made-up-missing' })).status).toBe(400)
+  expect((await decide(s, item, { accountId: account, transactionId: older!.id })).status).toBe(200)
+  const after = await transactionsOf(s, account)
+  expect(after.find((t) => t.id === older!.id)!.captures).toContain(capture)
+  expect(after.find((t) => t.id === newer!.id)!.captures).toHaveLength(1)
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+test('or says it is a payment of its own, which makes a new Transaction (TXN-12)', async () => {
+  const s = await startWithAlerts()
+  const { account, item } = await duplicate(s)
+  expect((await decide(s, item, { accountId: account, transactionId: null })).status).toBe(200)
+  expect(await transactionsOf(s, account)).toHaveLength(3)
+})
+
+test('a Member can dismiss an item of theirs: the Capture is kept, set aside, and makes nothing (APP-14)', async () => {
+  const s = await startWithAlerts()
+  const { id } = await captured(s, { identifier: null })
+  const [item] = (await s.get<Items>('/api/review')).items
+  expect((await s.app.request(`/api/review/${item!.id}`, s.asRavi({ method: 'DELETE' }))).status).toBe(404)
+  expect((await s.app.request(`/api/review/${item!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+  expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ id, status: 'ignored' })])
 })

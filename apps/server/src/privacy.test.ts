@@ -49,7 +49,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined }
+type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[] }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -65,6 +65,10 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // The Account proposed from the alert in Asha's inbox, on the server that has it (TXN-8).
   'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
+  // Asha's two Review items, on the server that has them (APP-12): she decides one and dismisses the other.
+  'GET /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: undefined },
+  'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.ids.account }) },
+  'DELETE /api/review/:id': { path: (here: Here) => `/api/review/${here.reviews[1]}`, body: {} },
   'GET /api/finance/transactions': { path: (here: Here) => `/api/finance/transactions?accountId=${here.ids.account}`, body: undefined },
   // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
   'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
@@ -108,7 +112,22 @@ async function world(privateIds?: Record<string, string>) {
   await consentAs('asha@example.test')
   await s.app.request('/api/sources/gmail/confirm', s.signedIn({ method: 'POST' }))
   const alert = hdfcUpiDebit.fixtures[0]!
-  if (privateIds) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
+  if (privateIds) {
+    google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
+    // Two Private Accounts of Asha's, both named by "account ending 9915": two alerts for it each raise a Review item
+    // held for her alone (TXN-8, APP-12).
+    const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+    const asha = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
+    for (const name of ['Made-up second savings', 'Made-up third savings']) {
+      const id = newId()
+      await finance.insertInto('account').values({ id, name, kind: 'savings', institution: 'HDFC Bank', currency: 'INR', owner_id: asha, private: 1, in_totals: 1, proposed_for: null }).execute()
+      await finance.insertInto('account_identifier').values({ id: newId(), account_id: id, type: 'account', value: '9915', holder_id: null }).execute()
+    }
+    for (const reference of ['100000000011', '100000000012']) {
+      const text = alert.text!.replace('ending 9914', 'ending 9915').replace('no.: 100000000001', `no.: ${reference}`)
+      google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text, date: Date.parse('2026-03-04T09:59:00Z') })
+    }
+  }
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
@@ -152,7 +171,8 @@ async function world(privateIds?: Record<string, string>) {
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed } }
+  const reviews = (await db.selectFrom('review_item').select('id').where('person_id', '=', asha.personId).orderBy('id').execute()).map((row: { id: string }) => row.id)
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -332,6 +352,19 @@ test("Asha's proposed Account, its Transaction and its Capture reach Ravi, anoth
   for (const [key, answer] of Object.entries(ravis.with)) for (const id of ashasProposal) expect(answer.raw, key).not.toContain(id)
   // And she, whose inbox it came from, does confirm it in her own run.
   expect(Object.values(ashas).filter((answer) => answer.route === 'POST /api/finance/accounts/:id/confirm').map((answer) => answer.status)).toEqual([200])
+})
+
+test("Asha's Review items reach nobody else: not Ravi, a Full Member, in any answer, and not Meera (APP-12)", async () => {
+  expect(withPrivate.here.reviews).toHaveLength(2)
+  const items = await withPrivate.db.selectFrom('review_item').select(['id', 'capture_id']).where('id', 'in', withPrivate.here.reviews).execute()
+  const ids = items.flatMap((item) => [item.id, item.capture_id])
+  for (const [key, answer] of Object.entries(ravis.with)) for (const id of ids) expect(answer.raw, key).not.toContain(id)
+  // Not even were Meera her Guardian.
+  const meera = { personId: withPrivate.here.meera, role: 'full' as const, guardianOf: [withPrivate.asha.personId] }
+  expect(await withPrivate.visibility.scoped<any>(meera).selectFrom('review_item').select('id').where('id', 'in', withPrivate.here.reviews).execute()).toEqual([])
+  // She sees both, and decides one and dismisses the other in her own run.
+  expect(JSON.parse(ashas['GET /api/review']!.raw).items.map((item: { id: string }) => item.id)).toEqual(expect.arrayContaining(withPrivate.here.reviews))
+  expect(Object.values(ashas).filter((answer) => ['POST /api/finance/review/:id', 'DELETE /api/review/:id'].includes(answer.route)).map((answer) => answer.status).sort()).toEqual([200, 204])
 })
 
 test("the records are real: Asha's own answers and totals hold them, and Ravi's total is labelled", () => {

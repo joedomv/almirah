@@ -51,4 +51,4 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
 }
 
 export type { Capturing, NewCapture, Rule } from './sources/capturing.ts'
-export type { ReviewTables } from './review/review.ts'
+export { settled, type ReviewTables } from './review/review.ts'

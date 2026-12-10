@@ -4,7 +4,7 @@ import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped } from '../../core/visibility/visibility.ts'
-import { proposal, settle, type Tables } from './proposed.ts'
+import { decide, proposal, reviewView, settle, type Decision, type Tables } from './proposed.ts'
 import { accountKinds, type AccountKind } from './schema/tables.ts'
 
 // What is owed, so it counts against net worth (HLD-19).
@@ -92,6 +92,15 @@ function checkedConfirmation(body: unknown): string | Confirmation {
   if (edit.ownerId === undefined) return 'Set ownerId to a Person, or to null for the Almirah.'
   if (edit.private === undefined) return 'Say whether the Account is Private.'
   return { ...edit, name: edit.name, ownerId: edit.ownerId, private: edit.private }
+}
+
+/** APP-14: a decision on a Finance Review item: the Account it is about, and the Transaction it is, or null for a new one. */
+function checkedDecision(body: unknown): string | Decision {
+  const sent = fieldsOf(body)
+  if (typeof sent?.accountId !== 'string') return 'Say which Account it is about, as accountId.'
+  const { transactionId } = sent
+  if (transactionId !== undefined && transactionId !== null && typeof transactionId !== 'string') return 'Set transactionId to a Transaction, or to null for a new one.'
+  return transactionId === undefined ? { accountId: sent.accountId } : { accountId: sent.accountId, transactionId }
 }
 
 /** The columns an input sets. */
@@ -290,6 +299,25 @@ export function routes(core: Core) {
           captures: links.filter((link) => link.transaction_id === row.id).map((link) => link.capture_id),
         }))
         return c.json({ transactions }, 200)
+      },
+    )
+    // APP-14: Finance's view of one of the Viewer's Review items, and their decision on it. Anyone else's is answered as missing.
+    .get('/review/:id', async (c) => {
+      const view = await reviewView(c.var.scoped, c.var.viewer.personId, c.req.param('id'))
+      return view ? c.json(view, 200) : c.json({ error: 'There is no Review item of yours with that id.' }, 404)
+    })
+    .post(
+      '/review/:id',
+      validator('json', (body: unknown, c) => {
+        const decision = checkedDecision(body)
+        return typeof decision === 'string' ? c.json({ error: decision }, 400) : decision
+      }),
+      async (c) => {
+        const decision = c.req.valid('json')
+        const result = await written(c.var.scoped, {}, () => c.var.scoped.transaction((write) => decide(write, c.var.viewer.personId, c.req.param('id'), decision)))
+        if ('error' in result) return c.json({ error: result.error }, result.status)
+        if ('refused' in result.ok) return c.json({ error: result.ok.error }, result.ok.refused)
+        return c.json({ status: result.ok.ok }, 200)
       },
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.

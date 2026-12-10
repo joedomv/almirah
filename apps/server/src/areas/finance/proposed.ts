@@ -1,4 +1,4 @@
-import type { Capturing, NewCapture, ReviewTables } from '../../core/core.ts'
+import { settled, type Capturing, type NewCapture, type ReviewTables } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
@@ -73,7 +73,7 @@ const DAY = 24 * 60 * 60_000
 const shifted = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10)
 
 /** A Capture whose amount and date were read: one that can become a Transaction. */
-type Readable = NewCapture<AlertFields & { amountMinor: number; date: string }>
+type Readable = Omit<NewCapture<AlertFields & { amountMinor: number; date: string }>, 'kind'>
 
 /**
  * TXN-10, TXN-11: the Transactions a Capture would join, whatever Source it came from: on the same Account, of the same amount
@@ -93,13 +93,13 @@ const joinable = (write: Writer<Tables>, accountId: string, { amountMinor, direc
 
 /**
  * A Capture on its Account: it joins the one Transaction it matches (TXN-10), or makes a new provisional one.
- * More than one match is a suspected duplicate, for Review (TXN-12).
+ * More than one match is a suspected duplicate, for Review (TXN-12). `chosen` is a Member's decision: that Transaction, or (null) a new one.
  */
-async function place(write: Writer<Tables>, capture: Readable, account: { id: string; owner_id: string | null; holder_id: string | null }): Promise<'merged' | 'review'> {
+async function place(write: Writer<Tables>, capture: Readable, account: { id: string; owner_id: string | null; holder_id: string | null }, chosen?: string | null): Promise<'merged' | 'review'> {
   const { fields } = capture
-  const found = await joinable(write, account.id, fields)
+  const found = chosen === undefined ? (await joinable(write, account.id, fields)).map((t) => t.id) : chosen === null ? [] : [chosen]
   if (found.length > 1) return raise(write, capture, 'finance.duplicate')
-  let transactionId = found[0]?.id
+  let transactionId = found[0]
   if (!transactionId) {
     transactionId = newId()
     await write.insert('transaction', {
@@ -131,4 +131,82 @@ export async function settle(write: Writer<Tables>, account: { id: string; owner
     // Before, the Owner was the inbox's Member, so the Spender was too: only a Person as Owner changes it.
     await write.update('transaction', id, { account_id: account.id, spender_id: account.owner_id ?? spender_id })
   }
+}
+
+/** The Accounts a Capture of this Member's may go to: their own and the Almirah's, confirmed; or those its identifier names (TXN-8). */
+const routable = (write: Writer<Tables>, personId: string) =>
+  write
+    .selectFrom('account')
+    .select(['account.id', 'account.name', 'account.owner_id'])
+    .where('account.proposed_for', 'is', null)
+    .where((eb) => eb.or([eb('account.owner_id', '=', personId), eb('account.owner_id', 'is', null)]))
+    .orderBy('account.id')
+
+/** A Member's Finance Review item, with the fields of its Capture; undefined when they have no such item. */
+async function itemOf(write: Writer<Tables>, id: string) {
+  const item = await write
+    .selectFrom('review_item')
+    .innerJoin('capture', 'capture.id', 'review_item.capture_id')
+    .select(['review_item.id', 'review_item.capture_id', 'review_item.kind', 'capture.fields'])
+    .where('review_item.id', '=', id)
+    .executeTakeFirst()
+  const kind = reviewKinds.find((known) => known === item?.kind)
+  if (!item || !kind || item.fields === null) return undefined
+  const fields: AlertFields = JSON.parse(item.fields)
+  return { ...item, kind, fields }
+}
+
+/**
+ * What a Member is shown to decide an item (APP-14): the alert as read; the Accounts it may go to; and the Transactions it
+ * may be (TXN-12), on the Accounts its identifier names, or on any of those Accounts when it names none.
+ */
+export async function reviewView(write: Writer<Tables>, personId: string, id: string) {
+  const item = await itemOf(write, id)
+  if (!item) return undefined
+  const { fields } = item
+  const accounts = await routable(write, personId).execute()
+  const { amountMinor, date } = fields
+  const candidates = []
+  if (item.kind === 'finance.duplicate' && amountMinor !== null && date !== null) {
+    for (const account of await matching(write, personId, fields).execute()) {
+      for (const { id } of await joinable(write, account.id, { ...fields, amountMinor, date })) {
+        const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description']).where('id', '=', id).executeTakeFirstOrThrow()
+        candidates.push({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description })
+      }
+    }
+  }
+  return { id: item.id, kind: item.kind, fields, accounts: accounts.map(({ id, name }) => ({ id, name })), candidates }
+}
+
+/** The Accounts a Capture's identifier names among a Member's own and the Almirah's; with no identifier, all of those. */
+const matching = (write: Writer<Tables>, personId: string, fields: AlertFields) => {
+  const { identifier } = fields
+  if (!identifier) return routable(write, personId)
+  return routable(write, personId)
+    .where('account.institution', '=', fields.institution)
+    .where('account.id', 'in', write.selectFrom('account_identifier').select('account_id').where('type', '=', identifier.type).where('value', '=', identifier.value))
+}
+
+/** A Member's decision on a Finance Review item: the Account, and the Transaction it joins; null for a new one; left out for TXN-10 to decide. */
+export interface Decision {
+  accountId: string
+  transactionId?: string | null
+}
+
+/** Carries out a Member's decision on one of their Finance Review items (APP-14). It may raise a new item, for a suspected duplicate. */
+export async function decide(write: Writer<Tables>, personId: string, id: string, decision: Decision): Promise<{ refused: 400 | 404; error: string } | { ok: 'merged' | 'review' }> {
+  const item = await itemOf(write, id)
+  if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  const { amountMinor, date } = item.fields
+  if (amountMinor === null || date === null) return { refused: 400, error: "This alert's amount or date could not be read, so it can only be dismissed." }
+  const account = await routable(write, personId).where('account.id', '=', decision.accountId).executeTakeFirst()
+  if (!account) return { refused: 400, error: "There is no Account of yours or the Almirah's with that id." }
+  const capture = { id: item.capture_id, personId, fields: { ...item.fields, amountMinor, date } }
+  const { transactionId } = decision
+  if (typeof transactionId === 'string' && !(await joinable(write, account.id, capture.fields)).some((t) => t.id === transactionId)) {
+    return { refused: 400, error: 'That Transaction is not one this alert could be.' }
+  }
+  const status = await place(write, capture, { ...account, holder_id: null }, transactionId)
+  await settled(write, item, status)
+  return { ok: status }
 }

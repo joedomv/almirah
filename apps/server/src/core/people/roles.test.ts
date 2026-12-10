@@ -28,6 +28,8 @@ const ownThings: Record<string, string> = {
   'POST /api/finance/accounts': 'their own Accounts; the visibility rule refuses any other (HH-23a)',
   'PATCH /api/finance/accounts/:id': 'their own Accounts; the visibility rule refuses any other (HH-23a)',
   'POST /api/finance/accounts/:id/confirm': 'an Account proposed from their own inbox (TXN-8)',
+  'POST /api/finance/review/:id': 'a Review item meant for them, about their own Capture (APP-12)',
+  'DELETE /api/review/:id': 'a Review item meant for them, about their own Capture (APP-12)',
   'DELETE /api/devices/:id': 'their own devices (HH-10)',
   'POST /api/members/me/leave': 'their own login (HH-27)',
   'POST /api/sources/gmail/connect': 'their own Gmail (CAP-1, CAP-33)',
