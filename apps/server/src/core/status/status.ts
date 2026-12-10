@@ -99,6 +99,9 @@ export function statusRoutes({
       lastSnapshotAt: row.last_snapshot_at,
       lastCopyAt: row.last_copy_at,
       ...backups.failing(row),
+      // OPS-22: what the weekly check found missing.
+      checkedAt: row.checked_at,
+      missing: row.missing,
     }))
     // As Manage → Sources shows them, through the same rule: never the connection's errors, which are not kept.
     const connections = await c.var.scoped

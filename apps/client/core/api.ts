@@ -277,6 +277,14 @@ export interface BackupCalls {
   runNow(): Promise<string | null>
 }
 
+/** Manage → Status (OPS-30, OPS-35), as the server answers it. */
+export type Status = InferResponseType<ReturnType<typeof api>['api']['status']['$get'], 200>
+export async function loadStatus(): Promise<Status> {
+  const res = await api().api.status.$get()
+  if (!res.ok) throw new Error()
+  return res.json()
+}
+
 const done = async (res: { ok: boolean; json(): Promise<unknown> }, otherwise: string) => (res.ok ? null : ((await refusal(res)) ?? otherwise))
 export const backupCalls: BackupCalls = {
   load: async () => {

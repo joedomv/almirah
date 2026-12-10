@@ -10,7 +10,7 @@ const WHO_CAN_RESTORE = "A Snapshot holds every Member's records, Private ones i
 const when = (at: number | null) => (at === null ? null : new Date(at).toLocaleString())
 
 /** How a target is doing, in words (APP-23, OPS-35). */
-function TargetState({ target }: { target: BackupTarget }) {
+export function TargetState({ target }: { target: Omit<BackupTarget, 'id' | 'folder'> }) {
   const status = target.failing ? 'Failing for over a day' : target.failingSince !== null ? `Failing since ${when(target.failingSince)}` : 'Working'
   return (
     <>

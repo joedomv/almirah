@@ -4,7 +4,7 @@ import type { Me } from '../api'
 import { useMe } from '../shell/session'
 import { Body } from '../ui'
 
-// APP-15. Sections not built yet (Areas, Status) join this list as they arrive.
+// APP-15. Sections not built yet (Areas) join this list as they arrive.
 const sections = [
   { href: '/manage/people', label: 'People', limited: false },
   { href: '/manage/accounts', label: 'Accounts', limited: true },
@@ -15,6 +15,7 @@ const sections = [
   { href: '/manage/categories', label: 'Categories', limited: false },
   { href: '/manage/ai-models', label: 'AI models', limited: false },
   { href: '/manage/backups', label: 'Backups', limited: false },
+  { href: '/manage/status', label: 'Status', limited: false },
 ] as const
 
 /** Manage's list of sections: a Limited Member sees only those they can use (APP-15), and who their Guardians are (HH-19). */
