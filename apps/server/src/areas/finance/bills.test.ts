@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { capturing } from './proposed.ts'
 
 // Bills and their Cycles: CAT-16 to CAT-29, acceptance 7 to 10 and 12 of the Categories spec.
 
@@ -73,3 +75,41 @@ test.each([
   expect((await bills(s))[0]!.cycles[0]!.status).toBe(status)
 })
 
+
+/** The Almirah's HDFC account ending 9914, confirmed from Asha's first alert; and the Payee that alert paid. */
+async function shared(s: World) {
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  const accountId = proposed[0]!.id
+  await s.app.request(`/api/finance/accounts/${accountId}/confirm`, s.signedIn(json('POST', { name: 'Made-up joint savings', ownerId: null, private: false })))
+  const { transactions } = await s.get<{ transactions: { payee: { id: string } | null }[] }>(`/api/finance/transactions?accountId=${accountId}`)
+  return { accountId, payeeId: transactions[0]!.payee!.id }
+}
+
+let references = 100000000200
+/** A Capture that arrived in Asha's inbox with these fields, routed as the fetch job routes one (CAP-16). */
+async function captured(s: World, fields: Record<string, unknown>, kind = 'finance.alert.made-up') {
+  const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const id = `made-up-capture-${Math.random()}`
+  const all = { ...hdfcUpiDebit.fixtures[0]!.fields, reference: String(references++), ...fields }
+  await asha.insert('capture', { id, kind, person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(all) })
+  return asha.transaction((write) => capturing.route({ id, kind, personId: s.ashaPerson, fields: all }, write))
+}
+
+test.each([
+  ['four days after the due date, 10% above', false, '2026-12-24', 110_000, 'paid'],
+  ['four days before, 20% below', false, '2026-12-16', 80_000, 'paid'],
+  ['six days after', false, '2026-12-26', 100_000, 'overdue'],
+  ['21% above', false, '2026-12-20', 121_000, 'overdue'],
+  ['four days after, 10% above, on a fixed Bill', true, '2026-12-24', 110_000, 'overdue'],
+  ['on the day, the exact amount, on a fixed Bill', true, '2026-12-20', 100_000, 'paid'],
+])('a payment to the Bill\'s Payee %s (fixed: %s, on %s, %i paise): the Cycle is %s (CAT-24, acceptance 9)', async (_what, fixed, date, amountMinor, status) => {
+  const s = await startWithAlerts()
+  const { accountId, payeeId } = await shared(s)
+  await added(s, accountId, { payeeId, expectedMinor: 100_000, fixed })
+  await captured(s, { amountMinor, date })
+  s.clock.now = Date.parse('2026-12-28T10:00:00Z')
+  const [cycle] = (await bills(s))[0]!.cycles
+  expect(cycle!.status).toBe(status)
+  expect(cycle!.transactionId === null).toBe(status !== 'paid')
+})

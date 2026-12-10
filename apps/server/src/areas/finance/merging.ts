@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { paying } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
@@ -136,7 +137,10 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
   // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
   const refunded = paired === 'none' ? await refund(write, transactionId) : 'none'
-  return categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
+  const status = await categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
+  // CAT-24: the Cycle it pays, if any.
+  await paying(write, transactionId)
+  return status
 }
 
 /** CAT-7 to CAT-10: its Category is chosen again; a large suggestion waits in Review, once. Returns the status for its Capture. */

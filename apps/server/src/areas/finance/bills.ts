@@ -39,3 +39,48 @@ export function nextDue(date: string, { every, every_days }: Schedule): string {
 export async function firstCycle(write: Writer<Tables>, bill: { id: string; expected_minor: number }, dueOn: string) {
   await write.insert('cycle', { id: newId(), bill_id: bill.id, due_on: dueOn, expected_minor: bill.expected_minor, status: 'open', transaction_id: null })
 }
+
+/** CAT-24: a payment counts for a Cycle within five days of its due date. */
+export const MATCH_DAYS = 5
+
+/** CAT-24: within 20% of the expected amount; exactly it for a fixed Bill. */
+const amountFits = (amountMinor: number, cycle: { expected_minor: number; fixed: number }) =>
+  cycle.fixed === 1 ? amountMinor === cycle.expected_minor : 5 * Math.abs(amountMinor - cycle.expected_minor) <= cycle.expected_minor
+
+/**
+ * CAT-24: the open Cycles of the confirmed Bills a Transaction may pay: on its Account, to its Payee, within five days of
+ * the due date and near the expected amount. A Cycle a Member settled, or one already paid, is never a candidate (CAT-26).
+ */
+async function payable(write: Writer<Tables>, t: Pick<Tables['transaction'], 'account_id' | 'on_date' | 'amount_minor' | 'direction' | 'payee_id'>) {
+  if (t.direction !== 'debit') return []
+  const open = await write
+    .selectFrom('cycle')
+    .innerJoin('bill', 'bill.id', 'cycle.bill_id')
+    .select(['cycle.id', 'cycle.expected_minor', 'bill.fixed', 'bill.payee_id'])
+    .where('bill.status', '=', 'confirmed')
+    .where('bill.account_id', '=', t.account_id)
+    .where('cycle.status', '=', 'open')
+    .where('cycle.due_on', '>=', shifted(t.on_date, -MATCH_DAYS))
+    .where('cycle.due_on', '<=', shifted(t.on_date, MATCH_DAYS))
+    .orderBy('cycle.due_on')
+    .execute()
+  return open.filter((cycle) => cycle.payee_id !== null && cycle.payee_id === t.payee_id && amountFits(t.amount_minor, cycle))
+}
+
+/**
+ * CAT-24: marks the one Cycle a Transaction pays as paid by it. What code had marked paid by it before is opened again
+ * first, so a Transaction that changed (merged, paired as a Transfer) is matched afresh; a Member's choice stays (CAT-26).
+ * Returns `ambiguous` when more than one Cycle fits, for the caller to ask a Member.
+ */
+export async function paying(write: Writer<Tables>, transactionId: string): Promise<'paid' | 'none' | 'ambiguous'> {
+  const t = await write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'amount_minor', 'direction', 'payee_id']).where('id', '=', transactionId).executeTakeFirst()
+  if (!t) return 'none'
+  const marked = await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', '=', t.id).execute()
+  if (marked.some((cycle) => cycle.set_by === 'member')) return 'paid'
+  for (const cycle of marked) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null })
+  const fits = await payable(write, t)
+  if (fits.length > 1) return 'ambiguous'
+  if (!fits[0]) return 'none'
+  await write.update('cycle', fits[0].id, { status: 'paid', transaction_id: t.id })
+  return 'paid'
+}
