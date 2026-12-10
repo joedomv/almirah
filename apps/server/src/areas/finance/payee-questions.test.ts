@@ -142,7 +142,7 @@ test('a person paid again on a later day, while their question is open, is still
 
 test('a payment to a person that turns out to be a Transfer is no longer asked about (CAT-6, CAT-13)', async () => {
   const s = await startWithAlerts()
-  await savings(s)
+  const account = await savings(s)
   await s.arrives(paid({ to: 'AARAV MEHTA', amount: '28,750.40', date: '21-11-26' }))
   expect(await questionsOf(s)).toHaveLength(1)
   // The card's alert of the same payment arrives: its Account is confirmed, and the two are paired by the rule (TXN-18).
@@ -150,6 +150,12 @@ test('a payment to a person that turns out to be a Transfer is no longer asked a
   const card = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
   await s.app.request(`/api/finance/accounts/${card}/confirm`, s.signedIn(json('POST', { name: 'Made-up card', ownerId: s.ashaPerson, private: false })))
   expect(await questionsOf(s)).toEqual([])
+  // Asha unlinks it: a payment to a person again, back in People, and asked about (review finding 7).
+  const { transactions } = await s.get<{ transactions: { description: string; transfer: { id: string } | null }[] }>(`/api/finance/transactions?accountId=${account}`)
+  const transfer = transactions.find((t) => t.description === 'AARAV MEHTA')!.transfer!
+  expect((await s.app.request(`/api/finance/transfers/${transfer.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await categoriesTo(s, account, 'AARAV MEHTA')).toEqual(['Uncategorised › People'])
+  expect((await questionsOf(s)).flatMap((i) => i.questions.map((q) => q.payee.name))).toEqual(['Aarav Mehta'])
 })
 
 test("a payment that pays a Bill's Cycle is not asked about, nor one a Member links to a Cycle (CAT-13, CAT-24, CAT-26)", async () => {

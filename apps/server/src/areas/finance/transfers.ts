@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import { Refused, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { repaid } from './bills.ts'
 import { counterpartyOf } from './counterparty.ts'
+import { categorised } from './merging.ts'
 import { shifted } from './parsers/alert.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import type { AccountKind, Tables } from './schema/tables.ts'
@@ -274,9 +275,11 @@ export async function unlink(write: Writer<Tables>, id: string) {
   const transfer = await write.selectFrom('transfer').select(['debit_id', 'credit_id']).where('id', '=', id).executeTakeFirst()
   if (!transfer) return false
   await write.delete('transfer', id)
-  await decidedBy(write, [{ id: transfer.debit_id }, ...(transfer.credit_id ? [{ id: transfer.credit_id }] : [])])
-  // CAT-24: two payments now, each matched again.
-  await repaid(write, [transfer.debit_id, ...(transfer.credit_id ? [transfer.credit_id] : [])])
+  const legs = [transfer.debit_id, ...(transfer.credit_id ? [transfer.credit_id] : [])]
+  await decidedBy(write, legs.map((leg) => ({ id: leg })))
+  // Two payments now, each with its Category again (CAT-6, review finding 7), and each matched again (CAT-24).
+  for (const leg of legs) await categorised(write, leg)
+  await repaid(write, legs)
   return true
 }
 
