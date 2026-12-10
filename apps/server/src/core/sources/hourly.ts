@@ -62,13 +62,27 @@ function mailOf(raw: string) {
   return { from: line('From'), subject: line('Subject'), date: Date.parse(line('Date')), text: bodyOf(/<[a-z!]/i.test(body) ? { from: '', html: body } : { from: '', text: body }) }
 }
 
-/** The JSON object in a model's answer, or undefined. What it holds is checked by the Area (CAP-22). */
-function answerOf(text: string): unknown {
+/**
+ * A model's answer as exactly one JSON object (a Markdown code fence around it allowed) whose fields are all among `keys`,
+ * each a string of at most 200 characters or null; anything else is no answer (review finding 9). What the values say is
+ * checked by the Area (CAP-22).
+ */
+export function answerOf(text: string, keys: readonly string[]): Record<string, string | null> | undefined {
+  const trimmed = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, '$1')
+  if (trimmed.length > 4000 || !trimmed.startsWith('{')) return undefined
+  let parsed: unknown
   try {
-    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+    parsed = JSON.parse(trimmed)
   } catch {
     return undefined
   }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+  const answer: Record<string, string | null> = {}
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!keys.includes(key) || (value !== null && (typeof value !== 'string' || value.length > 200))) return undefined
+    answer[key] = value
+  }
+  return answer
 }
 
 const VERDICT = 'You sort the email a family receives from banks and other financial senders, by its sender and subject alone. Answer with one word: "read" if such an email may report a payment, a transaction, a balance, a statement or a bill; "ignore" if not.'
@@ -110,8 +124,8 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword')
     if (!verdict) {
       // Step 3: From and Subject only, the subject as the table keys it (masked, no digits or names).
-      const { text } = await models.ask('parse-fallback', { system: VERDICT, prompt: `From: ${sender}\nSubject: ${subject}` })
-      const said = /^\W*(read|ignore)\b/i.exec(text)?.[1]?.toLowerCase()
+      const { text, complete } = await models.ask('parse-fallback', { system: VERDICT, prompt: `From: ${sender}\nSubject: ${subject}` })
+      const said = complete ? /^\W*(read|ignore)\W*$/i.exec(text)?.[1]?.toLowerCase() : undefined
       if (said !== 'read' && said !== 'ignore') return log('A model gave no verdict for a subject; its mail waits for the next run.')
       verdict = await remember(sender, subject, said, 'model')
     }
@@ -125,13 +139,13 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log }
     if (!area || !extraction) return
     // Step 4: the body, masked (ASK-16), and the day it came, so the model can write the year.
     const sent = Number.isNaN(mail.date) ? 'unknown' : new Date(mail.date).toISOString().slice(0, 10)
-    const { text, model } = await models.ask('parse-fallback', { system: extraction.ask, prompt: `Received: ${sent}\n\n${masked(mail.text)}` })
+    const { text, model, complete } = await models.ask('parse-fallback', { system: extraction.ask, prompt: `Received: ${sent}\n\n${masked(mail.text)}` })
     await db.updateTable('subject_verdict').set((eb) => ({ extracted: eb('extracted', '+', 1) })).where('id', '=', verdict.id).execute()
     await db.transaction().execute(async (trx) => {
       const write = visibility.writerIn<Tables>(viewer, trx)
       // The Area's own tables, as the same Member, in the same transaction.
       const areaWrite = visibility.writerIn(viewer, trx)
-      const fields = await extraction.check(answerOf(text), { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
+      const fields = await extraction.check(complete ? answerOf(text, extraction.answers) : undefined, { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
       await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: `model:${model}`, verdict_id: verdict.id })
       const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, areaWrite)
       await write.update('capture', capture.id, { status })

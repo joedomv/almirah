@@ -56,7 +56,10 @@ export interface Extraction<F, DB> {
   kind: string
   /** The instructions the model is given, with the body (masked) as its prompt. */
   ask: string
-  check(answer: unknown, message: { text: string; date: number; personId: string }, write: Writer<DB>): Promise<F>
+  /** The fields the answer may have, each a string or null. An answer with any other is no answer (review finding 9). */
+  answers: readonly string[]
+  /** `answer` is undefined when the model gave none that fits `answers`: the fields must then send the Capture to Review. */
+  check(answer: Record<string, string | null> | undefined, message: { text: string; date: number; personId: string }, write: Writer<DB>): Promise<F>
 }
 
 /** A message as the rules see it: its From header, and its text/plain body, else its HTML one. */

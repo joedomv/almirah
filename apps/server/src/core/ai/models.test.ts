@@ -42,14 +42,14 @@ const LOCAL_ONLY = { model: 'ollama:qwen3', localOnly: true, fallback: null }
 test('with nothing set, the Parse fallback job asks Haiku 5.5 on Anthropic, with the Almirah\'s Anthropic key (ASK-20, ASK-25)', async () => {
   const s = await start()
   await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
-  expect(await s.ask()).toEqual({ text: 'read', model: 'anthropic:claude-haiku-5-5' })
+  expect(await s.ask()).toEqual({ text: 'read', model: 'anthropic:claude-haiku-5-5', complete: true })
   expect(s.hosts).toEqual(['api.anthropic.com'])
 })
 
 test('a job uses the model set for it, written provider:model (ASK-20)', async () => {
   const s = await start(() => Response.json({ id: 'x', object: 'chat.completion', created: 0, model: 'qwen3', choices: [{ index: 0, message: { role: 'assistant', content: 'ignore' }, finish_reason: 'stop' }] }))
   await s.models.set('parse-fallback', { model: 'ollama:qwen3', localOnly: true, fallback: null })
-  expect(await s.ask()).toEqual({ text: 'ignore', model: 'ollama:qwen3' })
+  expect(await s.ask()).toEqual({ text: 'ignore', model: 'ollama:qwen3', complete: true })
   expect(s.hosts).toEqual(['ollama.example.test:11434'])
 })
 
@@ -74,7 +74,7 @@ test('a local model that is down falls back to a cloud one only when a fallback 
   await expect(s.ask()).rejects.toThrow(Unavailable)
   expect(s.hosts.includes('api.anthropic.com')).toBe(false)
   await s.models.set('parse-fallback', { model: 'ollama:qwen3', localOnly: false, fallback: 'anthropic:claude-haiku-5-5' })
-  expect(await s.ask()).toEqual({ text: 'read', model: 'anthropic:claude-haiku-5-5' })
+  expect(await s.ask()).toEqual({ text: 'read', model: 'anthropic:claude-haiku-5-5', complete: true })
 })
 
 test('a cloud provider with no key set is unavailable, and is never called (CAP-25)', async () => {
@@ -125,4 +125,10 @@ test('a request to OpenAI asks it not to store the response (review finding 3)',
   await expect(s.ask()).rejects.toThrow(Unavailable)
   expect(s.hosts).toEqual(['api.openai.com'])
   expect(JSON.parse(s.requests[0]!.body)).toMatchObject({ store: false })
+})
+
+test('a reply larger than any answer needs is refused before it is parsed (review finding 9)', async () => {
+  const s = await start(() => Response.json({ ...ANSWER, content: [{ type: 'text', text: 'read '.repeat(100_000) }] }))
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await expect(s.ask()).rejects.toThrow(Unavailable)
 })

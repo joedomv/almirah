@@ -26,6 +26,10 @@ export interface Provider {
   make(): Promise<{ languageModel(id: string): LanguageModel } | undefined>
 }
 
+/** The most a reply may be, in tokens, and how long one request may take (review findings 9 and 10). */
+export const MAX_OUTPUT_TOKENS = 1000
+export const REQUEST_MS = 30_000
+
 /** No model the job may use answered. Its work waits for the next run (CAP-25, ASK-21). */
 export class Unavailable extends SafeError {}
 
@@ -80,8 +84,11 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
       const row = { model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback }
       await db.insertInto('ai_job').values({ id: job, ...row }).onConflict((oc) => oc.column('id').doUpdateSet(row)).execute()
     },
-    /** One answer from the job's model, else its fallback; `model` is the `provider:model` that gave it. Throws `Unavailable` when none may answer. */
-    async ask(job: Job, { system, prompt }: { system: string; prompt: string }): Promise<{ text: string; model: string }> {
+    /**
+     * One answer from the job's model, else its fallback; `model` is the `provider:model` that gave it, and `complete` false
+     * when the reply was cut off (treat it as no answer). Throws `Unavailable` when none may answer.
+     */
+    async ask(job: Job, { system, prompt }: { system: string; prompt: string }): Promise<{ text: string; model: string; complete: boolean }> {
       const { model, localOnly, fallback } = await settingOf(job)
       for (const name of fallback ? [model, fallback] : [model]) {
         const [providerName = '', ...id] = name.split(':')
@@ -92,8 +99,16 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
         if (!made) continue
         try {
           // OpenAI keeps a response for later unless told not to (review finding 3).
-          const { text } = await generateText({ model: made.languageModel(id.join(':')), system, prompt, maxRetries: 0, providerOptions: { openai: { store: false } } })
-          return { text, model: name }
+          const { text, finishReason } = await generateText({
+            model: made.languageModel(id.join(':')),
+            system,
+            prompt,
+            maxRetries: 0,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
+            abortSignal: AbortSignal.timeout(REQUEST_MS),
+            providerOptions: { openai: { store: false } },
+          })
+          return { text, model: name, complete: finishReason === 'stop' }
         } catch {
           // Down, refused or over its limits: the next model, if any.
         }

@@ -30,9 +30,9 @@ export const extraction: Extraction<AlertFields, Tables> = {
     '"last4": the last four digits of the account or card it names, "date": the day of the payment as YYYY-MM-DD,',
     '"direction": "debit" or "credit", "description": the other party as written}. Use null for anything the email does not say.',
   ].join(' '),
+  answers: ['amount', 'last4', 'date', 'direction', 'description'],
   async check(answer, { text, date: sent, personId }, write) {
-    const said: Record<string, unknown> = typeof answer === 'object' && answer !== null && !Array.isArray(answer) ? { ...answer } : {}
-    const { amount, last4, date, direction, description } = said
+    const { amount, last4, date, direction, description } = answer ?? {}
     const accounts = typeof last4 === 'string' && /^\d{4}$/.test(last4) && verbatim(text, last4) ? await known(write, personId, last4) : []
     const account = new Set(accounts.map((a) => a.id)).size === 1 ? accounts[0] : undefined
     const readable = direction === 'debit' || direction === 'credit'

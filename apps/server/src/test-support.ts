@@ -99,23 +99,27 @@ export const jsonInit = (method: string, body?: unknown): RequestInit => ({ meth
 /**
  * A fake model, behind the AI SDK's own model interface, as the `fake:model` of a provider of that name. Asked for a verdict
  * (its prompt names a Subject) it answers `verdict`; asked to extract, `extraction` as JSON, or the text given. `prompts`
- * holds every request it was sent, whole; `down` makes it fail like a model that cannot be reached (CAP-25).
+ * holds every request it was sent, whole, and `calls` the options of each; `down` makes it fail like a model that cannot be
+ * reached (CAP-25); `finish` is how its replies end (`length`: cut off at the token limit).
  */
 export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; extraction?: unknown }, local = true) {
-  const fake: { prompts: string[]; down: boolean; extraction: unknown; provider: Provider } = {
+  const fake: { prompts: string[]; calls: { maxOutputTokens?: number; abortSignal?: AbortSignal }[]; down: boolean; finish: 'stop' | 'length'; extraction: unknown; provider: Provider } = {
     prompts: [],
+    calls: [],
     down: false,
+    finish: 'stop',
     /** What it answers when asked to extract; a test may change it between runs. */
     extraction,
     provider: { local, make: async () => ({ languageModel: () => model }) } satisfies Provider,
   }
   const model: MockLanguageModelV4 = new MockLanguageModelV4({
-    doGenerate: async ({ prompt }) => {
+    doGenerate: async ({ prompt, maxOutputTokens, abortSignal }) => {
       const sent = JSON.stringify(prompt)
       fake.prompts.push(sent)
+      fake.calls.push({ maxOutputTokens, abortSignal })
       if (fake.down) throw new Error('The made-up model is down.')
       const text: string = sent.includes('Subject: ') ? verdict : typeof fake.extraction === 'string' ? fake.extraction : JSON.stringify(fake.extraction)
-      return { content: [{ type: 'text', text }], finishReason: { unified: 'stop', raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }
+      return { content: [{ type: 'text', text }], finishReason: { unified: fake.finish, raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }
     },
   })
   return fake
