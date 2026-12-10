@@ -171,3 +171,23 @@ test("leaving keeps a file another Member's Document still names (HH-28, CAP-32)
   expect((await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha } })).status).toBe(200)
   expect(existsSync(fileOf(f, hash))).toBe(true)
 })
+
+test("a PDF handed to a new Owner is opened again with the new Owner's passwords: one the leaver's password opened waits for theirs, in Review (review finding 9)", async () => {
+  const f = await family()
+  const locked = await madeUpPdf('Made-up shared locked statement', { password: 'made-up-pass', cipher: 'AES-128' })
+  const plain = await madeUpPdf('Made-up shared plain statement')
+  const lockedId = await upload(f, f.asRavi, locked, 'locked.pdf', false)
+  const plainId = await upload(f, f.asRavi, plain, 'plain.pdf', false)
+  await f.call(f.asRavi, '/api/documents/passwords', send('POST', { password: 'made-up-pass' }))
+  const { body } = await f.archive(f.asRavi)
+  const left = await f.leave(f.asRavi, { digest: body.digest, owners: { [f.wallet]: f.ids.asha, [lockedId]: f.ids.asha, [plainId]: f.ids.asha } })
+  expect(left.status).toBe(200)
+  const states = Object.fromEntries((await f.call(f.asAsha, '/api/documents')).body.documents.map((d: any) => [d.name, d.state]))
+  expect(states).toEqual({ 'locked.pdf': 'locked', 'plain.pdf': 'open' })
+  // Each has a Capture of Asha's again, and the locked one asks her for its password.
+  expect((await f.rows('capture')).filter((c: any) => c.kind === 'document').map((c: any) => [c.document_id, c.person_id, c.status]).sort()).toEqual(
+    [[lockedId, f.ids.asha, 'review'], [plainId, f.ids.asha, 'new']].sort(),
+  )
+  expect((await f.call(f.asAsha, '/api/review')).body.items.map((i: any) => i.kind)).toEqual(['document.needs-password'])
+  expect((await f.call(f.asAsha, '/api/documents/passwords', send('POST', { password: 'made-up-pass' }))).body).toEqual({ opened: 1 })
+})

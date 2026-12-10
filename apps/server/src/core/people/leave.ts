@@ -4,7 +4,7 @@ import { validator } from 'hono/validator'
 import type { Kysely } from 'kysely'
 import type { Core, SignedIn } from '../core.ts'
 import type { Db } from '../db/open.ts'
-import type { Documents } from '../documents/documents.ts'
+import type { Documents, State } from '../documents/documents.ts'
 import type { Declaration, Visibility, Writer } from '../visibility/visibility.ts'
 import { Refusal, stopBeingFull } from './routes.ts'
 
@@ -103,6 +103,10 @@ export function leaveRoutes({ core, db, visibility, documents }: { core: Core; d
         const { digest, owners } = c.req.valid('json')
         const leftAt = new Date(core.now()).toISOString()
         let deleted: string[] = []
+        // Each shared PDF's state for its new Owner, worked out before the transaction: opening a PDF takes a child process (review finding 9).
+        const pdfs = await c.var.scoped.selectFrom('document').select(['id', 'hash', 'owner_id']).where('owner_id', '=', viewer.personId).where('private', '=', 0).where('type', '=', 'application/pdf').execute()
+        const states = new Map<string, State>()
+        for (const pdf of pdfs) if (owners[pdf.id] !== undefined) states.set(pdf.id, await documents.stateFor(pdf.hash, owners[pdf.id] ?? null))
         try {
           await db.transaction().execute(async (trx) => {
             const write = visibility.writerIn<Any>(viewer, trx)
@@ -119,6 +123,12 @@ export function leaveRoutes({ core, db, visibility, documents }: { core: Core; d
               const declaration = core.declared()[record.table]
               const untyped: Kysely<Any> = trx
               if (declaration && ownedBy(declaration)) await untyped.updateTable(record.table).set({ [declaration.owner]: owner }).where('id', '=', record.id).execute()
+              if (record.table === 'document') {
+                const document = await trx.selectFrom('document').select(['id', 'name', 'source', 'type']).where('id', '=', record.id).executeTakeFirstOrThrow()
+                const state = document.type === 'application/pdf' ? states.get(record.id) : 'open'
+                if (!state) throw new Refusal(409, 'Your Documents changed while you were leaving. Try again.')
+                await documents.handOver(trx, document, owner, state)
+              }
             }
             // Records never handed to anyone else go with their Owner, such as a Gmail connection.
             for (const [table, declaration] of Object.entries(core.declared())) {

@@ -145,6 +145,26 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork() }: { dir:
       return opened.state === 'open' ? { type: document.type, bytes, state: 'open', text: opened.text ?? '' } : { type: document.type, bytes, state: opened.state }
     },
 
+    /** The state a kept PDF would have for `ownerId` (null: the Almirah, with no passwords): opened in a child process. */
+    async stateFor(hash: string, ownerId: string | null): Promise<State> {
+      return (await pdfs.open(await readFile(pathOf(hash)), ownerId ? await passwordsOf(ownerId) : [])).state
+    },
+
+    /**
+     * Inside a leaving Member's transaction, after the Document has a new Owner (HH-27): its state for that Owner, worked
+     * out beforehand with `stateFor`, and a Capture of theirs, with a Review item unless it is open, since the leaver's
+     * own Capture goes with their Private records (review finding 9). Written as the leaver hands it over, not as a Viewer.
+     */
+    async handOver(trx: Kysely<Database>, document: { id: string; name: string; source: 'upload' | 'gmail' }, ownerId: string | null, state: State) {
+      await trx.updateTable('document').set({ state }).where('id', '=', document.id).execute()
+      const captureId = newId()
+      await trx
+        .insertInto('capture')
+        .values({ id: captureId, kind: DOCUMENT, person_id: ownerId, private: ownerId ? 1 : 0, source: document.source, raw_text: document.name, document_id: document.id, status: state === 'open' ? 'new' : 'review' })
+        .execute()
+      if (state !== 'open') await trx.insertInto('review_item').values({ id: newId(), capture_id: captureId, person_id: ownerId, kind: reviewKind[state] }).execute()
+    },
+
     /** Deletes a file no Document names any more. */
     drop: (hash: string) => rmSync(pathOf(hash), { force: true }),
 
