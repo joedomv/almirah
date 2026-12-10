@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
-import { api } from '../../core/api'
-import { Body, Lock, Problem, Screen, size, useNewest } from '../../core/ui'
+import { api, refusal } from '../../core/api'
+import { Body, Button, Lock, Problem, Screen, size, useNewest, useSubmit } from '../../core/ui'
 import { money } from './money'
 import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
   account: { name: string; private: boolean; currency: string; balanceMinor: number | null; identifiers: { type: string; value: string }[] } | undefined
   people: { id: string; name: string }[]
-  transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string }[]
+  transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[] }[]
 }
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -18,6 +18,9 @@ export function Account({ id }: { id: string }) {
   const [loaded, setLoaded] = useState<Loaded>()
   const [problem, setProblem] = useState<string | null>(null)
   const newest = useNewest()
+  // Bumped after a merge is undone, so the Transactions load again.
+  const [version, setVersion] = useState(0)
+  const { busy, problem: refused, submit } = useSubmit()
 
   useEffect(() => {
     // Another Account: the last one's details go at once, and its answer, should it come late, is dropped.
@@ -28,10 +31,18 @@ export function Account({ id }: { id: string }) {
       return { account: (await a.json()).accounts.find((account) => account.id === id), people: (await p.json()).people, transactions: (await t.json()).transactions }
     })
     newest(answer, setLoaded, () => setProblem('The Account could not be loaded.'))
-  }, [id, newest])
+  }, [id, newest, version])
 
   const { account, people = [], transactions = [] } = loaded ?? {}
   const spender = (personId: string | null) => people.find((person) => person.id === personId)?.name ?? 'someone'
+  // TXN-15: the chosen alert leaves the Transaction for one of its own.
+  const unmerge = (transactionId: string, captureId: string) =>
+    submit(async () => {
+      const res = await api().api.finance.transactions[':id'].unmerge.$post({ param: { id: transactionId }, json: { captureId } })
+      if (!res.ok) return (await refusal(res)) ?? 'The merge could not be undone. Try again.'
+      setVersion((was) => was + 1)
+      return null
+    })
 
   return (
     <Screen title={account?.name ?? 'Account'}>
@@ -52,10 +63,15 @@ export function Account({ id }: { id: string }) {
             <Body>
               {t.date}. {t.description ?? 'No description'}. {t.direction === 'debit' ? 'Paid' : 'Received'} {money(t.amountMinor, t.currency)}. Spender: {spender(t.spenderId)}.{' '}
               {t.status === 'provisional' ? 'Provisional, from an alert.' : 'Confirmed by a statement.'}
+              {t.captures.length > 1 ? ` Merged from ${t.captures.length} alerts.` : ''}
             </Body>
+            {t.captures.slice(1).map((captureId, at) => (
+              <Button key={captureId} label={`Undo merge: make alert ${at + 2} of ${t.date}, ${money(t.amountMinor, t.currency)}, its own Transaction`} onPress={() => unmerge(t.id, captureId)} disabled={busy} />
+            ))}
           </View>
         ))}
       </View>
+      <Problem>{refused}</Problem>
       <Problem>{problem}</Problem>
     </Screen>
   )
