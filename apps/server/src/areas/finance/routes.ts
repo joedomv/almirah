@@ -254,34 +254,37 @@ export function routes(core: Core) {
       },
     )
     // TXN-16: an Account's Transactions, newest first. A proposed Account's only for the Member it is proposed to (TXN-7).
-    .get('/transactions', async (c) => {
-      const accountId = c.req.query('accountId')
-      if (!accountId) return c.json({ error: 'Say which Account, as ?accountId=.' }, 400)
-      const account = await c.var.scoped
-        .selectFrom('account')
-        .select('id')
-        .where('id', '=', accountId)
-        .where((eb) => eb.or([eb('proposed', '=', 0), eb('owner_id', '=', c.var.viewer.personId)]))
-        .executeTakeFirst()
-      if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
-      const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
-      const transactions = rows.map((row) => ({
-        id: row.id,
-        accountId: row.account_id,
-        date: row.on_date,
-        time: row.at_time,
-        amountMinor: row.amount_minor,
-        currency: row.currency,
-        direction: row.direction,
-        description: row.description,
-        spenderId: row.spender_id,
-        notes: row.notes,
-        status: row.status,
-        originalAmountMinor: row.original_amount_minor,
-        originalCurrency: row.original_currency,
-      }))
-      return c.json({ transactions }, 200)
-    })
+    .get(
+      '/transactions',
+      validator('query', (query, c) => (typeof query.accountId === 'string' && query.accountId ? { accountId: query.accountId } : c.json({ error: 'Say which Account, as ?accountId=.' }, 400))),
+      async (c) => {
+        const { accountId } = c.req.valid('query')
+        const account = await c.var.scoped
+          .selectFrom('account')
+          .select('id')
+          .where('id', '=', accountId)
+          .where((eb) => eb.or([eb('proposed', '=', 0), eb('owner_id', '=', c.var.viewer.personId)]))
+          .executeTakeFirst()
+        if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
+        const rows = await c.var.scoped.selectFrom('transaction').selectAll().where('account_id', '=', accountId).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
+        const transactions = rows.map((row) => ({
+          id: row.id,
+          accountId: row.account_id,
+          date: row.on_date,
+          time: row.at_time,
+          amountMinor: row.amount_minor,
+          currency: row.currency,
+          direction: row.direction,
+          description: row.description,
+          spenderId: row.spender_id,
+          notes: row.notes,
+          status: row.status,
+          originalAmountMinor: row.original_amount_minor,
+          originalCurrency: row.original_currency,
+        }))
+        return c.json({ transactions }, 200)
+      },
+    )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.
     .get('/net-worth', async (c) => {
