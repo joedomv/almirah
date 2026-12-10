@@ -27,12 +27,13 @@ export const capturing: Capturing<AlertFields, Tables> = {
   area: 'finance',
   rules,
   async route(capture, write) {
-    // CAP-19: an upcoming payment never makes a Transaction; it waits for its Bill (#52).
-    if (capture.kind.startsWith('finance.upcoming.')) return 'new'
     const { fields } = capture
     const { identifier, amountMinor, date } = fields
-    // TXN-9: an alert that names no account waits for a Member to pick one; one whose amount or date could not be read, for them to look at.
+    // CAP-16: an alert whose amount or date could not be read waits for a Member to look at it, an upcoming one too.
     if (amountMinor === null || date === null) return raise(write, capture, 'finance.unreadable')
+    // CAP-19: an upcoming payment never makes a Transaction; it waits for its Bill (#52).
+    if (capture.kind.startsWith('finance.upcoming.')) return 'new'
+    // TXN-9: an alert that names no account waits for a Member to pick one.
     if (!identifier) return raise(write, capture, 'finance.no-account')
     const matches = await write
       .selectFrom('account_identifier')

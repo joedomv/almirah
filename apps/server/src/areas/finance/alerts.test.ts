@@ -60,3 +60,12 @@ test('a one-time-password mail delivered again, without its label, is labelled a
   expect(s.google.fetched()).toEqual([first])
   expect(await ashas(s, 'capture')).toEqual([])
 })
+
+test('an upcoming notice whose due day does not exist, or whose amount is zero, goes to Review as unreadable, like any alert (CAP-16, CAP-19)', async () => {
+  const s = await startWithAlerts()
+  const [upcoming] = iciciSiUpcoming.fixtures
+  await s.arrives({ ...upcoming!, text: upcoming!.text!.replace('29/11/2026', '31/02/2026') })
+  await s.arrives({ ...upcoming!, text: upcoming!.text!.replace('INR 274.55', 'INR 0.00') })
+  expect((await ashas(s, 'capture')).map((c) => c.status)).toEqual(['review', 'review'])
+  expect(await s.get('/api/review')).toEqual({ items: [expect.objectContaining({ kind: 'finance.unreadable' }), expect.objectContaining({ kind: 'finance.unreadable' })] })
+})
