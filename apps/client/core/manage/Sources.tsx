@@ -25,6 +25,8 @@ interface Sender {
   addedBy: string | null
   builtIn: boolean
   subjects: Subject[]
+  /** Subjects other Members' inboxes had: a count, never their text (CAP-23). */
+  fromOthers: number
 }
 interface BuiltIn {
   name: string
@@ -218,12 +220,16 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
                     {t.subject}: {verdictOf(t)}
                     {t.needsRule ? ' Needs a rule.' : ''}
                   </Body>
-                  {t.decidedBy !== 'rule' && (
-                    <Button label={`${t.verdict === 'read' ? 'Ignore' : 'Read'} "${t.subject}"`} onPress={() => decide(t.id, t.verdict === 'read' ? 'ignore' : 'read')} disabled={busy} />
-                  )}
+                  {/* A rule reads its own alerts whatever this says; for a rule's subject it decides only mail no rule reads. */}
+                  <Button
+                    label={`${t.verdict === 'read' ? 'Ignore' : 'Read'} ${t.decidedBy === 'rule' ? 'mail no rule reads titled ' : ''}"${t.subject}"`}
+                    onPress={() => decide(t.id, t.verdict === 'read' ? 'ignore' : 'read')}
+                    disabled={busy}
+                  />
                 </View>
               ))}
             </View>
+            {s.fromOthers > 0 && <Body>{`And ${s.fromOthers} ${s.fromOthers === 1 ? 'subject' : 'subjects'} from other Members' mail.`}</Body>}
           </View>
         ))}
       </View>

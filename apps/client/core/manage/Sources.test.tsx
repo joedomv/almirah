@@ -176,7 +176,7 @@ test('each Tracked sender lists its subjects in words, flags one that needs a ru
     { id: 'v2', subject: 'an exclusive offer for <name>', verdict: 'ignore', decidedBy: 'keyword', needsRule: false },
     { id: 'v3', subject: 'you have done a upi txn', verdict: 'read', decidedBy: 'rule', needsRule: false },
   ]
-  const calls = server({ senders: [{ id: 's1', address: 'hdfcbank.bank.in', area: 'finance', addedBy: 'Asha Example', builtIn: true, subjects }] })
+  const calls = server({ senders: [{ id: 's1', address: 'hdfcbank.bank.in', area: 'finance', addedBy: 'Asha Example', builtIn: true, subjects, fromOthers: 2 }] })
   render(<Sources personId="p1" full open={() => {}} />)
   const list = await screen.findByRole('list', { name: 'Subjects from hdfcbank.bank.in' })
   expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
@@ -184,7 +184,10 @@ test('each Tracked sender lists its subjects in words, flags one that needs a ru
     expect.stringContaining('an exclusive offer for <name>: ignored.'),
     expect.stringContaining('you have done a upi txn: parsed by rule.'),
   ])
-  expect(within(list).queryByRole('button', { name: 'Ignore "you have done a upi txn"' })).toBeNull()
+  // A rule reads its alerts whatever the verdict; the verdict still decides that subject's mail no rule reads (review finding 13).
+  expect(within(list).getByRole('button', { name: 'Ignore mail no rule reads titled "you have done a upi txn"' })).toBeTruthy()
+  // Subjects other Members' inboxes had are a count, with no text (review finding 4).
+  expect(screen.getByText('And 2 subjects from other Members\' mail.')).toBeTruthy()
   fireEvent.click(within(list).getByRole('button', { name: 'Read "an exclusive offer for <name>"' }))
   expect(await screen.findByText(/an exclusive offer for <name>: read, set by a Member\./)).toBeTruthy()
   expect(calls).toContain('PATCH /api/sources/verdicts/v2 {"verdict":"read"}')
