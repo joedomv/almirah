@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
 import { Body, Button, Lock, Problem, Screen, size, useNewest, useSubmit } from '../../core/ui'
+import { CategoryPicker, type Category } from './CategoryPicker'
 import { money } from './money'
 import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
   account: { name: string; private: boolean; currency: string; balanceMinor: number | null; identifiers: { type: string; value: string }[] } | undefined
   people: { id: string; name: string }[]
-  transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[]; transfer: { id: string; otherId: string | null; toAccountId: string } | null; refundOf: string | null }[]
+  transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[]; transfer: { id: string; otherId: string | null; toAccountId: string } | null; refundOf: string | null; payee: { name: string } | null; category: { id: string; name: string; suggested: boolean } | null }[]
+  categories: Category[]
 }
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -26,14 +28,17 @@ export function Account({ id }: { id: string }) {
     // Another Account: the last one's details go at once, and its answer, should it come late, is dropped.
     setLoaded(undefined)
     setProblem(null)
-    const answer = Promise.all([api().api.finance.accounts.$get(), api().api.people.$get(), api().api.finance.transactions.$get({ query: { accountId: id } })]).then(async ([a, p, t]) => {
+    const answer = Promise.all([api().api.finance.accounts.$get(), api().api.people.$get(), api().api.finance.transactions.$get({ query: { accountId: id } }), api().api.finance.categories.$get()]).then(async ([a, p, t, c]) => {
       if (!a.ok || !p.ok || !t.ok) throw new Error()
-      return { account: (await a.json()).accounts.find((account) => account.id === id), people: (await p.json()).people, transactions: (await t.json()).transactions }
+      // Without the list, the Transactions still show; only changing a Category is not offered.
+      return { account: (await a.json()).accounts.find((account) => account.id === id), people: (await p.json()).people, transactions: (await t.json()).transactions, categories: c.ok ? (await c.json()).categories : [] }
     })
     newest(answer, setLoaded, () => setProblem('The Account could not be loaded.'))
   }, [id, newest, version])
 
-  const { account, people = [], transactions = [] } = loaded ?? {}
+  const { account, people = [], transactions = [], categories = [] } = loaded ?? {}
+  // The Transaction whose Category is being changed.
+  const [changing, setChanging] = useState<string>()
   const spender = (personId: string | null) => people.find((person) => person.id === personId)?.name ?? 'someone'
   // TXN-15: the chosen alert leaves the Transaction for one of its own.
   const unmerge = (transactionId: string, captureId: string) =>
@@ -52,6 +57,15 @@ export function Account({ id }: { id: string }) {
       setVersion((was) => was + 1)
       return null
     })
+
+  // CAT-9: a Member's Category, perhaps always for its Payee.
+  const categorise = async (transactionId: string, categoryId: string, always: boolean) => {
+    const res = await api().api.finance.transactions[':id'].$patch({ param: { id: transactionId }, json: { categoryId, always } })
+    if (!res.ok) return (await refusal(res)) ?? 'The Category could not be saved. Try again.'
+    setChanging(undefined)
+    setVersion((was) => was + 1)
+    return null
+  }
 
   return (
     <Screen title={account?.name ?? 'Account'}>
@@ -75,7 +89,11 @@ export function Account({ id }: { id: string }) {
               {t.captures.length > 1 ? ` Merged from ${t.captures.length} alerts.` : ''}
               {t.transfer ? ` Transfer ${t.direction === 'debit' ? 'to' : 'from'} another of your Accounts, so not spending.` : ''}
               {t.refundOf ? ' Refund of an earlier payment, so it reduces spending.' : ''}
+              {t.payee ? ` Payee: ${t.payee.name}.` : ''}
+              {t.transfer ? '' : t.category ? ` Category: ${t.category.name}${t.category.suggested ? ', suggested' : ''}.` : ' No Category.'}
             </Body>
+            {!t.transfer && categories.length > 0 && <Button label={`Change the Category of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => setChanging(t.id)} disabled={busy} />}
+            {changing === t.id && <CategoryPicker label={`Category of ${t.date}, ${money(t.amountMinor, t.currency)}`} categories={categories} current={t.category?.id ?? null} payee={t.payee?.name ?? null} save={(categoryId, always) => categorise(t.id, categoryId, always)} />}
             {t.transfer && <Button label={`Unlink the Transfer of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => unlink(t.transfer!.id)} disabled={busy} />}
             {t.captures.slice(1).map((captureId, at) => (
               <Button key={captureId} label={`Undo merge: make alert ${at + 2} of ${t.date}, ${money(t.amountMinor, t.currency)}, its own Transaction`} onPress={() => unmerge(t.id, captureId)} disabled={busy} />

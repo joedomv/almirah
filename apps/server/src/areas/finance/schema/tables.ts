@@ -48,6 +48,14 @@ export interface FinanceTables {
     member_set: Generated<string>
     /** For a refund: the purchase on the same Account it gives money back for (TXN-22). */
     refund_of: string | null
+    /** The cleaned-up counterparty (CAT-1); its raw name stays in `description` and on the Capture. */
+    payee_id: string | null
+    /** The alias it was named by: an alias is seen only through the Transactions that carry its raw name. */
+    alias_id: string | null
+    /** At most one (CAT-6); none on a Transfer. */
+    category_id: string | null
+    /** 1 while the Category is a model's suggestion (CAT-8). */
+    category_suggested: Generated<number>
   }
   transaction_capture: { id: string; transaction_id: string; capture_id: string }
   /** The Account a suspected duplicate is about, while its Review item waits (TXN-12). */
@@ -57,6 +65,26 @@ export interface FinanceTables {
    * into; its credit there once one is seen, null until then (TXN-19). `rule` linked them, or a `member` did (TXN-20).
    */
   transfer: { id: string; debit_id: string; credit_id: string | null; to_account_id: string; linked_by: 'rule' | 'member' }
+  /** The Almirah's two-level list (CAT-5): a group has no parent. `builtin` is a shipped Category's key (`builtin-categories.ts`). */
+  category: { id: string; name: string; parent_id: string | null; kind: 'expense' | 'income'; builtin: string | null }
+  /**
+   * CAT-1, CAT-3: `category_id` is the rule a Member set (CAT-7, CAT-9); `suggested_id` the model's Category for it (CAT-8).
+   * `held_for` is the Member whose Transaction made it. Kept apart by side: see `owner_id`.
+   */
+  payee: {
+    id: string
+    name: string
+    kind: 'person' | 'business' | 'unknown'
+    category_id: string | null
+    suggested_id: string | null
+    named_by: 'code' | 'model' | 'member'
+    held_for: string | null
+    /** The side it is on: null and 0 for the Almirah's shared Payees; a Person and 1 for their Private Accounts'. */
+    owner_id: string | null
+    private: number
+  }
+  /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `waiting`: for the Categorise job's model, `any` or a `local` one only. */
+  payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; waiting: 'any' | 'local' | null }
 }
 
 // Finance's tables, the People it names, and the Captures and Review items it reads and raises.
@@ -77,9 +105,15 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
+  // A Payee, and an alias, is seen through the Transactions the Viewer sees that it names (spec, Data). A Private Account's
+  // Transactions use their Owner's Private Payees, so nothing of them reaches the shared side (open question 3).
   transaction: {
     inherits: 'account',
     via: 'account_id',
+    governs: [
+      { table: 'payee', via: 'payee_id' },
+      { table: 'payee_alias', via: 'alias_id' },
+    ],
     example: { on_date: '2026-01-02', amount_minor: 12_345, currency: 'INR', direction: 'debit', description: 'MADE-UP STORE', status: 'provisional' },
   },
   // A Capture behind a Transaction is seen exactly as its Account is (TXN-8). The privacy suite links its example to the example Capture.
@@ -97,4 +131,10 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     ],
     example: { linked_by: 'rule' },
   },
+  // The Almirah's list (CAT-5): every Member reads it and picks from it; only a Full Member changes it (the routes say so).
+  category: { owner: null, everyMember: true, example: { name: 'Made-up category', kind: 'expense' } },
+  // Seen through the Transactions that name it (above). Until one does: as its Owner and Private say, and only by the Member
+  // whose Transaction made it while that is held.
+  payee: { owner: 'owner_id', private: 'private', heldFor: 'held_for', example: { name: 'Made-up payee', kind: 'business', named_by: 'code' } },
+  payee_alias: { inherits: 'payee', via: 'payee_id', example: { raw: 'MADE-UP PAYEE 42', decided_by: 'code' } },
 }

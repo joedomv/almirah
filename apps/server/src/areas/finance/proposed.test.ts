@@ -94,6 +94,9 @@ test('until Asha confirms it, her proposed Account and its Transaction and Captu
         captures: [expect.any(String)],
         transfer: null,
         refundOf: null,
+        // A UPI payment to an individual's name: a person, who waits under People (CAT-3, CAT-12).
+        payee: { id: expect.any(String), name: 'Ravi Kumar', kind: 'person' },
+        category: { id: expect.any(String), name: 'Uncategorised › People', suggested: false },
       },
     ],
   })

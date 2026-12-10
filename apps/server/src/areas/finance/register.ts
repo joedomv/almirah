@@ -1,4 +1,5 @@
 import type { Core } from '../../core/core.ts'
+import { categoriseRun } from './categorise-job.ts'
 import { capturing } from './proposed.ts'
 import { routes } from './routes.ts'
 import { tables } from './schema/tables.ts'
@@ -9,5 +10,7 @@ export { migrations } from './schema/migrations.ts'
 export function register(core: Core) {
   core.declare(tables)
   core.captures(capturing)
+  // CAT-2, CAT-7, CAT-8: the model step, hourly, with its own model setting (ASK-20).
+  core.modelJob('categorise', categoriseRun)
   return routes(core)
 }

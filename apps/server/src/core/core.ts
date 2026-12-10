@@ -1,4 +1,6 @@
 import type { MiddlewareHandler } from 'hono'
+import type { ModelJobs, ModelRun } from './ai/model-job.ts'
+import type { Job } from './ai/models.ts'
 import type { Db } from './db/open.ts'
 import type { DocumentFile, Documents, DocumentTables } from './documents/documents.ts'
 import type { Auth } from './people/auth.ts'
@@ -39,13 +41,19 @@ export interface Core {
    * throws. Undefined for a Document that Viewer cannot see. No password is ever returned.
    */
   document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string): Promise<DocumentFile | undefined>
+  /**
+   * An hourly AI job of the Area's own, with its own model setting (ASK-20): `work` runs once a run for each Member, as them,
+   * and asks the job's model under the run's limits (`core/ai/model-job.ts`). Mask what is sent (`masked`) and check every
+   * reply (`answerOf`, then the Area's own checks).
+   */
+  modelJob<DB>(job: Job, work: (run: ModelRun<DB>) => Promise<void>): void
 }
 
 /** The Almirah's time zone when `.env` sets no `TZ` (OPS-6). */
 export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
   return {
@@ -57,6 +65,10 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
       return documents.read(read, id)
     },
     declare: visibility.declare,
+    modelJob: (job, work) => {
+      if (!modelJobs) throw new Error('This core was made without model jobs.')
+      modelJobs.define(job, work)
+    },
     declared: visibility.declared,
     now,
     // Set once at setup and never secret: a Limited Member, who cannot read the Almirah's record, gets totals in it too.
@@ -77,3 +89,5 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
 export type { Capturing, Extraction, NewCapture, Rule } from './sources/capturing.ts'
 export type { DocumentFile, DocumentTables } from './documents/documents.ts'
 export { settled, type ReviewTables } from './review/review.ts'
+export { answerOf, holdsSecret, masked } from './sources/hourly.ts'
+export type { ModelRun } from './ai/model-job.ts'

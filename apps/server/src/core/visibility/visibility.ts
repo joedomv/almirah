@@ -38,8 +38,11 @@ export interface Viewer {
  *   `heldFor`: a column holding a Person's id. While it is set, that Person alone sees the record and all that inherits from
  *   it: not their Guardian, nobody else; to anyone else it is no record at all, and `hidesAny` does not count it. Only that
  *   Person sets it, to themselves, and only they clear it. A proposed Account is held for the Member whose inbox it came from (TXN-7).
+ *   An Almirah-owned table may be held too: a Payee nothing links yet is seen by the Member whose Transaction made it (CAT-1).
+ *   `everyMember` on an Almirah-owned table: a list every Member reads, a Limited Member too, such as the Category list
+ *   (CAT-5). Writing it is still for whoever the routes allow.
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
- *   `governs: { table, via }`: this table links records of `table` (by their id in column `via`); a linked record is seen
+ *   `governs: { table, via }` (or a list of them): this table links records of `table` (by their id in column `via`); a linked record is seen
  *   exactly when a link to it is, whatever its own Owner and Private say. A Capture behind a Transaction follows its Account (TXN-8).
  *   `heldFor` on an inheriting table: while set, that Person alone sees the record, and only while they see its parent;
  *   set and cleared as above. A Review item is held for the Member it is meant for, and inherits from its Capture (APP-12).
@@ -50,16 +53,24 @@ export interface Viewer {
  * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
  * Give one anyway when the table starts empty, so the suite has a record to test with.
  */
+/** A link an inheriting table holds, in column `via`, to a record of `table` that is seen through it. */
+export interface Governed {
+  table: string
+  via: string
+}
+
 export type Declaration =
-  | { owner: null; example?: Record<string, unknown>; internalUse?: string }
+  | { owner: null; heldFor?: string; everyMember?: true; example?: Record<string, unknown>; internalUse?: string }
   | { owner: string; private?: string; goesWithOwner?: true; heldFor?: string; example: Record<string, unknown> }
-  | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: { table: string; via: string }; heldFor?: string; example: Record<string, unknown> }
+  | { inherits: string; via: string; also?: readonly { inherits: string; via: string }[]; governs?: Governed | readonly Governed[]; heldFor?: string; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
 
 /** Reading, adding and changing records as one Viewer. Inside a transaction, reads see its writes. */
 export interface Writer<DB> {
+  /** Whom it writes as: a record held for someone can only be held for them. */
+  readonly viewer: Viewer
   /** A Kysely query that sees only the Viewer's records, in every join and subquery. An undeclared table throws. */
   selectFrom: QueryCreator<DB>['selectFrom']
   /**
@@ -137,7 +148,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
 
   /** The tables whose declaration `governs` this one: each one's link decides how a linked record is seen. */
   const linksTo = (table: string) =>
-    Object.entries(declarations).flatMap(([linking, d]) => ('governs' in d && d.governs?.table === table ? [{ linking, via: d.governs.via }] : []))
+    Object.entries(declarations).flatMap(([linking, d]) => ('governs' in d && d.governs ? [d.governs].flat().filter((link) => link.table === table).map(({ via }) => ({ linking, via })) : []))
 
   /** The one visibility rule (HH-21), as SQL over `table`'s own columns. */
   const visible = (viewer: Viewer, table: string): Expression<SqlBool> => {
@@ -148,8 +159,9 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     const id = eb.ref(`${table}.id`)
     // Linked: seen when a link to it is. Not linked: its own rule.
     return eb.or([
-      eb.and([own, ...links.map(({ linking, via }) => eb.not(eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`))))]),
-      ...links.map(({ linking, via }) => eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(visible(viewer, linking)))),
+      // A link column may be null (no Payee yet): `not in` a list holding null is never true, so nulls are left out.
+      eb.and([own, ...links.map(({ linking, via }) => eb.not(eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(`${linking}.${via}`, 'is not', null))))]),
+      ...links.map(({ linking, via }) => eb(id, 'in', eb.selectFrom(linking).select(`${linking}.${via}`).where(`${linking}.${via}`, 'is not', null).where(visible(viewer, linking)))),
     ])
   }
   const ownRule = (viewer: Viewer, table: string): Expression<SqlBool> => {
@@ -160,6 +172,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       return declaration.heldFor ? heldOr(viewer, table, declaration.heldFor, inherited) : inherited
     }
     const any: Expression<SqlBool>[] = []
+    if (declaration.owner === null && declaration.everyMember) any.push(eb.lit(true))
     // The Viewer is its Owner, or a Guardian of its Owner.
     if (declaration.owner) any.push(eb(eb.ref(`${table}.${declaration.owner}`), 'in', [viewer.personId, ...viewer.guardianOf]))
     // The Viewer is a Full Member and the record is not Private.
@@ -307,6 +320,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       }
     }
     return {
+      viewer,
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
       selectFrom: ((from: Any) => reader.selectFrom(from)) as Writer<Any>['selectFrom'],
       async insert(table: string, row: { id: string }) {
@@ -359,6 +373,7 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       // Every write is a transaction, so a refusal after the write leaves nothing behind.
       const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(issue(writer(viewer, trx))))
       return issue({
+        viewer,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {

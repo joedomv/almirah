@@ -7,11 +7,11 @@ import { SafeError } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import { localOnly, pinned, type Fetch, type Lookup } from './transport.ts'
 
-/** The AI jobs (ASK-20). Ask and Categorise join this list when they are built. */
-export type Job = 'parse-fallback' | 'discovery'
+/** The AI jobs (ASK-20). Ask joins this list when it is built. */
+export type Job = 'parse-fallback' | 'categorise' | 'discovery'
 
 /** ASK-25: Haiku 5.5 for every job but Ask. */
-const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', discovery: 'anthropic:claude-haiku-5-5' }
+const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', categorise: 'anthropic:claude-haiku-5-5', discovery: 'anthropic:claude-haiku-5-5' }
 
 /** A job's model setting (ASK-20 to ASK-22). `fallback` is a `provider:model` tried when the first fails; null means falling back is off. */
 export interface ModelSetting {

@@ -1,6 +1,8 @@
 import { settled } from '../../core/core.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
-import { absorb, candidates, classify, disagree, join, link, made, place, reviewKinds, type Readable } from './merging.ts'
+import { categoriesOf, categoryName } from './catalogue.ts'
+import { absorb, candidates, categorised, classify, disagree, join, link, made, memberSet, place, reviewKinds, type Readable } from './merging.ts'
+import { corrected, refusal } from './payees.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
 import { purchasesFor, refunds } from './refunds.ts'
@@ -69,10 +71,13 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const otherSidesOf = side ? await otherSides(write, side) : []
   // TXN-19: the Accounts its counterparty says it may have gone into.
   const into = side ? await intoAccounts(write, side) : []
+  // CAT-10: the Transaction whose Category was suggested, and the list to choose from.
+  const suggested = kind === 'finance.category' && item.behind ? await suggestedOf(write, item.behind) : undefined
   return {
     id: item.id,
     kind,
     fields,
+    ...(suggested && { transaction: suggested, categories: await categoriesOf(write) }),
     accounts: [...accounts, ...into].map(({ id, name }) => ({ id, name })),
     candidates: [
       ...found.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: null })),
@@ -82,8 +87,11 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   }
 }
 
-/** A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is, null for a payment of its own (TXN-12). */
-export type Decision = { accountId: string } | { transactionId: string | null }
+/**
+ * A Member's decision (APP-14): the Account an alert is about (TXN-8, TXN-9); or the Transaction a suspected duplicate is,
+ * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9).
+ */
+export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean }
 
 type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
@@ -95,6 +103,8 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   if (!readable) return { refused: 400, error: "This alert's amount or date could not be read, so it can only be dismissed." }
   if (item.kind === 'finance.transfer') return decideTransfer(write, item, decision, linker)
   if (item.kind === 'finance.refund') return decideRefund(write, item, decision)
+  if (item.kind === 'finance.category') return decideCategory(write, item, decision)
+  if ('categoryId' in decision) return { refused: 400, error: 'Only a suggested Category is decided with categoryId.' }
   if (item.kind !== 'finance.duplicate') {
     if (!('accountId' in decision)) return { refused: 400, error: 'Say which Account it is about, as accountId.' }
     const account = await eligible(write, item.person_id, item.fields).where('account.id', '=', decision.accountId).executeTakeFirst()
@@ -115,8 +125,8 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   if (item.behind) {
     // Its Capture is behind a Transaction already, one moved in from a proposed Account (TXN-8): that Transaction is the one
     // payment with the chosen one, or stays a payment of its own.
-    const behind = await write.selectFrom('transaction').select(['id', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('id', '=', item.behind).executeTakeFirstOrThrow()
-    if (chosen && disagree(behind, chosen)) return { refused: 400, error: 'A Member set the Spender, notes or the purchase it refunds differently on the two: make them agree first.' }
+    const behind = await write.selectFrom('transaction').select(['id', 'reference', 'spender_id', 'notes', 'refund_of', 'payee_id', 'category_id', 'member_set']).where('id', '=', item.behind).executeTakeFirstOrThrow()
+    if (chosen && disagree(behind, chosen)) return { refused: 400, error: 'A Member set the Spender, notes, Payee, Category or the purchase it refunds differently on the two: make them agree first.' }
     if (chosen) await absorb(write, behind, chosen)
     else status = await classify(write, behind.id)
   } else if (chosen) status = await join(write, readable, account, chosen.id)
@@ -141,6 +151,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
 async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision, linker: Linker): Promise<Outcome> {
   const side = item.behind ? await sideOf(write, item.behind) : undefined
   if (!side) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  if ('categoryId' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
   let freed: string[]
   if ('accountId' in decision) {
     if (!(await intoAccounts(write, side)).some((account) => account.id === decision.accountId)) return { refused: 400, error: 'That is not an Account this payment could have gone into.' }
@@ -157,11 +168,13 @@ async function decideTransfer(write: Writer<Tables>, item: { id: string; capture
   } else freed = await ruledOut(write, side.id)
   await settled(write, item, 'merged')
   for (const id of freed) await classify(write, id)
+  // A Transfer has no Category; one it is not gets its Category now (CAT-6, acceptance 11).
+  await categorised(write, side.id)
   return { ok: 'merged' }
 }
 
 /** The credit an item's Capture is behind, as refunds need it. */
-const creditOf = (write: Writer<Tables>, id: string) => write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'description']).where('id', '=', id).where('direction', '=', 'credit').executeTakeFirst()
+const creditOf = (write: Writer<Tables>, id: string) => write.selectFrom('transaction').select(['id', 'account_id', 'on_date', 'payee_id']).where('id', '=', id).where('direction', '=', 'credit').executeTakeFirst()
 
 /** TXN-22: the Member says which purchase a credit refunds, or that it refunds none (null). */
 async function decideRefund(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
@@ -170,6 +183,43 @@ async function decideRefund(write: Writer<Tables>, item: { id: string; capture_i
   if (!credit) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   if (decision.transactionId !== null && !(await purchasesFor(write, credit)).some((t) => t.id === decision.transactionId)) return { refused: 400, error: 'That is not a purchase this credit could refund.' }
   await refunds(write, credit.id, decision.transactionId)
+  // A refund takes its purchase's Category (TXN-22).
+  await categorised(write, credit.id)
   await settled(write, item, 'merged')
+  return { ok: 'merged' }
+}
+
+/** CAT-10: a large Transaction with a suggested Category, as its Review item shows it. */
+async function suggestedOf(write: Writer<Tables>, id: string) {
+  const t = await write
+    .selectFrom('transaction')
+    .leftJoin('payee', 'payee.id', 'transaction.payee_id')
+    .leftJoin('category', 'category.id', 'transaction.category_id')
+    .leftJoin('category as grp', 'grp.id', 'category.parent_id')
+    .select(['transaction.id', 'transaction.on_date', 'transaction.amount_minor', 'transaction.currency', 'transaction.description', 'transaction.category_id', 'transaction.category_suggested', 'payee.name as payee_name', 'category.name as category_name', 'grp.name as group_name'])
+    .where('transaction.id', '=', id)
+    .executeTakeFirst()
+  if (!t) return undefined
+  return {
+    id: t.id,
+    date: t.on_date,
+    amountMinor: t.amount_minor,
+    currency: t.currency,
+    description: t.description,
+    payee: t.payee_name,
+    category: t.category_id && t.category_name ? { id: t.category_id, name: categoryName(t.group_name, t.category_name), suggested: t.category_suggested === 1 } : null,
+  }
+}
+
+/** CAT-10: the Member says which Category it is (the suggestion, or another), perhaps always for its Payee (CAT-9). */
+async function decideCategory(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
+  if (!('categoryId' in decision)) return { refused: 400, error: 'Say which Category it is, as categoryId.' }
+  if (!item.behind) return { refused: 404, error: 'There is no Review item of yours with that id.' }
+  const refused = await refusal(write, item.behind, decision)
+  if (refused) return { refused: 400, error: refused }
+  const set = new Set([...(await memberSet(write, item.behind)), 'category_id'])
+  await write.update('transaction', item.behind, { category_id: decision.categoryId, category_suggested: 0, member_set: JSON.stringify([...set]) })
+  // Answers this item too.
+  await corrected(write, item.behind, decision.always === true)
   return { ok: 'merged' }
 }

@@ -188,7 +188,7 @@ test('Manage shows a Limited Member only the sections they can use, and who thei
 
 test('Manage shows a Full Member every section (APP-15)', () => {
   render(<Sections member={{ ...member, role: 'full', guardians: [] }} />)
-  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['People', 'Accounts', 'Sources', 'Documents', 'Devices and sign-in', 'AI models', 'Backups'])
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['People', 'Accounts', 'Sources', 'Documents', 'Devices and sign-in', 'Categories', 'AI models', 'Backups'])
   expect(screen.queryByText(/Guardians/)).toBeNull()
 })
 

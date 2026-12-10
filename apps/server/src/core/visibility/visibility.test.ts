@@ -187,7 +187,7 @@ test('writes to an undeclared table are refused (HH-24)', async () => {
 
 test('the handle gives no way to the raw database (HH-23)', async () => {
   const { as } = await start()
-  expect(Object.keys(as(asha)).sort()).toEqual(['delete', 'hidesAny', 'insert', 'selectFrom', 'transaction', 'update'])
+  expect(Object.keys(as(asha)).sort()).toEqual(['delete', 'hidesAny', 'insert', 'selectFrom', 'transaction', 'update', 'viewer'])
 })
 
 test('a plugin added to a scoped query cannot undo the scoping: it runs before, never after', async () => {

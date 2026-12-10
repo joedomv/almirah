@@ -16,8 +16,8 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 ### Payees
 
 - **CAT-1** A Payee is the cleaned-up counterparty of a Transaction. The raw text is kept on the Capture.
-- **CAT-2** A raw name is resolved in this order: the alias table; code that strips noise (city codes, trailing digits, "PVT LTD", gateway prefixes); the hourly job's model, for a raw name seen for the first time. A model's answer is added to the alias table.
-- **CAT-3** A Payee is marked as a person or a business. A UPI payment to an individual's name is a person.
+- **CAT-2** A raw name is resolved in this order: the alias table; code that strips noise (city codes, trailing digits, "PVT LTD", gateway prefixes); the hourly job's model, for a raw name seen for the first time. A model's answer is added to the alias table. (Built as, #50: code also drops references and phone numbers anywhere in a name, names a raw name the built-in merchant list knows, and joins a cleaned name to an existing Payee of that name on the same side (see Data). The model step is its own hourly job, Categorise (ASK-20), asked only about a Payee code named that has no rule and is not a person. It is sent the raw name, masked and with no numbers, and the Category list, nothing about the Transaction, the Account or the Member. A name that could be a person's (plain words with no business evidence in them, on any channel) or that holds a code goes only to a local model, and otherwise stays Uncategorised with no call. A reply may name an established Payee on the same side exactly: the raw name and its payments go there and take that Payee's Category, and the reply's Category is not written on it. Otherwise it may rename the Payee code made for that raw name alone and suggest a Category on the list. Each raw name is claimed before its call and the reply is checked again when written.)
+- **CAT-3** A Payee is marked as a person or a business. A UPI payment to an individual's name is a person. (Built as, #50: a person, a business, or unknown. Business evidence in the name (a business word such as STORES or LTD, a gateway's star, a web address) makes a business. Otherwise the bank's own marker decides: a merchant's UPI handle, a card payment, a mandate, a standing instruction or a toll is a business; a UPI payment to plain words (any script, initials kept) is a person. Plain words with neither are unknown: no People Category and no cloud model. A Full Member can change any of these.)
 - **CAT-4** A Full Member can rename a Payee, or merge two Payees into one. Their aliases and Transactions follow.
 
 ### Categories
@@ -26,9 +26,9 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 - **CAT-6** A Transaction has at most one Category. A Transfer has none.
 - **CAT-7** A Category is chosen in this order: the Payee's rule, set by a Member; the built-in merchant list; signals in code (salary from the narration); the hourly job's model, for a Payee with no rule.
 - **CAT-8** A model's Category is applied at once and marked "suggested".
-- **CAT-9** When a Member changes a Transaction's Category, the app offers "always for this Payee". Accepting sets the Payee's rule and applies it to that Payee's past Transactions whose Category a Member has not set.
-- **CAT-10** A Transaction above ₹10,000 with a suggested Category raises a Review item.
-- **CAT-11** Deleting a Category moves its Transactions to its parent, or to Uncategorised.
+- **CAT-9** When a Member changes a Transaction's Category, the app offers "always for this Payee". Accepting sets the Payee's rule and applies it to that Payee's past Transactions whose Category a Member has not set. (Built as, #50: at once for the Transactions that Member sees; the others, such as their Guardians' view of a Private Account, when the Categorise job next runs as their Members, within the hour, whether or not a model answers. Any Member who sees the Payee may set its rule. The same run names any Transaction that has no Payee yet, a page at a time, such as those an upgrade left.)
+- **CAT-10** A Transaction above ₹10,000 with a suggested Category raises a Review item. (Built as, #50: kind `finance.category`, for the Member whose inbox the alert came from, or for whoever sees the Transaction when the Categorise job raises it while running as another Member. The answer is a Category, perhaps always for the Payee. Whenever the suggestion stops being one (a Member chose, a rule came), its Review items go, whoever they were for. A refund never raises one: it takes its purchase's Category. Only rupee amounts count.)
+- **CAT-11** Deleting a Category moves its Transactions to its parent, or to Uncategorised. (Built as, #50: Payee rules and suggestions move the same way, for every Member's records. A group is deleted only once it is empty; "Uncategorised" and "Uncategorised › People" cannot be deleted. Uncategorised is no Category at all.)
 
 ### Payments to people
 
@@ -64,22 +64,22 @@ Say what each Transaction was for, and keep track of what the family has to pay 
 
 | Table | Holds | Visibility |
 |---|---|---|
-| `payee` | name, person or business, Category rule | shared by the Almirah |
-| `payee_alias` | raw text, Payee, who decided (code, model, Member) | shared by the Almirah |
-| `category` | name, parent, income or expense, built-in or not | shared by the Almirah |
-| `merchant_builtin` | name pattern, Category (ships with the app) | not family data |
+| `payee` | name, person, business or unknown, Category rule, the model's suggested Category, who named it (code, model, Member), and its side: the Almirah's shared Payees, or one Person's Private ones | Owner and Private: a Private Account's Transactions use their Owner's Private Payees, any other Transaction the shared ones. Also seen through a Transaction the Viewer sees that names it; until one does, only by the Member whose Transaction made it |
+| `payee_alias` | raw text, Payee, who decided (code, model, Member), whether it waits for a model and which (any, or a local one only) | seen only through the Transactions that carry that raw name; one no Transaction carries, with its Payee |
+| `category` | name, parent, income or expense, the key of a built-in one | shared by the Almirah: every Member reads it and picks from it; only a Full Member changes it |
+| (no table) | the built-in merchant list: name pattern, Payee name, Category key. Built as a data file, `areas/finance/builtin-merchants.ts`, beside the built-in Category list, `builtin-categories.ts` | not family data |
 | `bill` | the fields in CAT-16, status, suggested or confirmed | has Owner and Private |
 | `cycle` | Bill, due date, expected amount, status, paying Transaction | inherits from `bill` |
 | `payee_question` | Transaction, Spender, answer | visible to the Spender |
 
-A Payee is shared, but a Viewer only ever sees Payees through Transactions and Bills they are allowed to see.
+A Payee is shared, but a Viewer only ever sees Payees through Transactions and Bills they are allowed to see. (Built as, #50: Payees are kept apart by side, below, and a Transaction `governs` its Payee and the alias it was named by. The privacy suite proves a Private payment's Payee, alias and rule reach nobody else, beside a shared Payee of the same name, and that the two cannot be merged.)
 
 ## API
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/finance/payees`, `PATCH /:id`, `POST /:id/merge` | Payees |
-| `GET /api/finance/categories`, `POST`, `PATCH /:id`, `DELETE /:id` | The Category list |
+| `GET /api/finance/payees`, `PATCH /:id`, `POST /:id/merge` | Payees (each with its aliases and rule); renaming, person or business, and merging `{ into }` are for Full Members |
+| `GET /api/finance/categories`, `POST`, `PATCH /:id`, `DELETE /:id` | The Category list; changes are for Full Members. A Transaction's Category is set with `PATCH /api/finance/transactions/:id` `{ categoryId, always }` |
 | `POST /api/finance/payee-questions/:id/answer` | Answer "what was this for?" |
 | `GET /api/finance/bills`, `POST`, `PATCH /:id`, `DELETE /:id` | Bills |
 | `POST /api/finance/bills/suggestions/:id/confirm`, `…/dismiss` | Bill suggestions |
@@ -111,4 +111,4 @@ A Payee is shared, but a Viewer only ever sees Payees through Transactions and B
 
 1. **The built-in Category list and merchant list** are written at build time, with the owner reviewing them then.
 2. **Every threshold here** (₹10,000, ₹200, three repeats, four and five days, 20%) is a starting value, untested on real data.
-3. **Shared Payee names.** A Payee's name is visible to any Member who has a Transaction with it. A Private Account's Payee that nobody else uses stays unseen in practice, but the alias and rule tables are shared. Is that acceptable?
+3. **Shared Payee names.** A Payee's name is visible to any Member who has a Transaction with it. A Private Account's Payee that nobody else uses stays unseen in practice, but the alias and rule tables are shared. Is that acceptable? **Decided in build, owner to confirm (#50):** Payees are split by privacy. A Transaction on a Private Account uses Payees owned by that Account's Owner and Private; any other Transaction uses the Almirah's shared Payees. Matching, the alias table, Member rules, the model's answer and merging all stay on one side: a Private payment never matches, creates, renames, merges into or sets a rule on a shared Payee, nor the reverse. The built-in merchant list applies to both, so one shop may exist twice, once shared and once Private. When an Account's Owner or Private changes, its Transactions are named again on the new side; a Payee a Member set goes with them by name (TXN-14). An alias is seen only through the Transactions that carry its raw name.

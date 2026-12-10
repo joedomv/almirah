@@ -2,6 +2,7 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
+import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
 
@@ -10,10 +11,11 @@ import { pair, reopened, transferOf } from './transfers.ts'
 /**
  * What a Finance Review item asks a Member (APP-11): which Account an alert that names none is about (TXN-9); which of two
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
- * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); or only to look at an alert whose amount
+ * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); whether a
+ * large Transaction's suggested Category is right (CAT-10); or only to look at an alert whose amount
  * or date could not be read.
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.unreadable'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -77,7 +79,7 @@ export async function candidates(write: Writer<Tables>, accountId: string, { amo
   const ours = sameReference(reference)
   const all = await write
     .selectFrom('transaction')
-    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set'])
+    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'refund_of', 'payee_id', 'category_id', 'member_set'])
     .where('account_id', '=', accountId)
     .where('amount_minor', '=', amountMinor)
     .where('direction', '=', direction)
@@ -127,11 +129,22 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
  */
 export async function classify(write: Writer<Tables>, transactionId: string, capture?: { id: string; personId: string | null }): Promise<'merged' | 'review'> {
   const about = capture ?? (await capturesBehind(write, transactionId))[0]
+  // Its Payee first: a refund is from the Payee a purchase went to (CAT-1, TXN-22).
+  await named(write, transactionId)
   const paired = await pair(write, transactionId)
+  // Until a Member says whether it is a Transfer, it gets no Category, nor a suggestion (acceptance 11).
   if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
   // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
-  if (paired === 'none' && (await refund(write, transactionId)) === 'review') return about ? ask(write, about, 'finance.refund') : 'merged'
-  return 'merged'
+  const refunded = paired === 'none' ? await refund(write, transactionId) : 'none'
+  return categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)
+}
+
+/** CAT-7 to CAT-10: its Category is chosen again; a large suggestion waits in Review, once. Returns the status for its Capture. */
+export async function categorised(write: Writer<Tables>, transactionId: string, status: 'merged' | 'review' = 'merged', about?: { id: string; personId: string | null }) {
+  const large = await categorise(write, transactionId)
+  const capture = about ?? (large ? (await capturesBehind(write, transactionId))[0] : undefined)
+  // For its inbox's Member when they are the one writing; otherwise for whoever sees it (a job running as another Member).
+  return large && capture ? ask(write, { id: capture.id, personId: capture.personId === write.viewer.personId ? capture.personId : null }, 'finance.category') : status
 }
 
 /** TXN-18: Transactions whose evidence changed: the pairs the rule made on them go, and they and their old other sides are classified again. */
@@ -202,7 +215,8 @@ async function rederive(write: Writer<Tables>, transactionId: string, account: P
   if (!first?.fields) return
   const { fields } = first
   const reference = behind.map((capture) => sameReference(capture.fields?.reference ?? null)).find((r) => r !== null) ?? null
-  const keepSpender = (await memberSet(write, transactionId)).includes('spender_id')
+  const set = await memberSet(write, transactionId)
+  const keepSpender = set.includes('spender_id')
   await write.update('transaction', transactionId, {
     on_date: fields.date,
     amount_minor: fields.amountMinor,
@@ -211,6 +225,8 @@ async function rederive(write: Writer<Tables>, transactionId: string, account: P
     description: fields.description,
     reference,
     ...(!keepSpender && { spender_id: await spenderFor(write, account, { personId: first.personId, fields }) }),
+    // Its other side may have changed: its Payee is found again when it is classified (CAT-2), unless a Member set it.
+    ...(!set.includes('payee_id') && { payee_id: null }),
   })
 }
 
@@ -247,11 +263,11 @@ export async function respend(write: Writer<Tables>, transactionId: string, acco
 }
 
 /** A Transaction as merging two of them needs it. */
-type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes' | 'refund_of'> & { member_set: string }
+type Whole = Pick<Tables['transaction'], 'id' | 'reference' | 'spender_id' | 'notes' | 'refund_of' | 'payee_id' | 'category_id'> & { member_set: string }
 
-// What a Member may set that two Transactions can disagree on (TXN-14). Payee and Category join these with #50. A Transfer
+// What a Member may set that two Transactions can disagree on (TXN-14), Payee and Category included (review finding 3). A Transfer
 // link lives in its own record: the one Transaction absorbed hands its Transfer on when the other has none.
-const EDITABLE = ['spender_id', 'notes', 'refund_of'] as const
+const EDITABLE = ['spender_id', 'notes', 'refund_of', 'payee_id', 'category_id'] as const
 
 /** Two Transactions disagree when a Member set the same field on both, to different values (TXN-14). */
 export function disagree(one: Whole, other: Whole) {
@@ -272,6 +288,9 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
     ...(taken.includes('spender_id') && { spender_id: from.spender_id }),
     ...(taken.includes('notes') && { notes: from.notes }),
     ...(taken.includes('refund_of') && { refund_of: from.refund_of }),
+    ...(taken.includes('payee_id') && { payee_id: from.payee_id }),
+    // A Member's Category is never a suggestion (CAT-8).
+    ...(taken.includes('category_id') && { category_id: from.category_id, category_suggested: 0 }),
     member_set: JSON.stringify([...mine, ...taken]),
   })
   const moving = await transferOf(write, from.id)
@@ -291,7 +310,7 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
  */
 export async function attach(write: Writer<Tables>, from: string, target: Placed) {
   const moved: string[] = []
-  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'refund_of', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
+  for (const t of await write.selectFrom('transaction').select(['id', 'on_date', 'amount_minor', 'direction', 'reference', 'spender_id', 'notes', 'refund_of', 'payee_id', 'category_id', 'member_set']).where('account_id', '=', from).orderBy('id').execute()) {
     const { all, strong } = await candidates(write, target.id, { amountMinor: t.amount_minor, direction: t.direction, date: t.on_date, reference: t.reference }, moved)
     const only = strong.length === 1 ? strong[0]! : undefined
     if (only && !disagree(t, only)) {

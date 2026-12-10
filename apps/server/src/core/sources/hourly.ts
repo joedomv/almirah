@@ -139,7 +139,7 @@ export interface HourlyOptions {
 
 /** One run's bounds (review finding 10): its model calls, its length, and how many Captures it reads at a time. */
 export const RUN_CALLS = 50
-const RUN_MS = 10 * 60_000
+export const RUN_MS = 10 * 60_000
 const PAGE = 20
 /** How long a Capture stays taken by one run: past the run's own end, so two runs never read it at once (review finding 11). */
 const CLAIM_MS = 15 * 60_000

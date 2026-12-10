@@ -478,3 +478,24 @@ test("HDFC's card alert and an e-mandate alert of the same card, amount, day and
   expect((await decide(s, items[0]!.id, { transactionId: null })).status).toBe(200)
   expect((await transactionsOf(s, proposed[0]!.id)).map((t) => t.captures.length)).toEqual([1, 1])
 })
+
+test("a Category or Payee a Member set survives a merge, and two that disagree keep the two apart (TXN-14, review finding 3)", async () => {
+  const s = await startWithAlerts()
+  const pickIn = async (w: World, name: string) => (await w.get<{ categories: { id: string; name: string }[] }>('/api/finance/categories')).categories.find((c) => c.name === name)!.id
+  const pick = (name: string) => pickIn(s, name)
+  const { savings, proposal } = await attaching(s, { reference: '100000000001' })
+  const [mine] = await transactionsOf(s, proposal)
+  await s.app.request(`/api/finance/transactions/${mine!.id}`, s.signedIn(json('PATCH', { categoryId: await pick('Home & Family › Household help') })))
+  await attach(s, proposal, savings)
+  const [merged] = await transactionsOf(s, savings)
+  expect(merged).toMatchObject({ id: 'made-up-held', category: { name: 'Home & Family › Household help' } })
+
+  const other = await startWithAlerts()
+  const second = await attaching(other, { reference: '100000000001' })
+  const asha = other.visibility.scoped<any>({ personId: other.ashaPerson, role: 'full', guardianOf: [] })
+  await asha.update('transaction', 'made-up-held', { category_id: await pickIn(other, 'Shopping › Electronics'), member_set: '["category_id"]' })
+  const [theirs] = await transactionsOf(other, second.proposal)
+  await other.app.request(`/api/finance/transactions/${theirs!.id}`, other.signedIn(json('PATCH', { categoryId: await pickIn(other, 'Home & Family › Household help') })))
+  await attach(other, second.proposal, second.savings)
+  expect(await transactionsOf(other, second.savings)).toHaveLength(2)
+})

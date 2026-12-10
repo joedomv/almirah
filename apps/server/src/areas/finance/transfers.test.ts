@@ -354,7 +354,7 @@ test('spending by Spender, for a scope of Persons, which narrows and never widen
   ])
   expect(await spending(s, `${december}&persons=${s.raviPerson}`)).toMatchObject({ totalMinor: 45_000, groups: [{ id: s.raviPerson }] })
   expect((await spending(s, `${december}&persons=made-up-nobody`)).totalMinor).toBe(0)
-  expect((await s.app.request('/api/finance/spending?by=payee', s.signedIn())).status).toBe(400)
+  expect((await s.app.request('/api/finance/spending?by=merchant', s.signedIn())).status).toBe(400)
 })
 
 test('a foreign amount with no exchange rate for its day is listed apart, by currency, and never guessed into the total (TXN-30)', async () => {
