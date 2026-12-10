@@ -33,7 +33,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const anyOf = (needles: readonly string[], flags: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...needles].sort((a, b) => b.length - a.length).map(escaped).join('|')})(?![\\p{L}\\p{N}])`, flags)
 
 /**
- * The stand-ins of one conversation (GLOSSARY: Handle; ASK-16, review findings 5 and 6): "Person A" for a Person, "Payee A"
+ * The stand-ins of one conversation (GLOSSARY: Stand-in; ASK-16, review findings 5 and 6): "Person A" for a Person, "Payee A"
  * for a Payee that is or may be a person, each keyed by its record, so two Persons with one name are two stand-ins. A
  * record keeps its stand-in for the whole conversation (`earlier`).
  */
