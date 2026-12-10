@@ -18,7 +18,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as unknown[], builtIn = [hdfc], pending = null as string | null } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null } = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -56,7 +56,7 @@ function server({ connections = [asha], clientSet = true, senders = [] as unknow
     if (request.method === 'PATCH' && path.startsWith('/api/sources/verdicts/')) {
       const id = path.split('/').pop()
       const { verdict }: { verdict: string } = JSON.parse(body)
-      senders = senders.map((s) => ({ ...(s as object), subjects: ((s as { subjects?: { id: string }[] }).subjects ?? []).map((t) => (t.id === id ? { ...t, verdict, decidedBy: 'member', needsRule: false } : t)) }))
+      senders = senders.map((s) => ({ ...s, subjects: (s.subjects ?? []).map((t) => (t.id === id ? { ...t, verdict, decidedBy: 'member', needsRule: false } : t)) }))
       return Response.json({ id })
     }
     return Response.json({ error: 'unknown' }, { status: 404 })
