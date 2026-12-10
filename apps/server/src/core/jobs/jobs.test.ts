@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { openDatabase } from '../db/open.ts'
+import { SafeError } from '../safe-error.ts'
 import { createJobs } from './jobs.ts'
 
 const MINUTE = 60_000
@@ -10,8 +11,9 @@ const MINUTE = 60_000
 async function start(dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))) {
   const db = await openDatabase({ dataDir, version: '1.0.0' })
   const clock = { now: Date.parse('2026-03-04T10:00:00Z') }
-  const jobs = createJobs({ db, now: () => clock.now, log: () => {} })
-  return { db, jobs, clock, dataDir }
+  const logged: string[] = []
+  const runner = () => createJobs({ db, now: () => clock.now, monotonic: () => clock.now, log: (line) => void logged.push(line) })
+  return { db, jobs: runner(), runner, clock, dataDir, logged }
 }
 
 test('a job runs in the server process, from the database (OPS-31)', async () => {
@@ -31,7 +33,7 @@ test('a failing job is retried with growing waits, then marked failed after five
   let tries = 0
   jobs.define('flaky', async () => {
     tries++
-    throw new Error('made-up failure')
+    throw new SafeError('made-up failure')
   })
   await jobs.enqueue('flaky', {})
   await jobs.tick()
@@ -91,7 +93,7 @@ test('a schedule is stored in the database, and a run missed while the server wa
   expect(runs).toBe(4)
 })
 
-test('a job left running when the server stopped runs again on the next start', async () => {
+test('a job left running when the server stopped runs again once its claim has expired, and that try counts (OPS-32)', async () => {
   const first = await start()
   first.jobs.define('slow', () => new Promise(() => {}))
   await first.jobs.enqueue('slow', {})
@@ -101,11 +103,111 @@ test('a job left running when the server stopped runs again on the next start', 
 
   const again = await start(first.dataDir)
   let ran = 0
-  again.jobs.define('slow', async () => void ran++)
-  again.jobs.start(60_000)
-  again.jobs.stop()
+  again.jobs.define('slow', async () => {
+    ran++
+    throw new SafeError('made-up failure')
+  })
+  await again.jobs.tick()
+  expect(ran).toBe(0)
+  again.clock.now += 11 * MINUTE
   await again.jobs.tick()
   expect(ran).toBe(1)
+  // The crashed try was the first; this was the second.
+  expect(again.logged).toEqual(['Job slow failed (try 2 of 5): made-up failure'])
+})
+
+test('a try cut off by a crash counts: a job cut off in its fifth try is failed, not run a sixth time (OPS-32)', async () => {
+  const first = await start()
+  let tries = 0
+  first.jobs.define('flaky', async () => {
+    if (++tries < 5) throw new SafeError('made-up failure')
+    await new Promise(() => {})
+  })
+  await first.jobs.enqueue('flaky', {})
+  for (const wait of [0, 1, 2, 4]) {
+    first.clock.now += wait * MINUTE
+    await first.jobs.tick()
+  }
+  first.clock.now += 8 * MINUTE
+  first.jobs.tick().catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(tries).toBe(5)
+  await first.db.destroy().catch(() => {})
+
+  const again = await start(first.dataDir)
+  again.clock.now = first.clock.now + 11 * MINUTE
+  again.jobs.define('flaky', async () => void tries++)
+  await again.jobs.tick()
+  expect(tries).toBe(5)
+  expect(await again.jobs.failed()).toEqual([{ name: 'flaky', attempts: 5, error: 'The server stopped during this try.' }])
+})
+
+test('two runners on one database run a job once, and turn a due schedule into one job (OPS-31, OPS-33)', async () => {
+  const { jobs, runner } = await start()
+  const other = runner()
+  let runs = 0
+  for (const r of [jobs, other]) {
+    r.define('once', async () => void runs++)
+    r.define('scheduled', async () => void runs++)
+  }
+  await jobs.enqueue('once', {})
+  await Promise.all([jobs.tick(), other.tick()])
+  expect(runs).toBe(1)
+  await jobs.every('scheduled', 5 * MINUTE)
+  await Promise.all([jobs.tick(), other.tick()])
+  expect(runs).toBe(2)
+})
+
+test('a job another runner is still running is not taken over until its claim expires', async () => {
+  const { jobs, runner, clock } = await start()
+  const other = runner()
+  let taken = 0
+  jobs.define('slow', () => new Promise(() => {}))
+  other.define('slow', async () => void taken++)
+  await jobs.enqueue('slow', {})
+  jobs.tick().catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  await other.tick()
+  expect(taken).toBe(0)
+  clock.now += 11 * MINUTE
+  await other.tick()
+  expect(taken).toBe(1)
+})
+
+test('a failure is logged and kept by its kind only, unless its message is marked safe: no mailbox text reaches a log (OPS-12)', async () => {
+  const { jobs, clock, logged } = await start()
+  jobs.define('leaky', async () => {
+    throw new SyntaxError('Unexpected token in "Made-up private words"')
+  })
+  jobs.define('safe', async () => {
+    throw new SafeError('Gmail answered 503')
+  })
+  await jobs.enqueue('leaky', {})
+  await jobs.enqueue('safe', {})
+  for (const wait of [0, 1, 2, 4, 8]) {
+    clock.now += wait * MINUTE
+    await jobs.tick()
+  }
+  expect((await jobs.failed()).sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+    { name: 'leaky', attempts: 5, error: 'SyntaxError' },
+    { name: 'safe', attempts: 5, error: 'Gmail answered 503' },
+  ])
+  expect(logged.join('\n')).not.toContain('private words')
+})
+
+test('a job enqueued in a transaction that is undone never runs', async () => {
+  const { db, jobs } = await start()
+  let runs = 0
+  jobs.define('undone', async () => void runs++)
+  await db
+    .transaction()
+    .execute(async (trx) => {
+      await jobs.enqueue('undone', {}, trx)
+      throw new Error('made-up rollback')
+    })
+    .catch(() => {})
+  await jobs.tick()
+  expect(runs).toBe(0)
 })
 
 test('the runner is alive only while it is started (OPS-34)', async () => {
@@ -115,6 +217,22 @@ test('the runner is alive only while it is started (OPS-34)', async () => {
   expect(jobs.alive()).toBe(true)
   jobs.stop()
   expect(jobs.alive()).toBe(false)
+})
+
+test('the runner is not alive when its ticks keep failing, and is while they succeed (OPS-34)', async () => {
+  const { db, jobs, clock } = await start()
+  jobs.start(24 * 60 * MINUTE)
+  await jobs.tick()
+  clock.now += 9 * MINUTE
+  expect(jobs.alive()).toBe(true)
+  await jobs.tick()
+  await db.destroy()
+  await expect(jobs.tick()).rejects.toThrow()
+  clock.now += 9 * MINUTE
+  expect(jobs.alive()).toBe(true)
+  clock.now += 2 * MINUTE
+  expect(jobs.alive()).toBe(false)
+  jobs.stop()
 })
 
 test('the runner is not alive while one job has held it for over ten minutes (OPS-34)', async () => {

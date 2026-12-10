@@ -1,16 +1,21 @@
+import type { Kysely } from 'kysely'
 import { newId } from '../db/id.ts'
-import type { Db } from '../db/open.ts'
+import type { Database, Db } from '../db/open.ts'
+import { safeMessage } from '../safe-error.ts'
 
 const MINUTE = 60_000
-/** A job is tried this many times in all, then marked failed (OPS-32). */
+/** A job is tried this many times in all, then marked failed (OPS-32). A try cut off by a crash counts. */
 const TRIES = 5
-/** A tick held longer than this by one job means the runner is stuck (OPS-34). */
+/** How long a claimed job is its runner's alone. Past it, the runner is taken to have stopped mid-try. */
+const LEASE = 10 * MINUTE
+/** With no progress for this long, the runner is not alive (OPS-34). */
 const STUCK_AFTER = 10 * MINUTE
 
 export interface Jobs {
   /** Names the code that runs a job. A job whose name has no handler waits until one is defined. `P` is what `enqueue` was given for it, as JSON. */
   define<P = unknown>(name: string, handler: (payload: P) => Promise<void>): void
-  enqueue(name: string, payload: unknown): Promise<void>
+  /** Queues a job. Given `within`, a transaction, the job exists only if that transaction commits. */
+  enqueue(name: string, payload: unknown, within?: Kysely<Database>): Promise<void>
   /**
    * Runs the job `name` every `ms`, from a schedule kept in the database (OPS-33). Call it at every start:
    * an existing schedule keeps its next run, so runs missed while the server was down happen once.
@@ -23,78 +28,112 @@ export interface Jobs {
   /** Starts the loop, ticking every `intervalMs`. */
   start(intervalMs?: number): void
   stop(): void
-  /** True while the loop is started and no job has held it too long: what `/healthz` reports (OPS-34). */
+  /** True while the loop is started and has made progress in the last ten minutes: what `/healthz` reports (OPS-34). */
   alive(): boolean
+}
+
+export interface JobsOptions {
+  db: Db
+  /** The wall clock: when jobs and schedules are due. */
+  now: () => number
+  /** A clock that never jumps, for measuring progress. */
+  monotonic?: () => number
+  log: (line: string) => void
 }
 
 /**
  * The job runner (OPS-31 to OPS-33): a jobs table in the Almirah's own SQLite, run inside the server process.
- * ADR 0001 named `@boringnode/queue`; its QueueManager and Worker are one per process, and this server's tests run
- * several Almirahs in one process, so this is the ADR's fallback.
+ * Every claim is a conditional write, so two runners on one database (a restart that overlaps) never run a job twice
+ * or turn one missed schedule into two jobs. Why not `@boringnode/queue`: ADR 0001.
  */
-export function createJobs({ db, now, log }: { db: Db; now: () => number; log: (line: string) => void }): Jobs {
+export function createJobs({ db, now, monotonic = () => performance.now(), log }: JobsOptions): Jobs {
   // A payload is what the job's own code enqueued, read back from JSON: its handler names its type.
   const handlers = new Map<string, (payload: any) => Promise<void>>()
   let timer: ReturnType<typeof setInterval> | undefined
-  // When the tick in progress started; undefined between ticks.
-  let busySince: number | undefined
-  let recovered = false
+  let busy = false
+  // When the runner last got through its own queries: what `alive` measures.
+  let progress = monotonic()
 
-  const enqueue = async (name: string, payload: unknown) => {
-    await db.insertInto('job').values({ id: newId(), name, payload: JSON.stringify(payload ?? null), run_at: now() }).execute()
+  const enqueue = async (name: string, payload: unknown, within: Kysely<Database> = db) => {
+    await within.insertInto('job').values({ id: newId(), name, payload: JSON.stringify(payload ?? null), run_at: now() }).execute()
   }
 
-  /** Turns every due schedule into one job, however many runs were missed. */
+  /** Turns every due schedule into one job, however many runs were missed. Only the runner that moves the schedule on adds it. */
   const schedulesDue = async () => {
     const due = await db.selectFrom('job_schedule').selectAll().where('next_run_at', '<=', now()).execute()
     for (const schedule of due) {
       await db.transaction().execute(async (trx) => {
-        await trx.updateTable('job_schedule').set({ next_run_at: now() + schedule.every_ms }).where('id', '=', schedule.id).execute()
-        await trx.insertInto('job').values({ id: newId(), name: schedule.id, payload: 'null', run_at: now() }).execute()
+        const moved = await trx
+          .updateTable('job_schedule')
+          .set({ next_run_at: now() + schedule.every_ms })
+          .where('id', '=', schedule.id)
+          .where('next_run_at', '=', schedule.next_run_at)
+          .executeTakeFirst()
+        if (moved.numUpdatedRows === 1n) await enqueue(schedule.id, null, trx)
       })
     }
   }
 
-  const nextDue = () =>
-    db
-      .selectFrom('job')
-      .selectAll()
-      .where('status', '=', 'pending')
-      .where('run_at', '<=', now())
-      .where('name', 'in', [...handlers.keys(), ''])
-      .orderBy('run_at')
-      .orderBy('id')
-      .executeTakeFirst()
+  /** Jobs whose runner stopped mid-try: that try counts (OPS-32), so the fifth is the last. */
+  const recoverExpired = async () => {
+    const expired = await db.selectFrom('job').select(['id', 'attempts']).where('status', '=', 'running').where('lease_until', '<', now()).execute()
+    for (const job of expired) {
+      const next = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() } : { status: 'failed' as const, error: 'The server stopped during this try.' }
+      await db.updateTable('job').set({ ...next, lease_until: null }).where('id', '=', job.id).where('status', '=', 'running').execute()
+    }
+  }
 
-  const runOne = async (job: NonNullable<Awaited<ReturnType<typeof nextDue>>>) => {
-    const attempts = job.attempts + 1
-    await db.updateTable('job').set({ status: 'running', attempts }).where('id', '=', job.id).execute()
+  /** The next due job this runner can run, claimed for it alone; undefined when there is none. */
+  const claimNext = async () => {
+    for (;;) {
+      const job = await db
+        .selectFrom('job')
+        .selectAll()
+        .where('status', '=', 'pending')
+        .where('run_at', '<=', now())
+        .where('name', 'in', [...handlers.keys(), ''])
+        .orderBy('run_at')
+        .orderBy('id')
+        .executeTakeFirst()
+      if (!job) return undefined
+      const claimed = await db
+        .updateTable('job')
+        .set({ status: 'running', attempts: job.attempts + 1, lease_until: now() + LEASE })
+        .where('id', '=', job.id)
+        .where('status', '=', 'pending')
+        .executeTakeFirst()
+      // Another runner took it first: look again.
+      if (claimed.numUpdatedRows === 1n) return { ...job, attempts: job.attempts + 1 }
+    }
+  }
+
+  const run = async (job: NonNullable<Awaited<ReturnType<typeof claimNext>>>) => {
     try {
-      // nextDue picks only jobs that have a handler.
+      // claimNext picks only jobs that have a handler.
       await handlers.get(job.name)!(JSON.parse(job.payload))
       await db.deleteFrom('job').where('id', '=', job.id).execute()
     } catch (e) {
-      const error = e instanceof Error ? e.message : String(e)
-      log(`Job ${job.name} failed (try ${attempts} of ${TRIES}): ${error}`)
+      const error = safeMessage(e)
+      log(`Job ${job.name} failed (try ${job.attempts} of ${TRIES}): ${error}`)
       // Waits of 1, 2, 4 and 8 minutes between tries.
-      const retry = attempts < TRIES ? { status: 'pending' as const, run_at: now() + MINUTE * 2 ** (attempts - 1) } : { status: 'failed' as const }
-      await db.updateTable('job').set({ ...retry, error }).where('id', '=', job.id).execute()
+      const retry = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() + MINUTE * 2 ** (job.attempts - 1) } : { status: 'failed' as const }
+      await db.updateTable('job').set({ ...retry, error, lease_until: null }).where('id', '=', job.id).execute()
     }
   }
 
   const tick = async () => {
-    if (busySince !== undefined) return
-    busySince = now()
+    if (busy) return
+    busy = true
     try {
-      if (!recovered) {
-        // A job left running when the server last stopped is tried again.
-        await db.updateTable('job').set({ status: 'pending' }).where('status', '=', 'running').execute()
-        recovered = true
-      }
+      await recoverExpired()
       await schedulesDue()
-      for (let job = await nextDue(); job; job = await nextDue()) await runOne(job)
+      for (let job = await claimNext(); job; job = await claimNext()) {
+        progress = monotonic()
+        await run(job)
+      }
+      progress = monotonic()
     } finally {
-      busySince = undefined
+      busy = false
     }
   }
 
@@ -112,8 +151,9 @@ export function createJobs({ db, now, log }: { db: Db; now: () => number; log: (
     failed: () => db.selectFrom('job').select(['name', 'attempts', 'error']).where('status', '=', 'failed').orderBy('id').execute(),
     start(intervalMs = 5_000) {
       if (timer) return
+      progress = monotonic()
       timer = setInterval(() => {
-        tick().catch((e: unknown) => log(`The job runner could not run: ${e instanceof Error ? e.message : String(e)}`))
+        tick().catch((e: unknown) => log(`The job runner could not run: ${safeMessage(e)}`))
       }, intervalMs)
       // It must not keep the process alive. Node's timer has `unref`; the client's type check sees the DOM's number.
       const handle: { unref?: () => void } = Object(timer)
@@ -123,6 +163,6 @@ export function createJobs({ db, now, log }: { db: Db; now: () => number; log: (
       clearInterval(timer)
       timer = undefined
     },
-    alive: () => timer !== undefined && (busySince === undefined || now() - busySince < STUCK_AFTER),
+    alive: () => timer !== undefined && monotonic() - progress < STUCK_AFTER,
   }
 }

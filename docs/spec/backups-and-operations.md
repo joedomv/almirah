@@ -86,7 +86,8 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 |---|---|
 | `secret` | name, owner (the Almirah or a Member), encrypted value |
 | `backup_target` | name, encrypted rclone config, last snapshot, last Document copy, status |
-| `job`, `schedule` | the queue and its schedules (managed by `@boringnode/queue`) |
+| `job` | the queue: name, JSON payload, when due, tries so far, status (pending, running, failed), the claim's expiry, the last error (its kind only, unless the message is safe to show). A finished job is deleted; a failed one stays for Status |
+| `job_schedule` | one row per recurring job, named by it: its interval and its next run. A run missed while the server was down is one job at the next start (OPS-33) |
 | `document_copy` | Document, target, copied at, verified at |
 
 ## API

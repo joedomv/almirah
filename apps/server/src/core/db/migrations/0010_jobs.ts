@@ -9,6 +9,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     payload text not null,
     run_at integer not null,
     attempts integer not null default 0,
+    -- A running job belongs to the runner that claimed it until then; after, another may take it over (a crash).
+    lease_until integer,
     status text not null default 'pending' check (status in ('pending', 'running', 'failed')),
     error text
   )`.execute(db)

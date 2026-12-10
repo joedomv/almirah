@@ -40,7 +40,7 @@ export interface Database {
     guardians: string
   }
   guardian: { id: string; person_id: string; guardian_id: string }
-  job: { id: string; name: string; payload: string; run_at: number; attempts: Generated<number>; status: Generated<'pending' | 'running' | 'failed'>; error: string | null }
+  job: { id: string; name: string; payload: string; run_at: number; attempts: Generated<number>; lease_until: number | null; status: Generated<'pending' | 'running' | 'failed'>; error: string | null }
   job_schedule: { id: string; every_ms: number; next_run_at: number }
   gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null }
   tracked_sender: { id: string; address: string; area: string; added_by: string | null; built_in: Generated<number> }
