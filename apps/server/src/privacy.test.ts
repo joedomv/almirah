@@ -2,6 +2,8 @@ import { sql, type Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
+import { hdfcUpiDebit } from './areas/finance/rules/hdfc-upi-debit.ts'
+import { addressOf } from './core/sources/capturing.ts'
 import { createFakeGoogle, startSignedIn } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
@@ -47,7 +49,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { asha: Viewer; meera: string; ids: Record<string, string> }
+type Here = { asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -61,6 +63,9 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   },
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
+  // The Account proposed from the alert in Asha's inbox, on the server that has it (TXN-8).
+  'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
+  'GET /api/finance/transactions': { path: (here: Here) => `/api/finance/transactions?accountId=${here.ids.account}`, body: undefined },
   // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
   'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
   'PATCH /api/people/:id': { path: (here: Here) => `/api/people/${here.ids.person}`, body: { relationship: 'made-up cousin' } },
@@ -88,20 +93,33 @@ async function world(privateIds?: Record<string, string>) {
   await s.join('Meera Example', 'meera@example.test')
   // A Limited Member with one Private Account of his own (acceptance 11).
   const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
-  // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
-  s.jobs.start(24 * 60 * 60_000)
+  const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const consentAs = async (address: string) => {
+    const consent: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn({ method: 'POST' }))).json()
+    const state = new URL(consent.url).searchParams.get('state') ?? ''
+    await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent(address, consent.url) })}`)
+  }
   // A Google client, so connecting Gmail gets as far as Google's consent screen.
   await s.secrets.set('google-client-id', 'almirah', google.clientId)
   await s.secrets.set('google-client-secret', 'almirah', google.clientSecret)
-  // And an account Asha agreed to on Google, waiting for her to confirm it (CAP-1).
-  const consent: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn({ method: 'POST' }))).json()
-  const state = new URL(consent.url).searchParams.get('state') ?? ''
-  await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: google.consent('asha@example.test', consent.url) })}`)
+  // Asha's Gmail is connected on both servers, with HDFC Bank Tracked. On the second, an HDFC alert in her inbox proposes
+  // an Account, with its Transaction and Capture, which only she may see until she confirms it (TXN-7, acceptance 8).
+  await s.app.request('/api/sources/senders', s.signedIn(json({ address: 'hdfcbank.bank.in', area: 'finance' })))
+  await consentAs('asha@example.test')
+  await s.app.request('/api/sources/gmail/confirm', s.signedIn({ method: 'POST' }))
+  const alert = hdfcUpiDebit.fixtures[0]!
+  if (privateIds) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
+  s.jobs.start(24 * 60 * 60_000)
+  // And another account Asha agreed to on Google, waiting for her to confirm it (CAP-1).
+  await consentAs('asha-other@example.test')
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
   const asha: Viewer = { personId: await personOf('asha@example.test'), role: 'full', guardianOf: [] }
   const ravi: Viewer = { personId: await personOf('ravi@example.test'), role: 'full', guardianOf: [] }
+  const meera = await personOf('meera@example.test')
 
   /** Adds Asha's example record to every table, parents first. `ids` gives each table's record its id. */
   const seed = async (ids: Record<string, string>, isPrivate: boolean) => {
@@ -119,7 +137,10 @@ async function world(privateIds?: Record<string, string>) {
         if (declaration.owner !== 'id' && declaration.owner !== null) row[declaration.owner] = asha.personId
         if ('private' in declaration && declaration.private) row[declaration.private] = isPrivate ? 1 : 0
       }
-      // A Guardian must be a Person that exists.
+      // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
+      if (table === 'transaction_capture') row.capture_id = ids.capture
+      // Asha's own Gmail is really connected, and a Person has one connection.
+      if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId
       await db.insertInto(table).values(row).execute()
     }
@@ -130,7 +151,8 @@ async function world(privateIds?: Record<string, string>) {
   if (privateIds) await seed(privateIds, true)
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera: await personOf('meera@example.test'), ids } }
+  const proposed = (await db.selectFrom('account').select('id').where('proposed', '=', 1).executeTakeFirst())?.id
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -219,6 +241,13 @@ const before = Object.fromEntries(
     }),
   ),
 )
+// Asha's proposed Account, with its Transaction and Capture, as she sees them before her own run confirms it (acceptance 8).
+const forAsha = withPrivate.visibility.scoped<any>(withPrivate.asha)
+const proposedTransactions: { id: string }[] = await forAsha.selectFrom('transaction').select('id').where('account_id', '=', withPrivate.here.proposed ?? '').execute()
+const proposedCaptures: { capture_id: string }[] = proposedTransactions.length
+  ? await forAsha.selectFrom('transaction_capture').select('capture_id').where('transaction_id', 'in', proposedTransactions.map((t) => t.id)).execute()
+  : []
+const ashasProposal = [withPrivate.here.proposed, ...proposedTransactions.map((t) => t.id), ...proposedCaptures.map((c) => c.capture_id)]
 // Kavi, a Limited Member, reads everything there is to read on the server with Asha's records (acceptance 11).
 const untyped: Kysely<any> = withPrivate.db // the walk names every table
 const kavis = await answers(withPrivate, withPrivate.asKavi, sequence.slice(0, reads.length))
@@ -296,6 +325,13 @@ test.each(sequence.slice(0, reads.length).map((request) => request.key))('%s giv
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
   expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
+})
+
+test("Asha's proposed Account, its Transaction and its Capture reach Ravi, another Full Member, in no answer until she confirms it (TXN-7, acceptance 8)", () => {
+  expect(ashasProposal).toEqual([expect.any(String), expect.any(String), expect.any(String)])
+  for (const [key, answer] of Object.entries(ravis.with)) for (const id of ashasProposal) expect(answer.raw, key).not.toContain(id)
+  // And she, whose inbox it came from, does confirm it in her own run.
+  expect(Object.values(ashas).filter((answer) => answer.route === 'POST /api/finance/accounts/:id/confirm').map((answer) => answer.status)).toEqual([200])
 })
 
 test("the records are real: Asha's own answers and totals hold them, and Ravi's total is labelled", () => {
