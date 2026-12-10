@@ -301,3 +301,15 @@ test('a Capture that names no account goes to Review before anything is written 
   expect(status).toBe('review')
   expect(await s.seen(s.ashaPerson, 'account')).toEqual([])
 })
+
+test.each([
+  ['a day that does not exist', (text: string) => text.replace('05-12-26', '31-02-26')],
+  ['an amount of zero', (text: string) => text.replace('Rs.200.00', 'Rs.0.00')],
+  ['an amount with stray commas', (text: string) => text.replace('Rs.200.00', 'Rs.2,00.00')],
+])('an alert with %s goes to Review and never becomes a Transaction (TXN-29)', async (_what, change) => {
+  const s = await start()
+  await s.arrives({ ...upi!, text: change(upi!.text!) })
+  expect(await s.seen(s.ashaPerson, 'capture')).toEqual([expect.objectContaining({ kind: 'finance.alert.hdfc.upi-debit', status: 'review' })])
+  expect(await s.seen(s.ashaPerson, 'transaction')).toEqual([])
+  expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([])
+})

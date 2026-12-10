@@ -34,8 +34,9 @@ export const capturing: Capturing<AlertFields, Tables> = {
   async route(capture, write) {
     const { fields } = capture
     const { identifier } = fields
-    // TXN-9: an alert that names no account waits for a Member to pick one.
-    if (!identifier) return 'review'
+    // TXN-9: an alert that names no account waits for a Member to pick one; so does one whose amount or date could not be read.
+    const { amountMinor, date } = fields
+    if (!identifier || amountMinor === null || date === null) return 'review'
     const matches = await write
       .selectFrom('account_identifier')
       .innerJoin('account', 'account.id', 'account_identifier.account_id')
@@ -52,8 +53,8 @@ export const capturing: Capturing<AlertFields, Tables> = {
     await write.insert('transaction', {
       id: transactionId,
       account_id: account.id,
-      on_date: fields.date,
-      amount_minor: fields.amountMinor,
+      on_date: date,
+      amount_minor: amountMinor,
       currency: fields.currency,
       direction: fields.direction,
       description: fields.description,

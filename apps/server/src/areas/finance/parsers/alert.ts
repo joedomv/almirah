@@ -14,21 +14,36 @@ export interface AlertFields {
   /** The kind a proposed Account starts as, until its Member confirms it (TXN-8). */
   accountKind: AccountKind
   direction: 'debit' | 'credit'
-  /** Whole minor units (TXN-29). */
-  amountMinor: number
+  /** Whole minor units (TXN-29). Null when the alert's amount could not be read: the Capture goes to Review. */
+  amountMinor: number | null
   currency: string
-  /** The day, as `YYYY-MM-DD`. */
-  date: string
+  /** The day, as `YYYY-MM-DD`. Null when the alert's date does not exist: the Capture goes to Review. */
+  date: string | null
   /** The other side, as the alert writes it. The Payee is found from it later (#50). */
   description: string | null
   reference: string | null
 }
 
-/** An amount as an alert writes it, such as `1,250.50`, in whole minor units. */
-export const minorUnits = (amount: string) => Math.round(Number(amount.replace(/,/g, '')) * 100)
+// Digits grouped the Indian way (1,23,456), the Western way (123,456), or not at all; then up to two decimals.
+const AMOUNT = /^(\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{1,2}))?$/
 
-/** A day written day first with a two-digit year, as Indian banks do: `05-12-26` is 2026-12-05. */
-export const dayFirst = (date: string) => {
-  const [day, month, year] = date.split(/[-/]/)
-  return `20${year}-${month}-${day}`
+/**
+ * An amount as an alert writes it, such as `1,23,456.78`, in whole minor units, built from its digits (never through
+ * floating point). Null for anything else, for zero, and past what a number holds exactly: the Capture then goes to Review.
+ */
+export function minorUnits(amount: string): number | null {
+  const match = AMOUNT.exec(amount)
+  if (!match) return null
+  const minor = Number(match[1]!.replace(/,/g, '') + (match[2] ?? '').padEnd(2, '0'))
+  return Number.isSafeInteger(minor) && minor > 0 ? minor : null
+}
+
+/** A day written day first with a two-digit year, as Indian banks do: `05-12-26` is 2026-12-05. Null for a day that does not exist. */
+export function dayFirst(date: string): string | null {
+  const match = /^(\d{2})[-/](\d{2})[-/](\d{2})$/.exec(date)
+  if (!match) return null
+  const [, day, month, year] = match.map(Number)
+  const at = new Date(Date.UTC(2000 + year!, month! - 1, day))
+  if (at.getUTCMonth() !== month! - 1 || at.getUTCDate() !== day) return null
+  return at.toISOString().slice(0, 10)
 }
