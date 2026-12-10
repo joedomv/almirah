@@ -79,7 +79,7 @@ export const extraction: Extraction<AlertFields, Tables> = {
     const { amount, last4 = null, date, direction, description } = answer ?? {}
     const said =
       typeof amount === 'string' && typeof date === 'string' && (direction === 'debit' || direction === 'credit') && (last4 === null || /^\d{4}$/.test(last4)) && near(date, sent)
-        ? { amount, date, direction, last4 }
+        ? { amount, date, last4, direction: direction === 'credit' ? ('credit' as const) : ('debit' as const) }
         : undefined
     const payment = said && grounded(text, said) !== undefined ? said : undefined
     const accounts = payment?.last4 ? await known(write, personId, payment.last4) : []
