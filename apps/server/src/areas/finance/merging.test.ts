@@ -221,3 +221,67 @@ test('references written with other spacing, hyphens or case are the same refere
   await captured(s, { amountMinor: 55_500, reference: 'AB12345678' })
   expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual([['ab-1234 5678', 'AB12345678']])
 })
+
+const add = async (s: World, name: string, ownerId: string | null, institution: string | null = 'HDFC Bank', as = s.signedIn) => {
+  const { id }: { id: string } = await (await s.app.request('/api/finance/accounts', as(json('POST', { name, kind: 'savings', institution, currency: 'INR', ownerId })))).json()
+  return id
+}
+/** Gives an Account the identifier HDFC alerts name, directly: no screen edits identifiers yet. */
+const named9914 = (s: World, account: string) => s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('account_identifier', { id: `made-up-${account}`, account_id: account, type: 'account', value: '9914' })
+
+interface View {
+  accounts: { id: string }[]
+  candidates: { id: string; accountId: string }[]
+}
+
+test('an alert naming two Accounts can be put only in one of those two, not in any other Account of the Member (TXN-8)', async () => {
+  const s = await startWithAlerts()
+  const one = await add(s, 'Made-up one', s.ashaPerson)
+  const two = await add(s, 'Made-up two', null)
+  const cash = await add(s, 'Made-up cash', s.ashaPerson, null)
+  for (const account of [one, two]) await named9914(s, account)
+  await s.arrives()
+  const [item] = (await s.get<Items>('/api/review')).items
+  expect(item!.kind).toBe('finance.two-accounts')
+  expect((await s.get<View>(`/api/finance/review/${item!.id}`)).accounts.map((a) => a.id)).toEqual([one, two])
+  expect((await decide(s, item!.id, { accountId: cash })).status).toBe(400)
+  expect((await decide(s, item!.id, { accountId: two })).status).toBe(200)
+})
+
+test('choosing an Account that already holds the payment raises a suspected duplicate about that Account, and a payment of its own goes there (TXN-9, TXN-12)', async () => {
+  const s = await startWithAlerts()
+  const account = await shared(s)
+  const other = await add(s, 'Made-up other savings', s.ashaPerson, null)
+  // The same payment could be on her other Account too: only the Account she chose is asked about.
+  await s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] }).insert('transaction', { id: 'made-up-other', account_id: other, on_date: '2026-12-05', amount_minor: 20_000, currency: 'INR', direction: 'debit', status: 'provisional' })
+  await captured(s, { identifier: null, reference: null })
+  const [first] = (await s.get<Items>('/api/review')).items
+  expect((await decide(s, first!.id, { accountId: account })).status).toBe(200)
+  const [item] = (await s.get<Items>('/api/review')).items
+  expect(item!.kind).toBe('finance.duplicate')
+  const view = await s.get<View>(`/api/finance/review/${item!.id}`)
+  expect(view.candidates.map((t) => t.accountId)).toEqual([account])
+  expect((await decide(s, item!.id, { transactionId: null })).status).toBe(200)
+  expect(await transactionsOf(s, account)).toHaveLength(2)
+  expect(await transactionsOf(s, other)).toHaveLength(1)
+})
+
+test('a suspected duplicate on an Account the Almirah owns is for any Full Member to decide; on a Member\'s own Account, for that Owner alone (ADR 0003, APP-12)', async () => {
+  const s = await startWithAlerts()
+  const { item } = await duplicate(s)
+  expect((await s.get<Items>('/api/review', s.asRavi)).items.map((i) => i.id)).toEqual([item])
+  expect((await decide(s, item, { transactionId: null }, s.asRavi)).status).toBe(200)
+  expect((await s.get<Items>('/api/review')).items).toEqual([])
+
+  // Asha's own Account, open to every Full Member: Ravi sees the Account, but not the item about it.
+  const own = await add(s, 'Made-up own savings', s.ashaPerson)
+  await captured(s, { identifier: null, amountMinor: 77_700, reference: '100000000041' })
+  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { accountId: own })
+  await captured(s, { identifier: null, amountMinor: 77_700, reference: null })
+  await decide(s, (await s.get<Items>('/api/review')).items[0]!.id, { accountId: own })
+  const [held] = (await s.get<Items>('/api/review')).items
+  expect(held!.kind).toBe('finance.duplicate')
+  expect((await transactionsOf(s, own, s.asRavi))).toHaveLength(1)
+  expect((await s.get<Items>('/api/review', s.asRavi)).items).toEqual([])
+  expect((await decide(s, held!.id, { transactionId: null }, s.asRavi)).status).toBe(404)
+})
