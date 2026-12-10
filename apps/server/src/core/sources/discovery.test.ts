@@ -149,3 +149,42 @@ test('an answer that is none of the three is refused, and changes nothing', asyn
   expect((await answer(s, item!.id, 'maybe')).status).toBe(400)
   expect(await s.items()).toEqual([item])
 })
+
+test('one run reads at most 500 messages of an inbox; the next run goes on from where it stopped (CAP-26)', async () => {
+  const s = await start()
+  await s.daily()
+  for (let i = 0; i < 520; i++) s.lands({ from: `friend${i}@mail.example`, subject: `Photos from the trip, part ${i}` })
+  s.lands(newCard)
+  const before = s.google.calls.length
+  await s.daily()
+  const headersRead = () => s.google.calls.slice(before).filter((call) => call.includes('metadataHeaders=Subject')).length
+  expect(headersRead()).toBe(500)
+  expect(await s.items()).toEqual([])
+  await s.daily()
+  expect(headersRead()).toBe(521)
+  expect(await s.items()).toHaveLength(1)
+})
+
+test("with a model, it is asked about a likely sender by its address and masked subject lines only; a sender it calls unlikely is not suggested (ADR 0005, ADR 0006)", async () => {
+  const model = fakeModel({ extraction: { area: 'finance' } })
+  const s = await start({ model })
+  await s.models.set('discovery', { model: 'fake:model', localOnly: false, fallback: null })
+  await s.daily()
+  const account = '5010' + '0123' + '4567'
+  s.lands({ from: 'alerts@samplecard.example', subject: `Rs 1,250.00 debited from a/c ${account} for Asha Example` })
+  await s.daily()
+  const [item] = await s.items()
+  expect(await s.get(`/api/sources/discovered/${item!.id}`)).toMatchObject({ address: 'alerts@samplecard.example', area: 'finance' })
+  const asked = model.prompts.filter((p) => p.includes('alerts@samplecard.example'))
+  expect(asked).toHaveLength(1)
+  for (const secret of [account, '4567', 'Asha', '1,250']) expect(asked[0]).not.toContain(secret)
+  expect(asked[0]).not.toContain('A made-up body')
+
+  model.extraction = { area: null }
+  s.lands({ from: 'hello@samplebank-offers.example', subject: 'Your account balance tips for December' })
+  await s.daily()
+  expect(await s.items()).toHaveLength(1)
+  s.lands({ from: 'hello@samplebank-offers.example', subject: 'Your account balance tips for January' })
+  await s.daily()
+  expect(model.prompts.filter((p) => p.includes('samplebank-offers'))).toHaveLength(1)
+})
