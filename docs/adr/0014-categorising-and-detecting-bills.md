@@ -20,6 +20,7 @@ Categories and Bills make the data useful, but a wrong guess is worse than a bla
 
   Both make a suggestion a Member confirms (ADR 0003).
 - **A payment matches a Bill Cycle** by Payee or instruction id, date near the due date, and amount near the expected one (exact for fixed Bills such as EMIs). Unmatched Cycles become due, then overdue, and can be linked by hand.
+- **A Bill is seen as its Account is** (amended in #52): it is about one Account, the one it is paid from or the card or loan it pays, and its suggestion, Cycles and reminders follow that Account's Owner and Private. A payment from a Private Account pays only a Bill of that Owner that is Private too, so a shared Bill never shows paid by a payment some who see it cannot see. A match the evidence cannot settle (two Cycles fit) waits in Review; a Member's choice on a Cycle is never changed by code.
 - **SIPs and card-bill payments are Transfers,** recognised in code from known counterparties and by pairing the two sides (same amount, within three days).
 - **The Category list** is built in, two levels, India-tuned and editable. It is written at build time with the owner reviewing it.
 
