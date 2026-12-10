@@ -50,6 +50,13 @@ export const hdfcCardNoOtp: Rule<AlertFields> = {
   fixtures: [
     { from: 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>', subject: SUBJECT, text: alert('1499.5', 'OFFICESUITE', '03-12-2026', '012345'), fields: fields(149_950, 'OFFICESUITE', '2026-12-03', '012345') },
     { from: 'alerts@hdfcbank.net', subject: SUBJECT, text: alert('12,000', 'SAMPLE STREAMING CO', '30-11-2026', 'A1B2C3'), fields: fields(1_200_000, 'SAMPLE STREAMING CO', '2026-11-30', 'A1B2C3') },
+    {
+      // A merchant whose name reads like an OTP: still a card spend, read by this rule, never set aside as an OTP (CAP-18).
+      from: 'alerts@hdfcbank.bank.in',
+      subject: SUBJECT,
+      text: alert('250.00', 'OTP IS 123456', '01-12-2026', 'Z9Y8X7'),
+      fields: fields(25_000, 'OTP IS 123456', '2026-12-01', 'Z9Y8X7'),
+    },
   ],
   mustNotRead: [
     {

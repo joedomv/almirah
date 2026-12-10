@@ -106,9 +106,10 @@ export function htmlToText(html: string): string {
 /** A message's body as the rules read it: the text part, else the HTML part's words, flattened. */
 const bodyOf = (message: Message) => flatten(message.text ?? htmlToText(message.html ?? ''))
 
-// "123456 is your One Time Password", "the OTP for … is: 123456", "your OTP is 4321". An alert that only mentions an OTP,
-// such as a charge made "without OTP", gives no code, so it never matches.
-const ONE_TIME_PASSWORD = /\b\d{4,8} is (?:your|the) (?:One Time Password|OTP)\b|\b(?:One Time Password|OTP)(?: \(OTP\))?(?: for [^©]{1,120}?)? is:? ?\d{4,8}\b/i
+// An OTP mail opens by issuing the code: "123456 is your One Time Password", "Your OTP for … is: 123456", "Your OTP: 123456",
+// after at most a greeting. An alert that only mentions an OTP (a charge "without OTP/PIN", "never share your OTP", a
+// merchant named so) does not open that way, so it is never set aside.
+const ONE_TIME_PASSWORD = /^(?:Dear Customer,? )?(?:\d{4,8} is (?:your|the) (?:One Time Password|OTP)\b|(?:Your )?(?:One Time Password|OTP)(?: \(OTP\))?(?: for [^©]{1,120}?)?(?: is:?|:) ?\d{4,8}\b)/i
 
 /** CAP-18: a one-time-password mail, recognised from its body, never its subject. It becomes no Capture. */
 export const isOneTimePassword = (message: Message) => ONE_TIME_PASSWORD.test(bodyOf(message))
@@ -119,6 +120,7 @@ export const oneTimePasswords = [
   'Dear Customer, 654321 is the One Time Password (OTP) for your transaction of INR 1,250.00 at SAMPLE SHOP on your ICICI Bank Credit Card XX5521.',
   'Dear Customer, your OTP is 4321. It is valid for 5 minutes.',
   '| Your OTP for the transaction of INR 500.00 at SAMPLE MART is: 876543 |',
+  'Your OTP: 482913. Do not share it with anyone, even if they claim to be from the bank.',
 ]
 
 /** The first rule that reads the message, and the fields it read; undefined when none does. */
