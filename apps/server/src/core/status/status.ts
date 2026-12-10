@@ -2,25 +2,29 @@ import { statfs } from 'node:fs/promises'
 import { Hono } from 'hono'
 import type { Core, SignedIn } from '../core.ts'
 import type { Database } from '../db/open.ts'
-import { STOPPED, type Jobs } from '../jobs/jobs.ts'
+import type { Jobs } from '../jobs/jobs.ts'
 import type { Backups } from '../backups/backups.ts'
 
 type StatusTables = Pick<Database, 'gmail_connection' | 'person' | 'backup_target'>
 
-/** Each job by what it does, in words a Member reads (OPS-35). A job not listed here is "A background job". */
-const JOBS: Record<string, string> = {
-  'gmail-fetch-all': 'Checking every Gmail inbox for new mail',
-  'gmail-fetch': 'Fetching mail from Gmail',
-  'hourly-mail': 'Reading mail no rule read',
-  'sender-discovery': 'Looking for senders to track',
-  'backup-documents': 'Copying Documents to the backup targets',
-  'backup-snapshot': 'Sending the nightly Snapshot',
-  'backup-check': 'Checking the backup targets',
-  'parse-fallback': 'Reading mail no rule read',
-  categorise: 'Suggesting Payees and Categories',
-  discovery: 'Looking for senders to track',
-  ask: 'Answering a question',
-}
+/**
+ * Each job by what it does, in words a Member reads (OPS-35), and whose work it is: the Almirah's, shown to every Full Member,
+ * or one Member's (its payload's `personId`), shown only to those who see that Member's Private records. A job not listed
+ * here is never shown; a test fails for any defined job missing from it.
+ */
+const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' }>([
+  ['gmail-fetch-all', { words: 'Checking every Gmail inbox for new mail', of: 'almirah' }],
+  ['gmail-fetch', { words: 'Fetching mail from Gmail', of: 'member' }],
+  ['hourly-mail', { words: 'Reading mail no rule read', of: 'almirah' }],
+  ['sender-discovery', { words: 'Looking for senders to track', of: 'almirah' }],
+  ['backup-documents', { words: 'Copying Documents to the backup targets', of: 'almirah' }],
+  ['backup-snapshot', { words: 'Sending the nightly Snapshot', of: 'almirah' }],
+  ['backup-check', { words: 'Checking the backup targets', of: 'almirah' }],
+  ['parse-fallback', { words: 'Reading mail no rule read', of: 'almirah' }],
+  ['categorise', { words: 'Suggesting Payees and Categories', of: 'almirah' }],
+  ['discovery', { words: 'Looking for senders to track', of: 'almirah' }],
+])
+const named = (of: 'almirah' | 'member') => [...JOBS].filter(([, job]) => job.of === of).map(([name]) => name)
 
 const DAY = 24 * 60 * 60_000
 /** Where OPS-30 looks for a newer release: the repo's latest published one. */
@@ -86,9 +90,11 @@ export function statusRoutes({
   release: (version: string) => Promise<Release>
 }) {
   return new Hono<SignedIn<StatusTables>>().get('/', core.signedIn<StatusTables>('full'), async (c) => {
-    const failedJobs = (await jobs.failed()).map((job) => ({
-      job: JOBS[job.name] ?? 'A background job',
-      reason: job.error === STOPPED ? 'The server stopped during its last try.' : `It failed on each of its ${job.attempts} tries.`,
+    const { viewer } = c.var
+    const failures = await jobs.recentFailures({ almirah: named('almirah'), member: named('member'), personIds: [viewer.personId, ...viewer.guardianOf] })
+    const failedJobs = failures.map((job) => ({
+      job: JOBS.get(job.name)!.words,
+      reason: job.stopped ? 'The server stopped during its last try.' : `It failed on each of its ${job.attempts} tries.`,
       tries: job.attempts,
     }))
     const targets = (await c.var.scoped.selectFrom('backup_target').selectAll().orderBy('added_at').execute()).map((row) => ({

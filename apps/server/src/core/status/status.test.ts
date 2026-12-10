@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { SafeError } from '../safe-error.ts'
 import { STOPPED } from '../jobs/jobs.ts'
 import { startSignedIn } from '../../test-support.ts'
+import { newId } from '../db/id.ts'
 import { releaseCheck } from './status.ts'
 import { statfs } from 'node:fs/promises'
 
@@ -19,6 +20,15 @@ type Status = {
   latestPrices: string | null
 }
 
+/** The signed-in Member's Person, or another Member's through `as`. */
+const personOf = async (s: Awaited<ReturnType<typeof startSignedIn>>, as = s.signedIn()) => {
+  const me: { member: { personId: string } } = await (await s.app.request('/api/me', as)).json()
+  return me.member.personId
+}
+
+/** A job as the runner leaves it after its fifth failed try. */
+const failedJob = (name: string, payload: unknown, error = 'TypeError') => ({ id: newId(), name, payload: JSON.stringify(payload), run_at: 0, attempts: 5, status: 'failed' as const, error })
+
 const statusOf = async (s: Awaited<ReturnType<typeof startSignedIn>>, as = s.signedIn()) => {
   const res = await s.app.request('/api/status', as)
   expect(res.status).toBe(200)
@@ -32,7 +42,7 @@ test('a job that fails five times appears in Status as failed, in words the serv
   s.jobs.define('gmail-fetch', async () => {
     throw new SafeError('Made-up sender alerts@example.test, account ending 4321')
   })
-  await s.jobs.enqueue('gmail-fetch', {})
+  await s.jobs.enqueue('gmail-fetch', { personId: await personOf(s) })
   for (const wait of [0, 1, 2, 4, 8]) {
     s.clock.now += wait * MINUTE
     await s.jobs.tick()
@@ -104,15 +114,58 @@ test('the release check says "not checked" when GitHub cannot be reached or answ
   expect(await none('0.1.0')).toEqual({ releaseChecked: true, newerRelease: null })
 })
 
-test('a job whose last try the server stopped in says so, and a job Status does not know is "A background job" (OPS-32, OPS-35)', async () => {
+test('a job whose last try the server stopped in says so (OPS-32, OPS-35)', async () => {
   const s = await startSignedIn()
-  // As the runner leaves them: one cut off by a stop in its fifth try, one failed by its own error.
-  await s.db.insertInto('job').values([
-    { id: 'j1', name: 'backup-check', payload: 'null', run_at: 0, attempts: 5, status: 'failed', error: STOPPED },
-    { id: 'j2', name: 'made-up-job', payload: 'null', run_at: 0, attempts: 5, status: 'failed', error: 'TypeError' },
-  ]).execute()
-  expect((await statusOf(s)).failedJobs).toEqual([
-    { job: 'Checking the backup targets', reason: 'The server stopped during its last try.', tries: 5 },
-    { job: 'A background job', reason: 'It failed on each of its 5 tries.', tries: 5 },
-  ])
+  await s.db.insertInto('job').values(failedJob('backup-check', null, STOPPED)).execute()
+  expect((await statusOf(s)).failedJobs).toEqual([{ job: 'Checking the backup targets', reason: 'The server stopped during its last try.', tries: 5 }])
+})
+
+test("a failure of the Almirah's own work shows to every Full Member; one Member's shows only to them and their Guardians (review of #54 finding 4)", async () => {
+  const s = await startSignedIn()
+  const ravi = await s.join()
+  const asha = await personOf(s)
+  await s.db.insertInto('job').values([failedJob('backup-snapshot', null), failedJob('gmail-fetch', { personId: asha })]).execute()
+  const snapshot = { job: 'Sending the nightly Snapshot', reason: 'It failed on each of its 5 tries.', tries: 5 }
+  expect((await statusOf(s)).failedJobs).toEqual([{ job: 'Fetching mail from Gmail', reason: 'It failed on each of its 5 tries.', tries: 5 }, snapshot])
+  expect((await statusOf(s, ravi())).failedJobs).toEqual([snapshot])
+
+  // Kavi, a Limited Member whose Guardian is Ravi: Ravi sees Kavi's failures, Asha does not.
+  const kavi = await personOf(s, (await s.join('Kavi Example', 'kavi@example.test', 'limited'))())
+  await s.db.insertInto('guardian').values({ id: newId(), person_id: kavi, guardian_id: await personOf(s, ravi()) }).execute()
+  await s.db.insertInto('job').values(failedJob('gmail-fetch', { personId: kavi })).execute()
+  expect((await statusOf(s, ravi())).failedJobs).toHaveLength(2)
+  expect((await statusOf(s)).failedJobs).toHaveLength(2)
+})
+
+test('every job the server defines is classified for Status, and a job it does not know is never shown, whatever its name (review of #54 findings 4, 12)', async () => {
+  const s = await startSignedIn()
+  const asha = await personOf(s)
+  const names = s.jobs.names()
+  expect(names.length).toBeGreaterThan(5)
+  await s.db.insertInto('job').values(names.map((name) => failedJob(name, { personId: asha }))).execute()
+  const shown = (await statusOf(s)).failedJobs
+  expect(shown).toHaveLength(names.length)
+  for (const job of shown) expect(job.job).toMatch(/^[A-Z][a-z]/)
+
+  await s.db.deleteFrom('job').execute()
+  await s.db.insertInto('job').values([failedJob('made-up-job', null), failedJob('toString', null), failedJob('__proto__', { personId: asha })]).execute()
+  expect((await statusOf(s)).failedJobs).toEqual([])
+})
+
+test('Status lists the 20 most recent failures, newest first, and a failure is gone once the same job has succeeded since (review of #54 finding 7)', async () => {
+  const s = await startSignedIn()
+  const asha = await personOf(s)
+  // Every schedule runs on the first tick: done first, so only the job below succeeds afterwards.
+  await s.jobs.tick()
+  await s.db.insertInto('job').values(failedJob('backup-check', null, STOPPED)).execute()
+  await s.db.insertInto('job').values(Array.from({ length: 25 }, () => failedJob('gmail-fetch', { personId: asha }))).execute()
+  const listed = (await statusOf(s)).failedJobs
+  expect(listed).toHaveLength(20)
+  expect(listed.every((job) => job.job === 'Fetching mail from Gmail')).toBe(true)
+
+  // Asha's mail is fetched again: her earlier failures are over. The check's is not.
+  s.jobs.define('gmail-fetch', async () => {})
+  await s.jobs.enqueue('gmail-fetch', { personId: asha })
+  await s.jobs.tick()
+  expect((await statusOf(s)).failedJobs).toEqual([{ job: 'Checking the backup targets', reason: 'The server stopped during its last try.', tries: 5 }])
 })

@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import { safeMessage } from '../safe-error.ts'
@@ -25,8 +25,15 @@ export interface Jobs {
   every(name: string, ms: number): Promise<void>
   /** Runs every schedule and job that is due, one job at a time. The loop calls it; tests call it with a moved clock. */
   tick(): Promise<void>
-  /** Jobs that failed for good, for Status (OPS-32, OPS-35). */
+  /** Every job that failed for good, with its kept error: server bookkeeping and tests, never an answer. */
   failed(): Promise<{ name: string; attempts: number; error: string | null }[]>
+  /**
+   * For Status (OPS-32, OPS-35): the newest `limit` failures of the jobs named in `almirah`, and of those in `member` whose
+   * payload's `personId` is one of `personIds`. Never the kept error: only whether the server stopped during the last try.
+   */
+  recentFailures(shown: { almirah: string[]; member: string[]; personIds: readonly string[] }, limit?: number): Promise<{ name: string; attempts: number; stopped: boolean }[]>
+  /** The names of the jobs defined so far. */
+  names(): string[]
   /** Starts the loop, ticking every `intervalMs`. */
   start(intervalMs?: number): void
   stop(): void
@@ -114,6 +121,8 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
       // claimNext picks only jobs that have a handler.
       await handlers.get(job.name)!(JSON.parse(job.payload))
       await db.deleteFrom('job').where('id', '=', job.id).execute()
+      // The same job works again (for the same Member, if it is one Member's): its earlier failures are over (OPS-35).
+      await db.deleteFrom('job').where('status', '=', 'failed').where('name', '=', job.name).where(sql<boolean>`json_extract(payload, '$.personId') is json_extract(${job.payload}, '$.personId')`).execute()
     } catch (e) {
       const error = safeMessage(e)
       log(`Job ${job.name} failed (try ${job.attempts} of ${TRIES}): ${error}`)
@@ -151,6 +160,18 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
     },
     tick,
     failed: () => db.selectFrom('job').select(['name', 'attempts', 'error']).where('status', '=', 'failed').orderBy('id').execute(),
+    async recentFailures({ almirah, member, personIds }, limit = 20) {
+      const rows = await db
+        .selectFrom('job')
+        .select(['name', 'attempts', sql<number>`error is ${STOPPED}`.as('stopped')])
+        .where('status', '=', 'failed')
+        .where((eb) => eb.or([eb('name', 'in', almirah), eb.and([eb('name', 'in', member), eb(sql<string>`json_extract(payload, '$.personId')`, 'in', personIds)])]))
+        .orderBy('id', 'desc')
+        .limit(limit)
+        .execute()
+      return rows.map((row) => ({ ...row, stopped: row.stopped === 1 }))
+    },
+    names: () => [...handlers.keys()],
     start(intervalMs = 5_000) {
       if (timer) return
       progress = monotonic()
