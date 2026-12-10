@@ -19,7 +19,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true, found = [] as (typeof hdfc & { count: number; earliest: number })[] } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true, found = [] as (typeof hdfc & { count: number; earliest: number })[], backupsFirst = false } = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -30,6 +30,9 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
     if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
     if (request.method === 'GET' && path === '/api/sources/gmail/found') return Response.json({ found: found.filter((f) => builtIn.some((b) => b.address === f.address)) })
+    // APP-26: the server's refusal until backups are chosen.
+    const notYet = { error: 'No Source can be connected, and nothing uploaded, before backups are set up: a Full Member must choose a backup target in Manage → Backups, or choose "later" there.', needs: 'backups' }
+    if (backupsFirst && (path === '/api/sources/gmail/connect' || path === '/api/sources/gmail/confirm')) return Response.json(notYet, { status: 409 })
     if (path === '/api/sources/gmail/connect') return Response.json({ url: consent })
     if (path === '/api/sources/discovery') {
       if (request.method === 'PUT') discovery = JSON.parse(body).on
@@ -271,4 +274,21 @@ test("the built-in senders found in the Member's own Gmail are listed with a cou
   fireEvent.click(screen.getByRole('button', { name: 'Track HDFC Bank (hdfcbank.net)' }))
   await screen.findByText('hdfcbank.net, finance, built in, added by Asha Example')
   await vi.waitFor(() => expect(screen.queryByRole('list', { name: 'Found in your Gmail' })).toBeNull())
+})
+
+test.each([
+  ['a Full Member is sent to Backups', true],
+  ['a Limited Member is told to ask a Full Member', false],
+])("refused until backups are set up, Sources says the server's reason: %s (APP-26, #55 review finding 3)", async (_who, full) => {
+  server({ connections: [], pending: 'asha@example.test', backupsFirst: true })
+  render(<Sources personId="p1" full={full} open={() => {}} outcome="confirm" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect asha@example.test' }))
+  expect(await screen.findByText(/before backups are set up: a Full Member must choose a backup target in Manage → Backups/)).toBeTruthy()
+  if (full) expect(screen.getByRole('link', { name: 'Set up backups' }).getAttribute('href')).toBe('/manage/backups')
+  else {
+    expect(screen.getByText('Ask a Full Member to set up backups.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Set up backups' })).toBeNull()
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Connect my Gmail' }))
+  await vi.waitFor(() => expect(screen.getAllByText(/before backups are set up/)).toHaveLength(1))
 })

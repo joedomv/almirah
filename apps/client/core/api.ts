@@ -70,10 +70,16 @@ export interface Saved {
   newOwners: { id: string; name: string }[]
 }
 
+/** A refused answer's words, and whether it was refused until backups are set up (APP-26): the app then says where to go. */
+export async function refusalOf(res: { json(): Promise<unknown> }): Promise<{ error: string | undefined; backups: boolean }> {
+  const body = await res.json().catch(() => null)
+  if (typeof body !== 'object' || body === null) return { error: undefined, backups: false }
+  return { error: 'error' in body && typeof body.error === 'string' ? body.error : undefined, backups: 'needs' in body && body.needs === 'backups' }
+}
+
 /** What the server said when it refused a request: the `error` of its JSON answer, if it sent one. */
 export async function refusal(res: { json(): Promise<unknown> }): Promise<string | undefined> {
-  const body = await res.json().catch(() => null)
-  return typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : undefined
+  return (await refusalOf(res)).error
 }
 
 /** True when the app knows its server. */

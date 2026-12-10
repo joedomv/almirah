@@ -1,7 +1,7 @@
 import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Linking, Text, View } from 'react-native'
-import { api, refusal } from '../api'
+import { api, refusal, refusalOf } from '../api'
 import type { ReviewView } from '../review/Review'
 import { Body, Button, Field, Problem, Screen, size, Toggle, useNewest, useSubmit } from '../ui'
 
@@ -73,6 +73,14 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
   const [months, setMonths] = useState('24')
   const { busy, problem, setProblem, submit } = useSubmit()
   const newest = useNewest()
+  // APP-26: the last refusal was "backups first", so the screen says where to go (#55 review finding 3).
+  const [backupsFirst, setBackupsFirst] = useState(false)
+  /** A refused connect or confirm: the server's own words, and whether backups come first. */
+  const refused = async (res: { json(): Promise<unknown> }, otherwise: string) => {
+    const { error, backups } = await refusalOf(res)
+    setBackupsFirst(backups)
+    return error ?? otherwise
+  }
 
   const load = useCallback(() => {
     // APP-28: asked of Gmail apart from the rest, so a slow or failed search never holds up the screen.
@@ -118,13 +126,19 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
   const connect = () =>
     submit(async () => {
       const res = await api().api.sources.gmail.connect.$post()
-      if (res.status !== 200) return (await refusal(res)) ?? 'Gmail could not be connected. Try again.'
+      setBackupsFirst(false)
+      if (res.status !== 200) return refused(res, 'Gmail could not be connected. Try again.')
       await open((await res.json()).url)
       return null
     })
 
   // CAP-1: whoever agreed on Google's screen, nothing is connected until the Member says this is the account they meant.
-  const confirm = () => change(async () => ((await api().api.sources.gmail.confirm.$post()).ok ? null : 'Gmail could not be connected. Connect it again.'))
+  const confirm = () =>
+    change(async () => {
+      setBackupsFirst(false)
+      const res = await api().api.sources.gmail.confirm.$post()
+      return res.ok ? null : refused(res, 'Gmail could not be connected. Connect it again.')
+    })
   const discard = () => change(async () => ((await api().api.sources.gmail.pending.$delete()).ok ? null : 'The account could not be discarded. Try again.'))
 
   const disconnect = () => change(async () => ((await api().api.sources.gmail.$delete()).ok ? null : 'Gmail could not be disconnected. Try again.'))
@@ -270,6 +284,15 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
         </>
       )}
       <Problem>{problem}</Problem>
+      {/* APP-26: refused until backups are set up, the Member is told where that is done, or whom to ask. */}
+      {backupsFirst &&
+        (full ? (
+          <Link href="/manage/backups" accessibilityLabel="Set up backups">
+            <Body>Set up backups</Body>
+          </Link>
+        ) : (
+          <Body>Ask a Full Member to set up backups.</Body>
+        ))}
     </Screen>
   )
 }
