@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { hdfcNachDebit } from './parsers/hdfc-nach-debit.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 
 // Transfers between the Almirah's own Accounts, refunds, and the spending total: TXN-18 to TXN-22, TXN-29 to TXN-31.
@@ -142,4 +143,58 @@ test('or that it is no Transfer: nothing changes, and the item goes (TXN-21)', a
   expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { transactionId: null })))).status).toBe(200)
   expect((await transactionsOf(s, savings)).filter((t) => t.transfer !== null)).toHaveLength(1)
   expect(await s.get<Items>('/api/review')).toEqual({ items: [] })
+})
+
+const [toClearingCorp] = hdfcNachDebit.fixtures
+
+/** An Account Asha adds by hand (TXN-5). */
+async function added(s: World, name: string, kind: string, ownerId: string | null = s.ashaPerson, as = s.signedIn) {
+  const res = await s.app.request('/api/finance/accounts', as(json('POST', { name, kind, currency: 'INR', ownerId })))
+  const { id }: { id: string } = await res.json()
+  return id
+}
+
+test("a debit to a clearing corporation is a Transfer into the Spender's investment Account, and absent from spending (TXN-19, acceptance 6)", async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const investments = await added(s, 'Made-up investments', 'investment')
+  await s.arrives(toClearingCorp!)
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 5_000_000)
+  const [credit] = await transactionsOf(s, investments)
+  expect(credit).toMatchObject({ amountMinor: 5_000_000, direction: 'credit', transfer: { otherId: debit!.id } })
+  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+})
+
+test('with no investment Account of the Spender, it is ordinary spending (TXN-21)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await added(s, "Made-up Ravi's investments", 'investment', s.raviPerson, s.asRavi)
+  await s.arrives(toClearingCorp!)
+  expect((await transactionsOf(s, savings)).map((t) => t.transfer)).toEqual([null, null])
+  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(5_020_000)
+})
+
+test('with two, the Member picks which one in Review (TXN-19)', async () => {
+  const s = await startWithAlerts()
+  await confirmed(s, upi!, 'Made-up savings')
+  await added(s, 'Made-up investments', 'investment')
+  const other = await added(s, 'Made-up other investments', 'investment')
+  await s.arrives(toClearingCorp!)
+  const [item] = (await s.get<Items>('/api/review')).items
+  expect(item!.kind).toBe('finance.transfer')
+  const view = await s.get<{ accounts: { id: string; name: string }[] }>(`/api/finance/review/${item!.id}`)
+  expect(view.accounts.map((a) => a.name)).toEqual(['Made-up investments', 'Made-up other investments'])
+  expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(json('POST', { accountId: other })))).status).toBe(200)
+  expect(await transactionsOf(s, other)).toEqual([expect.objectContaining({ amountMinor: 5_000_000, transfer: expect.objectContaining({ id: expect.any(String) }) })])
+  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
+})
+
+test("an EMI is a Transfer into the Spender's loan Account, and absent from spending (TXN-19)", async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  const loan = await added(s, 'Made-up home loan', 'loan')
+  await s.arrives(paid({ amount: '31,400.00', date: '05-12-26', reference: '100000000304', to: 'MADE-UP BANK HOME LOAN EMI' }))
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 3_140_000)
+  expect(await transactionsOf(s, loan)).toEqual([expect.objectContaining({ amountMinor: 3_140_000, direction: 'credit', transfer: expect.objectContaining({ otherId: debit!.id }) })])
+  expect((await spending(s, 'from=2026-12-01&to=2026-12-31')).totalMinor).toBe(20_000)
 })

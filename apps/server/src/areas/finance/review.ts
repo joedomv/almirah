@@ -4,7 +4,7 @@ import { absorb, candidates, disagree, join, link, made, place, reviewKinds, typ
 import type { AlertFields } from './parsers/alert.ts'
 import { rememberPartial } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
-import { linkTransfer, otherSides, sideOf, transferOf } from './transfers.ts'
+import { intoAccount, intoAccounts, linkTransfer, otherSides, sideOf, transferOf } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
 
@@ -64,11 +64,13 @@ export async function reviewView(write: Writer<Tables>, id: string) {
   const found = kind === 'finance.duplicate' && readable && item.account_id ? (await candidates(write, item.account_id, readable.fields, item.behind ? [item.behind] : [])).all : []
   const side = kind === 'finance.transfer' && item.behind ? await sideOf(write, item.behind) : undefined
   const otherSidesOf = side ? await otherSides(write, side) : []
+  // TXN-19: with no other side to pick, the Accounts its counterparty says it may have gone into.
+  const into = side && otherSidesOf.length === 0 ? await intoAccounts(write, side) : []
   return {
     id: item.id,
     kind,
     fields,
-    accounts: accounts.map(({ id, name }) => ({ id, name })),
+    accounts: [...accounts, ...into].map(({ id, name }) => ({ id, name })),
     candidates: [
       ...found.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: null })),
       ...otherSidesOf.map((t) => ({ id: t.id, accountId: t.account_id, date: t.on_date, amountMinor: t.amount_minor, currency: t.currency, direction: t.direction, description: t.description, accountName: t.account_name })),
@@ -119,13 +121,17 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
 
 /**
  * TXN-18, TXN-20: the Member says which Transaction is the other side of the one an item's Capture is behind, linking the
- * two as they say, or that there is none (null). A pair the rule made earlier with either one gives way.
+ * two as they say, or that there is none (null); or, for a debit its counterparty recognises, which Account it went into
+ * (TXN-19). A pair the rule made earlier with either one gives way.
  */
 async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision): Promise<Outcome> {
-  if (!('transactionId' in decision)) return { refused: 400, error: 'Say which Transaction is its other side, as transactionId, or null when it is no Transfer.' }
   const side = item.behind ? await sideOf(write, item.behind) : undefined
   if (!side) return { refused: 404, error: 'There is no Review item of yours with that id.' }
-  if (decision.transactionId !== null) {
+  if ('accountId' in decision) {
+    // TXN-19: the Account its counterparty says it went into, of the several that could be it.
+    if (!(await intoAccounts(write, side)).some((account) => account.id === decision.accountId)) return { refused: 400, error: 'That is not an Account this payment could have gone into.' }
+    if (!(await transferOf(write, side.id))) await intoAccount(write, side, decision.accountId, 'member')
+  } else if (decision.transactionId !== null) {
     const chosen = (await otherSides(write, side)).find((t) => t.id === decision.transactionId)
     if (!chosen) return { refused: 400, error: 'That Transaction is not one that could be its other side.' }
     for (const id of [side.id, chosen.id]) {

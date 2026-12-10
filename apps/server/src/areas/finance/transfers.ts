@@ -1,7 +1,7 @@
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Writer } from '../../core/visibility/visibility.ts'
 import { shifted } from './parsers/alert.ts'
-import type { Tables } from './schema/tables.ts'
+import type { AccountKind, Tables } from './schema/tables.ts'
 
 // Transfers between the Almirah's own Accounts (TXN-18 to TXN-21).
 
@@ -13,6 +13,12 @@ interface Side {
   currency: string
   direction: 'debit' | 'credit'
   on_date: string
+}
+
+/** A Transaction as a counterparty pattern needs it: who spent it, and to whom (TXN-19). */
+interface Paid extends Side {
+  description: string | null
+  spender_id: string | null
 }
 
 const opposite = { debit: 'credit', credit: 'debit' } as const
@@ -40,7 +46,52 @@ export const otherSides = (write: Writer<Tables>, t: Side) =>
     .execute()
 
 export const sideOf = (write: Writer<Tables>, id: string) =>
-  write.selectFrom('transaction').select(['id', 'account_id', 'amount_minor', 'currency', 'direction', 'on_date']).where('id', '=', id).executeTakeFirst()
+  write.selectFrom('transaction').select(['id', 'account_id', 'amount_minor', 'currency', 'direction', 'on_date', 'description', 'spender_id']).where('id', '=', id).executeTakeFirst()
+
+/**
+ * TXN-19: debits whose counterparty says where the money went, though no alert comes from there: to a clearing corporation,
+ * into an investment Account (an SIP); an EMI, into a loan Account. A Transfer's other side is made there.
+ */
+const patterns: { counterparty: RegExp; kinds: readonly AccountKind[] }[] = [
+  { counterparty: /\bclearing\b/i, kinds: ['investment'] },
+  { counterparty: /\b(emi|loan)\b/i, kinds: ['loan', 'overdraft_loan'] },
+]
+
+/**
+ * The Accounts a debit's counterparty says it went into (TXN-19): the Spender's own, confirmed, of the kind its pattern
+ * names, among those the Viewer sees. None for a debit no pattern recognises, or with no Spender.
+ */
+export async function intoAccounts(write: Writer<Tables>, t: Paid) {
+  const pattern = t.direction === 'debit' && t.description ? patterns.find(({ counterparty }) => counterparty.test(t.description!)) : undefined
+  if (!pattern || t.spender_id === null) return []
+  return write
+    .selectFrom('account')
+    .select(['id', 'name'])
+    .where('proposed_for', 'is', null)
+    .where('owner_id', '=', t.spender_id)
+    .where('kind', 'in', pattern.kinds)
+    .where('id', '!=', t.account_id)
+    .orderBy('name')
+    .orderBy('id')
+    .execute()
+}
+
+/** TXN-19: the other side of a recognised debit, made in the Account it went into, and the two linked as a Transfer. */
+export async function intoAccount(write: Writer<Tables>, t: Paid, accountId: string, linkedBy: 'rule' | 'member') {
+  const credit = { ...t, id: newId(), account_id: accountId, direction: 'credit' as const }
+  await write.insert('transaction', {
+    id: credit.id,
+    account_id: accountId,
+    on_date: t.on_date,
+    amount_minor: t.amount_minor,
+    currency: t.currency,
+    direction: 'credit',
+    description: t.description,
+    spender_id: t.spender_id,
+    status: 'provisional',
+  })
+  await linkTransfer(write, t, credit, linkedBy)
+}
 
 /** The Transfer a Transaction is a side of, as the Viewer sees it. */
 export const transferOf = (write: Writer<Tables>, transactionId: string) =>
@@ -68,7 +119,14 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   const t = await sideOf(write, transactionId)
   if (!t || (await transferOf(write, t.id))) return 'none'
   const [other, ...more] = await otherSides(write, t)
-  if (!other) return 'none'
+  if (!other) {
+    // No alert shows the other side: the counterparty may say which Account it is in. Where there is none, it is spending (TXN-21).
+    const [into, ...others] = await intoAccounts(write, t)
+    if (!into) return 'none'
+    if (others.length > 0) return 'ambiguous'
+    await intoAccount(write, t, into.id, 'rule')
+    return 'paired'
+  }
   if (more.length > 0 || (await otherSides(write, other)).some((rival) => rival.id !== t.id)) return 'ambiguous'
   try {
     await linkTransfer(write, t, other, 'rule')
