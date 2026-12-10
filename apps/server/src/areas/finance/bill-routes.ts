@@ -120,8 +120,10 @@ async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]
   const rows = await scoped
     .selectFrom('bill')
     .innerJoin('account', 'account.id', 'bill.account_id')
+    // Its Payee is named only to a Viewer who sees that Payee, and only while it is on the Account's side (review finding 4).
+    .leftJoin('payee', 'payee.id', 'bill.payee_id')
     .selectAll('bill')
-    .select('account.currency')
+    .select(['account.currency', 'account.owner_id', 'account.private', 'payee.id as seen_payee', 'payee.owner_id as payee_owner', 'payee.private as payee_private'])
     .where('bill.status', '!=', 'dismissed')
     .$if(persons !== undefined, (query) => query.where('account.owner_id', 'in', persons!.length ? persons! : ['']))
     .orderBy('bill.id')
@@ -143,7 +145,7 @@ async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]
     name: row.name,
     accountId: row.account_id,
     currency: row.currency,
-    payeeId: row.payee_id,
+    payeeId: row.seen_payee !== null && row.payee_private !== null && isOn({ owner_id: row.payee_owner, private: row.payee_private }, { owner_id: row.private ? row.owner_id : null, private: row.private }) ? row.seen_payee : null,
     instruction: row.instruction,
     every: row.every,
     everyDays: row.every_days,

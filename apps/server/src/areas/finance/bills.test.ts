@@ -579,3 +579,43 @@ test('payments that are Transfers, or refunded in full, are no repeated payment 
   await daily(s)
   expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([])
 })
+
+test('a Bill\'s Payee moves to its Account\'s new side when the Account stops being Private, as its Transactions\' do (review finding 4)', async () => {
+  const s = await startWithAlerts()
+  const own = await identified(s, 'savings', '9917', { ownerId: s.ashaPerson, private: true })
+  await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor: 100_000, date: '2026-12-05', description: 'MADE-UP FIBRE CO' })
+  const payeeOf = async () => (await s.get<{ transactions: { payee: { id: string } | null }[] }>(`/api/finance/transactions?accountId=${own}`)).transactions[0]!.payee!.id
+  const privatePayee = await payeeOf()
+  const billId = await added(s, own, { payeeId: privatePayee, name: 'Made-up fibre' })
+  await s.app.request(`/api/finance/accounts/${own}`, s.signedIn(json('PATCH', { private: false })))
+  const shared = await payeeOf()
+  expect(shared).not.toBe(privatePayee)
+  expect((await bills(s)).find((b) => b.id === billId)!.payeeId).toBe(shared)
+  // And it still matches the next payment.
+  await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor: 99_900, date: '2026-12-20', description: 'MADE-UP FIBRE CO' })
+  expect(await cycleOf(s, billId)).toMatchObject({ transactionId: expect.any(String) })
+})
+
+test('merging a Bill\'s Payee into another moves the Bill, a dismissed suggestion too, so it is not made again (review finding 4)', async () => {
+  const s = await startWithAlerts()
+  const { accountId } = await shared(s)
+  for (const date of ['2026-09-05', '2026-10-05', '2026-11-05']) await captured(s, { description: 'MADE-UP GYM ONE', date, amountMinor: 150_000 })
+  await daily(s)
+  const [suggestion] = (await suggestions(s)).filter((b) => b.kind === 'payee')
+  await s.app.request(`/api/finance/bills/suggestions/${suggestion!.id}/dismiss`, s.signedIn(json('POST', {})))
+  await captured(s, { description: 'MADE-UP GYM TWO', date: '2026-11-20', amountMinor: 9_900 })
+  const { transactions } = await s.get<{ transactions: { description: string; payee: { id: string } }[] }>(`/api/finance/transactions?accountId=${accountId}`)
+  const into = transactions.find((t) => t.description === 'MADE-UP GYM TWO')!.payee.id
+  expect((await s.app.request(`/api/finance/payees/${suggestion!.payeeId}/merge`, s.signedIn(json('POST', { into })))).status).toBe(200)
+  await daily(s)
+  expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([])
+})
+
+test('a Bill names its Payee only to a Viewer who sees that Payee (review finding 4)', async () => {
+  const s = await startWithAlerts()
+  await card(s)
+  await s.arrives(iciciSiUpcoming.fixtures[0])
+  // The notice's Payee is held for Asha until a Transaction of hers names it.
+  expect((await suggestions(s)).find((b) => b.kind === 'payee')!.payeeId).toEqual(expect.any(String))
+  expect((await suggestions(s, s.asRavi)).find((b) => b.kind === 'payee')!.payeeId).toBeNull()
+})
