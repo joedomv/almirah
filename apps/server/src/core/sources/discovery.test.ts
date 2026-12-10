@@ -297,7 +297,7 @@ const likelySenders = (s: Awaited<ReturnType<typeof start>>, n: number, to = 'as
   for (let i = 0; i < n; i++) s.lands({ from: `statements@samplecard${i}.example`, subject: `Your Sample Card ${i} statement for November-2026 is ready` }, to)
 }
 /** Runs `change` once, just before the first header read in Asha's inbox. */
-const onFirstRead = (s: Awaited<ReturnType<typeof start>>, change: () => Promise<unknown>) => {
+const onFirstRead = (s: Awaited<ReturnType<typeof start>>, change: () => unknown) => {
   let done = false
   s.google.intercept(async (call) => {
     if (!done && call.address === 'asha@example.test' && call.query?.includes('metadataHeaders=Subject')) {
