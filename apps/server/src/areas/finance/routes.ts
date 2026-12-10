@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { ExpressionBuilder } from 'kysely'
+import { sql, type ExpressionBuilder } from 'kysely'
 import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
@@ -197,6 +197,22 @@ const columns = (input: AccountEdit) => ({
 /** APP-32: an Account with statement rows but no alert for this many days may not be getting its alerts in this inbox. */
 const ALERTS_MISSING_DAYS = 30
 
+/**
+ * The Captures of the Account in the outer query: those behind its Transactions, and those waiting in duplicate Review on
+ * it (`capture_account`). With `fromDocuments` false, its emails (an alert is a Capture from no Document); true, its
+ * statement rows (#48). APP-29, APP-32.
+ */
+const capturesOf = (eb: ExpressionBuilder<Tables, 'account'>, fromDocuments: boolean) =>
+  eb
+    .selectFrom('capture')
+    .where('capture.document_id', fromDocuments ? 'is not' : 'is', null)
+    .where((or) =>
+      or.or([
+        or('capture.id', 'in', or.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').whereRef('transaction.account_id', '=', 'account.id').select('transaction_capture.capture_id')),
+        or('capture.id', 'in', or.selectFrom('capture_account').whereRef('capture_account.account_id', '=', 'account.id').select('capture_account.capture_id')),
+      ]),
+    )
+
 /** The Accounts the Viewer can see, each with its newest Balance snapshot and its last alert email (APP-32). */
 async function accounts(scoped: Scoped<Tables>, today: string) {
   // The newest snapshot of the Account in the outer query; the caller picks its column.
@@ -207,29 +223,24 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
       .orderBy('balance_snapshot.on_date', 'desc')
       .orderBy('balance_snapshot.id', 'desc')
       .limit(1)
-  // The Account's Transactions by where their Captures came from: an alert email is a Capture from no Document; a
-  // statement row is one from a Document (#48).
-  const fromCaptures = (eb: ExpressionBuilder<Tables, 'account'>, statement: boolean) =>
-    eb
-      .selectFrom('transaction')
-      .innerJoin('transaction_capture', 'transaction_capture.transaction_id', 'transaction.id')
-      .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
-      .whereRef('transaction.account_id', '=', 'account.id')
-      .where('capture.document_id', statement ? 'is not' : 'is', null)
   const rows = await scoped
     .selectFrom('account')
     .selectAll('account')
     .select((eb) => [
       newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'),
       newest(eb).select('balance_snapshot.on_date').as('balance_on'),
-      // The date the alert gave: a backfilled alert counts from when it was sent, not when it was fetched.
-      fromCaptures(eb, false).select((m) => m.fn.max('transaction.on_date').as('on')).as('last_alert_on'),
-      eb.exists(fromCaptures(eb, true).select('transaction.id')).as('has_statement_rows'),
+      // The day the alert itself gave: a backfilled alert counts from when it was sent, not when it was fetched, and an
+      // alert that joined an earlier Transaction keeps its own day (#55 review finding 9).
+      capturesOf(eb, false)
+        .select((m) => m.fn.max(sql<string>`json_extract(capture.fields, '$.date')`).as('on'))
+        .as('last_alert_on'),
+      eb.exists(capturesOf(eb, true).select('capture.id')).as('has_statement_rows'),
     ])
     .where('account.proposed_for', 'is', null)
     .orderBy('account.id')
     .execute()
   const identifiers = await identifiersOf(scoped, rows.map((row) => row.id))
+  // The day ALERTS_MISSING_DAYS before today: an alert on it or before is that many days old or more.
   const quietSince = new Date(Date.parse(today) - ALERTS_MISSING_DAYS * 86_400_000).toISOString().slice(0, 10)
   return rows.map((row) => ({
     id: row.id,
@@ -244,7 +255,7 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     balanceOn: row.balance_on,
     identifiers: identifiers(row.id),
     lastAlertOn: row.last_alert_on ?? null,
-    alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') < quietSince,
+    alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') <= quietSince,
   }))
 }
 
@@ -335,25 +346,8 @@ export function routes(core: Core) {
         .selectFrom('account')
         .select(['account.id', 'account.name', 'account.institution', 'account.kind', 'account.currency'])
         .select((eb) => eb.selectFrom('transaction').whereRef('transaction.account_id', '=', 'account.id').select((count) => count.fn.countAll<number>().as('n')).as('transactions'))
-        // APP-29: the emails it was proposed from: those behind its Transactions (two alerts for one payment are one
-        // Transaction) and those waiting in duplicate Review on it (`capture_account`); never a Document's (#55 review finding 8).
-        .select((eb) =>
-          eb
-            .selectFrom('capture')
-            .where('capture.document_id', 'is', null)
-            .where((or) =>
-              or.or([
-                or(
-                  'capture.id',
-                  'in',
-                  or.selectFrom('transaction_capture').innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id').whereRef('transaction.account_id', '=', 'account.id').select('transaction_capture.capture_id'),
-                ),
-                or('capture.id', 'in', or.selectFrom('capture_account').whereRef('capture_account.account_id', '=', 'account.id').select('capture_account.capture_id')),
-              ]),
-            )
-            .select((count) => count.fn.countAll<number>().as('n'))
-            .as('emails'),
-        )
+        // APP-29: the emails it was proposed from, waiting in Review on it too; never a Document's (#55 review finding 8).
+        .select((eb) => capturesOf(eb, false).select((count) => count.fn.countAll<number>().as('n')).as('emails'))
         .where('account.proposed_for', 'is not', null)
         .orderBy('account.id')
         .execute()

@@ -298,17 +298,21 @@ test('each proposed Account says how many emails it was proposed from: two alert
   expect([proposed!.transactions, proposed!.emails]).toEqual([1, 2])
 })
 
-test('each Account shows the date of its last alert email, and warns once it has statement rows but no alert for 30 days (APP-32)', async () => {
+test("each Account shows its last alert email's own date, and warns from the 30th day with statement rows but no alert (APP-32, #55 review finding 9)", async () => {
   const s = await start()
   await s.arrives()
   const [proposed] = (await s.get<Proposed>('/api/finance/accounts/proposed')).proposed
   await s.app.request(`/api/finance/accounts/${proposed!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up savings', ownerId: null, private: false })))
   const account = async () => (await s.get<{ accounts: { lastAlertOn: string | null; alertsMissing: boolean }[] }>('/api/finance/accounts')).accounts[0]!
   expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: false })
+  // The same payment's alert again, dated two days on: it joins the Transaction of the 5th, and is the last alert, of the 7th.
+  await s.arrives({ ...upi!, text: upi!.text!.replace('on 05-12-26', 'on 07-12-26'), messageId: '<made-up-later-copy@example.test>' })
+  expect((await s.get<{ transactions: unknown[] }>(`/api/finance/transactions?accountId=${proposed!.id}`)).transactions).toHaveLength(1)
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-07', alertsMissing: false })
 
-  // 36 days on, with alerts only: nothing to compare them with.
-  s.clock.now = Date.parse('2027-01-10T10:00:00Z')
-  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: false })
+  // Long after, with alerts only: nothing to compare them with.
+  s.clock.now = Date.parse('2027-01-20T10:00:00Z')
+  expect(await account()).toMatchObject({ alertsMissing: false })
 
   // A statement row: a Transaction from a Capture that came from a Document (#48 writes these).
   const form = new FormData()
@@ -320,11 +324,13 @@ test('each Account shows the date of its last alert email, and warns once it has
   const transactionId = 'made-up-statement-row'
   await db.insertInto('transaction').values({ id: transactionId, account_id: proposed!.id, on_date: '2027-01-02', at_time: null, amount_minor: 10_000, currency: 'INR', direction: 'debit', description: 'MADE-UP SHOP', spender_id: null, notes: null, status: 'confirmed', original_amount_minor: null, original_currency: null, reference: null, refund_of: null, payee_id: null, alias_id: null, category_id: null }).execute()
   await db.insertInto('transaction_capture').values({ id: 'made-up-link', transaction_id: transactionId, capture_id: capture.id }).execute()
-  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-05', alertsMissing: true })
+  expect(await account()).toMatchObject({ lastAlertOn: '2026-12-07', alertsMissing: true })
 
-  // Within 30 days of the last alert, no warning.
-  s.clock.now = Date.parse('2027-01-03T10:00:00Z')
+  // The 29th day after the last alert: no warning yet. The 30th: the warning.
+  s.clock.now = Date.parse('2027-01-05T10:00:00Z')
   expect(await account()).toMatchObject({ alertsMissing: false })
+  s.clock.now = Date.parse('2027-01-06T10:00:00Z')
+  expect(await account()).toMatchObject({ alertsMissing: true })
 })
 
 test('an email waiting in duplicate Review on a proposal counts among its emails; a Document does not (APP-29, #55 review finding 8)', async () => {
