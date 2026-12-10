@@ -89,8 +89,8 @@ export const onSide =
 /**
  * CAT-2: the Payee of a raw name, on a side. The alias table first; else code: the built-in merchant list, or the name
  * cleaned, and a Payee of that name if one exists, else a new one held for this Member until their Transaction names it. A
- * raw name code could not place waits for the Categorise job's model: any model, or only a local one for a name that could be
- * a person's (`judged`). A person's waits for none (CAT-12). Returns the Payee and the alias.
+ * raw name code could not place waits for the Categorise job's model: any model, or only a local one for a business named in
+ * plain words (`judged`). A person's, or a name that may be one, waits for none: its Spender is asked (CAT-12, CAT-13). Returns the Payee and the alias.
  */
 export async function payeeFor(write: Writer<Tables>, description: string, how: Channel, side: Side) {
   const raw = rawKey(description)
@@ -103,7 +103,7 @@ export async function payeeFor(write: Writer<Tables>, description: string, how: 
   const payeeId = same?.id ?? newId()
   if (!same) await write.insert('payee', { id: payeeId, name, kind: judgement.kind, named_by: 'code', held_for: write.viewer.personId, ...side })
   const aliasId = newId()
-  await write.insert('payee_alias', { id: aliasId, raw, payee_id: payeeId, decided_by: 'code', waiting: merchant || same || judgement.kind === 'person' ? null : judgement.sendable ? 'any' : 'local' })
+  await write.insert('payee_alias', { id: aliasId, raw, payee_id: payeeId, decided_by: 'code', waiting: merchant || same || judgement.kind !== 'business' ? null : judgement.sendable ? 'any' : 'local' })
   return { payeeId, aliasId }
 }
 

@@ -68,7 +68,8 @@ const withoutNumbers = (raw: string) =>
 
 /**
  * Raw names waiting for the model, and that it may be sent: those for any model, and for a local one when the job's setting
- * is local-only (ASK-21). Not one whose Payee a Member has named or given a rule, nor a person's (CAT-12).
+ * is local-only (ASK-21). Only a business's: never a person's or a name that may be one, to any model (CAT-12, review finding 5);
+ * not one whose Payee a Member has named or given a rule.
  */
 const waiting = (read: Pick<Writer<Tables>, 'selectFrom'>, localOnly: boolean) =>
   read
@@ -76,7 +77,7 @@ const waiting = (read: Pick<Writer<Tables>, 'selectFrom'>, localOnly: boolean) =
     .innerJoin('payee', 'payee.id', 'payee_alias.payee_id')
     .select(['payee_alias.id', 'payee_alias.raw', 'payee_alias.payee_id', 'payee_alias.waiting'])
     .where('payee_alias.waiting', 'in', localOnly ? ['any', 'local'] : ['any'])
-    .where('payee.kind', '!=', 'person')
+    .where('payee.kind', '=', 'business')
     .where('payee.named_by', '=', 'code')
     .where('payee.category_id', 'is', null)
     .orderBy('payee_alias.id')
@@ -95,10 +96,11 @@ async function answered(write: Writer<Tables>, alias: { id: string; payee_id: st
   const now = await write
     .selectFrom('payee_alias')
     .innerJoin('payee', 'payee.id', 'payee_alias.payee_id')
-    .select(['payee_alias.payee_id', 'payee.category_id', 'payee.suggested_id', 'payee.named_by', 'payee.owner_id', 'payee.private'])
+    .select(['payee_alias.payee_id', 'payee.kind', 'payee.category_id', 'payee.suggested_id', 'payee.named_by', 'payee.owner_id', 'payee.private'])
     .where('payee_alias.id', '=', alias.id)
     .executeTakeFirst()
-  if (!now || now.payee_id !== alias.payee_id || now.category_id || now.named_by !== 'code') return
+  // Made a person, or a name that may be one, meanwhile: no reply is applied to it (review finding 5).
+  if (!now || now.payee_id !== alias.payee_id || now.kind !== 'business' || now.category_id || now.named_by !== 'code') return
   const name = answer.payee?.trim()
   const valid = name !== undefined && PAYEE_NAME.test(name)
   const established = valid
