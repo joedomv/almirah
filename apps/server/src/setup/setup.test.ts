@@ -215,7 +215,7 @@ test('setup creates the Almirah and the first Member, and signs this device in (
 
   const me = await s.app.request('/api/me', { headers: { cookie: cookie.split(';')[0]! } })
   expect(await me.json()).toEqual({
-    member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: expect.any(String), totp: false },
+    member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: expect.any(String), totp: false, guardians: [] },
     almirah: { name: 'The Example Family', homeCurrency: 'INR' },
   })
 })
@@ -285,7 +285,7 @@ test('nobody can sign themselves up, and /api/me refuses a request with no sessi
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ name: 'Mallory Example', email: 'mallory@example.test', password }),
   })
-  expect(res.status).toBe(400)
+  expect(res.status).toBe(404) // not on the list of sign-in endpoints the app uses (HH-32)
   expect((await s.app.request('/api/me')).status).toBe(401)
 })
 

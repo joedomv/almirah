@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { FullOnly, Sections } from './manage/Sections'
+import { SessionProvider } from './shell/session'
 import { Bar } from './shell/Bar'
 import { AcceptInvite } from './sign-in/AcceptInvite'
 import { Connect } from './sign-in/Connect'
@@ -13,6 +15,7 @@ let pathname = '/'
 vi.mock('expo-router', () => ({
   usePathname: () => pathname,
   // Like the real Link on the web: an anchor that keeps the label and aria-* props.
+  Redirect: ({ href }: { href: string }) => <p>Redirected to {href}</p>,
   Link: ({ href, children, accessibilityLabel, 'aria-current': current }: any) => (
     <a href={href} aria-label={accessibilityLabel} aria-current={current}>
       {children}
@@ -164,4 +167,40 @@ test('when this device cannot save the address, Connect says so in words (APP-2)
   type("Or type your server's address", 'almirah.example.ts.net')
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
   expect((await screen.findByRole('alert')).textContent).toBe('Not done: This device could not save the address. Try again.')
+})
+
+const member = { name: 'Kavi Example', email: 'kavi@example.test', personId: 'p3', totp: false }
+
+test('Manage shows a Limited Member only the sections they can use, and who their Guardians are (APP-15, HH-19)', () => {
+  render(<Sections member={{ ...member, role: 'limited', guardians: ['Asha Example'] }} />)
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Accounts', 'Sources', 'Devices and sign-in'])
+  expect(screen.getByText('Your Guardians: Asha Example.')).toBeTruthy()
+})
+
+test('Manage shows a Full Member every section (APP-15)', () => {
+  render(<Sections member={{ ...member, role: 'full', guardians: [] }} />)
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['People', 'Accounts', 'Sources', 'Devices and sign-in', 'AI models'])
+  expect(screen.queryByText(/Guardians/)).toBeNull()
+})
+
+test('a screen only a Full Member can use sends a Limited Member back to Manage (APP-15)', () => {
+  const as = (role: string) => ({ me: { member: { ...member, role, guardians: [] }, almirah: { name: '', homeCurrency: '' } }, refresh: () => {} })
+  render(
+    <SessionProvider value={as('limited')}>
+      <FullOnly>
+        <p>Made-up Full Member screen</p>
+      </FullOnly>
+    </SessionProvider>,
+  )
+  expect(screen.getByText('Redirected to /manage')).toBeTruthy()
+  expect(screen.queryByText('Made-up Full Member screen')).toBeNull()
+  cleanup()
+  render(
+    <SessionProvider value={as('full')}>
+      <FullOnly>
+        <p>Made-up Full Member screen</p>
+      </FullOnly>
+    </SessionProvider>,
+  )
+  expect(screen.getByText('Made-up Full Member screen')).toBeTruthy()
 })

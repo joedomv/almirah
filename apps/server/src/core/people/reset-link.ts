@@ -6,7 +6,7 @@ import { newId } from '../db/id.ts'
 import type { Db } from '../db/open.ts'
 import { page } from '../page.ts'
 import { MIN_PASSWORD_LENGTH, storedResetIdentifier, type Auth } from './auth.ts'
-import { requireFullMember } from './require-full-member.ts'
+import { anyone, requireFullMember } from './roles.ts'
 
 const RESET_LINK_MS = 60 * 60_000
 
@@ -15,7 +15,8 @@ const RESET_LINK_MS = 60 * 60_000
  * Null when there is no such Member. The row is the one better-auth's own reset reads, so it enforces single use and expiry.
  */
 export async function createResetLink(db: Db, email: string, now: () => number = Date.now): Promise<string | null> {
-  const member = await db.selectFrom('member').select('id').where('email', '=', email.trim().toLowerCase()).executeTakeFirst()
+  // A Member who left (HH-27) gets no way back in.
+  const member = await db.selectFrom('member').select('id').where('email', '=', email.trim().toLowerCase()).where('left_at', 'is', null).executeTakeFirst()
   if (!member) return null
   const token = randomBytes(24).toString('base64url')
   const at = new Date(now()).toISOString()
@@ -49,8 +50,8 @@ export function resetRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth; 
         },
       )
       // The page the link opens. Server-rendered, like /setup: the Member using it is signed in nowhere.
-      .get('/reset-password', (c) => c.html(page('Choose a new password', form(c.req.query('token') ?? ''))))
-      .post('/reset-password', async (c) => {
+      .get('/reset-password', anyone, (c) => c.html(page('Choose a new password', form(c.req.query('token') ?? ''))))
+      .post('/reset-password', anyone, async (c) => {
         const body = await c.req.parseBody()
         const token = typeof body.token === 'string' ? body.token : ''
         const password = typeof body.password === 'string' ? body.password : ''

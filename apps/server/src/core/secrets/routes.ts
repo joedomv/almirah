@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { Auth } from '../people/auth.ts'
-import { requireFullMember } from '../people/require-full-member.ts'
+import { requireFullMember } from '../people/roles.ts'
 import { ALMIRAH, type Secrets } from './secrets.ts'
 
 /** The secrets a Full Member types into Manage. Every other secret is written by server code only. */

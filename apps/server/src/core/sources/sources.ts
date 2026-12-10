@@ -5,8 +5,7 @@ import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
-import type { Auth } from '../people/auth.ts'
-import { requireFullMember } from '../people/require-full-member.ts'
+import { anyone } from '../people/roles.ts'
 import { viewerOf } from '../people/viewer.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Visibility } from '../visibility/visibility.ts'
@@ -27,7 +26,8 @@ type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'cap
 /** How Sources' records are seen (HH-24). `message_seen` is left undeclared: it is the fetch job's own bookkeeping. */
 export const sourcesTables: Record<string, Declaration> = {
   // Every Member sees whose Gmail is connected (Manage → Sources); it is never Private.
-  gmail_connection: { owner: 'person_id', example: { address: 'made-up@example.test', status: 'connected', connected_at: 0 } },
+  // Never handed to anyone else: it goes when its Member leaves (HH-27).
+  gmail_connection: { owner: 'person_id', goesWithOwner: true, example: { address: 'made-up@example.test', status: 'connected', connected_at: 0 } },
   // One list for the Almirah (CAP-5), changed only by a Full Member (CAP-33).
   tracked_sender: { owner: null, example: { address: 'made-up-bank.example', area: 'finance' } },
   capture: { owner: 'person_id', private: 'private', example: { kind: UNMATCHED, source: 'gmail', raw_text: 'Made-up alert text' } },
@@ -35,9 +35,14 @@ export const sourcesTables: Record<string, Declaration> = {
 
 /** The senders the Almirah ships with (CAP-6): the v1 banks, the depositories and the registrars. Each becomes Tracked once a Full Member confirms it. */
 export const builtInSenders = [
+  // The banks' alerts come from their .bank.in domains (seen in real alert mail, 2026-12-06); the older domains stay for older mail.
+  { name: 'HDFC Bank', address: 'hdfcbank.bank.in', area: 'finance' },
   { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' },
+  { name: 'ICICI Bank', address: 'icici.bank.in', area: 'finance' },
   { name: 'ICICI Bank', address: 'icicibank.com', area: 'finance' },
+  { name: 'IDFC FIRST Bank', address: 'idfcfirst.bank.in', area: 'finance' },
   { name: 'IDFC FIRST Bank', address: 'idfcfirstbank.com', area: 'finance' },
+  { name: 'Kotak Mahindra Bank', address: 'kotak.bank.in', area: 'finance' },
   { name: 'Kotak Mahindra Bank', address: 'kotak.com', area: 'finance' },
   { name: 'CDSL', address: 'cdslindia.com', area: 'finance' },
   { name: 'NSDL', address: 'nsdl.co.in', area: 'finance' },
@@ -55,7 +60,6 @@ interface Fetch {
 export interface SourcesOptions {
   db: Db
   core: Core
-  auth: Auth
   visibility: Visibility
   secrets: Secrets
   jobs: Jobs
@@ -72,7 +76,7 @@ export interface SourcesOptions {
  * Member's `scoped`, and uses the database only for its own bookkeeping: which inboxes are connected, the shared sender
  * list (which a Limited Member's inbox is searched for but they cannot see, CAP-33), and the messages it has seen.
  */
-export async function sourcesRoutes({ db, core, auth, visibility, secrets, jobs, googleFetch, publicUrl, log, now }: SourcesOptions) {
+export async function sourcesRoutes({ db, core, visibility, secrets, jobs, googleFetch, publicUrl, log, now }: SourcesOptions) {
   // OAuth `state` values handed out, for ten minutes each: which Person is connecting, and where Google sends them back.
   const pending = new Map<string, { personId: string; redirectUri: string; until: number }>()
   // Access tokens live in memory only (CAP-2).
@@ -83,7 +87,7 @@ export async function sourcesRoutes({ db, core, auth, visibility, secrets, jobs,
     return id && secret ? { id, secret } : undefined
   }
 
-  const viewerFor = async (personId: string) => viewerOf(await db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow())
+  const viewerFor = async (personId: string) => viewerOf(db, await db.selectFrom('member').select(['personId', 'role']).where('personId', '=', personId).executeTakeFirstOrThrow())
 
   /** The mailbox of one Person, with access tokens refreshed as needed. */
   const mailbox = (personId: string) => {
@@ -204,7 +208,7 @@ export async function sourcesRoutes({ db, core, auth, visibility, secrets, jobs,
         return c.json({ url: consentUrl(client, redirectUri, state) }, 200)
       })
       // Google's redirect. It needs no session (the iOS app opens it in a browser that has none): the one-use `state` says who is connecting.
-      .get('/gmail/callback', async (c) => {
+      .get('/gmail/callback', anyone, async (c) => {
         const state = c.req.query('state') ?? ''
         const entry = pending.get(state)
         pending.delete(state)
@@ -253,8 +257,7 @@ export async function sourcesRoutes({ db, core, auth, visibility, secrets, jobs,
       // CAP-5, CAP-7, CAP-8, CAP-33: a Full Member tracks a sender, and its mail is fetched back to the depth chosen.
       .post(
         '/senders',
-        requireFullMember(auth),
-        core.signedIn<SourcesTables>(),
+        core.signedIn<SourcesTables>('full'),
         validator('json', (body: unknown, c) => {
           const checked = checkedSender(body)
           return typeof checked === 'string' ? c.json({ error: checked }, 400) : checked

@@ -17,13 +17,13 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 - **CAP-1** A Member connects their own Gmail through Google's OAuth screen. The Almirah requests the `gmail.modify` scope only.
 - **CAP-2** The refresh token is stored as a secret (ADR 0007). The access token is kept in memory only.
-- **CAP-3** A Member can disconnect at any time. Disconnecting deletes the token, and keeps Captures already made.
+- **CAP-3** A Member can disconnect at any time. Disconnecting deletes the token, and keeps Captures already made. When a Member leaves (HH-27), their connection and token are deleted, never handed to anyone else; their Captures follow the Private rule like any record (Private ones go, shared ones get a new Owner, which may be the Almirah).
 - **CAP-4** When Google rejects the token, the Almirah stops fetching for that Member and raises a "Reconnect Gmail" item in their Notifications.
 
 ### Tracked senders
 
 - **CAP-5** The Almirah keeps one list of Tracked senders, shared by all Members. Each entry has an address or domain, the Area it belongs to, and who added it.
-- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it, during onboarding or in Manage → Sources. (The list is one domain per sender, in `core/sources/sources.ts`; the domains are from public knowledge and not yet checked against real alerts.)
+- **CAP-6** The Almirah ships with a built-in list of senders for the v1 banks (HDFC, ICICI, IDFC, Kotak), the depositories and the registrars. A built-in sender becomes Tracked for an Almirah when a Full Member confirms it, during onboarding or in Manage → Sources. (The list is in `core/sources/sources.ts`. The banks are listed by their `.bank.in` alert domains, seen in real alert mail on 2026-12-06 (`hdfcbank.bank.in`, `icici.bank.in`, `idfcfirst.bank.in`, `kotak.bank.in`), and by their older domains for older mail; the depositories' and registrars' domains are not yet checked against real mail.)
 - **CAP-7** Adding a Tracked sender starts a backfill of that sender's mail for every connected Member.
 - **CAP-8** Backfill reaches back 24 months by default. A Member can choose a different depth when they add the sender.
 

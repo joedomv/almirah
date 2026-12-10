@@ -15,7 +15,7 @@ vi.mock('expo-router', () => ({
 
 const asha = { id: 'p1', name: 'Asha Example', email: 'asha@example.test', role: 'full' }
 const ravi = { id: 'p2', name: 'Ravi Example', email: 'ravi@example.test', role: 'full' }
-const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: 'p1', totp: false }, almirah: { name: 'The Example Family', homeCurrency: 'INR' } }
+const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: 'p1', totp: false, guardians: [] }, almirah: { name: 'The Example Family', homeCurrency: 'INR' } }
 const account = { id: 'a1', name: 'Made-up savings', kind: 'savings', institution: 'Example Bank', currency: 'INR', ownerId: null, private: false, inTotals: true, balanceMinor: 1_250_000, balanceOn: '2026-03-04' }
 
 /** A made-up server holding Accounts. It refuses a body that does not say it is JSON, as the real one does. */

@@ -44,10 +44,29 @@ const exempt: Record<string, string> = {
 
 // For each route that changes something: a request that reaches its handler. A path parameter is filled with the id of
 // each of Asha's Private records in turn, unless `path` names something else. `ignore` lists answer fields that are random.
-const fixtures: Record<string, { path?: string; body: unknown; ignore?: string[] }> = {
+// `last` sends it after everything else, the second round of reads included: for a request that ends the session.
+// `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
+// each table's open example record.
+type Here = { asha: Viewer; meera: string; ids: Record<string, string> }
+const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
+  // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
+  // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
+  'POST /api/members/me/leave': {
+    body: async (_here: Here, get: (path: string) => Promise<any>) => {
+      const { digest, shared } = await get('/api/members/me/archive')
+      return { digest, owners: Object.fromEntries(shared.map((record: { id: string }) => [record.id, null])) }
+    },
+    ignore: ['leftAt'],
+    last: true,
+  },
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
-  'POST /api/invites': { body: { server: 'https://almirah.example.test' }, ignore: ['link', 'qr'] },
+  // Meera too, so Asha is never a Dependent's only Guardian and can leave at the end.
+  'POST /api/people': { body: (here: Here) => ({ name: 'Made-up Dependent', guardians: [here.asha.personId, here.meera] }), ignore: ['id'] },
+  'PATCH /api/people/:id': { path: (here: Here) => `/api/people/${here.ids.person}`, body: { relationship: 'made-up cousin' } },
+  'PUT /api/people/:id/guardians': { path: (here: Here) => `/api/people/${here.ids.person}/guardians`, body: (here: Here) => ({ guardians: [here.asha.personId] }) },
+  'PATCH /api/members/:id/role': { path: (here: Here) => `/api/members/${here.asha.personId}/role`, body: { role: 'full' } },
+  'POST /api/invites': { body: { server: 'https://almirah.example.test', role: 'full' }, ignore: ['link', 'qr'] },
   'POST /api/reset-links': { body: { email: 'asha@example.test' }, ignore: ['link'] },
   'POST /api/sources/gmail/connect': { body: {}, ignore: ['url'] },
   'DELETE /api/sources/gmail': { body: {} },
@@ -63,6 +82,9 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 async function world(privateIds?: Record<string, string>) {
   const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'))
   const asRavi = await s.join()
+  await s.join('Meera Example', 'meera@example.test')
+  // A Limited Member with one Private Account of his own (acceptance 11).
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
   // A Google client, so connecting Gmail gets as far as Google's consent screen.
@@ -90,13 +112,18 @@ async function world(privateIds?: Record<string, string>) {
         if (declaration.owner !== 'id' && declaration.owner !== null) row[declaration.owner] = asha.personId
         if ('private' in declaration && declaration.private) row[declaration.private] = isPrivate ? 1 : 0
       }
+      // A Guardian must be a Person that exists.
+      if (table === 'guardian') row.guardian_id = asha.personId
       await db.insertInto(table).values(row).execute()
     }
     for (const table of Object.keys(ids)) await add(table)
   }
-  await seed(Object.fromEntries(Object.keys(declared).map((table) => [table, newId()])), false)
+  const ids = Object.fromEntries(Object.keys(declared).map((table) => [table, newId()]))
+  await seed(ids, false)
   if (privateIds) await seed(privateIds, true)
-  return { ...s, asRavi, declared, asha, ravi }
+  const kavi = await personOf('kavi@example.test')
+  await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera: await personOf('meera@example.test'), ids } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -123,11 +150,11 @@ const requests = mounted
     const [method = '', path = ''] = route.split(' ')
     const fixture = fixtures[route]
     const paths = fixture?.path ? [fixture.path] : path.includes(':') ? Object.values(privateIds).map((id) => path.replace(/:\w+/g, id)) : [path]
-    return paths.map((sent) => ({ route, method, path: sent, fixture }))
+    return paths.map((sent) => ({ route, method, path: sent, shown: typeof sent === 'string' ? sent : path, fixture }))
   })
 // Reads, then everything that changes something, then the reads again, so a change that got through would show.
 const reads = requests.filter((request) => request.method === 'GET')
-const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.path}` })), ...requests.filter((r) => r.method !== 'GET').map((r) => ({ ...r, key: `${r.method} ${r.path}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.path} (again, after the changes)` }))]
+const sequence = [...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...requests.filter((r) => r.method !== 'GET' && !r.fixture?.last).map((r) => ({ ...r, key: `${r.method} ${r.shown}` })), ...reads.map((r) => ({ ...r, key: `${r.method} ${r.shown} (again, after the changes)` })), ...requests.filter((r) => r.fixture?.last).map((r) => ({ ...r, key: `${r.method} ${r.shown}` }))]
 
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const TIME = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g
@@ -144,10 +171,12 @@ const comparable = (value: unknown, ignore: string[] = []): unknown =>
         ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'asVisibleToYou' && !ignore.includes(key)).map(([key, v]) => [key, comparable(v, ignore)]))
         : value
 
-async function answers(app: typeof without.app, as: (init?: RequestInit) => RequestInit) {
+async function answers({ app, here }: typeof without, as: (init?: RequestInit) => RequestInit, requests = sequence) {
   const out: Record<string, { route: string; status: number; body: unknown; raw: string }> = {}
-  for (const { key, route, method, path, fixture } of sequence) {
-    const res = await app.request(path, as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(fixture?.body ?? {}) }))
+  for (const { key, route, method, path, fixture } of requests) {
+    const get = async (p: string) => (await app.request(p, as())).json()
+    const sentBody = typeof fixture?.body === 'function' ? await fixture.body(here, get) : fixture?.body
+    const res = await app.request(typeof path === 'string' ? path : path(here), as(method === 'GET' ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sentBody ?? {}) }))
     const raw = await res.text()
     let body: unknown = raw
     try {
@@ -161,7 +190,7 @@ const rowsSeen = async (w: typeof without, viewer: Viewer) =>
   Object.fromEntries(await Promise.all(Object.keys(declared).map(async (table) => [table, await w.visibility.scoped<any>(viewer).selectFrom(table).selectAll().execute()])))
 
 const rows = { without: await rowsSeen(without, without.ravi), with: await rowsSeen(withPrivate, withPrivate.ravi), stranger: await rowsSeen(withPrivate, stranger) }
-const ravis = { without: await answers(without.app, without.asRavi), with: await answers(withPrivate.app, withPrivate.asRavi) }
+const ravis = { without: await answers(without, without.asRavi), with: await answers(withPrivate, withPrivate.asRavi) }
 // What Ravi counts in each table once his own changes are in.
 const counted = async (w: typeof without) =>
   Object.fromEntries(
@@ -174,7 +203,26 @@ const counted = async (w: typeof without) =>
   )
 const counts = { without: await counted(without), with: await counted(withPrivate) }
 // Asha goes last, on the server with her records: her answers show which requests reach their handlers.
-const ashas = await answers(withPrivate.app, withPrivate.signedIn)
+// Read before Asha's own requests, the last of which is her leaving, which deletes her Private records (HH-28).
+const before = Object.fromEntries(
+  await Promise.all(
+    privateTables.map(async (table) => {
+      const ashaHas = await withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom(table).select('id').where('id', '=', privateIds[table]!).execute()
+      return [table, { ashaHas: ashaHas.length, hiddenFromRavi: await withPrivate.visibility.scoped<any>(withPrivate.ravi).hidesAny(table) }]
+    }),
+  ),
+)
+// Kavi, a Limited Member, reads everything there is to read on the server with Asha's records (acceptance 11).
+const untyped: Kysely<any> = withPrivate.db // the walk names every table
+const kavis = await answers(withPrivate, withPrivate.asKavi, sequence.slice(0, reads.length))
+const notKavis = await Promise.all(
+  Object.keys(declared).map(async (table) => {
+    const all: { id: unknown }[] = await untyped.selectFrom(table).select('id').execute()
+    const seen = new Set((await withPrivate.visibility.scoped<any>({ personId: withPrivate.kavi, role: 'limited', guardianOf: [] }).selectFrom(table).select('id').execute()).map((row: { id: unknown }) => row.id))
+    return all.filter((row) => !seen.has(row.id)).map((row) => String(row.id))
+  }),
+)
+const ashas = await answers(withPrivate, withPrivate.signedIn)
 
 test('every table in the database is declared, or is left out on purpose with a reason (HH-24)', async () => {
   const { rows: tables } = await sql<{ name: string }>`select name from sqlite_master where type = 'table' and name not like 'sqlite_%'`.execute(withPrivate.db)
@@ -210,7 +258,7 @@ test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any 
   const id = privateIds[table]!
   const forRavi = withPrivate.visibility.scoped<any>(withPrivate.ravi)
   // Asha has it, so the record is really there to be hidden.
-  expect(await withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom(table).select('id').where('id', '=', id).execute()).toHaveLength(1)
+  expect(before[table]!.ashaHas).toBe(1)
   // Ravi's whole view of the table is what it is on the server where the record does not exist: rows, and so counts and totals.
   expect(comparable(rows.with[table])).toEqual(comparable(rows.without[table]))
   expect(await forRavi.selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
@@ -222,7 +270,7 @@ test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any 
   }
   // He cannot change it, and is only told that something is hidden.
   expect(await forRavi.update(table, id, {})).toBe(false)
-  expect(await forRavi.hidesAny(table)).toBe(true)
+  expect(before[table]!.hiddenFromRavi).toBe(true)
 })
 
 test.each(sequence.map((request) => request.key))("%s answers Ravi the same whether or not Asha's Private records exist (HH-25, acceptance 5)", (key) => {
@@ -232,13 +280,25 @@ test.each(sequence.map((request) => request.key))("%s answers Ravi the same whet
   for (const [table, id] of Object.entries(privateIds)) expect(raw, `the id of Asha's Private ${table}`).not.toContain(id)
 })
 
+test.each(sequence.slice(0, reads.length).map((request) => request.key))('%s gives a Limited Member no record he does not own, the Almirah\'s included (acceptance 11)', (key) => {
+  const { raw, status } = kavis[key]!
+  for (const id of notKavis.flat().filter((id) => id.length > 1)) expect(raw, `${key} (${status})`).not.toContain(id)
+  expect(raw).not.toContain('The Example Family')
+})
+
+test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
+  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true })
+  expect(notKavis.flat().length).toBeGreaterThan(5)
+})
+
 test("the records are real: Asha's own answers and totals hold them, and Ravi's total is labelled", () => {
   expect(privateTables).toEqual(expect.arrayContaining(['account', 'balance_snapshot']))
   expect(ashas['GET /api/finance/accounts']!.raw).toContain(privateIds.account)
   // The example balance is 9,876.54: Asha has it twice (one open, one Private) beside the 1.00 Ravi added; Ravi has it once.
   const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
   const last = 'GET /api/finance/net-worth (again, after the changes)'
-  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: false })
+  // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
+  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true })
   expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
-  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: false })
+  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
 })

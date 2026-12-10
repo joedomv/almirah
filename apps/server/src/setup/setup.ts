@@ -1,3 +1,4 @@
+import { anyone } from '../core/people/roles.ts'
 import { createHash, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { html, raw } from 'hono/html'
@@ -36,7 +37,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
   const memberExists = async () => (await db.selectFrom('member').select('id').limit(1).executeTakeFirst()) !== undefined
   const routes = new Hono()
   // HH-5: with a Member already there, /setup is a 404, answered here so the web app's catch-all never serves it.
-  if (await memberExists()) return routes.all('/setup', (c) => c.notFound())
+  if (await memberExists()) return routes.all('/setup', anyone, (c) => c.notFound())
 
   const startedAt = now()
   const keys = generateKeyPairSync('ed25519')
@@ -68,7 +69,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
     }
     return next()
   }
-  routes.use('/setup', guard)
+  routes.use('/setup', anyone, guard)
 
   routes.get('/setup', (c) => c.html(page('Set up Almirah', unlockForm())))
 
@@ -122,7 +123,7 @@ export async function createSetup({ db, auth, secrets, setupPassword, publicUrl,
     creating = true
     try {
       // HH-6: the Almirah and the first Member, who is a Full Member (HH-13). All or nothing.
-      const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString() })
+      const insertMember = await prepareMember(auth, { name, email, password: memberPassword, at: new Date(now()).toISOString(), role: 'full' })
       // The private key is stored encrypted (ADR 0007). Saved first: a retry after a failure just overwrites it.
       await secrets.set('server-private-key', ALMIRAH, keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'))
       await db.transaction().execute(async (trx) => {

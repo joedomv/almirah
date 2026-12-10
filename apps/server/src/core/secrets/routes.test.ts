@@ -7,9 +7,10 @@ import { ALMIRAH } from './secrets.ts'
 const value = 'made-up-' + 'provider-key-' + 'for-tests'
 
 async function start() {
-  const { app: server, secrets, signedIn } = await startSignedIn()
+  const s = await startSignedIn()
+  const { app: server, secrets, signedIn } = s
   // Every request in this file is made by the signed-in first Member, unless it says otherwise.
-  const app = { routes: server.routes, request: (path: string, init?: RequestInit) => server.request(path, signedIn(init)), server }
+  const app = { routes: server.routes, request: (path: string, init?: RequestInit) => server.request(path, signedIn(init)), server: { request: server.request, join: s.join } }
   return { app, secrets }
 }
 const put = (body: string) => ({ method: 'PUT', headers: { 'content-type': 'application/json' }, body })
@@ -114,4 +115,11 @@ test('the server\'s own secrets cannot be listed or set through /api/secrets (OP
   expect({ auth: await secrets.get('auth-secret', ALMIRAH), key: await secrets.get('server-private-key', ALMIRAH) }).toEqual(before)
 })
 
-test.todo('PUT /api/secrets/:name answers 403 to a Limited Member (#38, HH-30)')
+test('GET and PUT /api/secrets answer 403 to a Limited Member, and save nothing (HH-29, HH-30)', async () => {
+  const { app, secrets } = await start()
+  const asKavi = await app.server.join('Kavi Example', 'kavi@example.test', 'limited')
+
+  expect((await app.server.request('/api/secrets', asKavi())).status).toBe(403)
+  expect((await app.server.request('/api/secrets/anthropic-api-key', asKavi(put(JSON.stringify({ value }))))).status).toBe(403)
+  expect(await secrets.names(ALMIRAH)).toEqual(serverOwn)
+})

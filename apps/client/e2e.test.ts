@@ -164,11 +164,11 @@ test('a Member follows the Google setup guide, tracks a built-in sender, connect
   await sources.see('The Google client is set up.')
 
   // She confirms a built-in sender.
-  await sources.press('button', 'Track HDFC Bank (hdfcbank.net)')
-  await sources.see('hdfcbank.net, finance, built in, added by Asha Example')
+  await sources.press('button', 'Track HDFC Bank (hdfcbank.bank.in)')
+  await sources.see('hdfcbank.bank.in, finance, built in, added by Asha Example')
 
   // She connects her Gmail: the app opens Google's consent screen, and Google sends her back.
-  const mail = google.deliver('asha@example.test', { from: 'alerts@hdfcbank.net', subject: 'Made-up alert', text: 'Rs 100.00 debited from a made-up account', date: Date.now() - 60_000 })
+  const mail = google.deliver('asha@example.test', { from: 'alerts@hdfcbank.bank.in', subject: 'Made-up alert', text: 'Rs 100.00 debited from a made-up account', date: Date.now() - 60_000 })
   const other = google.deliver('asha@example.test', { from: 'friend@example.test', subject: 'Made-up dinner plans', text: 'Private words', date: Date.now() - 60_000 })
   await sources.press('button', 'Connect my Gmail')
   await expect.poll(() => asha.opened.length, { timeout: 20_000 }).toBe(1)
@@ -182,4 +182,52 @@ test('a Member follows the Google setup guide, tracks a built-in sender, connect
   for (let i = 0; i < 3; i++) await server.jobs.tick()
   expect(google.labelsOf('asha@example.test', mail)).toContain('Almirah/Processed')
   expect(google.fetched()).not.toContain(other)
+}, 120_000)
+
+test('a Dependent gets a login as a Limited Member: she sees only her own things, and her Guardian sees her Private Account', async () => {
+  const asha = browser()
+  const mira = browser()
+
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+
+  // Asha adds her daughter Mira as a Dependent, with herself as Guardian, then invites her as a Limited Member.
+  const people = await asha.open('/manage/people')
+  await people.type("Dependent's name", 'Mira Example')
+  await people.type('Relationship, such as daughter', 'daughter')
+  await people.press('button', 'Add the Dependent')
+  await people.see('Mira Example, daughter. Guardians: Asha Example.')
+  await people.press('radio', 'Limited Member')
+  await people.press('radio', 'Mira Example, who keeps their records')
+  await people.press('button', 'Invite a Member')
+  const link = new URL(await people.labelled('Invite link'))
+
+  const joining = await mira.open(link.pathname + link.search)
+  await joining.heading('Join an Almirah')
+  await joining.type('Your name', 'Mira Example')
+  await joining.type('Your email, to sign in with', 'mira@example.test')
+  await joining.type('Password, at least 12 characters', 'made-up kite meadow')
+  await joining.press('button', 'Join')
+  // She is not given the Almirah's own record, so not its name either (acceptance 11).
+  await joining.heading('Almirah')
+
+  // Manage shows her only what she can use, and who her Guardian is (APP-15, HH-19).
+  const manage = await mira.open('/manage')
+  await manage.see('Your Guardians: Asha Example.')
+  expect(manage.page.getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['Accounts', 'Devices and sign-in']))
+  expect(manage.page.queryByRole('link', { name: 'People' })).toBeNull()
+
+  // She adds a Private Account of her own, and sees nothing she does not own.
+  const accounts = await mira.open('/manage/accounts')
+  await accounts.see('No Accounts yet.')
+  await accounts.type('Name', 'Made-up pocket money')
+  await accounts.type('Currency', 'INR')
+  await accounts.type('Balance', '500')
+  await accounts.press('switch', 'Private')
+  await accounts.press('button', 'Add the Account')
+  await accounts.see(/Made-up pocket money\./)
+  expect(await accounts.list('Accounts')).toHaveLength(1)
+
+  // Asha, her Guardian, sees it (acceptance 6).
+  const ashasAccounts = await asha.open('/manage/accounts')
+  await ashasAccounts.see(/Made-up pocket money\./)
 }, 120_000)

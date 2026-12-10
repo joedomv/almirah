@@ -1,26 +1,30 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Linking, ScrollView, Text, View } from 'react-native'
-import type { Device, Safety } from '../api'
-import { Body, Button, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
+import type { Device, Safety, Saved } from '../api'
+import { Body, Button, Choice, Field, Problem, Screen, size, useNewest, useSubmit } from '../ui'
 
 interface Props {
   safety: Safety
   /** Whether the Member has authenticator codes (TOTP) on. */
   totpOn: boolean
+  /** Whether the Member is a Full Member, who alone makes reset links (HH-12). */
+  full: boolean
   /** Called when this device no longer has a session. */
   onSignedOut: () => void
 }
 
-/** Manage → Devices and sign-in (HH-8, HH-10, HH-12). */
-export function DevicesAndSignIn({ safety, totpOn, onSignedOut }: Props) {
+/** Manage → Devices and sign-in (HH-8, HH-10, HH-12, HH-27). */
+export function DevicesAndSignIn({ safety, totpOn, full, onSignedOut }: Props) {
   return (
     <ScrollView>
       <Screen title="Devices and sign-in">
         <Devices safety={safety} />
         <Passkeys passkeys={safety.passkeys} />
         <Totp safety={safety} startsOn={totpOn} />
-        <ResetLink safety={safety} />
+        <ChangePassword safety={safety} />
+        {full && <ResetLink safety={safety} />}
         <Button label="Sign out" onPress={() => void safety.signOut().then(onSignedOut, onSignedOut)} />
+        <Leave safety={safety} onLeft={onSignedOut} />
       </Screen>
     </ScrollView>
   )
@@ -203,6 +207,80 @@ function ResetLink({ safety }: { safety: Safety }) {
         <>
           <Copyable label="Reset link">{link}</Copyable>
           <Body>It works once, for one hour.</Body>
+        </>
+      )}
+      <Problem>{problem}</Problem>
+    </Section>
+  )
+}
+
+function ChangePassword({ safety }: { safety: Safety }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [done, setDone] = useState(false)
+  const { problem, submit } = useSubmit()
+
+  const change = () =>
+    submit(async () => {
+      const failed = await safety.changePassword(current, next)
+      setDone(!failed)
+      if (!failed) setCurrent('')
+      if (!failed) setNext('')
+      return failed
+    })
+  return (
+    <Section title="Password">
+      <Field label="Your current password" value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" />
+      <Field label="New password, at least 12 characters" value={next} onChangeText={setNext} secureTextEntry autoComplete="new-password" />
+      <Button label="Change password" onPress={change} disabled={!current || !next} />
+      {done && <Body>Your password is changed.</Body>}
+      <Problem>{problem}</Problem>
+    </Section>
+  )
+}
+
+const ALMIRAH = 'the Almirah'
+
+/**
+ * HH-27, HH-28: leaving is two steps. First the Member saves their Private records, as often as they like; nothing
+ * changes. Then they choose who owns each record others can see, and leave: only the archive they saved is deleted.
+ */
+function Leave({ safety, onLeft }: { safety: Safety; onLeft: () => void }) {
+  const [saved, setSaved] = useState<Saved>()
+  const [owners, setOwners] = useState<Record<string, string>>({})
+  const { busy, problem, submit } = useSubmit()
+
+  const save = () =>
+    submit(async () => {
+      const done = await safety.saveArchive()
+      if ('problem' in done) return done.problem
+      setSaved(done)
+      return null
+    })
+  const leave = (digest: string) =>
+    submit(async () => {
+      const chosen = Object.fromEntries(saved!.shared.map((record) => [record.id, owners[record.id] && owners[record.id] !== ALMIRAH ? owners[record.id]! : null]))
+      const failed = await safety.leave(digest, chosen)
+      if (!failed) onLeft()
+      return failed
+    })
+  return (
+    <Section title="Leave this Almirah">
+      <Body>Your login ends on every device. Your Private records are deleted from the Almirah, so save them to this device first. Everything else stays.</Body>
+      <Button label={saved ? 'Save my Private records again' : 'Save my Private records'} onPress={save} disabled={busy} />
+      {saved && (
+        <>
+          <Body>Saved. Records others can see stay in the Almirah: choose who owns each from now on.</Body>
+          {saved.shared.map((record) => (
+            <Choice
+              key={record.id}
+              label={`New Owner of ${record.name}`}
+              options={[{ value: ALMIRAH, label: 'The Almirah' }, ...saved.newOwners.map((person) => ({ value: person.id, label: person.name }))]}
+              value={owners[record.id] ?? ALMIRAH}
+              onChange={(owner) => setOwners((o) => ({ ...o, [record.id]: owner }))}
+            />
+          ))}
+          <Button label={busy ? 'Leaving…' : 'Leave this Almirah now'} onPress={() => leave(saved.digest)} disabled={busy} />
         </>
       )}
       <Problem>{problem}</Problem>

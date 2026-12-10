@@ -33,6 +33,7 @@ export interface Viewer {
  * How a table's records are seen (HH-24). Every record has a text `id` column.
  * - `{ owner, private }`: the columns holding the Owner (a Person's id, or null for the Almirah) and the Private flag (0 or 1).
  *   Leave `private` out for a table whose records are never Private. `owner: null` means the Almirah owns every record.
+ *   `goesWithOwner`: a record never handed to anyone else, such as a Gmail connection: deleted when its Owner leaves (HH-27).
  * - `{ inherits, via }`: seen exactly when the record of `inherits` whose id is in column `via` is seen.
  * `example` is a made-up record, without its id, Owner, Private or `via` columns: the privacy suite inserts it to test the table.
  * Only a table the Almirah owns outright may leave it out: nothing in it is ever hidden from a Full Member, or shown to anyone else.
@@ -40,14 +41,16 @@ export interface Viewer {
  */
 export type Declaration =
   | { owner: null; example?: Record<string, unknown> }
-  | { owner: string; private?: string; example: Record<string, unknown> }
+  | { owner: string; private?: string; goesWithOwner?: true; example: Record<string, unknown> }
   | { inherits: string; via: string; example: Record<string, unknown> }
 
 /** A write that the visibility rules do not allow. The message can be shown to the Member. */
 export class Refused extends Error {}
 
-/** Adding and changing records as one Viewer. */
+/** Reading, adding and changing records as one Viewer. Inside a transaction, reads see its writes. */
 export interface Writer<DB> {
+  /** A Kysely query that sees only the Viewer's records, in every join and subquery. An undeclared table throws. */
+  selectFrom: QueryCreator<DB>['selectFrom']
   /**
    * Adds a record. Throws `Refused` unless the Viewer can see the result, and may mark it Private only as HH-22 allows.
    * A reference to a record that is hidden or missing is refused the same way.
@@ -58,13 +61,16 @@ export interface Writer<DB> {
    * and when it changes the Owner or Private without the say of the Owner as it stands (HH-22).
    */
   update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
+  /** Deletes a record by id. False when the Viewer can see no such record. Throws `Refused` while another record refers to it. */
+  delete<T extends keyof DB & string>(table: T, id: string): Promise<boolean>
 }
 
 /** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
 export interface Scoped<DB> extends Writer<DB> {
-  /** A Kysely query that sees only the Viewer's records, in every join and subquery. An undeclared table throws. */
-  selectFrom: QueryCreator<DB>['selectFrom']
-  /** True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10). */
+  /**
+   * True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10).
+   * Always true for a Limited Member, so it never says whether anyone else has a record.
+   */
   hidesAny(table: keyof DB & string): Promise<boolean>
   /** Several writes that happen together or not at all: if `run` throws, none of them is kept. */
   transaction<T>(run: (write: Writer<DB>) => Promise<T>): Promise<T>
@@ -75,6 +81,11 @@ export interface Visibility {
   /** Every declaration so far: the privacy suite walks it. */
   declared(): Readonly<Record<string, Declaration>>
   scoped<DB>(viewer: Viewer): Scoped<DB>
+  /**
+   * The Writer of one Viewer inside a transaction the caller opened on the database. Only the core's sign-in code
+   * holds the database (HH-23): leaving uses this so the Member's records and their login change together.
+   */
+  writerIn<DB>(viewer: Viewer, trx: Kysely<Any>): Writer<DB>
 }
 
 // The tables a query names are known only when it runs, so the builders here are untyped.
@@ -180,7 +191,9 @@ export function createVisibility(db: Kysely<Any>): Visibility {
   const SAME_AS_MISSING = 'You can only add or change records you can see.'
 
   /** The writes of one Viewer over one connection: the database, or a transaction already open. */
+  const readerOn = (viewer: Viewer, conn: Kysely<Any>) => new QueryCreator<Any>({ executor: scopedExecutor(conn.getExecutor(), new Scoper(viewer)) })
   const writer = (viewer: Viewer, conn: Kysely<Any>): Writer<Any> => {
+    const reader = readerOn(viewer, conn)
     const seen = (table: string, id: unknown) =>
       conn.selectFrom(table).selectAll(table).where(`${table}.id`, '=', id).where(visible(viewer, table)).executeTakeFirst()
     // HH-22: who may decide a record's Owner and whether it is Private: that Owner or their Guardian; for the Almirah's records, any Full Member.
@@ -211,6 +224,8 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       }
     }
     return {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
+      selectFrom: ((from: Any) => reader.selectFrom(from)) as Writer<Any>['selectFrom'],
       async insert(table: string, row: { id: string }) {
         const declaration = declarationOf(table)
         notAlmirahPrivate(declaration, row)
@@ -231,25 +246,35 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         await stillSeen(table, id, declaration)
         return true
       },
+      async delete(table: string, id: string) {
+        declarationOf(table)
+        if (!(await seen(table, id))) return false
+        await run(() => conn.deleteFrom(table).where('id', '=', id).execute())
+        return true
+      },
     }
   }
 
   return {
     declare: (tables) => void Object.assign(declarations, tables),
     declared: () => declarations,
+    writerIn: (viewer, trx) => writer(viewer, trx),
     scoped<DB>(viewer: Viewer): Scoped<DB> {
-      const reader = new QueryCreator<Any>({ executor: scopedExecutor(db.getExecutor(), new Scoper(viewer)) })
+      const reader = readerOn(viewer, db)
       // Every write is a transaction, so a refusal after the write leaves nothing behind.
       const transaction = <T>(run: (write: Writer<Any>) => Promise<T>) => db.transaction().execute((trx) => run(writer(viewer, trx)))
       return {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
         async hidesAny(table: string) {
+          // A Limited Member sees only their own, so the answer is always yes: asking would tell them whether others have records.
+          if (viewer.role === 'limited') return true
           const row = await db.selectFrom(table).select('id').where((eb) => eb.not(visible(viewer, table))).limit(1).executeTakeFirst()
           return row !== undefined
         },
         insert: (table: string, row: { id: string }) => transaction((write) => write.insert(table, row)),
         update: (table: string, id: string, patch: object) => transaction((write) => write.update(table, id, patch)),
+        delete: (table: string, id: string) => transaction((write) => write.delete(table, id)),
         transaction,
       }
     },

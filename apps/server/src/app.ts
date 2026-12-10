@@ -9,8 +9,10 @@ import { createJobs, type Jobs } from './core/jobs/jobs.ts'
 import { devicesRoutes } from './core/people/devices.ts'
 import { resetRoutes } from './core/people/reset-link.ts'
 import { createAuth } from './core/people/auth.ts'
+import { anyone, rolesDeclared, signInGate, webApp } from './core/people/roles.ts'
 import { invitesRoutes } from './core/people/invites.ts'
-import { meRoutes, peopleRoutes, peopleTables } from './core/people/routes.ts'
+import { leaveRoutes } from './core/people/leave.ts'
+import { meRoutes, membersRoutes, peopleRoutes, peopleTables } from './core/people/routes.ts'
 import { createVisibility, type Visibility } from './core/visibility/visibility.ts'
 import { createSetup } from './setup/setup.ts'
 import { secretsRoutes } from './core/secrets/routes.ts'
@@ -44,14 +46,16 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
   const publicUrl = given === undefined ? undefined : originOf(given)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
-  const core = createCore({ auth, visibility, now })
+  const core = createCore({ db, auth, visibility, now })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
+    // HH-32: first, so an endpoint that declares no role refuses every request.
+    .use('*', rolesDeclared)
     // OPS-34: no sign-in, and the body reveals nothing.
-    .get('/healthz', async (c) => {
+    .get('/healthz', anyone, async (c) => {
       if (!jobs.alive()) return c.text('unavailable', 503)
       try {
         await sql`select 1`.execute(db)
@@ -60,23 +64,25 @@ export async function createApp({ db, secrets, visibility = createVisibility(db)
         return c.text('unavailable', 503)
       }
     })
-    .get('/api/version', (c) => c.json({ version }))
+    .get('/api/version', anyone, (c) => c.json({ version }))
     .route('/', await createSetup({ db, auth, secrets, publicUrl, setupPassword, log, now }))
-    .on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+    .on(['GET', 'POST'], '/api/auth/*', signInGate(auth), (c) => auth.handler(c.req.raw))
     .route('/api/me', meRoutes(core, auth))
     .route('/', resetRoutes({ db, auth, publicUrl, now }))
     .route('/api/devices', devicesRoutes(db, auth))
     .route('/api/secrets', secretsRoutes(secrets, auth))
     .route('/api/invites', invitesRoutes({ db, auth, publicUrl, now }))
     .route('/api/people', peopleRoutes(core))
-    .route('/api/sources', await sourcesRoutes({ db, core, auth, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
+    .route('/api/members', membersRoutes(core))
+    .route('/api/members', leaveRoutes({ core, db, visibility }))
+    .route('/api/sources', await sourcesRoutes({ db, core, visibility, secrets, jobs, googleFetch, publicUrl, log, now }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', finance.register(core))
 
   if (clientDir) {
-    app.use('*', serveStatic({ root: clientDir }))
+    app.use('*', webApp, serveStatic({ root: clientDir }))
     // The web app is a single page: unknown paths get its index.
-    app.get('*', serveStatic({ root: clientDir, path: 'index.html' }))
+    app.get('*', webApp, serveStatic({ root: clientDir, path: 'index.html' }))
   }
   return app
 }

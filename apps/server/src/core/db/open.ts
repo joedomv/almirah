@@ -20,13 +20,26 @@ export interface Database {
     updatedAt: string
     personId: string
     role: 'full' | 'limited'
+    left_at?: string | null
   }
   session: { id: string; token: string; userId: string; userAgent?: string | null; expiresAt: string; createdAt: string; updatedAt: string }
   verification: { id: string; identifier: string; value: string; expiresAt: string; createdAt: string; updatedAt: string }
   credential: { id: string; accountId: string; providerId: string; userId: string; password: string | null; createdAt: string; updatedAt: string }
   totp: { id: string; userId: string; secret: string }
+  passkey: { id: string; userId: string }
   secret: { owner: string; name: string; encrypted_value: Buffer }
-  invite: { id: string; token_hash: string; created_by: string; expires_at: string; used_at: string | null }
+  invite: {
+    id: string
+    token_hash: string
+    created_by: string
+    expires_at: string
+    used_at: string | null
+    role: 'full' | 'limited'
+    person_id: string | null
+    // A JSON list of Persons.
+    guardians: string
+  }
+  guardian: { id: string; person_id: string; guardian_id: string }
   job: { id: string; name: string; payload: string; run_at: number; attempts: Generated<number>; status: Generated<'pending' | 'running' | 'failed'>; error: string | null }
   job_schedule: { id: string; every_ms: number; next_run_at: number }
   gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null }
@@ -35,7 +48,8 @@ export interface Database {
   capture: {
     id: string
     kind: string
-    person_id: string
+    /** The inbox's Person; null once handed to the Almirah. */
+    person_id: string | null
     private: Generated<number>
     source: string
     raw_text: string

@@ -6,5 +6,5 @@ import { useMe } from '../../core/shell/session'
 export default function SourcesRoute() {
   const { member } = useMe()
   const { gmail } = useLocalSearchParams<{ gmail?: string }>()
-  return <Sources personId={member.personId} outcome={gmail} />
+  return <Sources personId={member.personId} full={member.role === 'full'} outcome={gmail} />
 }

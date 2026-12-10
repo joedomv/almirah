@@ -36,10 +36,11 @@ const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
 
 /**
  * Manage → Sources: the Google setup guide (OPS-36, OPS-37), each Member's Gmail (CAP-1, CAP-3, CAP-4), and the Tracked senders (CAP-5 to CAP-8).
+ * A Limited Member sees only their own Gmail: the guide and the Tracked senders are a Full Member's (CAP-33).
  * `open` sends the Member to Google's consent screen; `outcome` is what the server said when Google sent them back.
  * shortcut: no subjects, verdicts, "needs a rule" or discovery switch yet; they arrive with #45 and #46.
  */
-export function Sources({ personId, open = Linking.openURL, outcome }: { personId: string; open?: (url: string) => unknown; outcome?: string }) {
+export function Sources({ personId, full, open = Linking.openURL, outcome }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string }) {
   const [gmail, setGmail] = useState<{ connections: Connection[]; clientSet: boolean; redirectUri: string }>()
   const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
   const [clientId, setClientId] = useState('')
@@ -122,6 +123,8 @@ export function Sources({ personId, open = Linking.openURL, outcome }: { personI
         </Text>
       )}
 
+      {full && (
+        <>
       <Text accessibilityRole="header" aria-level={2} style={heading}>
         Google setup guide
       </Text>
@@ -139,11 +142,14 @@ export function Sources({ personId, open = Linking.openURL, outcome }: { personI
       <Field label="Client ID" value={clientId} onChangeText={setClientId} autoCapitalize="none" autoCorrect={false} />
       <Field label="Client secret" value={clientSecret} onChangeText={setClientSecret} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" />
       <Button label="Save the Google client" onPress={saveClient} disabled={busy || !clientId.trim() || !clientSecret.trim()} />
+        </>
+      )}
 
       <Text accessibilityRole="header" aria-level={2} style={heading}>
         Gmail
       </Text>
-      {gmail?.connections.length === 0 && <Body>No Member has connected Gmail yet.</Body>}
+      {gmail?.connections.length === 0 && <Body>{full ? 'No Member has connected Gmail yet.' : 'Your Gmail is not connected.'}</Body>}
+      {!full && gmail?.clientSet === false && <Body>Gmail cannot be connected until a Full Member sets up the Google client.</Body>}
       <View role="list" aria-label="Gmail connections" style={{ gap: 8 }}>
         {gmail?.connections.map((c) => (
           <View role="listitem" key={c.personId}>
@@ -159,6 +165,8 @@ export function Sources({ personId, open = Linking.openURL, outcome }: { personI
         <Button label="Connect my Gmail" onPress={connect} disabled={busy || !gmail?.clientSet} />
       )}
 
+      {full && (
+        <>
       <Text accessibilityRole="header" aria-level={2} style={heading}>
         Tracked senders
       </Text>
@@ -177,6 +185,8 @@ export function Sources({ personId, open = Linking.openURL, outcome }: { personI
       <Field label="Sender address or domain" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} inputMode="email" />
       <Field label="Months of mail to fetch" value={months} onChangeText={setMonths} inputMode="numeric" />
       <Button label="Track this sender" onPress={() => track({ address: address.trim(), area: 'finance', months: Number(months) })} disabled={busy || !address.trim()} />
+        </>
+      )}
       <Problem>{problem}</Problem>
     </Screen>
   )

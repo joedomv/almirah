@@ -2,6 +2,7 @@ import { expoClient } from '@better-auth/expo/client'
 import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 import * as SecureStore from 'expo-secure-store'
+import { Share } from 'react-native'
 import type { ServerLink } from './sign-in/serverLink'
 
 // The iOS app: it is told its server (APP-2) and keeps its session in the Keychain (HH-9).
@@ -43,3 +44,6 @@ export const session = async (server: string): Promise<{ headers: Record<string,
 export const openedInvite = (): string | null => null
 
 export const leaveInvite = (): void => {}
+
+/** Saves a file the Member keeps, such as the archive of their Private records (HH-28): the share sheet, to Files or elsewhere. Dismissing it is not a save. */
+export const saveFile = async (name: string, text: string): Promise<boolean> => (await Share.share({ title: name, message: text })).action === Share.sharedAction

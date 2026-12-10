@@ -328,10 +328,67 @@ test('Tracked senders are one shared list: each has an address or domain, an Are
 test('the built-in senders for the v1 banks, depositories and registrars are offered, and tracked once confirmed (CAP-6)', async () => {
   const s = await start()
   const listed: { builtIn: { address: string; name: string }[] } = await (await s.app.request('/api/sources/senders', s.signedIn())).json()
-  expect(listed.builtIn.map((sender) => sender.name)).toEqual(['HDFC Bank', 'ICICI Bank', 'IDFC FIRST Bank', 'Kotak Mahindra Bank', 'CDSL', 'NSDL', 'CAMS', 'KFintech'])
+  expect(listed.builtIn.map((sender) => `${sender.name} ${sender.address}`)).toEqual([
+    'HDFC Bank hdfcbank.bank.in',
+    'HDFC Bank hdfcbank.net',
+    'ICICI Bank icici.bank.in',
+    'ICICI Bank icicibank.com',
+    'IDFC FIRST Bank idfcfirst.bank.in',
+    'IDFC FIRST Bank idfcfirstbank.com',
+    'Kotak Mahindra Bank kotak.bank.in',
+    'Kotak Mahindra Bank kotak.com',
+    'CDSL cdslindia.com',
+    'NSDL nsdl.co.in',
+    'CAMS camsonline.com',
+    'KFintech kfintech.com',
+  ])
   const hdfc = listed.builtIn[0]!
   await s.track(hdfc.address)
   const after: { senders: { builtIn: boolean }[]; builtIn: unknown[] } = await (await s.app.request('/api/sources/senders', s.signedIn())).json()
   expect(after.senders).toEqual([expect.objectContaining({ address: hdfc.address, builtIn: true })])
-  expect(after.builtIn).toHaveLength(7)
+  expect(after.builtIn).toHaveLength(11)
+})
+
+test("a Limited Member connects, reads and disconnects only their own Gmail; the Tracked senders and the Google client are a Full Member's (HH-30, HH-32, CAP-33)", async () => {
+  const s = await start()
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  await s.connect(s.signedIn, ASHA)
+  expect((await s.connect(asKavi, 'kavi@example.test')).headers.get('location')).toBe('/manage/sources?gmail=connected')
+  expect((await s.connections(asKavi)).connections.map((c) => c.name)).toEqual(['Kavi Example'])
+  expect((await s.connections()).connections.map((c) => c.name)).toEqual(['Asha Example', 'Kavi Example'])
+
+  expect((await s.track('made-up-bank.example', {}, asKavi)).status).toBe(403)
+  expect((await s.app.request('/api/secrets/google-client-id', asKavi(json('PUT', { value: 'made-up-other.example' })))).status).toBe(403)
+
+  expect((await s.app.request('/api/sources/gmail', asKavi({ method: 'DELETE' }))).status).toBe(204)
+  expect((await s.connections()).connections.map(({ name, status }) => ({ name, status }))).toEqual([
+    { name: 'Asha Example', status: 'connected' },
+    { name: 'Kavi Example', status: 'disconnected' },
+  ])
+})
+
+test('when a Member leaves, their Gmail connection and its token are deleted, never handed over, and their Captures go with their Private records (HH-27, HH-28, CAP-3)', async () => {
+  const s = await start()
+  const asRavi = await s.join()
+  await s.connect(asRavi, RAVI)
+  await s.track('made-up-bank.example')
+  s.deliver(RAVI, { from: 'alerts@made-up-bank.example' })
+  await s.work()
+  const ravi = await viewerOf(s, RAVI)
+  expect(await s.visibility.scoped<any>(ravi).selectFrom('capture').selectAll().execute()).toHaveLength(1)
+
+  const leaving: { digest: string; shared: { table: string }[]; archive: { records: Record<string, unknown[]> } } = await (await s.app.request('/api/members/me/archive', asRavi())).json()
+  expect(leaving.shared.map((record) => record.table)).not.toContain('gmail_connection')
+  expect(leaving.archive.records.capture).toHaveLength(1)
+  expect((await s.app.request('/api/members/me/leave', asRavi(json('POST', { digest: leaving.digest, owners: {} })))).status).toBe(200)
+
+  expect(await s.secrets.get('gmail-refresh-token', ravi.personId)).toBeUndefined()
+  expect((await s.connections()).connections).toEqual([])
+  expect(await s.db.selectFrom('capture').select('id').where('person_id', '=', ravi.personId).execute()).toEqual([])
+  // Nothing more is fetched from the inbox of someone who left.
+  const calls = s.google.calls.length
+  s.deliver(RAVI, { from: 'alerts@made-up-bank.example', date: s.clock.now + MINUTE })
+  s.clock.now += 10 * MINUTE
+  await s.work()
+  expect(s.google.calls.length).toBe(calls)
 })

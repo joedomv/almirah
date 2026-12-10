@@ -61,6 +61,17 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     session: { expiresIn: 365 * 24 * 60 * 60 },
     advanced: { database: { generateId: () => newId() } },
     verification: { storeIdentifier: { default: 'plain', overrides: { [RESET]: { hash: async (id) => storedResetIdentifier(id) } } } },
+    // HH-27: a Member who left is given no session, however they came by a way to sign in.
+    databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            const member = await db.selectFrom('member').select('left_at').where('id', '=', session.userId).executeTakeFirst()
+            return member && !member.left_at ? undefined : false
+          },
+        },
+      },
+    },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/sign-in/email') return

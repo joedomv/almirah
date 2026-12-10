@@ -6,7 +6,8 @@ import { Screen } from '../core/ui'
 export default function Home() {
   const { almirah } = useMe()
   return (
-    <Screen title={almirah.name}>
+    // A Limited Member is not given the Almirah's record (HH-21), so not its name either.
+    <Screen title={almirah.name || 'Almirah'}>
       <FinanceCard />
     </Screen>
   )

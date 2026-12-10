@@ -1,6 +1,6 @@
 import type { AppType } from '@almirah/server'
 import { hc, type InferResponseType } from 'hono/client'
-import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveServer, session } from './device'
+import { auth, changesServer, leaveInvite, openedInvite, passkeysWork, savedServer, saveFile, saveServer, session } from './device'
 import type { ServerLink } from './sign-in/serverLink'
 
 // The one place the client reaches the server (APP-3). Types come from the server's routes.
@@ -56,6 +56,18 @@ export interface Safety {
   stopTotp(password: string): Outcome
   resetLink(email: string): Promise<{ link: string } | { problem: string }>
   signOut(): Promise<void>
+  changePassword(current: string, next: string): Outcome
+  /** Saves the Member's Private records on this device (HH-28). Changes nothing on the server. */
+  saveArchive(): Promise<Saved | { problem: string }>
+  /** Leaves the Almirah (HH-27): `digest` is the saved archive's; `owners` gives each shared record its new Owner, null for the Almirah. */
+  leave(digest: string, owners: Record<string, string | null>): Outcome
+}
+
+/** A saved archive (HH-28): its digest, and the records others can see, which need a new Owner, and who can own them. */
+export interface Saved {
+  digest: string
+  shared: { id: string; name: string }[]
+  newOwners: { id: string; name: string }[]
 }
 
 /** What the server said when it refused a request: the `error` of its JSON answer, if it sent one. */
@@ -84,7 +96,7 @@ export function leaveServer(): void {
 export { changesServer }
 
 export interface Me {
-  member: { name: string; email: string; role: string; personId: string; totp: boolean }
+  member: { name: string; email: string; role: string; personId: string; totp: boolean; /** Names of this Member's Guardians (HH-19). */ guardians: string[] }
   almirah: { name: string; homeCurrency: string }
 }
 
@@ -144,6 +156,22 @@ export const safety: Safety = {
     return 'link' in body ? { link: body.link } : { problem: body.error }
   },
   signOut: async () => void (await auth(server).signOut()),
+  changePassword: async (current, next) => {
+    const { error } = await auth(server).changePassword({ currentPassword: current, newPassword: next })
+    return error?.status === 400 && /password/i.test(error.message ?? '') ? 'That is not your current password, or the new one is too short.' : said(error)
+  },
+  saveArchive: async () => {
+    const res = await api().api.members.me.archive.$get()
+    if (!res.ok) return { problem: (await refusal(res)) ?? 'Your Private records could not be fetched. Try again.' }
+    const { archive, digest, shared, newOwners } = await res.json()
+    const name = `almirah-private-records-${new Date().toISOString().slice(0, 10)}.json`
+    if (!(await saveFile(name, JSON.stringify(archive, null, 2)))) return { problem: 'Your Private records were not saved. Save them before you leave.' }
+    return { digest, shared, newOwners }
+  },
+  leave: async (digest, owners) => {
+    const res = await api().api.members.me.leave.$post({ json: { digest, owners } })
+    return res.ok ? null : ((await refusal(res)) ?? 'Leaving failed. Try again.')
+  },
 }
 
 /** First run from the app (HH-6): creates the Almirah and the first Member, then signs in. */
@@ -179,7 +207,9 @@ export const serverAddress = (): string => server || window.location.origin
 /** Accepts an invite (HH-15): makes this person a Member, then signs in. */
 export async function acceptInvite(token: string, fields: InviteFields): Promise<string | null> {
   const res = await api().api.invites.accept.$post({ json: { token, ...fields } })
-  if (!res.ok) return ((await res.json()) as { error: string }).error
+  // 403: the invite is used, perhaps by this very form when its answer was lost. If these details sign in, it was.
+  if (res.status === 403 && (await signIn(fields.email, fields.password).catch(() => 'not signed in')) === null) return null
+  if (!res.ok) return (await refusal(res)) ?? 'Joining failed. Try again.'
   return signInAfterJoining(fields.email, fields.password)
 }
 

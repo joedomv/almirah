@@ -55,7 +55,7 @@ afterEach(() => {
 
 test('the Google setup guide walks through the client, gives the redirect address, and takes the id and secret (OPS-36, OPS-37)', async () => {
   const calls = server({ clientSet: false })
-  render(<Sources personId="p1" open={() => {}} />)
+  render(<Sources personId="p1" full open={() => {}} />)
   const steps = within(await screen.findByRole('list', { name: 'Google setup guide' })).getAllByRole('listitem')
   expect(steps.length).toBeGreaterThan(4)
   expect(steps.map((s) => s.textContent).join(' ')).toContain('https://almirah.example.ts.net/api/sources/gmail/callback')
@@ -72,7 +72,7 @@ test('the Google setup guide walks through the client, gives the redirect addres
 test("each Member's Gmail is listed with its state in words, and a Member connects their own (CAP-1, APP-23)", async () => {
   server({ connections: [ravi] })
   const opened: string[] = []
-  render(<Sources personId="p1" open={(url) => opened.push(url)} />)
+  render(<Sources personId="p1" full open={(url) => opened.push(url)} />)
   const items = within(await screen.findByRole('list', { name: 'Gmail connections' })).getAllByRole('listitem')
   expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Ravi Example: Google no longer accepts this connection')])
   expect(items[0]!.textContent).toContain('In production')
@@ -84,7 +84,7 @@ test("each Member's Gmail is listed with its state in words, and a Member connec
 
 test('a connected Member can disconnect (CAP-3)', async () => {
   const calls = server()
-  render(<Sources personId="p1" open={() => {}} />)
+  render(<Sources personId="p1" full open={() => {}} />)
   expect(await screen.findByText('Asha Example: connected as asha@example.test')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Disconnect my Gmail' }))
   expect(await screen.findByText('Asha Example: disconnected')).toBeTruthy()
@@ -93,13 +93,13 @@ test('a connected Member can disconnect (CAP-3)', async () => {
 
 test('coming back from Google, the outcome is said in words', async () => {
   server()
-  render(<Sources personId="p1" open={() => {}} outcome="failed" />)
+  render(<Sources personId="p1" full open={() => {}} outcome="failed" />)
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Gmail could not be connected. Try again.')
 })
 
 test('Tracked senders are listed; a built-in one is tracked when confirmed, and another is added with a backfill depth (CAP-5, CAP-6, CAP-8)', async () => {
   const calls = server({ senders: [{ id: 's1', address: 'made-up-card.example', area: 'finance', addedBy: 'Ravi Example', builtIn: false }] })
-  render(<Sources personId="p1" open={() => {}} />)
+  render(<Sources personId="p1" full open={() => {}} />)
   const list = await screen.findByRole('list', { name: 'Tracked senders' })
   expect(within(list).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['made-up-card.example, finance, added by Ravi Example'])
   fireEvent.click(screen.getByRole('button', { name: 'Track HDFC Bank (hdfcbank.net)' }))
@@ -121,4 +121,17 @@ test('Notifications ask a Member to reconnect Gmail when Google refused it, and 
   render(<GmailNotice personId="p1" />)
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(screen.queryByRole('link', { name: 'Reconnect Gmail' })).toBeNull()
+})
+
+test('a Limited Member sees only their own Gmail to connect: the guide, the Google client and the Tracked senders are a Full Member\'s (CAP-33, APP-15)', async () => {
+  server({ connections: [] })
+  const opened: string[] = []
+  render(<Sources personId="p3" full={false} open={(url) => opened.push(url)} />)
+  await screen.findByText('Your Gmail is not connected.')
+  expect(screen.queryByRole('list', { name: 'Google setup guide' })).toBeNull()
+  expect(screen.queryByLabelText('Client ID')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Tracked senders' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Track/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Connect my Gmail' }))
+  await vi.waitFor(() => expect(opened).toEqual([consent]))
 })
