@@ -1,5 +1,6 @@
 import type { Core } from '../../core/core.ts'
 import { billsDaily, BILLS_EVERY_MS } from './bills-daily.ts'
+import { asking } from './ask-tools.ts'
 import { categoriseRun } from './categorise-job.ts'
 import { capturing } from './proposed.ts'
 import { routes } from './routes.ts'
@@ -15,5 +16,7 @@ export function register(core: Core) {
   core.modelJob('categorise', categoriseRun)
   // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.
   core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily(core.today))
+  // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
+  core.ask(asking(core))
   return routes(core)
 }

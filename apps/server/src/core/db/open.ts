@@ -45,8 +45,8 @@ export interface Database {
   gmail_connection: { id: string; person_id: string; address: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; rejected_at: number | null; last_fetched_at: number | null; discovery_after?: number | null; discovery_before?: number | null; discovery_page?: string | null }
   /** A sender a Member answered Ignore (until null) or Ask later (CAP-28). */
   dismissed_sender: { id: string; person_id: string; private: Generated<number>; address: string; until: number | null }
-  /** A Member's AI settings: whether discovery runs for them (CAP-28). */
-  member_ai: { id: string; person_id: string; private: Generated<number>; discovery: Generated<number> }
+  /** A Member's AI settings: whether discovery runs for them (CAP-28), and whether Ask may send anything (ASK-17). */
+  member_ai: { id: string; person_id: string; private: Generated<number>; discovery: Generated<number>; ai: Generated<number> }
   tracked_sender: { id: string; address: string; area: string; added_by: string | null; built_in: Generated<number> }
   message_seen: { id: string; person_id: string; message_id: string; outcome: 'processed' | 'failed' }
   capture: {
@@ -83,6 +83,10 @@ export interface Database {
   backup_target: { id: string; name: string; folder: string; added_at: number; last_snapshot_at: number | null; last_copy_at: number | null; copy_failing_since: number | null; snapshot_failing_since: number | null; check_failing_since: number | null; checked_at: number | null; missing: number | null }
   /** A Document's file, by hash, already on a target (OPS-17). */
   document_copy: { id: string; target_id: string; hash: string; copied_at: number }
+  /** A Member's conversation with Ask, held for them alone (ASK-18). */
+  conversation: { id: string; person_id: string; private: Generated<number>; title: string; created_at: number }
+  /** One question and its answer, with its links and withheld names as JSON (ASK-19). */
+  message: { id: string; conversation_id: string; question: string; answer: string; links: string; used: string; withheld: string; as_visible: Generated<number>; local: Generated<number>; asked_at: number }
 }
 
 export type Db = Kysely<Database>
@@ -106,6 +110,8 @@ export async function openDatabase(options: OpenOptions): Promise<Db> {
   try {
     sqlite.pragma('journal_mode = WAL')
     sqlite.pragma('foreign_keys = ON')
+    // What is deleted is overwritten in the live database, not left in its free pages (ASK-18). Snapshots made before keep it.
+    sqlite.pragma('secure_delete = ON')
 
     const applied = appliedMigrations(sqlite)
     const unknown = applied.filter((name) => !(name in migrations))

@@ -1,4 +1,4 @@
-import { createFakeGoogle, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
+import { createFakeGoogle, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -19,6 +19,10 @@ const google = createFakeGoogle()
 let server: Awaited<ReturnType<typeof startSignedIn>>
 // The model of the hourly job (CAP-21): asked to extract, it names no account, so its reading waits in Review.
 const model = fakeModel({ extraction: { amount: '100.00', last4: null, date: null, direction: 'debit', description: null } })
+// Ask's model (ASK-3): it sums November 2026 by Account, then says the total the tool gave, as it is.
+const asker = fakeAsker(({ step, messages }) =>
+  step === 1 ? { calls: [{ name: 'spending_summary', input: { scope: 'almirah', from: '2026-11-01', to: '2026-11-30', by: 'account' } }] } : { text: `You spent ${[...messages.matchAll(/"total":"([^"]+)"/g)].at(-1)?.[1] ?? 'nothing'} in November 2026.` },
+)
 
 beforeAll(async () => {
   const clientDir = mkdtempSync(join(tmpdir(), 'almirah-web-'))
@@ -27,8 +31,9 @@ beforeAll(async () => {
   // Backups go through a real rclone, to a local folder.
   await testRclone()
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
-  server = await startSignedIn(undefined, clientDir, undefined, google.fetch, { fake: model.provider })
+  server = await startSignedIn(undefined, clientDir, undefined, google.fetch, { fake: model.provider, asker: asker.provider })
   await server.models.set('parse-fallback', { model: 'fake:model', localOnly: false, fallback: null })
+  await server.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   ;({ origin, close } = await server.listen())
   google.register(`${origin}/api/sources/gmail/callback`)
 }, 300_000)
@@ -543,4 +548,21 @@ test('Asha adds a Bill by hand, due in two days: it shows as due on Bills, on Ho
   await notifications.press('button', `Mark Made-up broadband due ${dueOn} paid`)
   const after = await asha.open('/bills')
   await after.see(`Made-up broadband: Paid. INR 999.00, due ${dueOn}.`)
+}, 120_000)
+
+test('a Member asks Ask about spending: the answer comes from the tool, links the Accounts it used, shows how it was got, and is kept until she deletes it (ASK-1, ASK-12, ASK-13, ASK-18)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const page = await asha.open('/ask')
+  await page.heading('Ask')
+  await page.type('Your question', 'How much did we spend in November?')
+  await page.press('button', 'Ask')
+  const answer = await page.see(/^You spent ₹[\d,]+\.\d\d in November 2026\./)
+  expect(answer.textContent).not.toContain('nothing')
+  expect((await page.list('Records this answer used')).length).toBeGreaterThan(0)
+  await page.press('button', 'How I got this')
+  expect(await page.list('How I got this')).toEqual([expect.stringContaining('spending summary')])
+  await page.see('You asked: How much did we spend in November?')
+  await page.press('button', 'Delete “How much did we spend in November?”')
+  await page.see('No conversations yet.')
 }, 120_000)

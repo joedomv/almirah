@@ -9,7 +9,7 @@ import { capturing } from './areas/finance/proposed.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createFakeGoogle, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
+import { createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
 // one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
@@ -132,6 +132,11 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   // Started in the background, where it fails: the test servers have no rclone.
   'POST /api/backups/run': { body: {} },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
+  // Ask (ASK-1, ASK-17, ASK-18): each world's fake model sums the year by Account, with rows, then answers in words.
+  'POST /api/ask': { body: { question: 'Made-up question: what did we spend this year?' }, ignore: ['conversationId'] },
+  'PUT /api/ask/ai': { body: { on: true } },
+  'DELETE /api/ask/conversations/:id': { body: {} },
+  'DELETE /api/ask/conversations': { body: {} },
 }
 
 // Made once, so both servers get the same bytes: each new one is encrypted with fresh random keys.
@@ -152,7 +157,10 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 /** One server, set up with Asha and Ravi and a public example record in every table that has one. */
 async function world(privateIds?: Record<string, string>) {
   const google = createFakeGoogle()
-  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'), undefined, undefined, google.fetch)
+  // Ask's model, the same on both servers: it sums the year by Account, listing the rows, then answers with no number.
+  const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'spending_summary', input: { scope: 'almirah', from: '2026-01-01', to: '2026-12-31', by: 'account', rows: true } }] } : { text: 'Made-up answer: the results show it.' }))
+  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'), undefined, undefined, google.fetch, { asker: asker.provider })
+  await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   const asRavi = await s.join()
   await s.join('Meera Example', 'meera@example.test')
   // A Limited Member with one Private Account of his own (acceptance 11).
@@ -263,6 +271,8 @@ async function world(privateIds?: Record<string, string>) {
       // One setting per Member, and one choice per sender: Asha's Private ones are other rows.
       if (table === 'member_ai' && !isPrivate) row.person_id = meera
       if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
+      // A conversation is held for its Member alone: the open one is Ravi's, so he has one to see (ASK-18).
+      if (table === 'conversation' && !isPrivate) row.person_id = ravi.personId
       await db.insertInto(table).values(row).execute()
       // A Document's file, so its bytes can be read and archived.
       if (table === 'document') {
@@ -334,6 +344,8 @@ async function world(privateIds?: Record<string, string>) {
       shared: await db.selectFrom('payee').select(['id', 'category_id']).where('id', '=', shared.payee_id).executeTakeFirstOrThrow(),
     }
   }
+  // On the second only: Asha asks Ask, whose answer links her Private Accounts (ASK-12, ASK-18).
+  if (privateIds) await s.app.request('/api/ask', s.signedIn(json({ question: 'Made-up question of Asha: what did I spend?' })))
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
@@ -349,13 +361,19 @@ async function world(privateIds?: Record<string, string>) {
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
   const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic, bills }
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic, bills }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
 const rootOf = (declared: Readonly<Record<string, Declaration>>, table: string): Owned => {
   const declaration = declared[table]!
   return 'inherits' in declaration ? rootOf(declared, declaration.inherits) : declaration
+}
+
+/** A table whose records are held for their Owner, always: no one else sees or counts them. */
+const alwaysHeld = (table: string) => {
+  const root = rootOf(declared, table)
+  return 'heldFor' in root && root.heldFor !== undefined && root.heldFor === root.owner
 }
 
 const without = await world()
@@ -417,7 +435,10 @@ const rowsSeen = async (w: typeof without, viewer: Viewer) =>
   Object.fromEntries(await Promise.all(Object.keys(declared).map(async (table) => [table, await w.visibility.scoped<any>(viewer).selectFrom(table).selectAll().execute()])))
 
 const rows = { without: await rowsSeen(without, without.ravi), with: await rowsSeen(withPrivate, withPrivate.ravi), stranger: await rowsSeen(withPrivate, stranger) }
+const asked = { without: without.asker.requests.length, with: withPrivate.asker.requests.length }
 const ravis = { without: await answers(without, without.asRavi), with: await answers(withPrivate, withPrivate.asRavi) }
+// What Ask's model was sent while Ravi asked (ASK-7, ASK-16).
+const sentForRavi = { without: without.asker.requests.slice(asked.without), with: withPrivate.asker.requests.slice(asked.with) }
 // What Ravi counts in each table once his own changes are in.
 const counted = async (w: typeof without) =>
   Object.fromEntries(
@@ -463,6 +484,9 @@ const meeraAsGuardian = withPrivate.visibility.scoped<any>({ personId: withPriva
 const guarded = {
   account: await meeraAsGuardian.selectFrom('account').select('name').where('name', '=', 'Made-up own current').execute(),
   items: await meeraAsGuardian.selectFrom('review_item').select('id').where('id', 'in', withPrivate.here.held.length ? withPrivate.here.held : ['none']).execute(),
+  conversations: await meeraAsGuardian.selectFrom('conversation').select('id').execute(),
+  messages: await meeraAsGuardian.selectFrom('message').select('id').execute(),
+  ashasConversations: await withPrivate.visibility.scoped<any>(withPrivate.asha).selectFrom('message').select('links').execute(),
 }
 const almirahItems = await Promise.all(
   [without, withPrivate].map(async (world) => ({
@@ -521,7 +545,8 @@ test.each(privateTables)("%s: Ravi never receives Asha's Private record, by any 
   }
   // He cannot change it, and is only told that something is hidden.
   expect(await forRavi.update(table, id, {})).toBe(false)
-  expect(before[table]!.hiddenFromRavi).toBe(true)
+  // A record held for its Owner alone (a conversation, ASK-18) is not even counted as hidden: nothing says it exists.
+  expect(before[table]!.hiddenFromRavi).toBe(!alwaysHeld(table))
 })
 
 test.each(sequence.map((request) => request.key))("%s answers Ravi the same whether or not Asha's Private records exist (HH-25, acceptance 5)", (key) => {
@@ -675,4 +700,17 @@ test("a shared card Bill is never shown paid, by any route, by a payment Ravi ca
     for (const secret of secrets) expect(raw, path).not.toContain(secret)
     expect(raw, path).not.toContain('"status":"paid"')
   }
+})
+
+test("Asha's conversations are hers alone: not Ravi's in any answer or count, and not Meera's, though she is Asha's Guardian (ASK-18)", () => {
+  // Asha really asked, and her answer links her Private Accounts.
+  expect(guarded.ashasConversations.length).toBeGreaterThan(0)
+  expect(guarded.conversations).toEqual([])
+  expect(guarded.messages).toEqual([])
+  for (const [key, answer] of Object.entries(ravis.with)) expect(answer.raw, key).not.toContain('Made-up question of Asha')
+})
+
+test("what Ask's model is sent while Ravi asks is the same whether or not Asha has Private records (ASK-7, ASK-16)", () => {
+  expect(sentForRavi.with.length).toBeGreaterThan(0)
+  expect(sentForRavi.with.map((sent) => comparable(sent))).toEqual(sentForRavi.without.map((sent) => comparable(sent)))
 })

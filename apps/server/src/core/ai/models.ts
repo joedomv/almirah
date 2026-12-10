@@ -1,17 +1,31 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import { generateText, type LanguageModel } from 'ai'
+import { generateText, jsonSchema, type LanguageModel, type ModelMessage, type ToolSet, type JSONSchema7 } from 'ai'
 import type { Db } from '../db/open.ts'
 import { SafeError } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import { localOnly, pinned, type Fetch, type Lookup } from './transport.ts'
 
-/** The AI jobs (ASK-20). Ask joins this list when it is built. */
-export type Job = 'parse-fallback' | 'categorise' | 'discovery'
+/** The AI jobs (ASK-20). */
+export type Job = 'parse-fallback' | 'categorise' | 'discovery' | 'ask'
 
-/** ASK-25: Haiku 5.5 for every job but Ask. */
-const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', categorise: 'anthropic:claude-haiku-5-5', discovery: 'anthropic:claude-haiku-5-5' }
+/** ASK-25: Sonnet 5.5 for Ask, Haiku 5.5 for every other job. */
+const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', categorise: 'anthropic:claude-haiku-5-5', discovery: 'anthropic:claude-haiku-5-5', ask: 'anthropic:claude-sonnet-5-5' }
+
+/** A tool a model may be offered (ASK-5): its name, what it does, and its input's JSON Schema. */
+export interface ToolDefinition {
+  name: string
+  description: string
+  inputSchema: JSONSchema7
+}
+
+/** One tool call a model asked for. `input` is whatever it sent: untrusted (ASK-8). */
+export interface ToolCall {
+  id: string
+  name: string
+  input: unknown
+}
 
 /** A job's model setting (ASK-20 to ASK-22). `fallback` is a `provider:model` tried when the first fails; null means falling back is off. */
 export interface ModelSetting {
@@ -29,6 +43,18 @@ export interface Provider {
 /** The most a reply may be, in tokens, and how long one request may take (review findings 9 and 10). */
 export const MAX_OUTPUT_TOKENS = 1000
 export const REQUEST_MS = 30_000
+
+/**
+ * How a request may be made. `budget`: each attempt, a fallback's too, takes one call. `local`: only a local provider may
+ * be tried, checked at each attempt (ASK-16). `signal`: aborts a request in flight, such as at a whole question's deadline.
+ * `before`: runs before each attempt, and may throw to stop it.
+ */
+export interface Attempts {
+  budget?: { calls: number }
+  local?: boolean
+  signal?: AbortSignal
+  before?: () => Promise<void>
+}
 
 /** No model the job may use answered. Its work waits for the next run (CAP-25, ASK-21). */
 export class Unavailable extends SafeError {}
@@ -77,6 +103,39 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
     return row ? { model: row.model, localOnly: row.local_only === 1, fallback: row.fallback } : { model: DEFAULTS[job], localOnly: false, fallback: null }
   }
 
+  /**
+   * The job's model, else its fallback; the first that answers, with the `provider:model` that gave it. Each request, the
+   * fallback's too, takes one call from `budget` when given (review finding 10). Throws `Unavailable` when none may answer.
+   */
+  const generated = async (job: Job, call: { system: string; tools?: ToolSet } & ({ prompt: string } | { messages: ModelMessage[] }), { budget, local = false, signal, before }: Attempts = {}) => {
+    const { model, localOnly, fallback } = await settingOf(job)
+    for (const name of fallback ? [model, fallback] : [model]) {
+      const [providerName = '', ...id] = name.split(':')
+      const provider = providers[providerName]
+      // ASK-21: the guarantee is here, at each call, the fallback's too, whatever the setting says.
+      if (!provider || ((localOnly || local) && !provider.local)) continue
+      const made = await provider.make()
+      if (!made) continue
+      if (budget && budget.calls-- <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
+      await before?.()
+      try {
+        // OpenAI keeps a response for later unless told not to (review finding 3).
+        const result = await generateText({
+          ...call,
+          model: made.languageModel(id.join(':')),
+          maxRetries: 0,
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
+          abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS),
+          providerOptions: { openai: { store: false } },
+        })
+        return { result, model: name }
+      } catch {
+        // Down, refused or over its limits: the next model, if any.
+      }
+    }
+    throw new Unavailable(`No model for the ${job} job answered.`)
+  }
+
   return {
     settingOf,
     /** Whether every model the job may call runs on the family's own machines (ASK-21): local-only, or each provider local. */
@@ -84,43 +143,39 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
       const { model, localOnly, fallback } = await settingOf(job)
       return localOnly || [model, ...(fallback ? [fallback] : [])].every((name) => providers[name.split(':')[0] ?? '']?.local === true)
     },
+    /** Whether the job's model or its fallback runs on the family's own machines: what a question holding a secret needs (ASK-16). */
+    async hasLocal(job: Job) {
+      const { model, fallback } = await settingOf(job)
+      return [model, ...(fallback ? [fallback] : [])].some((name) => providers[name.split(':')[0] ?? '']?.local === true)
+    },
     /** Sets a job's model. shortcut: no route yet; #62 adds Manage's settings, with the eval each change runs first (ASK-23). */
     async set(job: Job, setting: ModelSetting) {
       const row = { model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback }
       await db.insertInto('ai_job').values({ id: job, ...row }).onConflict((oc) => oc.column('id').doUpdateSet(row)).execute()
     },
     /**
-     * One answer from the job's model, else its fallback; `model` is the `provider:model` that gave it, and `complete` false
-     * when the reply was cut off (treat it as no answer). Each request, the fallback's too, takes one call from `budget`
-     * when given (review finding 10). Throws `Unavailable` when none may answer, or the budget is spent.
+     * One answer from the job's model, else its fallback (`generated`); `complete` is false when the reply was cut off
+     * (treat it as no answer).
      */
     async ask(job: Job, { system, prompt }: { system: string; prompt: string }, budget?: { calls: number }): Promise<{ text: string; model: string; complete: boolean }> {
-      const { model, localOnly, fallback } = await settingOf(job)
-      for (const name of fallback ? [model, fallback] : [model]) {
-        const [providerName = '', ...id] = name.split(':')
-        const provider = providers[providerName]
-        // ASK-21: the guarantee is here, at the call, whatever the setting says.
-        if (!provider || (localOnly && !provider.local)) continue
-        const made = await provider.make()
-        if (!made) continue
-        if (budget && budget.calls-- <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
-        try {
-          // OpenAI keeps a response for later unless told not to (review finding 3).
-          const { text, finishReason } = await generateText({
-            model: made.languageModel(id.join(':')),
-            system,
-            prompt,
-            maxRetries: 0,
-            maxOutputTokens: MAX_OUTPUT_TOKENS,
-            abortSignal: AbortSignal.timeout(REQUEST_MS),
-            providerOptions: { openai: { store: false } },
-          })
-          return { text, model: name, complete: finishReason === 'stop' }
-        } catch {
-          // Down, refused or over its limits: the next model, if any.
-        }
+      const { result, model } = await generated(job, { system, prompt }, { budget })
+      return { text: result.text, model, complete: result.finishReason === 'stop' }
+    },
+    /**
+     * One step of a conversation with tools (ASK-3): the model answers in `text`, or asks for `toolCalls`, which the caller
+     * runs itself and sends back after `reply` (the model's turn) in the next step's `messages`. No tool runs in here, and
+     * the SDK does not check a call's input against its schema: the caller does (ASK-8).
+     */
+    async step(job: Job, { system, messages, tools }: { system: string; messages: ModelMessage[]; tools: readonly ToolDefinition[] }, attempts: Attempts = {}) {
+      const toolSet: ToolSet = Object.fromEntries(tools.map((tool) => [tool.name, { description: tool.description, inputSchema: jsonSchema(tool.inputSchema) }]))
+      const { result, model } = await generated(job, { system, messages, tools: toolSet }, attempts)
+      return {
+        text: result.text,
+        toolCalls: result.toolCalls.map((call): ToolCall => ({ id: call.toolCallId, name: call.toolName, input: call.input })),
+        reply: result.response.messages,
+        model,
+        complete: result.finishReason === 'stop' || result.finishReason === 'tool-calls',
       }
-      throw new Unavailable(`No model for the ${job} job answered.`)
     },
   }
 }

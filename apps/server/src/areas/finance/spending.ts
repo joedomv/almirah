@@ -77,10 +77,12 @@ export interface Period {
 }
 
 /**
- * TXN-31: the debits minus refunds in a period on the Accounts the Viewer sees and counts in totals, leaving out every Transfer they see
- * both sides of (TXN-18). A Transfer whose other side they cannot see is, to them, spending, so nothing about that side shows.
+ * TXN-31: the debits, and refunds of them (negative), in a period on the Accounts the Viewer sees and counts in totals, leaving
+ * out every Transfer they see both sides of (TXN-18). A Transfer whose other side they cannot see is, to them, spending, so
+ * nothing about that side shows. With `persons`, only what they spent. Each with the Transaction, Account, Spender, Payee and
+ * Category it counts under, for Spending's groups and Ask's rows (ASK-9).
  */
-export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+export async function spentIn(scoped: Pick<Scoped<Tables>, 'selectFrom'>, { from, to, persons }: Pick<Period, 'from' | 'to' | 'persons'>) {
   // An empty scope is nobody's spending; '' matches no Person.
   const scope = persons?.split(',').filter(Boolean) ?? []
   const rows = await scoped
@@ -92,7 +94,7 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .leftJoin('payee', (join) => join.on((eb) => eb('payee.id', '=', eb.fn.coalesce('purchase.payee_id', 'transaction.payee_id'))))
     .leftJoin('category', (join) => join.on((eb) => eb('category.id', '=', eb.fn.coalesce('purchase.category_id', 'transaction.category_id'))))
     .leftJoin('category as grp', 'grp.id', 'category.parent_id')
-    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id', 'payee.id as payee_id', 'payee.name as payee_name', 'category.id as category_id', 'category.name as category_name', 'grp.name as group_name'])
+    .select(['transaction.id', 'transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id', 'payee.id as payee_id', 'payee.name as payee_name', 'payee.kind as payee_kind', 'category.id as category_id', 'category.name as category_name', 'grp.name as group_name'])
     .where('account.proposed_for', 'is', null)
     .where('account.in_totals', '=', 1)
     // Debits, and refunds of them (TXN-22).
@@ -101,22 +103,37 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
+    .orderBy('transaction.on_date')
+    .orderBy('transaction.id')
     .execute()
-  const names = new Map((await scoped.selectFrom('person').select(['id', 'name']).execute()).map((person) => [person.id, person.name]))
-  // A refund counts against whoever spent what it gives back, in its own period (TXN-22, TXN-31).
-  const spenderOf = (row: (typeof rows)[number]) => (row.direction === 'credit' ? row.purchase_spender_id : row.spender_id)
-  const groupOf: Record<Grouping, (row: (typeof rows)[number]) => Spent['group']> = {
-    account: (row) => ({ id: row.account_id, name: row.account_name }),
-    spender: (row) => {
-      const id = spenderOf(row)
-      return { id, name: (id && names.get(id)) ?? 'No Spender' }
-    },
-    // No Category is Uncategorised.
-    category: (row) => (row.category_id && row.category_name ? { id: row.category_id, name: categoryName(row.group_name, row.category_name) } : { id: null, name: 'Uncategorised' }),
-    payee: (row) => (row.payee_id && row.payee_name ? { id: row.payee_id, name: row.payee_name } : { id: null, name: 'No Payee' }),
+  return (
+    rows
+      // A refund counts against whoever spent what it gives back, in its own period (TXN-22, TXN-31).
+      .map((row) => ({ ...row, spender_id: row.direction === 'credit' ? row.purchase_spender_id : row.spender_id, amount_minor: row.direction === 'debit' ? row.amount_minor : -row.amount_minor }))
+      .filter((row) => persons === undefined || scope.includes(row.spender_id ?? ''))
+  )
+}
+export type SpentRow = Awaited<ReturnType<typeof spentIn>>[number]
+
+/** How a Transaction counts under each grouping (TXN-31); `names` are the Persons' names by id, for Spender. */
+export const groupOf = (by: Grouping, row: SpentRow, names: ReadonlyMap<string, string>): Spent['group'] => {
+  switch (by) {
+    case 'account':
+      return { id: row.account_id, name: row.account_name }
+    case 'spender':
+      return { id: row.spender_id, name: (row.spender_id && names.get(row.spender_id)) ?? 'No Spender' }
+    case 'category':
+      // No Category is Uncategorised.
+      return row.category_id && row.category_name ? { id: row.category_id, name: categoryName(row.group_name, row.category_name) } : { id: null, name: 'Uncategorised' }
+    case 'payee':
+      return row.payee_id && row.payee_name ? { id: row.payee_id, name: row.payee_name } : { id: null, name: 'No Payee' }
   }
-  const spent = rows
-    .filter((row) => persons === undefined || scope.includes(spenderOf(row) ?? ''))
-    .map((row) => ({ amountMinor: row.direction === 'debit' ? row.amount_minor : -row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf[by](row) }))
+}
+
+/** TXN-31: the period's spending (`spentIn`), totalled by `by`, and whether the Viewer cannot see every Account. */
+export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+  const rows = await spentIn(scoped, { from, to, persons })
+  const names = new Map((await scoped.selectFrom('person').select(['id', 'name']).execute()).map((person) => [person.id, person.name]))
+  const spent = rows.map((row) => ({ amountMinor: row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf(by, row, names) }))
   return { ...totalled(spent, home, rateOn), asVisibleToYou: await scoped.hidesAny('account') }
 }

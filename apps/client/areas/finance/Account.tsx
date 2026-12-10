@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
@@ -16,7 +17,8 @@ interface Loaded {
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** One Account: its identifiers and its Transactions, newest first (TXN-3, TXN-16). Every state is said in words (APP-23). */
-export function Account({ id }: { id: string }) {
+/** `transaction`: the one an Ask answer linked to, marked in the list (review finding 14). */
+export function Account({ id, transaction }: { id: string; transaction?: string }) {
   const [loaded, setLoaded] = useState<Loaded>()
   const [problem, setProblem] = useState<string | null>(null)
   const newest = useNewest()
@@ -76,13 +78,19 @@ export function Account({ id }: { id: string }) {
         </Body>
       )}
       {account?.identifiers.map((identifier) => <Body key={`${identifier.type} ${identifier.value}`}>{capitalised(identifierText(identifier))}</Body>)}
+      {account && (
+        <Link href={{ pathname: '/ask', params: { table: 'account', id } }} accessibilityLabel={`Ask about ${account.name}`}>
+          <Body>Ask about this Account</Body>
+        </Link>
+      )}
       <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
         Transactions
       </Text>
       {loaded && transactions.length === 0 && <Body>No Transactions yet.</Body>}
       <View role="list" aria-label="Transactions" style={{ gap: 8 }}>
         {transactions.map((t) => (
-          <View role="listitem" key={t.id}>
+          <View role="listitem" key={t.id} aria-current={t.id === transaction ? true : undefined}>
+            {t.id === transaction && <Body>The Transaction Ask linked to.</Body>}
             <Body>
               {t.date}. {t.description ?? 'No description'}. {t.direction === 'debit' ? 'Paid' : 'Received'} {money(t.amountMinor, t.currency)}. Spender: {spender(t.spenderId)}.{' '}
               {t.status === 'provisional' ? 'Provisional, from an alert.' : 'Confirmed by a statement.'}
@@ -95,6 +103,9 @@ export function Account({ id }: { id: string }) {
             {!t.transfer && categories.length > 0 && <Button label={`Change the Category of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => setChanging(t.id)} disabled={busy} />}
             {changing === t.id && <CategoryPicker label={`Category of ${t.date}, ${money(t.amountMinor, t.currency)}`} categories={categories} current={t.category?.id ?? null} payee={t.payee?.name ?? null} save={(categoryId, always) => categorise(t.id, categoryId, always)} />}
             {t.transfer && <Button label={`Unlink the Transfer of ${t.date}, ${money(t.amountMinor, t.currency)}`} onPress={() => unlink(t.transfer!.id)} disabled={busy} />}
+            <Link href={{ pathname: '/ask', params: { table: 'transaction', id: t.id } }} accessibilityLabel={`Ask about ${t.date}, ${money(t.amountMinor, t.currency)}`}>
+              <Body>Ask about this</Body>
+            </Link>
             {t.captures.slice(1).map((captureId, at) => (
               <Button key={captureId} label={`Undo merge: make alert ${at + 2} of ${t.date}, ${money(t.amountMinor, t.currency)}, its own Transaction`} onPress={() => unmerge(t.id, captureId)} disabled={busy} />
             ))}

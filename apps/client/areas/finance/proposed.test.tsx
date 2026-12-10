@@ -95,8 +95,19 @@ test('the Account screen shows its identifiers and its Transactions, each state 
   expect(await screen.findByRole('heading', { name: 'Made-up joint savings' })).toBeTruthy()
   expect(screen.getByText('Account ending 9914')).toBeTruthy()
   const rows = within(await screen.findByRole('list', { name: 'Transactions' })).getAllByRole('listitem')
-  expect(rows.map((row) => row.textContent)).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert. No Category.'])
+  expect(rows.map((row) => row.textContent)).toEqual(['2026-12-05. RAVI KUMAR. Paid INR 200.00. Spender: Asha Example. Provisional, from an alert. No Category.Ask about this'])
+  // ASK-2: "Ask about this" on the Account and on each Transaction.
+  expect(screen.getByRole('link', { name: 'Ask about Made-up joint savings' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Ask about 2026-12-05, INR 200.00' })).toBeTruthy()
   expect(calls).toContain('GET /api/finance/transactions?accountId=a2')
+})
+
+test('opened from an answer\'s link, the Account screen marks the Transaction it cited (review finding 14)', async () => {
+  server({ accounts: [joint] })
+  show(<Account id="a2" transaction="t1" />)
+  const rows = within(await screen.findByRole('list', { name: 'Transactions' })).getAllByRole('listitem')
+  expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+  expect(within(rows[0]!).getByText('The Transaction Ask linked to.')).toBeTruthy()
 })
 
 test('an Account with no Transactions yet says so', async () => {
