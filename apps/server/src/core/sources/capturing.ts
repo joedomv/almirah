@@ -11,11 +11,16 @@ export interface Rule<F> {
   kind: string
   /** The sender addresses the rule is written for. */
   from: RegExp
-  /** The wording, matched against the body flattened to one line (`flatten`). Its named groups go to `fields`. */
+  /**
+   * The wording, matched against the body as one line of words (`flatten`, after `htmlToText` for an HTML-only message).
+   * Anchor it to the alert's own body (`^…$`), so a mail that quotes an alert is not read as one. Its named groups go to `fields`.
+   */
   pattern: RegExp
   fields(groups: Record<string, string>): F
-  /** CAP-20: made-up messages that keep the real wording, and the fields each must give. */
-  fixtures: readonly { from: string; subject: string; text: string; fields: F }[]
+  /** CAP-20: made-up messages that keep the real wording, and the fields each must give. Each has a text or an HTML body. */
+  fixtures: readonly (Message & { subject: string; fields: F })[]
+  /** Made-up messages from the same sender that this rule must not read, such as one that quotes an alert. */
+  mustNotRead?: readonly (Message & { subject: string })[]
 }
 
 /** A Capture as its Area's handler gets it, inside the transaction that stores it. */
@@ -37,21 +42,70 @@ export interface Capturing<F, DB> {
   route(capture: NewCapture<F>, write: Writer<DB>): Promise<'merged' | 'review'>
 }
 
+/** A message as the rules see it: its From header, and its text/plain body, else its HTML one. */
+export interface Message {
+  from: string
+  text?: string
+  html?: string
+}
+
+/** The most of a body the rules read. Alerts are short; this bounds the work a long or hostile mail can cause. */
+export const MAX_BODY = 20_000
+
 /** The address in a From header, lower-cased: `Bank <alerts@bank.example>` gives `alerts@bank.example`. */
 export const addressOf = (from: string) => (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase()
 
-/** Gmail's plain text keeps table pipes, bold stars and links: flattened to one line of words before matching. */
+/**
+ * Gmail's plain text keeps table pipes, bold stars and links: flattened to one line of words before matching.
+ * Linear: the link pattern's parts stop at the next bracket or space and are bounded, so no two tries scan the same text.
+ */
 export const flatten = (text: string) =>
   text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .slice(0, MAX_BODY)
+    .replace(/\[([^[\]]{0,300})\]\([^()\s]{0,2000}\)/g, '$1')
     .replace(/[*|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
+// Tags whose words are not part of the message, and tags that part words rather than join them.
+const UNREAD = new Set(['head', 'title', 'style', 'script', 'template'])
+const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'code', 'em', 'font', 'i', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u'])
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', ndash: '–', mdash: '—', hellip: '…', copy: '©', rupee: '₹' }
+
+/**
+ * The words of an HTML body, for an alert sent as HTML only (CAP-16). One pass, linear in its length: tags are dropped
+ * (inline ones join words, others part them), as is everything inside head, style and script; entities are decoded.
+ * shortcut: not a full HTML parser (a comment holding `>` leaks its tail); a mail it misreads is only left unmatched, for the hourly job.
+ */
+export function htmlToText(html: string): string {
+  const source = html.slice(0, 4 * MAX_BODY)
+  let out = ''
+  let skipping: string | undefined
+  for (let at = 0; at < source.length; ) {
+    const open = source.indexOf('<', at)
+    if (!skipping) out += source.slice(at, open < 0 ? source.length : open)
+    if (open < 0) break
+    const close = source.indexOf('>', open)
+    if (close < 0) break
+    const [, end, name = ''] = /^<(\/?)([a-zA-Z][a-zA-Z0-9]*)/.exec(source.slice(open, Math.min(close, open + 20))) ?? []
+    const tag = name.toLowerCase()
+    if (skipping) {
+      if (end && tag === skipping) skipping = undefined
+    } else if (UNREAD.has(tag) && !end) skipping = tag
+    else if (!INLINE.has(tag)) out += ' '
+    at = close + 1
+  }
+  return out.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/gi, (entity, code: string) => {
+    const point = code[0] !== '#' ? undefined : code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10)
+    if (point === undefined) return ENTITIES[code.toLowerCase()] ?? entity
+    return point <= 0x10ffff ? String.fromCodePoint(point) : entity
+  })
+}
+
 /** The first rule that reads the message, and the fields it read; undefined when none does. */
-export function read<F>(rules: readonly Rule<F>[], message: { from: string; text: string }): { rule: Rule<F>; fields: F } | undefined {
+export function read<F>(rules: readonly Rule<F>[], message: Message): { rule: Rule<F>; fields: F } | undefined {
   const from = addressOf(message.from)
-  const body = flatten(message.text)
+  const body = flatten(message.text ?? htmlToText(message.html ?? ''))
   for (const rule of rules) {
     if (!rule.from.test(from)) continue
     const groups = rule.pattern.exec(body)?.groups
@@ -71,7 +125,7 @@ export function createCapturing() {
       areas.push(area)
     },
     /** The Area and rule that read a message, and the fields read; undefined when no rule does (CAP-16). */
-    read(message: { from: string; text: string }) {
+    read(message: Message) {
       for (const area of areas) {
         const reading = read(area.rules, message)
         if (reading) return { area, ...reading }

@@ -1,0 +1,29 @@
+import { expect, test } from 'vitest'
+import { flatten, htmlToText, MAX_BODY, read, type Rule } from './capturing.ts'
+
+test('HTML becomes its words: inline tags join, block tags part, head, style and script go, entities are decoded (CAP-16)', () => {
+  const html = `<html><head><title>Made-up title</title><style>td { color: red }</style></head><body><script>var x = 1</script>
+    <table><tr><td>Dear Customer,<br>Rs.<span class="a">1,250.00</span>&nbsp;is debited from <b>9914</b></td><td>&amp; &#8377;&#x20B9; &rsquo;</td></tr></table><p>Warm regards</p></body></html>`
+  expect(flatten(htmlToText(html))).toBe('Dear Customer, Rs.1,250.00 is debited from 9914 & ₹₹ ’ Warm regards')
+})
+
+test('text from a mail is flattened to one line: links become their words, table pipes and bold stars go', () => {
+  expect(flatten('| *Rs. 10* |\n| [click here](https://example.invalid/x) |')).toBe('Rs. 10 click here')
+})
+
+test('a hostile body is read in time linear in its size, and only its first MAX_BODY characters (CAP-16)', () => {
+  const rule: Rule<string> = { id: 'made-up', kind: 'made-up.kind', from: /@example\.test$/, pattern: /^Made-up (?<word>\w+)$/, fields: (g) => g.word!, fixtures: [] }
+  const hostile = ['['.repeat(400_000), '[a'.repeat(200_000), '[a](b'.repeat(100_000), '<'.repeat(400_000), '<a'.repeat(200_000), '&#'.repeat(200_000)]
+  const started = performance.now()
+  for (const body of hostile) {
+    expect(read([rule], { from: 'x@example.test', text: body })).toBeUndefined()
+    expect(read([rule], { from: 'x@example.test', html: body })).toBeUndefined()
+    expect(flatten(body).length).toBeLessThanOrEqual(MAX_BODY)
+  }
+  expect(performance.now() - started).toBeLessThan(2_000)
+})
+
+test('a message with only an HTML body is read from its words', () => {
+  const rule: Rule<string> = { id: 'made-up', kind: 'made-up.kind', from: /@example\.test$/, pattern: /^Made-up (?<word>\w+)$/, fields: (g) => g.word!, fixtures: [] }
+  expect(read([rule], { from: 'x@example.test', html: '<p>Made-up <span>word</span></p>' })?.fields).toBe('word')
+})
