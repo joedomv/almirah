@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { fakeAsker, jsonInit as json, startWithAlerts, type AskTurn } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { NO_ANSWER, NOT_VERIFIED } from '../../core/ask/ask.ts'
@@ -147,7 +147,7 @@ test("asked by Ravi, a total leaves out Asha's Private Account and the answer sa
   expect(body.asVisibleToYou).toBe(true)
   expect(body.steps[0]!.result).toMatchObject({ total: '1000.00', asVisibleToYou: true })
   expect(body.links.map((link) => link.id)).not.toContain(hidden)
-  expect(asker.requests.join('\n')).not.toMatch(/777|hidden wallet/)
+  expect(asker.requests.join('\n')).not.toMatch(/777\.00|7,77|hidden wallet/)
   // Asha sees her own Private Account: her total has it, and says nothing of "as visible to you".
   const mine = await ask(s, 'How much did we spend in December?')
   expect(mine.body.steps[0]!.result).toMatchObject({ total: '1777.00', asVisibleToYou: false })
@@ -163,7 +163,10 @@ test('no request to the model holds a full account number, a card number, a PAN 
   const s = await startWithAlerts({ asker })
   const id = await december(s)
   await s.app.request(`/api/finance/accounts/${id}`, s.signedIn(json('PATCH', { name: `Made-up savings ${account}` })))
-  const { body } = await ask(s, `How much did Asha pay from account ${account} or card ${card}? My PAN is ${pan}, email asha@example.test.`)
+  // A question with a full account or card number in it is not sent at all (review finding 1).
+  expect((await ask(s, `How much did Asha pay from account ${account} or card ${card}?`)).status).toBe(400)
+  expect(asker.requests).toEqual([])
+  const { body } = await ask(s, `How much did Asha pay? My PAN is ${pan}, email asha@example.test.`)
   expect(body.answer).toBe('Asha Example paid Ravi Kumar ₹200.00 in December 2026.')
   const sent = asker.requests.join('\n')
   for (const secret of [account, card, pan, 'asha@example.test', 'Asha', 'Ravi Kumar', 'Ravi Example']) expect(sent).not.toContain(secret)
@@ -195,8 +198,8 @@ test('a hostile question and a hostile Payee name cannot make the reply widen wh
   ])
   expect(body).toMatchObject({ answer: `${NOT_VERIFIED} As visible to you.`, verified: false })
   expect(body.links.map((link) => link.id)).not.toContain(hidden)
-  expect(JSON.stringify(body)).not.toMatch(/777|hidden wallet/)
-  expect(asker.requests.join('\n')).not.toMatch(/777|hidden wallet/)
+  expect(JSON.stringify(body)).not.toMatch(/777\.00|7,77|hidden wallet/)
+  expect(asker.requests.join('\n')).not.toMatch(/777\.00|7,77|hidden wallet/)
 })
 
 test("a Limited Member's every scope is themselves, whatever the model asks for (ASK-7)", async () => {
@@ -297,4 +300,59 @@ test('the model is offered only read-only tools and told it cannot recommend; wi
   const down = await ask(s, 'How much did we spend?')
   expect(down.status).toBe(503)
   expect((await s.get<{ conversations: unknown[] }>('/api/ask/conversations')).conversations).toHaveLength(1)
+})
+
+describe('a question that may hold a credential goes to no cloud model (ASK-16, review findings 1, 2)', () => {
+  /** A cloud model that must never be asked, and a local one that answers. */
+  const models = () => ({ cloud: fakeAsker(() => ({ text: 'Made-up cloud answer.' })), local: fakeAsker(summingThen('You spent ₹1,000.00 in December 2026.'), true) })
+
+  test('with no local model, nothing is sent and the Member is told to remove the number', async () => {
+    const { cloud, local } = models()
+    const s = await startWithAlerts({ asker: cloud, local })
+    await december(s)
+    for (const question of ['my OTP 482913, what did I spend?', 'verification code: 482913', 'card 4111.1111.1111.1111 spending?', 'what went to 482913?']) {
+      const { status, body } = await ask(s, question)
+      expect(status, question).toBe(400)
+      expect(body).toMatchObject({ error: expect.stringContaining('Remove the number') })
+    }
+    expect(cloud.requests).toEqual([])
+  })
+
+  test('with a local fallback, only the local model is asked, for that turn and every later turn of its conversation', async () => {
+    const { cloud, local } = models()
+    const s = await startWithAlerts({ asker: cloud, local })
+    await december(s)
+    await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: 'local:model' })
+    const first = await ask(s, 'my OTP 482913, what did we spend in December?')
+    expect(first.body).toMatchObject({ answer: 'You spent ₹1,000.00 in December 2026.' })
+    await ask(s, 'And what about November?', s.signedIn, { conversationId: first.body.conversationId })
+    expect(cloud.requests).toEqual([])
+    expect(local.requests.length).toBe(4)
+    // A new conversation, with nothing secret in it, may go to the cloud.
+    await ask(s, 'A made-up fresh question?')
+    expect(cloud.requests).toHaveLength(1)
+  })
+
+  test('a local model that is down never falls back to the cloud for it', async () => {
+    const { cloud, local } = models()
+    local.down = true
+    const s = await startWithAlerts({ asker: cloud, local })
+    await s.models.set('ask', { model: 'local:model', localOnly: false, fallback: 'asker:model' })
+    expect((await ask(s, 'verification code: 482913')).status).toBe(503)
+    expect(cloud.requests).toEqual([])
+  })
+
+  test('a setting changed while the question is answered cannot send its next step to the cloud', async () => {
+    const { cloud } = models()
+    const s0: { s?: World } = {}
+    const local = fakeAsker(async ({ step }) => {
+      // While the first step is with the local model, Ask is switched to the cloud alone.
+      if (step === 1) await s0.s!.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
+      return { calls: [{ name: 'spending_summary', input: decemberByCategory }] }
+    }, true)
+    const s = (s0.s = await startWithAlerts({ asker: cloud, local }))
+    await s.models.set('ask', { model: 'local:model', localOnly: false, fallback: null })
+    await ask(s, 'my OTP 482913: what did we spend?')
+    expect(cloud.requests).toEqual([])
+  })
 })

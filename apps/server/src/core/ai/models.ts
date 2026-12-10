@@ -44,6 +44,18 @@ export interface Provider {
 export const MAX_OUTPUT_TOKENS = 1000
 export const REQUEST_MS = 30_000
 
+/**
+ * How a request may be made. `budget`: each attempt, a fallback's too, takes one call. `local`: only a local provider may
+ * be tried, checked at each attempt (ASK-16). `signal`: aborts a request in flight, such as at a whole question's deadline.
+ * `before`: runs before each attempt, and may throw to stop it.
+ */
+export interface Attempts {
+  budget?: { calls: number }
+  local?: boolean
+  signal?: AbortSignal
+  before?: () => Promise<void>
+}
+
 /** No model the job may use answered. Its work waits for the next run (CAP-25, ASK-21). */
 export class Unavailable extends SafeError {}
 
@@ -95,16 +107,17 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
    * The job's model, else its fallback; the first that answers, with the `provider:model` that gave it. Each request, the
    * fallback's too, takes one call from `budget` when given (review finding 10). Throws `Unavailable` when none may answer.
    */
-  const generated = async (job: Job, call: { system: string; tools?: ToolSet } & ({ prompt: string } | { messages: ModelMessage[] }), budget?: { calls: number }) => {
+  const generated = async (job: Job, call: { system: string; tools?: ToolSet } & ({ prompt: string } | { messages: ModelMessage[] }), { budget, local = false, signal, before }: Attempts = {}) => {
     const { model, localOnly, fallback } = await settingOf(job)
     for (const name of fallback ? [model, fallback] : [model]) {
       const [providerName = '', ...id] = name.split(':')
       const provider = providers[providerName]
-      // ASK-21: the guarantee is here, at the call, whatever the setting says.
-      if (!provider || (localOnly && !provider.local)) continue
+      // ASK-21: the guarantee is here, at each call, the fallback's too, whatever the setting says.
+      if (!provider || ((localOnly || local) && !provider.local)) continue
       const made = await provider.make()
       if (!made) continue
       if (budget && budget.calls-- <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
+      await before?.()
       try {
         // OpenAI keeps a response for later unless told not to (review finding 3).
         const result = await generateText({
@@ -112,7 +125,7 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
           model: made.languageModel(id.join(':')),
           maxRetries: 0,
           maxOutputTokens: MAX_OUTPUT_TOKENS,
-          abortSignal: AbortSignal.timeout(REQUEST_MS),
+          abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS),
           providerOptions: { openai: { store: false } },
         })
         return { result, model: name }
@@ -130,6 +143,11 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
       const { model, localOnly, fallback } = await settingOf(job)
       return localOnly || [model, ...(fallback ? [fallback] : [])].every((name) => providers[name.split(':')[0] ?? '']?.local === true)
     },
+    /** Whether the job's model or its fallback runs on the family's own machines: what a question holding a secret needs (ASK-16). */
+    async hasLocal(job: Job) {
+      const { model, fallback } = await settingOf(job)
+      return [model, ...(fallback ? [fallback] : [])].some((name) => providers[name.split(':')[0] ?? '']?.local === true)
+    },
     /** Sets a job's model. shortcut: no route yet; #62 adds Manage's settings, with the eval each change runs first (ASK-23). */
     async set(job: Job, setting: ModelSetting) {
       const row = { model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback }
@@ -140,7 +158,7 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
      * (treat it as no answer).
      */
     async ask(job: Job, { system, prompt }: { system: string; prompt: string }, budget?: { calls: number }): Promise<{ text: string; model: string; complete: boolean }> {
-      const { result, model } = await generated(job, { system, prompt }, budget)
+      const { result, model } = await generated(job, { system, prompt }, { budget })
       return { text: result.text, model, complete: result.finishReason === 'stop' }
     },
     /**
@@ -148,9 +166,9 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
      * runs itself and sends back after `reply` (the model's turn) in the next step's `messages`. No tool runs in here, and
      * the SDK does not check a call's input against its schema: the caller does (ASK-8).
      */
-    async step(job: Job, { system, messages, tools }: { system: string; messages: ModelMessage[]; tools: readonly ToolDefinition[] }, budget?: { calls: number }) {
+    async step(job: Job, { system, messages, tools }: { system: string; messages: ModelMessage[]; tools: readonly ToolDefinition[] }, attempts: Attempts = {}) {
       const toolSet: ToolSet = Object.fromEntries(tools.map((tool) => [tool.name, { description: tool.description, inputSchema: jsonSchema(tool.inputSchema) }]))
-      const { result, model } = await generated(job, { system, messages, tools: toolSet }, budget)
+      const { result, model } = await generated(job, { system, messages, tools: toolSet }, attempts)
       return {
         text: result.text,
         toolCalls: result.toolCalls.map((call): ToolCall => ({ id: call.toolCallId, name: call.toolName, input: call.input })),

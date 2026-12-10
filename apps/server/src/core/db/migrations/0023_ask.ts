@@ -12,6 +12,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   )`.execute(db)
   // A question and its answer, and the links shown with it (JSON); never the tool results (ASK-19). `withheld` (JSON) is the
   // handles that stood for names in what the model was sent, so a later question in this conversation sends the same ones.
+  // `local`: the question may hold a secret, so this turn and every later one of its conversation go to a local model only.
   await sql`create table message (
     id text not null primary key,
     conversation_id text not null references conversation (id) on delete cascade,
@@ -19,6 +20,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     answer text not null,
     links text not null,
     withheld text not null,
+    local integer not null default 0 check (local in (0, 1)),
     asked_at integer not null
   )`.execute(db)
   await sql`create index message_by_conversation on message (conversation_id, asked_at)`.execute(db)

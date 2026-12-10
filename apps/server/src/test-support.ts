@@ -153,10 +153,12 @@ export type AskTurn = { text: string } | { calls: { name: string; input: unknown
  * included, as JSON) and the tools offered. `requests` holds every request whole, as sent, so a test can scan what left
  * the server (ASK-16). A cloud provider unless `local`.
  */
-export function fakeAsker(script: (sent: { messages: string; step: number; tools: string[] }) => AskTurn, local = false) {
-  const fake: { requests: string[]; provider: Provider; script: typeof script } = {
+export function fakeAsker(script: (sent: { messages: string; step: number; tools: string[] }) => AskTurn | Promise<AskTurn>, local = false) {
+  const fake: { requests: string[]; provider: Provider; script: typeof script; down: boolean } = {
     requests: [],
     script,
+    // Fails every request as a model that cannot be reached does; the request is still recorded, as it left the server.
+    down: false,
     provider: { local, make: async () => ({ languageModel: () => model }) },
   }
   const model: MockLanguageModelV4 = new MockLanguageModelV4({
@@ -165,7 +167,8 @@ export function fakeAsker(script: (sent: { messages: string; step: number; tools
       fake.requests.push(JSON.stringify({ prompt, tools }))
       // The step of this question: each earlier step left the model's turn and the tool results after the question.
       const step = (prompt.length - 1 - prompt.findLastIndex((message) => message.role === 'user')) / 2 + 1
-      const turn = fake.script({ messages, step, tools: tools.map((tool) => tool.name) })
+      if (fake.down) throw new Error('The made-up Ask model is down.')
+      const turn = await fake.script({ messages, step, tools: tools.map((tool) => tool.name) })
       const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
       if ('text' in turn) return { content: [{ type: 'text', text: turn.text }], finishReason: { unified: 'stop', raw: undefined }, usage, warnings: [] }
       const content = turn.calls.map((call, i) => ({ type: 'tool-call' as const, toolCallId: `made-up-call-${step}-${i}`, toolName: call.name, input: JSON.stringify(call.input) }))
@@ -177,12 +180,13 @@ export function fakeAsker(script: (sent: { messages: string; step: number; tools
 
 /**
  * Asha and Ravi, both Full Members; Asha's Gmail is connected and the domains of HDFC, ICICI and IDFC FIRST Bank are Tracked.
- * With `model` (a `fakeModel()`), the hourly job's model is it; with `asker` (a `fakeAsker()`), Ask's.
+ * With `model` (a `fakeModel()`), the hourly job's model is it; with `asker` (a `fakeAsker()`), Ask's. `local` (a local
+ * `fakeAsker()`) is the provider `local`, for a test to name in Ask's setting.
  */
-export async function startWithAlerts({ model, asker }: { model?: ReturnType<typeof fakeModel>; asker?: ReturnType<typeof fakeAsker> } = {}) {
+export async function startWithAlerts({ model, asker, local }: { model?: ReturnType<typeof fakeModel>; asker?: ReturnType<typeof fakeAsker>; local?: ReturnType<typeof fakeAsker> } = {}) {
   const google = createFakeGoogle()
   const clock = { now: Date.parse('2026-12-06T10:00:00Z') }
-  const s = await startSignedIn(() => clock.now, undefined, undefined, google.fetch, { ...(model && { fake: model.provider }), ...(asker && { asker: asker.provider }) })
+  const s = await startSignedIn(() => clock.now, undefined, undefined, google.fetch, { ...(model && { fake: model.provider }), ...(asker && { asker: asker.provider }), ...(local && { local: local.provider }) })
   if (model) await s.models.set('parse-fallback', { model: 'fake:model', localOnly: false, fallback: null })
   if (asker) await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   const asRavi = await s.join()

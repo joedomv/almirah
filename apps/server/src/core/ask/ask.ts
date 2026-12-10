@@ -5,7 +5,8 @@ import { Unavailable, type Models, type ToolDefinition } from '../ai/models.ts'
 import type { Core } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database } from '../db/open.ts'
-import { holdsSecret, masked } from '../sources/hourly.ts'
+import { masked } from '../sources/hourly.ts'
+import { holdsSecret } from './sent.ts'
 import type { Scoped, Viewer } from '../visibility/visibility.ts'
 
 // Ask (ADR 0006, ask.md): a Member's question, answered by a model that may only call read-only tools (ASK-3, ASK-4),
@@ -226,11 +227,16 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           const { question, conversationId, about } = c.req.valid('json')
           // ASK-17: with AI off, nothing is sent.
           if (!(await aiOn(scoped, viewer.personId))) return c.json({ error: 'AI is off for you, so Ask sends nothing. Turn it on to ask.' }, 409)
-          // ASK-16: a password or code is never sent to a model that may be in the cloud.
-          if (holdsSecret(question) && !(await models.local('ask'))) return c.json({ error: 'This question looks like it holds a password or a code, so it was not sent. Ask without it.' }, 400)
           // Only the asker's own conversation: anyone else's is no conversation at all (ASK-18).
-          const earlier = conversationId ? await scoped.selectFrom('message').innerJoin('conversation', 'conversation.id', 'message.conversation_id').select(['question', 'answer', 'withheld']).where('conversation.id', '=', conversationId).orderBy('asked_at').execute() : []
+          const earlier = conversationId ? await scoped.selectFrom('message').innerJoin('conversation', 'conversation.id', 'message.conversation_id').select(['question', 'answer', 'withheld', 'local']).where('conversation.id', '=', conversationId).orderBy('asked_at').execute() : []
           if (conversationId && !(await scoped.selectFrom('conversation').select('id').where('id', '=', conversationId).executeTakeFirst())) return c.json({ error: 'No such conversation.' }, 404)
+          // ASK-16: a question that may hold a secret goes to a local model only, and so does the rest of its conversation,
+          // whose history is sent again with each question (review findings 1, 2).
+          const local = holdsSecret(question) || earlier.some((message) => message.local === 1)
+          if (local && !(await models.hasLocal('ask'))) {
+            const why = holdsSecret(question) ? 'This question looks like it holds a code, a password or an account or card number, and Ask has no local model to send it to, so nothing was sent. Remove the number and ask again.' : 'This conversation held a code or a number that only a local model may see, and Ask has none now, so nothing was sent. Start a new conversation.'
+            return c.json({ error: why }, 400)
+          }
 
           const names = withholding(earlier.flatMap((message) => withheldOf(message.withheld)))
           const persons = await scoped.selectFrom('person').select(['id', 'name']).orderBy('id').execute()
@@ -272,7 +278,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           try {
             const system = systemPrompt(run.today, [...handleOf.values()], handleOf.get(viewer.personId) ?? '')
             for (let step = 1; step <= STEPS && said === undefined; step++) {
-              const reply = await models.step('ask', { system, messages, tools: registry.tools })
+              const reply = await models.step('ask', { system, messages, tools: registry.tools }, { local })
               if (!reply.complete) break
               if (reply.toolCalls.length === 0) {
                 said = reply.text
@@ -311,7 +317,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
           const id = conversationId ?? newId()
           await scoped.transaction(async (write) => {
             if (!conversationId) await write.insert('conversation', { id, person_id: viewer.personId, title: question.slice(0, 80), created_at: core.now() })
-            await write.insert('message', { id: newId(), conversation_id: id, question, answer, links: JSON.stringify(shown), withheld: JSON.stringify(names.entries()), asked_at: core.now() })
+            await write.insert('message', { id: newId(), conversation_id: id, question, answer, links: JSON.stringify(shown), withheld: JSON.stringify(names.entries()), local: local ? 1 : 0, asked_at: core.now() })
           })
           return c.json({ conversationId: id, answer, verified, links: shown, steps, asVisibleToYou }, 200)
         },
