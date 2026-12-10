@@ -251,3 +251,21 @@ test('a target configuration that tries to run a command is refused, and one sto
   expect(existsSync(marker)).toBe(false)
   expect(await s.targets()).toEqual([expect.objectContaining({ failingSince: expect.any(Number) })])
 }, 30_000)
+
+test('a Snapshot is recorded once its marker is written, though removing old ones fails, and that failure is kept apart (review of #54 finding 5, OPS-19, OPS-23)', async () => {
+  const s = await backingUp()
+  // Listing the target fails: the Snapshot itself is sent, only the pruning after it cannot run.
+  const backups = await misbehaving(s, 'fail_lsjson = yes')
+  await Promise.all(await backups.snapshot())
+  await backups.idle()
+  const bad = await s.db.selectFrom('backup_target').selectAll().where('name', '=', 'Made-up bad drive').executeTakeFirstOrThrow()
+  expect(bad).toMatchObject({ last_snapshot_at: s.clock.now, snapshot_failing_since: null, prune_failing_since: s.clock.now })
+  expect(backups.failing(bad)).toEqual({ failingSince: s.clock.now, failing: false })
+}, 30_000)
+
+test('a Document a Snapshot sends first counts as the last Document copied (review of #54 finding 6, OPS-35)', async () => {
+  const s = await backingUp()
+  await Promise.all(await s.backups.snapshot())
+  await s.backups.idle()
+  expect((await s.targets())[0]!.lastCopyAt).toBe(s.clock.now)
+}, 30_000)

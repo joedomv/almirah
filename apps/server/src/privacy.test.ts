@@ -137,6 +137,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PUT /api/ask/ai': { body: { on: true } },
   'DELETE /api/ask/conversations/:id': { body: {} },
   'DELETE /api/ask/conversations': { body: {} },
+  // Status (OPS-35): the disk's free space changes by itself between the two servers' reads; nothing else may differ.
+  'GET /api/status': { body: undefined, ignore: ['freeBytes'] },
 }
 
 // Made once, so both servers get the same bytes: each new one is encrypted with fresh random keys.
@@ -355,6 +357,8 @@ async function world(privateIds?: Record<string, string>) {
   }
   // On the second only: Asha asks Ask, whose answer links her Private Accounts (ASK-12, ASK-18).
   if (privateIds) await s.app.request('/api/ask', s.signedIn(json({ question: 'Made-up question of Asha: what did I spend?' })))
+  // On the second only: fetching Asha's own mail failed for good, as the runner leaves it (review of #54 finding 4).
+  if (privateIds) await db.insertInto('job').values({ id: newId(), name: 'gmail-fetch', payload: JSON.stringify({ personId: asha.personId, connectionId: newId() }), run_at: 0, attempts: 5, status: 'failed', error: 'TypeError' }).execute()
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
@@ -571,6 +575,12 @@ test.each(sequence.slice(0, reads.length).map((request) => request.key))('%s giv
   expect(raw).not.toContain('The Example Family')
 })
 
+test('Status tells a Limited Member nothing, not even how many connections, targets or failed jobs there are (APP-15, OPS-35)', () => {
+  const { raw, status } = kavis['GET /api/status']!
+  expect(status).toBe(403)
+  expect(Object.keys(JSON.parse(raw))).toEqual(['error'])
+})
+
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
   expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
@@ -614,6 +624,8 @@ test('a suspected duplicate on an Account the Almirah owns is for any Full Membe
 })
 
 test("the records are real: Asha's own answers and totals hold them, and Ravi's total is labelled", () => {
+  // Her failed mail fetch is in her Status, and in no answer of Ravi's (above), its count included.
+  expect(JSON.parse(ashas['GET /api/status']!.raw).failedJobs).toContainEqual({ job: 'Fetching mail from Gmail', reason: 'It failed on each of its 5 tries.', tries: 5 })
   expect(privateTables).toEqual(expect.arrayContaining(['account', 'balance_snapshot']))
   expect(ashas['GET /api/finance/accounts']!.raw).toContain(privateIds.account)
   // The example balance is 9,876.54: Asha has it twice (one open, one Private) beside the 1.00 Ravi added; Ravi has it once.

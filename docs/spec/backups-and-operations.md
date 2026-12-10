@@ -38,12 +38,12 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-15** Everything sent to a target is encrypted with rclone crypt under the backup password.
 - **OPS-16** The backup password is set once, in Manage, before any target is added. The Member types it and sees it as they type; the app asks them to confirm they saved it, and never shows it again. It cannot be changed: of two sent at once, the second is refused. Before the Member confirms, the app says that a Snapshot holds every Member's records, Private ones included, and the master key, so anyone with the backup password and access to a target can restore the whole Almirah; the restore instructions say it again.
 - **OPS-17** Each new Document is copied to every target by a job, within minutes of arriving.
-- **OPS-18** Each night the server takes a consistent snapshot of the database with `VACUUM INTO` and sends it to every target, with the master key inside the encrypted snapshot. Each Snapshot has its own folder, named by when it was taken in the Almirah's time zone and made unique (`snapshots/2026-12-06T213045-1a2b3c4d/`), and a completion marker written last; only a Snapshot with its marker is restored from or kept. It is sent only once the target holds every Document its own database copy names; if any is neither whole on disk nor on the target, the Snapshot is not sent. "Nightly" is every 24 hours from the server's first start, not a fixed hour.
+- **OPS-18** Each night the server takes a consistent snapshot of the database with `VACUUM INTO` and sends it to every target, with the master key inside the encrypted snapshot. Each Snapshot has its own folder, named by when it was taken in the Almirah's time zone and made unique (`snapshots/2026-12-06T213045-1a2b3c4d/`), and a completion marker written last; only a Snapshot with its marker is restored from or kept. It counts as the target's last Snapshot as soon as its marker is written, whatever removing old ones does after. Documents it sends count as the target's last Document copy. It is sent only once the target holds every Document its own database copy names; if any is neither whole on disk nor on the target, the Snapshot is not sent. "Nightly" is every 24 hours from the server's first start, not a fixed hour.
 - **OPS-19** Snapshots are kept for 7 days, 4 weeks and 12 months. Older ones, and unfinished ones, are removed from each target.
 - **OPS-20** Not built yet. Continuous streaming (Litestream) is not built yet: backups are always encrypted before they leave the server, and a Litestream replica is not, unless it is given client-side encryption with a key of its own, which then needs a way to recover that key. Until both exist, the database leaves the server only in the nightly Snapshots.
 - **OPS-21** A Document missing from disk, or whose hash is wrong, is fetched from a target, verified and restored when it is next read.
 - **OPS-22** Once a week a job checks every Document's hash on disk and its presence on one target, and reports what is missing in Status and to all Full Members. It repairs at most 20 damaged files from each target a week, in that target's own queue; a listing that fails is a failure.
-- **OPS-23** A backup that has failed for 24 hours raises an item for all Full Members: Home and Notifications say so to every Full Member until it works again, from the target's own state rather than a stored Review item. Failures are kept per kind of work (Document copy, Snapshot, check), and cleared only when that work next reaches the target. Each rclone run is stopped after a time limit, and once it prints more than the Document size limit, and each target's work runs apart from the job runner and from other targets, so a target that hangs delays nothing else.
+- **OPS-23** A backup that has failed for 24 hours raises an item for all Full Members: Home and Notifications say so to every Full Member until it works again, from the target's own state rather than a stored Review item. Failures are kept per kind of work (Document copy, Snapshot, removing old Snapshots, check), and cleared only when that work next reaches the target. Each rclone run is stopped after a time limit, and once it prints more than the Document size limit, and each target's work runs apart from the job runner and from other targets, so a target that hangs delays nothing else.
 
 ### Restore
 
@@ -56,7 +56,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-27** An upgrade is `docker compose pull && docker compose up -d`.
 - **OPS-28** On start, if migrations are pending, the server snapshots the database to `data/pre-upgrade/` and then runs them. If a migration fails, the server stops and names the snapshot to restore.
 - **OPS-29** The server refuses to start on a database written by a newer version.
-- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself.
+- **OPS-30** Status shows the running version and whether a newer release exists. Nothing updates by itself. The check is off unless `RELEASE_CHECK=on` is set in `.env`; while off the server never contacts GitHub, and Status says the check is off, how to turn it on, and what that sends. When on, opening Status asks GitHub for the repo's latest published release (`api.github.com/repos/joedomv/almirah/releases/latest`), as User-Agent `almirah-server`, with no version, install id, cookie or Almirah data: GitHub sees the server's address and the time. The attempt is reserved in the database before the request, so it happens at most once a day for the database, whatever the outcome (an answer, nothing published, or a failure, each kept for the day), across restarts and Status opened twice at once. The answer is read to at most 256 KB.
 
 ### Jobs
 
@@ -67,7 +67,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 ### Health
 
 - **OPS-34** `GET /healthz` returns 200 when the database opens and the job runner is alive. It needs no sign-in and reveals nothing else.
-- **OPS-35** Manage → Status shows: free disk space; the last snapshot and the last Document copy for each target; each Gmail and INDmoney connection; failed jobs; the date of the latest prices; the version.
+- **OPS-35** Manage → Status shows: free disk space (of the disk `DATA_DIR` is on); the last snapshot and the last Document copy for each target, and what its weekly check found missing (OPS-22); each Gmail and INDmoney connection; failed jobs; the date of the latest prices ("No prices yet." until there are any); the version; and, when the job runner has stopped making progress (OPS-34), a warning in words. Every time is shown in the Almirah's time zone, named. It is a Full Member's (APP-15) and changes nothing. A connection shows the Member's name, the address and its state, as Manage → Sources does. "Recent failed jobs" are the 20 newest, each shown by what the job does and a reason in the server's own words, never its stored error, which can name a sender, a subject or a file. A failure of the Almirah's own work (backups, the scheduled runs) is shown to every Full Member; a failure of one Member's work (their Gmail fetch) only to that Member and their Guardians, as their Private records are; a job not classified for Status is never shown. A failure is gone once the same job (for the same Member) next succeeds.
 
 ### Google setup
 
@@ -85,8 +85,8 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | Table | Holds |
 |---|---|
 | `secret` | name, owner (the Almirah or a Member), encrypted value |
-| `backup_target` | name, folder, last snapshot, last Document copy, since when each kind of work (copy, Snapshot, check) has failed, last check and how many Documents it lacked. Its rclone config is the secret `backup-target:<id>` |
-| `job` | the queue: name, JSON payload, when due, tries so far, status (pending, running, failed), the claim's expiry, the last error (its kind only, unless the message is safe to show). A finished job is deleted; a failed one stays for Status |
+| `backup_target` | name, folder, last snapshot, last Document copy, since when each kind of work (copy, Snapshot, removing old Snapshots, check) has failed, last check and how many Documents it lacked. Its rclone config is the secret `backup-target:<id>` |
+| `job` | the queue: name, JSON payload, when due, tries so far, status (pending, running, failed), the claim's expiry, the last error (its kind only, unless the message is safe to show; never shown in Status). A finished job is deleted, with the failures of the same job before it; a failed one stays for Status until then |
 | `job_schedule` | one row per recurring job, named by it: its interval and its next run. A run missed while the server was down is one job at the next start (OPS-33) |
 | `document_copy` | a Document's file by its hash, target, copied at. Files are kept once per hash, so one copy serves every Document of that file |
 
@@ -95,7 +95,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | Endpoint | Does |
 |---|---|
 | `GET /healthz` | Health for Docker |
-| `GET /api/status` | Everything in OPS-35 |
+| `GET /api/status` | Everything in OPS-30 and OPS-35. Full Members only |
 | `GET /api/backups/targets`, `POST`, `DELETE /:id` | Backup targets, and where backups stand (`ready`, `later`, `none`) |
 | `POST /api/backups/password` | Set the backup password, once |
 | `POST /api/backups/later` | "Later" (APP-26): Sources may be connected, and Home warns |

@@ -562,6 +562,12 @@ test('a Full Member sets the backup password, adds a target and backs up now, an
   await settled.heading('The Example Family')
   await new Promise((resolve) => setTimeout(resolve, 500))
   expect(settled.text()).not.toContain('Backups are not set up')
+
+  // Manage → Status shows the same Snapshot, with the disk and the version (OPS-35).
+  const status = await asha.open('/manage/status')
+  await status.see(/^Free disk space: /)
+  await status.see(/^Last snapshot: /)
+  await status.see(/^Version \d+\.\d+\.\d+\.$/)
 }, 120_000)
 
 test('Asha adds a Bill by hand, due in two days: it shows as due on Bills, on Home and in Notifications, and Ravi marks it paid (CAT-21, CAT-25, CAT-26, CAT-28, APP-9)', async () => {
