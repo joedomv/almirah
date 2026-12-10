@@ -24,12 +24,12 @@ export function cleaned(raw: string) {
 }
 
 // Words that say a name is a business, not a person.
-const BUSINESS = /\b(?:STORES?|MART|SHOP|ENTERPRISES?|TRADERS?|TRADING|SERVICES?|SOLUTIONS|TECH\w*|FOODS?|CAFE|RESTAURANT|HOTEL|MEDICALS?|PHARMA\w*|CHEMISTS?|CLINIC|HOSPITAL|AGENC\w+|CENT(?:RE|ER)|STATION|PETROL\w*|FUELS?|BAKERY|BAKERS|SWEETS|KIRANA|GENERAL|COMPANY|INDUSTRIES|PAY|BANK|INSURANCE|MOTORS|AUTO\w*|ELECTRICALS?|ELECTRONICS|TEXTILES|GARMENTS|JEWELL?ERS?|HARDWARE|SUPER\w*|FRESH|DAIRY|MILK|TRAVELS?|TOURS|ASSOCIATES|INFRA\w*|SCHOOL|COLLEGE|ACADEMY|LTD|PVT|LLP)\b/
+const BUSINESS = /\b(?:STORES?|MART|SHOP|ENTERPRISES?|TRADERS?|TRADING|SERVICES?|SOLUTIONS|TECH\w*|FOODS?|CAFE|RESTAURANT|HOTEL|MEDICALS?|PHARMA\w*|CHEMISTS?|CLINIC|HOSPITAL|AGENC\w+|CENT(?:RE|ER)|STATION|PETROL\w*|FUELS?|BAKERY|BAKERS|SWEETS|KIRANA|GENERAL|COMPANY|INDUSTRIES|PAY|PAYMENTS?|CARDS?|BANK|INSURANCE|MOTORS|AUTO\w*|ELECTRICALS?|ELECTRONICS|TEXTILES|GARMENTS|JEWELL?ERS?|HARDWARE|SUPER\w*|FRESH|DAIRY|MILK|TRAVELS?|TOURS|ASSOCIATES|INFRA\w*|SCHOOL|COLLEGE|ACADEMY|LTD|PVT|LLP)\b/
 
-/** CAT-3: a name an individual goes by: two to four words of letters, none that names a business. */
-export const looksLikePerson = (name: string) => {
-  const words = rawKey(name).split(' ')
-  return words.length >= 2 && words.length <= 4 && words.every((word) => /^\p{Lu}[\p{Lu}.']*$/u.test(word)) && !BUSINESS.test(rawKey(name))
+/** CAT-3: a raw name an individual goes by: cleaned, two to four words of letters; and no word in it names a business. */
+export const looksLikePerson = (raw: string) => {
+  const words = rawKey(cleaned(raw)).split(' ')
+  return words.length >= 2 && words.length <= 4 && words.every((word) => /^\p{Lu}[\p{Lu}.']*$/u.test(word)) && !BUSINESS.test(rawKey(raw))
 }
 
 /**
@@ -43,7 +43,7 @@ export async function payeeFor(write: Writer<Tables>, description: string, upi: 
   if (known) return known.payee_id
   const merchant = merchantOf(raw)
   const name = merchant?.name ?? cleaned(raw)
-  const kind = !merchant && upi && looksLikePerson(name) ? 'person' : 'business'
+  const kind = !merchant && upi && looksLikePerson(raw) ? 'person' : 'business'
   const same = await write.selectFrom('payee').select('id').where('name', '=', name).orderBy('id').executeTakeFirst()
   const id = same?.id ?? newId()
   if (!same) await write.insert('payee', { id, name, kind, named_by: 'code', held_for: write.viewer.personId })

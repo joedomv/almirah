@@ -143,7 +143,8 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
 export async function categorised(write: Writer<Tables>, transactionId: string, status: 'merged' | 'review' = 'merged', about?: { id: string; personId: string | null }) {
   const large = await categorise(write, transactionId)
   const capture = about ?? (large ? (await capturesBehind(write, transactionId))[0] : undefined)
-  return large && capture ? ask(write, capture, 'finance.category') : status
+  // For its inbox's Member when they are the one writing; otherwise for whoever sees it (a job running as another Member).
+  return large && capture ? ask(write, { id: capture.id, personId: capture.personId === write.viewer.personId ? capture.personId : null }, 'finance.category') : status
 }
 
 /** TXN-18: Transactions whose evidence changed: the pairs the rule made on them go, and they and their old other sides are classified again. */

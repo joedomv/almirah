@@ -23,6 +23,7 @@ import { sourcesRoutes, sourcesTables } from './core/sources/sources.ts'
 import { reviewRoutes, reviewTables } from './core/review/review.ts'
 import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
+import { createModelJobs } from './core/ai/model-job.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -60,13 +61,17 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
   const capturing = createCapturing()
   const documents = createDocuments({ dir: documentsDir, secrets })
-  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone })
+  const modelJobs = createModelJobs({ db, visibility, models, jobs, log, now })
+  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(reviewTables)
   core.declare(documentTables)
   // CAP-21: the mail no rule read, once an hour.
   await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
+  // The Areas (ADR 0009), registered before the app is built, so the model jobs they define are scheduled at every start.
+  const financeRoutes = finance.register(core)
+  await modelJobs.schedule()
   // Read once at start, so the route below holds a string and not the database (HH-23).
   const { value: version } = await db.selectFrom('meta').select('value').where('key', '=', 'server_version').executeTakeFirstOrThrow()
   const app = new Hono()
@@ -97,7 +102,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
-    .route('/api/finance', finance.register(core))
+    .route('/api/finance', financeRoutes)
 
   if (clientDir) {
     app.use('*', webApp, serveStatic({ root: clientDir }))

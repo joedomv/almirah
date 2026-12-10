@@ -67,7 +67,7 @@ export function catalogueRoutes(core: Core) {
           if (parentId !== null && typeof parentId !== 'string') return c.json({ error: 'parentId must be a group, or null for a new group.' }, 400)
           const kind = sent?.kind ?? 'expense'
           if (kind !== 'expense' && kind !== 'income') return c.json({ error: 'kind must be expense or income.' }, 400)
-          return { name, parentId, kind }
+          return { name, parentId, kind: kind === 'income' ? ('income' as const) : ('expense' as const) }
         }),
         async (c) => {
           const { name, parentId, kind } = c.req.valid('json')
@@ -122,7 +122,7 @@ export function catalogueRoutes(core: Core) {
           const kind = sent?.kind
           if (kind !== undefined && kind !== 'person' && kind !== 'business') return c.json({ error: 'kind must be person or business.' }, 400)
           if (!name && kind === undefined) return c.json({ error: 'Send a new name, or a kind.' }, 400)
-          return { ...(name && { name }), ...(kind && { kind }) }
+          return { ...(name && { name }), ...(kind !== undefined && { kind: kind === 'person' ? ('person' as const) : ('business' as const) }) }
         }),
         async (c) => {
           const { name, kind } = c.req.valid('json')

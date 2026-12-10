@@ -53,7 +53,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined }
+type Here = { seen: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[] } }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -103,6 +103,13 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
   // The password of the locked PDF Asha uploaded on both servers.
   'POST /api/documents/passwords': { body: { password: 'made-up-pass' } },
+  // CAT-5, CAT-11: the shared list. A Category or Payee deleted or merged away is gone, so each sender takes a spare of its own.
+  'POST /api/finance/categories': { body: { name: 'Made-up added' }, ignore: ['id'] },
+  'PATCH /api/finance/categories/:id': { path: (here: Here) => `/api/finance/categories/${here.ids.category}`, body: { name: 'Made-up renamed' } },
+  'DELETE /api/finance/categories/:id': { path: (here: Here) => `/api/finance/categories/${here.spares.category.shift()}`, body: {} },
+  // CAT-4: the example Payee, which no Transaction names, so every Full Member sees it.
+  'PATCH /api/finance/payees/:id': { path: (here: Here) => `/api/finance/payees/${here.ids.payee}`, body: { name: 'Made-up renamed payee' } },
+  'POST /api/finance/payees/:id/merge': { path: (here: Here) => `/api/finance/payees/${here.spares.payee.shift()}/merge`, body: (here: Here) => ({ into: here.ids.payee }) },
   'PUT /api/secrets/:name': { path: '/api/secrets/anthropic-api-key', body: { value: 'made-up-' + 'provider-key' } },
 }
 
@@ -129,7 +136,7 @@ async function world(privateIds?: Record<string, string>) {
   await s.join('Meera Example', 'meera@example.test')
   // A Limited Member with one Private Account of his own (acceptance 11).
   const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
-  const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const json = (body: unknown, method = 'POST'): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const consentAs = async (address: string) => {
     const consent: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn({ method: 'POST' }))).json()
     const state = new URL(consent.url).searchParams.get('state') ?? ''
@@ -171,9 +178,9 @@ async function world(privateIds?: Record<string, string>) {
   const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
   const ashaId = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
   const asAsha = s.visibility.scoped<any>({ personId: ashaId, role: 'full', guardianOf: [] })
-  const routed = async (account: string, reference: string | null, amountMinor = 31_400) => {
+  const routed = async (account: string, reference: string | null, amountMinor = 31_400, description = alert.fields.description) => {
     const id = newId()
-    const fields = { ...alert.fields, identifier: { type: 'account' as const, value: account }, amountMinor, reference }
+    const fields = { ...alert.fields, identifier: { type: 'account' as const, value: account }, amountMinor, reference, description }
     await asAsha.insert('capture', { id, kind: 'finance.alert.made-up', person_id: ashaId, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(fields) })
     await asAsha.transaction((write: any) => capturing.route({ id, kind: 'finance.alert.made-up', personId: ashaId, fields }, write))
   }
@@ -248,6 +255,18 @@ async function world(privateIds?: Record<string, string>) {
   await transaction(credit, ids.account!, 'credit')
   const unpaired = privateIds && { debit: newId(), credit }
   if (unpaired) await transaction(unpaired.debit, privateIds!.account!, 'debit')
+  // Spares for the requests that delete a Category or merge a Payee away: one for each sender.
+  const spares = { category: [newId(), newId()], payee: [newId(), newId()] }
+  for (const id of spares.category) await db.insertInto('category').values({ id, name: 'Made-up spare', parent_id: null, kind: 'expense', builtin: null }).execute()
+  for (const id of spares.payee) await db.insertInto('payee').values({ id, name: 'Made-up spare payee', kind: 'business', named_by: 'code', held_for: null }).execute()
+  if (privateIds) {
+    // A payment on Asha's own Private Account to a Payee nobody else pays, and her rule for it (CAT-1, CAT-9, spec open question 3).
+    await routed('9917', '100000000015', 31_500, 'MADE-UP PRIVATE CLINIC 77')
+    const t = await finance.selectFrom('transaction').select('id').where('description', '=', 'MADE-UP PRIVATE CLINIC 77').executeTakeFirstOrThrow()
+    const { categories } = await (await s.app.request('/api/finance/categories', s.signedIn())).json()
+    const clinic = categories.find((c: { name: string }) => c.name === 'Health › Doctors & hospitals').id
+    await s.app.request(`/api/finance/transactions/${t.id}`, s.signedIn(json({ categoryId: clinic, always: true }, 'PATCH')))
+  }
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
   const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
@@ -262,7 +281,7 @@ async function world(privateIds?: Record<string, string>) {
   const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen } }
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -498,4 +517,23 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true })
   expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
   expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true })
+})
+
+test("a Payee only Asha's Private Account uses, its alias and its rule reach nobody else, by any route, list, search or count (CAT-1, spec Data)", async () => {
+  const db: Kysely<any> = withPrivate.db
+  const alias = await db.selectFrom('payee_alias').select(['id', 'raw', 'payee_id']).where('raw', '=', 'MADE-UP PRIVATE CLINIC 77').executeTakeFirstOrThrow()
+  const payee = await db.selectFrom('payee').select(['id', 'name', 'category_id']).where('id', '=', alias.payee_id).executeTakeFirstOrThrow()
+  expect(payee.name).toBe('Made-Up Private Clinic')
+  // It is real: Asha has it, with her rule.
+  expect(payee.category_id).toEqual(expect.any(String))
+  expect(ashas['GET /api/finance/payees']!.raw).toContain(payee.id)
+  for (const [key, answer] of Object.entries(ravis.with)) for (const secret of [payee.id, payee.name, alias.id, alias.raw]) expect(answer.raw, key).not.toContain(secret)
+  for (const table of ['payee', 'payee_alias']) {
+    expect(comparable(rows.with[table]), table).toEqual(comparable(rows.without[table]))
+    expect(rows.stranger[table]).toEqual([])
+  }
+  for (const [table, id] of [['payee', payee.id], ['payee_alias', alias.id]] as const) {
+    expect(await withPrivate.visibility.scoped<any>(withPrivate.ravi).selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
+    expect(await withPrivate.visibility.scoped<any>({ personId: withPrivate.kavi, role: 'limited', guardianOf: [] }).selectFrom(table).select('id').where('id', '=', id).execute()).toEqual([])
+  }
 })

@@ -104,9 +104,13 @@ function checkedConfirmation(body: unknown): string | Confirmation {
 function checkedDecision(body: unknown): string | Decision {
   const sent = fieldsOf(body)
   if (typeof sent?.accountId === 'string') return { accountId: sent.accountId }
+  if (typeof sent?.categoryId === 'string') {
+    if (sent.always !== undefined && typeof sent.always !== 'boolean') return 'always must be true or false.'
+    return { categoryId: sent.categoryId, ...(sent.always !== undefined && { always: sent.always }) }
+  }
   const { transactionId } = sent ?? {}
   if (transactionId === null || typeof transactionId === 'string') return { transactionId }
-  return 'Send accountId, or transactionId: a Transaction, or null for a payment of its own.'
+  return 'Send accountId; or transactionId: a Transaction, or null for a payment of its own; or categoryId.'
 }
 
 /** TXN-14: what a Member may set on a Transaction. A Transfer is linked at /transfers. */

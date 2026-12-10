@@ -1,4 +1,5 @@
 import type { Scoped } from '../../core/visibility/visibility.ts'
+import { categoryName } from './catalogue.ts'
 import type { Tables } from './schema/tables.ts'
 
 // The spending total (TXN-29 to TXN-31).
@@ -12,8 +13,8 @@ export type Rates = (currency: string, date: string) => string | null
 // shortcut: no exchange rates exist until #57, so a foreign amount is listed as not converted; give `spendingOf` the real rates then.
 export const noRates: Rates = () => null
 
-/** What a total can be grouped by (TXN-31). Category and Payee join these with their tables (#50). */
-export const groupings = ['account', 'spender'] as const
+/** What a total can be grouped by (TXN-31). */
+export const groupings = ['account', 'spender', 'category', 'payee'] as const
 export type Grouping = (typeof groupings)[number]
 
 /** One debit, or one refund (negative), that counts towards spending. */
@@ -87,7 +88,11 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
     .innerJoin('account', 'account.id', 'transaction.account_id')
     // A refund is of a purchase on its own Account, so the purchase is seen when the refund is.
     .leftJoin('transaction as purchase', 'purchase.id', 'transaction.refund_of')
-    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id'])
+    // A refund takes its purchase's Category (TXN-22) and is from its Payee, so it reduces both.
+    .leftJoin('payee', 'payee.id', 'transaction.payee_id')
+    .leftJoin('category', 'category.id', 'transaction.category_id')
+    .leftJoin('category as grp', 'grp.id', 'category.parent_id')
+    .select(['transaction.amount_minor', 'transaction.currency', 'transaction.direction', 'transaction.on_date', 'account.id as account_id', 'account.name as account_name', 'transaction.spender_id', 'purchase.spender_id as purchase_spender_id', 'payee.id as payee_id', 'payee.name as payee_name', 'category.id as category_id', 'category.name as category_name', 'grp.name as group_name'])
     .where('account.proposed_for', 'is', null)
     .where('account.in_totals', '=', 1)
     // Debits, and refunds of them (TXN-22).
@@ -106,6 +111,9 @@ export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons
       const id = spenderOf(row)
       return { id, name: (id && names.get(id)) ?? 'No Spender' }
     },
+    // A Category the Viewer cannot name (a Limited Member sees none) counts as Uncategorised.
+    category: (row) => (row.category_id && row.category_name ? { id: row.category_id, name: categoryName(row.group_name, row.category_name) } : { id: null, name: 'Uncategorised' }),
+    payee: (row) => (row.payee_id && row.payee_name ? { id: row.payee_id, name: row.payee_name } : { id: null, name: 'No Payee' }),
   }
   const spent = rows
     .filter((row) => persons === undefined || scope.includes(spenderOf(row) ?? ''))

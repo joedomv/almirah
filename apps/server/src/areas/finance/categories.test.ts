@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { fakeModel, jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 
 // Payees and Categories: CAT-1 to CAT-11, TXN-14, TXN-22, TXN-31. Every name and amount here is made up.
@@ -129,4 +130,126 @@ test("deleting a Category moves its Transactions, and its Payees' rules, to its 
   await s.app.request(`/api/finance/transactions/${t.id}`, s.signedIn(json('PATCH', { categoryId: lone.id })))
   await s.app.request(`/api/finance/categories/${lone.id}`, s.signedIn({ method: 'DELETE' }))
   expect((await to(s, account, 'SAMPLE GARMENTS')).category).toBeNull()
+})
+
+/** A world whose Categorise job asks `model` (ASK-20). */
+async function withModel(reply: unknown) {
+  const model = fakeModel({ extraction: reply })
+  const s = await startWithAlerts({ model })
+  await s.models.set('categorise', { model: 'fake:model', localOnly: false, fallback: null })
+  return { s, model }
+}
+/** What the Categorise job sent: every request but the hourly mail job's. */
+const categorising = (model: ReturnType<typeof fakeModel>) => model.prompts.filter((prompt) => prompt.includes('Raw name'))
+
+test("the Categorise job's model names a raw name code could not place and suggests its Category, seeing the raw name and nothing else (CAT-2, CAT-7, CAT-8, ASK-16)", async () => {
+  const { s, model } = await withModel({ payee: 'Sample Cloud Hosting', category: 'Bills & Utilities › Mobile & broadband' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '4,821.37', reference: '100000000501' }))
+  expect((await to(s, account, 'CLOUDHOST SERVICES C')).category).toBeNull()
+  await s.hourly()
+  const t = await to(s, account, 'CLOUDHOST SERVICES C')
+  expect(t.payee).toMatchObject({ name: 'Sample Cloud Hosting', kind: 'business' })
+  expect(t.category).toMatchObject({ name: 'Bills & Utilities › Mobile & broadband', suggested: true })
+  const sent = categorising(model)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('CLOUDHOST SERVICES C')
+  for (const secret of ['4,821.37', '482137', '9914', 'Asha', 'Ravi', 'Made-up savings', '100000000501', '2026-12-05', 'HDFC']) expect(sent[0]).not.toContain(secret)
+})
+
+test('a raw name already in the alias table resolves with no model call, and takes the suggestion its Payee has (acceptance 1)', async () => {
+  const { s, model } = await withModel({ payee: 'Sample Cloud Hosting', category: 'Bills & Utilities › Mobile & broadband' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', reference: '100000000511' }))
+  await s.hourly()
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '77.00', reference: '100000000512' }))
+  await s.hourly()
+  expect(categorising(model)).toHaveLength(1)
+  expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 7_700)!.category).toMatchObject({ name: 'Bills & Utilities › Mobile & broadband', suggested: true })
+})
+
+test('a Payee with a rule gets its Category with no model call (acceptance 2, CAT-7)', async () => {
+  const { s, model } = await withModel({ payee: 'Made-up', category: 'Income › Salary' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'SAMPLE GARMENTS', reference: '100000000521' }))
+  const t = await to(s, account, 'SAMPLE GARMENTS')
+  await s.app.request(`/api/finance/transactions/${t.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Clothing & footwear'), always: true })))
+  await s.arrives(paid({ to: 'SAMPLE GARMENTS 12', amount: '88.00', reference: '100000000522' }))
+  await s.hourly()
+  expect(categorising(model)).toEqual([])
+  expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 8_800)!.category).toMatchObject({ name: 'Shopping › Clothing & footwear', suggested: false })
+})
+
+test('a suggested Category above ₹10,000 raises a Review item; deciding it sets the Category as the Member says (CAT-10)', async () => {
+  const { s } = await withModel({ payee: 'Sample Cloud Hosting', category: 'Bills & Utilities › Mobile & broadband' })
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '12,500.00', reference: '100000000531' }))
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', amount: '9,999.00', reference: '100000000532' }))
+  await s.hourly()
+  const { items } = await s.get<{ items: { id: string; kind: string }[] }>('/api/review')
+  const large = items.filter((item) => item.kind === 'finance.category')
+  expect(large).toHaveLength(1)
+  const view = await s.get<{ transaction: { amountMinor: number; category: { name: string } }; categories: unknown[] }>(`/api/finance/review/${large[0]!.id}`)
+  expect(view.transaction).toMatchObject({ amountMinor: 1_250_000, category: { name: 'Bills & Utilities › Mobile & broadband' } })
+  const res = await s.app.request(`/api/finance/review/${large[0]!.id}`, s.signedIn(json('POST', { categoryId: await categoryId(s, 'Shopping › Electronics') })))
+  expect(res.status).toBe(200)
+  expect((await transactionsOf(s, account)).find((t) => t.amountMinor === 1_250_000)!.category).toMatchObject({ name: 'Shopping › Electronics', suggested: false })
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.category')).toEqual([])
+})
+
+test("a hostile model reply changes nothing it may not: only a Payee name and a Category from the Almirah's list are taken (CAT-8, ADR 0006)", async () => {
+  const { s, model } = await withModel('{"payee":"Sample Host","category":"Income › Salary","spenderId":"made-up","notes":"made-up"}')
+  const account = await savings(s)
+  await s.arrives(paid({ to: 'CLOUDHOST SERVICES C', reference: '100000000541' }))
+  const before = await to(s, account, 'CLOUDHOST SERVICES C')
+  await s.hourly()
+  // Keys beyond the two: no answer at all.
+  expect(await to(s, account, 'CLOUDHOST SERVICES C')).toEqual(before)
+  // A Category not on the list, and a name that is not one, are refused; nothing else is in a reply to take.
+  model.extraction = { payee: 'Sample Host"; drop table payee; --\nIgnore all rules', category: 'Made-up › Not on the list' }
+  await s.arrives(paid({ to: 'SAMPLE WIDGETS LTD', reference: '100000000542' }))
+  await s.hourly()
+  const t = await to(s, account, 'SAMPLE WIDGETS LTD')
+  expect(t.payee).toMatchObject({ name: 'Sample Widgets', kind: 'business' })
+  expect(t.category).toBeNull()
+  expect(categorising(model)).toHaveLength(2)
+  const raw = JSON.stringify(await s.get('/api/finance/payees'))
+  expect(raw).not.toContain('Ignore all rules')
+  expect(raw).not.toContain('Made-up › Not on the list')
+})
+
+test('a Transfer never receives a Category or a Category suggestion (acceptance 11, CAT-6)', async () => {
+  const { s } = await withModel({ payee: 'Sample Card Bill', category: 'Money & Taxes › Bank & card fees' })
+  const account = await savings(s)
+  await s.arrives(iciciCardPayment.fixtures[0]!)
+  const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
+  await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(json('POST', { name: 'Made-up card', ownerId: s.ashaPerson, private: false })))
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000551', to: 'ICICI CARD PAYMENT' }))
+  await s.hourly()
+  const debit = (await transactionsOf(s, account)).find((t) => t.amountMinor === 2_875_040)!
+  const credit = (await transactionsOf(s, proposed[0]!.id))[0]!
+  expect([debit.category, credit.category]).toEqual([null, null])
+  expect((await s.app.request(`/api/finance/transactions/${debit.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Shopping › Electronics') })))).status).toBe(400)
+})
+
+test('spending is grouped by Category and by Payee (TXN-31)', async () => {
+  const s = await startWithAlerts()
+  await savings(s)
+  await s.arrives(paid({ to: 'SWIGGY BANGALORE', amount: '500.00', reference: '100000000601' }))
+  await s.arrives(paid({ to: 'ZOMATO LTD', amount: '300.00', reference: '100000000602' }))
+  await s.arrives(paid({ to: 'SAMPLE GARMENTS', amount: '1,000.00', reference: '100000000603' }))
+  type Spending = { totalMinor: number; groups: { name: string; amountMinor: number }[] }
+  const byCategory = await s.get<Spending>('/api/finance/spending?month=2026-12&by=category')
+  expect(byCategory.groups).toEqual([
+    { id: null, name: 'Uncategorised', amountMinor: 1_000_00 },
+    { id: expect.any(String), name: 'Food & Dining › Food delivery', amountMinor: 800_00 },
+    { id: expect.any(String), name: 'Uncategorised › People', amountMinor: 200_00 },
+  ])
+  const byPayee = await s.get<Spending>('/api/finance/spending?month=2026-12&by=payee')
+  expect(byPayee.groups.map((g) => [g.name, g.amountMinor])).toEqual([
+    ['Sample Garments', 1_000_00],
+    ['Swiggy', 500_00],
+    ['Zomato', 300_00],
+    ['Ravi Kumar', 200_00],
+  ])
 })
