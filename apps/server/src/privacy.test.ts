@@ -137,6 +137,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PUT /api/ask/ai': { body: { on: true } },
   'DELETE /api/ask/conversations/:id': { body: {} },
   'DELETE /api/ask/conversations': { body: {} },
+  // Each Member's own card (APP-25): skipping a step every Member has.
+  'PATCH /api/onboarding': { body: { skipped: ['pdf-passwords'] } },
   // Status (OPS-35): the disk's free space changes by itself between the two servers' reads; nothing else may differ.
   'GET /api/status': { body: undefined, ignore: ['freeBytes'] },
 }
@@ -272,6 +274,8 @@ async function world(privateIds?: Record<string, string>) {
       if (table === 'guardian') row.guardian_id = asha.personId
       // One setting per Member, and one choice per sender: Asha's Private ones are other rows.
       if (table === 'member_ai' && !isPrivate) row.person_id = meera
+      // A card is held for its Member alone, like a conversation: the open one is Ravi's (APP-25).
+      if (table === 'onboarding' && !isPrivate) row.person_id = ravi.personId
       if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
       // A conversation is held for its Member alone: the open one is Ravi's, so he has one to see (ASK-18).
       if (table === 'conversation' && !isPrivate) row.person_id = ravi.personId
