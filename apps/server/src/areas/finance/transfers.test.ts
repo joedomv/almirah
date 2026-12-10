@@ -80,11 +80,11 @@ test("a Transfer is made only by a Member who sees both sides, and to one who se
   const s = await startWithAlerts()
   // The Almirah's savings, from Asha's inbox; Ravi's Private card, from his.
   await s.arrives(upi!)
-  const [{ id: savings }] = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed as [{ id: string }]
+  const savings = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')).proposed[0]!.id
   await s.app.request(`/api/finance/accounts/${savings}/confirm`, s.signedIn(json('POST', { name: 'Made-up joint savings', ownerId: null, private: false })))
   await s.connect(s.asRavi, 'ravi@example.test')
   await s.arrives(cardPayment!, 'ravi@example.test')
-  const [{ id: card }] = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed', s.asRavi)).proposed as [{ id: string }]
+  const card = (await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed', s.asRavi)).proposed[0]!.id
   await s.app.request(`/api/finance/accounts/${card}/confirm`, s.asRavi(json('POST', { name: "Made-up Ravi's card", ownerId: s.raviPerson, private: true })))
   const billPaid = paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' })
   const november = 'from=2026-11-01&to=2026-11-30'
