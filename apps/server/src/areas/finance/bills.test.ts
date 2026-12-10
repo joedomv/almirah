@@ -357,3 +357,13 @@ test('a payment that could pay two Cycles waits in Review for its Member, who sa
   expect(after.map((b) => b.cycles[0]!.status)).toEqual(['upcoming', 'paid'])
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((i) => i.kind === 'finance.bill-payment')).toEqual([])
 })
+
+test('Home asks for the Bills of a scope of Persons: only their Accounts\' (APP-8, APP-9)', async () => {
+  const s = await startWithAlerts()
+  await added(s, await account(s, { ownerId: s.ashaPerson }), { name: 'Made-up Asha phone' })
+  await added(s, await account(s), { name: 'Made-up family rent' })
+  const scoped = async (persons: string) => (await s.get<{ bills: Bill[] }>(`/api/finance/bills?persons=${persons}`)).bills.map((b) => b.name)
+  expect(await scoped(s.ashaPerson)).toEqual(['Made-up Asha phone'])
+  expect(await scoped(s.raviPerson)).toEqual([])
+  expect((await bills(s)).map((b) => b.name)).toEqual(['Made-up Asha phone', 'Made-up family rent'])
+})

@@ -112,9 +112,19 @@ async function payeeRefusal(write: Writer<Tables>, accountId: string, payeeId: s
   return payee && isOn(payee, await sideOf(write, accountId)) ? undefined : "The Payee must be one of this Account's Payees."
 }
 
-/** The Bills the Viewer sees, but dismissed suggestions, each with its Cycles, oldest first, as they stand today. */
-async function billsOf(scoped: Scoped<Tables>, today: string) {
-  const rows = await scoped.selectFrom('bill').selectAll().where('status', '!=', 'dismissed').orderBy('id').execute()
+/**
+ * The Bills the Viewer sees, but dismissed suggestions, each with its Cycles, oldest first, as they stand today. `persons`, a
+ * scope of Person ids (APP-8), keeps only the Bills of their Accounts.
+ */
+async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]) {
+  const rows = await scoped
+    .selectFrom('bill')
+    .innerJoin('account', 'account.id', 'bill.account_id')
+    .selectAll('bill')
+    .where('bill.status', '!=', 'dismissed')
+    .$if(persons !== undefined, (query) => query.where('account.owner_id', 'in', persons!.length ? persons! : ['']))
+    .orderBy('bill.id')
+    .execute()
   const ids = rows.map((row) => row.id)
   const cycles = ids.length
     ? await scoped
@@ -159,7 +169,11 @@ async function written<T>(write: () => Promise<T>): Promise<{ ok: T } | { error:
 export function billRoutes(core: Core) {
   return new Hono<SignedIn<Tables>>()
     .use(core.signedIn<Tables>())
-    .get('/bills', async (c) => c.json({ bills: await billsOf(c.var.scoped, core.today()) }, 200))
+    // APP-8: `persons`, Person ids joined by commas, for Home's scope. Left out: every Bill the Viewer sees.
+    .get('/bills', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
+      const { persons } = c.req.valid('query')
+      return c.json({ bills: await billsOf(c.var.scoped, core.today(), persons?.split(',').filter(Boolean)) }, 200)
+    })
     // CAT-21: a Bill added by hand is confirmed, with its first Cycle.
     .post(
       '/bills',
