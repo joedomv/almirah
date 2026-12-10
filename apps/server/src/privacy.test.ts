@@ -54,7 +54,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined }
+type Here = { seen: string | undefined; suggested: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -99,6 +99,10 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   // The one disclosure decided on (CAP-23, review finding 4): how many of a Tracked sender's subjects other Full Members'
   // inboxes had, as a count. The subjects themselves are compared: Ravi is shown only his own inbox's.
   'GET /api/sources/senders': { body: undefined, ignore: ['fromOthers'] },
+  // A sender discovery suggested to Asha from her own inbox (CAP-27); she answers Ask later. And her own switch (CAP-28).
+  'GET /api/sources/discovered/:id': { path: (here: Here) => `/api/sources/discovered/${here.suggested}`, body: undefined },
+  'POST /api/sources/discovered/:id': { path: (here: Here) => `/api/sources/discovered/${here.suggested}`, body: { answer: 'later' } },
+  'PUT /api/sources/discovery': { body: { on: true } },
   'PATCH /api/sources/verdicts/:id': { path: (here: Here) => `/api/sources/verdicts/${here.seen ?? here.ids.subject_verdict}`, body: { verdict: 'ignore' } },
   // A fresh form each time: the same made-up PDF, uploaded by whoever sends it.
   'POST /api/documents': { body: () => upload(uploadedPdf, 'made-up.pdf') },
@@ -170,6 +174,11 @@ async function world(privateIds?: Record<string, string>) {
       google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text, date: Date.parse('2026-03-04T09:59:00Z') })
     }
   }
+  // A likely sender no one Tracks in Asha's inbox, which discovery suggests to her alone (CAP-27); on the second server a
+  // second one, so a count that reached anyone else would differ.
+  for (const from of ['statements@samplecard.example', ...(privateIds ? ['alerts@samplewallet.example'] : [])]) {
+    google.deliver('asha@example.test', { from, subject: 'Your statement for February-2026 is ready', text: 'Made-up body', date: Date.parse('2026-03-04T09:59:00Z') })
+  }
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
@@ -236,6 +245,9 @@ async function world(privateIds?: Record<string, string>) {
       // Asha's own Gmail is really connected, and a Person has one connection.
       if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId
+      // One setting per Member, and one choice per sender: Asha's Private ones are other rows.
+      if (table === 'member_ai' && !isPrivate) row.person_id = meera
+      if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
       await db.insertInto(table).values(row).execute()
       // A Document's file, so its bytes can be read and archived.
       if (table === 'document') {
@@ -271,7 +283,8 @@ async function world(privateIds?: Record<string, string>) {
   const named = (await db.selectFrom('account').select('id').where('name', '=', 'Made-up second savings').executeTakeFirst())?.id
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen } }
+  const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, suggested } }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */

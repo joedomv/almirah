@@ -32,10 +32,10 @@ const SAMPLES = 3
 
 type Tables = Pick<Database, 'gmail_connection' | 'capture' | 'review_item' | 'dismissed_sender' | 'member_ai' | 'person' | 'tracked_sender'>
 
-/** How discovery's own records are seen: each Member's, Private, so no one else sees them (CAP-28). */
+/** How discovery's own records are seen: each Member's, Private, so no one else sees them, and gone when they leave (CAP-28). */
 export const discoveryTables: Record<string, Declaration> = {
-  dismissed_sender: { owner: 'person_id', private: 'private', example: { address: 'offers@made-up-shop.example', until: null } },
-  member_ai: { owner: 'person_id', private: 'private', example: { discovery: 1 } },
+  dismissed_sender: { owner: 'person_id', private: 'private', goesWithOwner: true, example: { address: 'offers@made-up-shop.example', until: null } },
+  member_ai: { owner: 'person_id', private: 'private', goesWithOwner: true, example: { discovery: 1 } },
 }
 
 /** A sender address the Tracked list can hold: only letters, digits and `. _ + -` (CAP-10). */

@@ -34,6 +34,7 @@ const ownThings: Record<string, string> = {
   'DELETE /api/finance/transfers/:id': 'a Transfer between their own Accounts; the visibility rule refuses any other (TXN-20)',
   'POST /api/finance/transactions/:id/unmerge': 'Transactions of their own Accounts; the visibility rule refuses any other (TXN-15)',
   'DELETE /api/review/:id': 'a Review item meant for them, about their own Capture (APP-12)',
+  'POST /api/sources/discovered/:id': 'a suggested sender held for them; Track itself answers 403 to a Limited Member (CAP-27, CAP-33)',
   'DELETE /api/devices/:id': 'their own devices (HH-10)',
   'POST /api/documents': 'their own Documents, which they own as they upload them (CAP-29)',
   'POST /api/documents/passwords': 'their own PDF passwords, for their own locked PDFs (HH-30, CAP-31)',
