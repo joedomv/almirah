@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../../test-support'
 import { Spending } from './Spending'
 
 // The Spending screen (TXN-31, APP-8, APP-10, APP-23).
@@ -16,7 +17,7 @@ const people = [
  */
 function server({ asVisibleToYou = false, unconverted = [] as object[], failAfter = Infinity } = {}) {
   const asked: string[] = []
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     if (url.pathname === '/api/people') return Response.json({ people })
     asked.push(url.search)
@@ -30,7 +31,10 @@ function server({ asVisibleToYou = false, unconverted = [] as object[], failAfte
   return asked
 }
 
-const rows = async () => (await screen.findAllByRole('listitem')).map((row) => row.textContent)
+const rows = async () => {
+  await settled()
+  return screen.getAllByRole('listitem').map((row) => row.textContent)
+}
 
 afterEach(() => {
   cleanup()
@@ -51,9 +55,11 @@ test('a Person chip narrows it to what they spent, and By Spender groups it by w
   render(<Spending />)
   await rows()
   fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Whose spending' })).getByRole('radio', { name: 'Ravi Example' }))
-  expect(await screen.findByText('Spent in 2026-11: INR 450.00')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Spent in 2026-11: INR 450.00')).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'By Spender' }))
-  expect(await screen.findByText('Ravi Example: INR 450.00')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Ravi Example: INR 450.00')).toBeTruthy()
   expect(asked.at(-1)).toBe('?by=spender&persons=p2')
 })
 
@@ -62,17 +68,20 @@ test('the previous and next month are one press away, counted from the month the
   render(<Spending />)
   await rows()
   fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
-  expect(await screen.findByText('Spent in 2026-10: INR 650.00')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Spent in 2026-10: INR 650.00')).toBeTruthy()
   expect(asked.at(-1)).toBe('?month=2026-10&by=account')
 })
 
 test('a total is shown only for what is chosen: while another loads, or when it fails, the last one is gone (finding 12)', async () => {
   server({ failAfter: 1 })
   render(<Spending />)
-  await screen.findByText('Spent in 2026-11: INR 650.00')
+  await settled()
+  screen.getByText('Spent in 2026-11: INR 650.00')
   fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
   expect(screen.queryByText('Spent in 2026-11: INR 650.00')).toBeNull()
-  expect(await screen.findByText(/Spending could not be loaded\./)).toBeTruthy()
+  await settled()
+  expect(screen.getByText(/Spending could not be loaded\./)).toBeTruthy()
   expect(screen.queryByText(/^Spent in/)).toBeNull()
   expect(screen.queryAllByRole('listitem')).toEqual([])
 })
@@ -80,6 +89,7 @@ test('a total is shown only for what is chosen: while another loads, or when it 
 test('a total that leaves something out says so in words, and so does an amount with no exchange rate yet (APP-10, TXN-30)', async () => {
   server({ asVisibleToYou: true, unconverted: [{ currency: 'USD', amountMinor: 1_250 }] })
   render(<Spending />)
-  expect(await screen.findByText('As visible to you')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('As visible to you')).toBeTruthy()
   expect(screen.getByText('Not in the total, as there is no exchange rate for its day yet: USD 12.50')).toBeTruthy()
 })
