@@ -26,6 +26,7 @@ import { dirname } from 'node:path'
 import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
+import { askRoutes, askTables, createAskRegistry } from './core/ask/ask.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
 export const migrations = { ...coreMigrations, ...finance.migrations }
@@ -67,12 +68,15 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   // A Document's file that is missing or damaged is fetched back from a backup target (OPS-21).
   const documents = createDocuments({ dir: documentsDir, secrets, recover: backups.fetch })
   const modelJobs = createModelJobs({ db, visibility, models, jobs, log, now })
-  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs })
+  // The tools Areas give Ask (ASK-5).
+  const asking = createAskRegistry()
+  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs, asking })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(reviewTables)
   core.declare(documentTables)
   core.declare(backupTables)
+  core.declare(askTables)
   await scheduleBackups(jobs, backups)
   // CAP-21: the mail no rule read, once an hour.
   await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
@@ -109,6 +113,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, googleFetch, publicUrl, log, now, backupsChosen: async () => (await backups.state()) !== 'none' }))
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
+    .route('/api/ask', askRoutes({ core, models, registry: asking }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 

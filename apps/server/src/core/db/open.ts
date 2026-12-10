@@ -79,6 +79,12 @@ export interface Database {
   backup_target: { id: string; name: string; folder: string; added_at: number; last_snapshot_at: number | null; last_copy_at: number | null; copy_failing_since: number | null; snapshot_failing_since: number | null; check_failing_since: number | null; checked_at: number | null; missing: number | null }
   /** A Document's file, by hash, already on a target (OPS-17). */
   document_copy: { id: string; target_id: string; hash: string; copied_at: number }
+  /** A Member's conversation with Ask, held for them alone (ASK-18). */
+  conversation: { id: string; person_id: string; private: Generated<number>; title: string; created_at: number }
+  /** One question and its answer, with its links and withheld names as JSON (ASK-19). */
+  message: { id: string; conversation_id: string; question: string; answer: string; links: string; withheld: string; asked_at: number }
+  /** A Member's AI switches (ASK-17, CAP-26); no row means on. */
+  member_ai: { id: string; person_id: string; private: Generated<number>; discovery: Generated<number>; ai: Generated<number> }
 }
 
 export type Db = Kysely<Database>
@@ -102,6 +108,8 @@ export async function openDatabase(options: OpenOptions): Promise<Db> {
   try {
     sqlite.pragma('journal_mode = WAL')
     sqlite.pragma('foreign_keys = ON')
+    // What is deleted is overwritten, not left in free pages: a deleted conversation is gone for good (ASK-18).
+    sqlite.pragma('secure_delete = ON')
 
     const applied = appliedMigrations(sqlite)
     const unknown = applied.filter((name) => !(name in migrations))

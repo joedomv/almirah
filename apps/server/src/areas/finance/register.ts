@@ -1,4 +1,5 @@
 import type { Core } from '../../core/core.ts'
+import { asking } from './ask-tools.ts'
 import { categoriseRun } from './categorise-job.ts'
 import { capturing } from './proposed.ts'
 import { routes } from './routes.ts'
@@ -12,5 +13,7 @@ export function register(core: Core) {
   core.captures(capturing)
   // CAT-2, CAT-7, CAT-8: the model step, hourly, with its own model setting (ASK-20).
   core.modelJob('categorise', categoriseRun)
+  // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
+  core.ask(asking(core))
   return routes(core)
 }
