@@ -1,5 +1,5 @@
 import type { Scoped } from '../../core/visibility/visibility.ts'
-import { rolledOver, suggestOwn, suggestRepeated } from './bills.ts'
+import { rechecked, rolledOver, suggestOwn, suggestRepeated } from './bills.ts'
 import type { AlertFields } from './parsers/alert.ts'
 import { billed } from './proposed.ts'
 import type { Tables } from './schema/tables.ts'
@@ -24,4 +24,6 @@ export const billsDaily = (today: () => string) => (scoped: Scoped<Tables>) =>
     await suggestRepeated(write)
     await suggestOwn(write)
     await rolledOver(write, today())
+    // ADR 0014: and what a change of Owner or Private made unfit to show paid, among the Bills the Member who made it could not see.
+    await rechecked(write)
   })

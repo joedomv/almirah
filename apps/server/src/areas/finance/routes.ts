@@ -5,6 +5,7 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { billRoutes } from './bill-routes.ts'
+import { rechecked } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, type CategoryEdit } from './payees.ts'
@@ -288,7 +289,11 @@ export function routes(core: Core) {
           c.var.scoped.transaction(async (write) => {
             if (!(await write.update('account', id, columns(edit)))) return false
             // Its Transactions' Payees are on the side its Owner and Private now say (open question 3).
-            if (edit.ownerId !== undefined || edit.private !== undefined) await resided(write, id)
+            if (edit.ownerId !== undefined || edit.private !== undefined) {
+              await resided(write, id)
+              // ADR 0014: a Cycle its payments paid stays paid only while everyone who sees the Bill sees them.
+              await rechecked(write)
+            }
             return true
           }),
         )

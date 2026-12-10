@@ -4,11 +4,12 @@ import { newId } from './core/db/id.ts'
 import type { Declaration, Viewer } from './core/visibility/visibility.ts'
 import { hdfcUpiDebit } from './areas/finance/parsers/hdfc-upi-debit.ts'
 import { billsDaily } from './areas/finance/bills-daily.ts'
+import { iciciCardPayment } from './areas/finance/parsers/icici-card-payment.ts'
 import { capturing } from './areas/finance/proposed.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createFakeGoogle, madeUpPdf, startSignedIn } from './test-support.ts'
+import { createFakeGoogle, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
 // one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
@@ -302,6 +303,17 @@ async function world(privateIds?: Record<string, string>) {
     await billsDaily(() => '2026-03-04')(s.visibility.scoped<any>({ personId: viewer, role: 'full', guardianOf: [] }))
   }
   const billed = (await finance.selectFrom('bill').select('id').where('name', 'like', '%Tutor%').executeTakeFirst())?.id
+  // On both: Kavi's own open Account, with a Bill of his; Ravi tries to link the Almirah's payment to it (review finding 1).
+  const kaviPerson = (await s.db.selectFrom('member').select('personId').where('email', '=', 'kavi@example.test').executeTakeFirstOrThrow()).personId
+  const kavisAccount = newId()
+  await finance.insertInto('account').values({ id: kavisAccount, name: 'Made-up bus pass', kind: 'cash', institution: null, currency: 'INR', owner_id: kaviPerson, private: 0, in_totals: 1, proposed_for: null }).execute()
+  const kavisBill = newId()
+  const kavisCycle = newId()
+  await finance.insertInto('bill').values({ id: kavisBill, account_id: kavisAccount, kind: 'payee', name: 'Made-up bus pass top-up', every: 'month', expected_minor: 50_000, fixed: 0, status: 'confirmed', first_due: '2026-03-05' }).execute()
+  await finance.insertInto('cycle').values({ id: kavisCycle, bill_id: kavisBill, due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 50_000, status: 'open' }).execute()
+  const almirahsPayment = (await finance.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select('transaction.id').where('account.name', '=', 'Made-up family current').executeTakeFirstOrThrow()).id
+  const linkedForKavi = (await s.app.request(`/api/finance/cycles/${kavisCycle}`, asRavi(json({ status: 'paid', transactionId: almirahsPayment }, 'PATCH')))).status
+  const bills = { kavis: kavisBill, linkedForKavi }
   let apart: number | undefined
   let clinic: { payee: Row; alias: Row; shared: Row } | undefined
   if (privateIds) {
@@ -337,7 +349,7 @@ async function world(privateIds?: Record<string, string>) {
   // A subject Asha's own inbox had (her alert, on the server that has it): the one she may set a verdict for (review finding 4).
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
   const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
-  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic }
+  return { ...s, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed }, apart, clinic, bills }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -610,5 +622,57 @@ test("a Bill suggested from Asha's Private Account's payments, and her Private B
   for (const table of ['bill', 'cycle']) {
     expect(counts.with[table], table).toBe(counts.without[table])
     expect(rows.stranger[table]).toEqual([])
+  }
+})
+
+test("Ravi may not link the Almirah's payment to a Bill of Kavi's, a Limited Member who cannot see it, and the Cycle stays as it was (ADR 0014, review finding 1)", async () => {
+  const { kavis, linkedForKavi } = withPrivate.bills
+  expect(linkedForKavi).toBe(400)
+  expect(await withPrivate.db.selectFrom('cycle' as any).select('status' as any).where('bill_id' as any, '=', kavis).execute()).toEqual([{ status: 'open' }])
+})
+
+test("a shared card Bill is never shown paid, by any route, by a payment Ravi cannot see: a Transfer from Asha's Private Account, credit leg and all, or one from an Account she made Private after it paid (ADR 0014, review findings 1 and 2)", async () => {
+  // A server of its own: the card's credit legs are shared records, which the two servers above must not differ in.
+  const s = await startWithAlerts()
+  const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+  const accountOf = async (name: string, kind: string, institution: string, type: string, value: string, owner: string | null) => {
+    const id = newId()
+    await finance.insertInto('account').values({ id, name, kind, institution, currency: 'INR', owner_id: owner, private: 0, in_totals: 1, proposed_for: null }).execute()
+    await finance.insertInto('account_identifier').values({ id: newId(), account_id: id, type, value, holder_id: null }).execute()
+    return id
+  }
+  const card = await accountOf('Made-up family card', 'credit_card', 'ICICI Bank', 'card', '5521', null)
+  const hidden = await accountOf('Made-up own savings', 'savings', 'HDFC Bank', 'account', '9917', s.ashaPerson)
+  const later = await accountOf('Made-up soon private savings', 'savings', 'HDFC Bank', 'account', '9918', s.ashaPerson)
+  await s.app.request(`/api/finance/accounts/${hidden}`, s.signedIn(jsonInit('PATCH', { private: true })))
+  const bill = newId()
+  await finance.insertInto('bill').values({ id: bill, account_id: card, kind: 'card', name: 'Made-up family card bill', every: 'month', expected_minor: 0, fixed: 0, status: 'confirmed', first_due: '2026-12-10' }).execute()
+  for (const day of ['2026-12-10', '2027-01-10']) await finance.insertInto('cycle').values({ id: newId(), bill_id: bill, due_on: day, scheduled_on: day, expected_minor: 0, status: 'open' }).execute()
+  const asAsha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  const route = async (kind: string, fields: Record<string, unknown>) => {
+    const id = newId()
+    const all = { ...hdfcUpiDebit.fixtures[0]!.fields, reference: null, ...fields }
+    await asAsha.insert('capture', { id, kind, person_id: s.ashaPerson, private: 1, source: 'gmail', raw_text: 'Made-up alert', fields: JSON.stringify(all) })
+    await asAsha.transaction((write: any) => capturing.route({ id, kind, personId: s.ashaPerson, fields: all }, write))
+  }
+  const cardPaid = async (from: string, amountMinor: number, date: string) => {
+    await route('finance.alert.made-up', { identifier: { type: 'account', value: from }, amountMinor, date, description: 'MADE-UP CARD PAYMENT' })
+    await route(iciciCardPayment.kind, { institution: 'ICICI Bank', identifier: { type: 'card', value: '5521' }, direction: 'credit', amountMinor, date, description: null })
+  }
+  const cycles = async () => finance.selectFrom('cycle').select(['due_on', 'status', 'transaction_id']).where('bill_id', '=', bill).orderBy('due_on').execute()
+  await cardPaid('9918', 555_500, '2026-12-09')
+  // It is real: from an open Account, the Transfer pays the Cycle.
+  expect((await cycles())[0]).toMatchObject({ status: 'paid' })
+  await s.app.request(`/api/finance/accounts/${later}`, s.signedIn(jsonInit('PATCH', { private: true })))
+  await cardPaid('9917', 777_700, '2027-01-09')
+  const transfers = await finance.selectFrom('transfer').innerJoin('transaction', 'transaction.id', 'transfer.credit_id').select('transfer.id').where('transaction.account_id', '=', card).execute()
+  expect(transfers).toHaveLength(2)
+  expect(await cycles()).toEqual([expect.objectContaining({ status: 'open', transaction_id: null }), expect.objectContaining({ status: 'open', transaction_id: null })])
+  // Every read Ravi can make says the same: nothing is paid, and nothing names the payments.
+  const secrets = [hidden, later, ...(await finance.selectFrom('transaction').select('id').where('account_id', 'in', [hidden, later]).execute()).map((t: { id: string }) => t.id)]
+  for (const path of reads.map((r) => r.path).filter((p): p is string => typeof p === 'string' && !p.includes(':'))) {
+    const raw = await (await s.app.request(path, s.asRavi())).text()
+    for (const secret of secrets) expect(raw, path).not.toContain(secret)
+    expect(raw, path).not.toContain('"status":"paid"')
   }
 })

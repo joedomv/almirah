@@ -257,16 +257,18 @@ const m0024: Migration = {
     )`.execute(db)
     await sql`create index bill_account_idx on bill (account_id)`.execute(db)
     // CAT-22: upcoming, due and overdue are worked out from the due date and today (CAT-25); only paid and skipped are kept.
+    // `scheduled_on`: the day the Bill's schedule gives it, from the Bill's first due date; `due_on` differs once a notice moves it (CAT-23).
     // `set_by`: a Member's choice is never changed by code (CAT-26).
     await sql`create table cycle (
       id text not null primary key,
       bill_id text not null references bill (id) on delete cascade,
       due_on text not null,
+      scheduled_on text not null,
       expected_minor integer not null check (expected_minor >= 0),
       status text not null check (status in ('open', 'paid', 'skipped')),
       transaction_id text references "transaction" (id) on delete set null,
       set_by text not null default 'code' check (set_by in ('code', 'member')),
-      unique (bill_id, due_on)
+      unique (bill_id, scheduled_on)
     )`.execute(db)
     await sql`create index cycle_transaction_idx on cycle (transaction_id)`.execute(db)
   },

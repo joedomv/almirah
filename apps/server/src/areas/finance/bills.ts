@@ -39,7 +39,7 @@ export function nextDue(date: string, { every, every_days }: Schedule): string {
 
 /** A Bill's first Cycle, due on `dueOn`, expecting its amount. */
 export async function firstCycle(write: Writer<Tables>, bill: { id: string; expected_minor: number }, dueOn: string) {
-  await write.insert('cycle', { id: newId(), bill_id: bill.id, due_on: dueOn, expected_minor: bill.expected_minor, status: 'open', transaction_id: null })
+  await write.insert('cycle', { id: newId(), bill_id: bill.id, due_on: dueOn, scheduled_on: dueOn, expected_minor: bill.expected_minor, status: 'open', transaction_id: null })
 }
 
 /** CAT-24: a payment counts for a Cycle within five days of its due date. */
@@ -63,7 +63,7 @@ export async function payable(write: Writer<Tables>, t: Pick<Tables['transaction
     .selectFrom('cycle')
     .innerJoin('bill', 'bill.id', 'cycle.bill_id')
     .innerJoin('account', 'account.id', 'bill.account_id')
-    .select(['cycle.id', 'cycle.due_on', 'cycle.expected_minor', 'bill.name', 'bill.kind', 'bill.fixed', 'bill.payee_id', 'bill.instruction', 'bill.account_id', 'account.owner_id', 'account.private'])
+    .select(['cycle.id', 'cycle.due_on', 'cycle.expected_minor', 'bill.id as bill_id', 'bill.name', 'bill.kind', 'bill.fixed', 'bill.payee_id', 'bill.instruction', 'bill.account_id'])
     .where('bill.status', '=', 'confirmed')
     .where('bill.account_id', 'in', into ? [t.account_id, into] : [t.account_id])
     .where('cycle.status', '=', 'open')
@@ -74,14 +74,37 @@ export async function payable(write: Writer<Tables>, t: Pick<Tables['transaction
     .execute()
   if (!open.length) return []
   const instructions = await instructionsOf(write, t.id)
-  const from = await write.selectFrom('account').select(['owner_id', 'private']).where('id', '=', t.account_id).executeTakeFirstOrThrow()
   const debitHere = (cycle: { account_id: string }) => cycle.account_id === t.account_id && t.direction === 'debit'
-  return open.filter((cycle) => {
+  const fits = open.filter((cycle) => {
     if (cycle.kind === 'interest') return debitHere(cycle) && !transfer
     if (cycle.kind === 'payee') return debitHere(cycle) && ((cycle.payee_id !== null && cycle.payee_id === t.payee_id) || (cycle.instruction !== null && instructions.includes(cycle.instruction))) && amountFits(t.amount_minor, cycle)
-    const intoIt = cycle.account_id === t.account_id ? t.direction === 'credit' : into === cycle.account_id && covers(from, cycle)
+    const intoIt = cycle.account_id === t.account_id ? t.direction === 'credit' : into === cycle.account_id
     return intoIt && amountFits(t.amount_minor, cycle)
   })
+  const allowed = await Promise.all(fits.map((cycle) => mayPay(write, cycle.bill_id, t.id)))
+  return fits.filter((_, i) => allowed[i])
+}
+
+/**
+ * ADR 0014: a payment may mark a Cycle paid only when everyone who sees the Bill sees every leg of the payment: the
+ * Transaction, and for a Transfer, each Transfer it is a side of (seen only by who sees its debit, its credit and the Account
+ * it went into), whether this Viewer sees that Transfer or not. Otherwise the Cycle stays as it is, for everyone. The one rule
+ * for matching, a Member's link and Review.
+ */
+export async function mayPay(write: Writer<Tables>, billId: string, transactionId: string) {
+  const transfers = await write.linked('transfer', ['debit_id', 'credit_id'], transactionId)
+  return write.alsoSeen('bill', billId, [{ table: 'transaction', id: transactionId }, ...transfers.map((id) => ({ table: 'transfer' as const, id }))])
+}
+
+/**
+ * ADR 0014: Cycles paid by a payment that some who see their Bill can no longer see (an Account made Private, or given to
+ * another Owner) open again, for code to match afresh. Paid with no payment is a Member's own word, and stays.
+ */
+export async function rechecked(write: Writer<Tables>) {
+  const paid = await write.selectFrom('cycle').select(['id', 'bill_id', 'transaction_id']).where('status', '=', 'paid').where('transaction_id', 'is not', null).execute()
+  for (const cycle of paid) {
+    if (cycle.transaction_id && !(await mayPay(write, cycle.bill_id, cycle.transaction_id))) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null, set_by: 'code' })
+  }
 }
 
 /**
@@ -110,32 +133,19 @@ export async function payableCycles(write: Writer<Tables>, transactionId: string
   return t ? (await payable(write, t)).map((cycle) => ({ id: cycle.id, bill: cycle.name, dueOn: cycle.due_on, expectedMinor: cycle.expected_minor })) : []
 }
 
-/** An Account's Owner and Private, as seeing it needs. */
-type Seen = { owner_id: string | null; private: number }
-
-/**
- * Whether everyone who sees a Bill's Account sees the Account a payment came from, so marking a Cycle paid tells nobody of a
- * payment they cannot see (ADR 0003): a shared Account, or the Bill's own Owner's Private one when the Bill is Private too.
- */
-export const covers = (paidFrom: Seen, billAccount: Seen) => paidFrom.private === 0 || (billAccount.private === 1 && billAccount.owner_id === paidFrom.owner_id)
+/** Why a Member cannot link a payment to a Cycle (ADR 0014). */
+export const NOT_SEEN_BY_ALL = 'Some who see this Bill cannot see that payment, or an Account it went through, so it cannot be shown paying it.'
 
 /**
  * CAT-26: a Member marks a Cycle paid, by a Transaction or by none, skips it, or opens it again. Code never changes it after.
  * Undefined when the Viewer sees no such Cycle; a string says why not.
  */
 export async function settleCycle(write: Writer<Tables>, cycleId: string, status: 'paid' | 'skipped' | 'open', transactionId: string | null): Promise<string | undefined | true> {
-  const cycle = await write
-    .selectFrom('cycle')
-    .innerJoin('bill', 'bill.id', 'cycle.bill_id')
-    .innerJoin('account', 'account.id', 'bill.account_id')
-    .select(['cycle.id', 'account.owner_id', 'account.private'])
-    .where('cycle.id', '=', cycleId)
-    .executeTakeFirst()
+  const cycle = await write.selectFrom('cycle').select(['id', 'bill_id']).where('id', '=', cycleId).executeTakeFirst()
   if (!cycle) return undefined
   if (transactionId !== null) {
-    const paidFrom = await write.selectFrom('transaction').innerJoin('account', 'account.id', 'transaction.account_id').select(['account.owner_id', 'account.private']).where('transaction.id', '=', transactionId).executeTakeFirst()
-    if (!paidFrom) return 'There is no Transaction with that id.'
-    if (!covers(paidFrom, cycle)) return 'A payment from a Private Account can only pay a Bill of that Account\'s Owner that is Private too.'
+    if (!(await write.selectFrom('transaction').select('id').where('id', '=', transactionId).executeTakeFirst())) return 'There is no Transaction with that id.'
+    if (!(await mayPay(write, cycle.bill_id, transactionId))) return NOT_SEEN_BY_ALL
     // What code had marked paid by it is not, now that a Member says which Cycle it paid.
     for (const other of await write.selectFrom('cycle').select('id').where('transaction_id', '=', transactionId).where('set_by', '=', 'code').execute()) {
       await write.update('cycle', other.id, { status: 'open', transaction_id: null })

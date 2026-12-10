@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { iciciCardDebit } from './parsers/icici-card-debit.ts'
+import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { iciciSiPaid } from './parsers/icici-si-paid.ts'
 import { iciciSiUpcoming } from './parsers/icici-si-upcoming.ts'
 import { capturing } from './proposed.ts'
@@ -368,4 +369,56 @@ test('Home asks for the Bills of a scope of Persons: only their Accounts\' (APP-
   expect(await scoped(s.ashaPerson)).toEqual(['Made-up Asha phone'])
   expect(await scoped(s.raviPerson)).toEqual([])
   expect((await bills(s)).map((b) => b.name)).toEqual(['Made-up Asha phone', 'Made-up family rent'])
+})
+
+/** The Almirah's card, with its own Bill confirmed, due on the 20th (CAT-20). */
+async function cardBill(s: World) {
+  const cardId = await card(s)
+  await daily(s)
+  const bill = (await suggestions(s)).find((b) => b.kind === 'card')!
+  await confirm(s, bill.id, { dueOn: '2026-12-20' })
+  return { cardId, billId: bill.id }
+}
+
+/** A card bill paid from an Asha's HDFC account ending 9917: her savings' debit, and the card's own "payment received" alert. */
+async function paysCard(s: World, amountMinor = 2_875_040) {
+  await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor, date: '2026-12-19', description: 'MADE-UP CARD PAYMENT' })
+  await captured(s, { institution: 'ICICI Bank', identifier: { type: 'card', value: '5521' }, direction: 'credit', amountMinor, date: '2026-12-19', description: null }, iciciCardPayment.kind)
+}
+
+const cycleOf = async (s: World, billId: string, as = s.signedIn) => (await bills(s, as)).find((b) => b.id === billId)?.cycles[0]
+
+test('a shared card Bill is not marked paid by a Transfer whose other leg is a Private Account, by its credit leg either, for anyone (ADR 0014, review finding 1)', async () => {
+  const s = await startWithAlerts()
+  const { billId } = await cardBill(s)
+  await identified(s, 'savings', '9917', { ownerId: s.ashaPerson, private: true })
+  await paysCard(s)
+  expect(await cycleOf(s, billId)).toMatchObject({ status: 'upcoming', transactionId: null })
+  expect(await cycleOf(s, billId, s.asRavi)).toMatchObject({ status: 'upcoming', transactionId: null })
+})
+
+test('a Full Member cannot link a payment from an Account a Limited Member cannot see to that Member\'s Bill (ADR 0014, review finding 1)', async () => {
+  const s = await startWithAlerts()
+  const { accountId } = await shared(s)
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  const { member } = await s.get<{ member: { personId: string } }>('/api/me', asKavi)
+  const kavis = await account(s, { name: 'Made-up pocket money', kind: 'cash', ownerId: member.personId })
+  await added(s, kavis, { name: 'Made-up phone' })
+  const [bill] = (await bills(s)).filter((b) => b.name === 'Made-up phone')
+  const { transactions } = await s.get<{ transactions: { id: string }[] }>(`/api/finance/transactions?accountId=${accountId}`)
+  expect((await patchCycle(s, bill!.cycles[0]!.id, { status: 'paid', transactionId: transactions[0]!.id })).status).toBe(400)
+})
+
+test('an Account made Private after it paid a shared Bill: the Cycle opens again; one a Member marked paid with no payment stays (ADR 0014, review finding 2)', async () => {
+  const s = await startWithAlerts()
+  const { billId } = await cardBill(s)
+  const savings = await identified(s, 'savings', '9917', { ownerId: s.ashaPerson })
+  const by = await added(s, savings, { name: 'Made-up said paid', dueOn: '2026-12-21' })
+  await patchCycle(s, (await cycleOf(s, by))!.id, { status: 'paid' })
+  await paysCard(s)
+  expect(await cycleOf(s, billId)).toMatchObject({ status: 'paid' })
+  expect((await s.app.request(`/api/finance/accounts/${savings}`, s.signedIn(json('PATCH', { private: true })))).status).toBe(200)
+  expect(await cycleOf(s, billId, s.asRavi)).toMatchObject({ status: 'upcoming', transactionId: null })
+  expect(await cycleOf(s, billId)).toMatchObject({ status: 'upcoming', transactionId: null })
+  expect(await cycleOf(s, by)).toMatchObject({ status: 'paid' })
 })

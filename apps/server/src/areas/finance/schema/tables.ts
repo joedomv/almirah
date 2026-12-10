@@ -108,6 +108,8 @@ export interface FinanceTables {
     id: string
     bill_id: string
     due_on: string
+    /** The day its Bill's schedule gives it, counted from the Bill's first due date; `due_on` differs once a notice moves it (CAT-23). */
+    scheduled_on: string
     expected_minor: number
     status: 'open' | 'paid' | 'skipped'
     transaction_id: string | null
@@ -178,5 +180,5 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // Bills reach nobody who cannot see it, nor does any count of them.
   bill: { inherits: 'account', via: 'account_id', example: { kind: 'payee', name: 'Made-up bill', every: 'month', expected_minor: 49_900, fixed: 1, status: 'confirmed' } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
-  cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
+  cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }
