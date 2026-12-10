@@ -3,6 +3,11 @@ import type { AccountKind, IdentifierType } from '../schema/tables.ts'
 export interface Identifier {
   type: IdentifierType
   value: string
+  /**
+   * The alert shows only these last digits, fewer than an identifier has (ICICI's `XX123`): they may end any of several
+   * identifiers, so a Member picks the Account, and the digits are remembered on it (TXN-3, TXN-9).
+   */
+  partial?: true
 }
 
 /** What Finance reads from an alert: the fields of a Capture of a `finance.alert.*` kind (CAP-17). */

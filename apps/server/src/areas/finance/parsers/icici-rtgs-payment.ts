@@ -2,15 +2,18 @@ import type { Rule } from '../../../core/core.ts'
 import { dated, minorUnits, type AlertFields } from './alert.ts'
 import { ICICI } from './banks.ts'
 
-// The real wording, as noted from the owner's inbox; every amount, payee, date, time, account and transaction id here is made up.
-const alert = (amount: string, payee: string, date: string, id: string) =>
-  `You have made an online RTGS payment of Rs. ${amount} towards ${payee} on ${date} at 01:53 a.m. from your ICICI Bank Savings Account XXXX1234. The Transaction ID is ${id}.`
+// The real wording and layout, seen in the owner's inbox; every amount, payee, date, time, account and transaction id here is made up.
+const message = (amount: string, payee: string, date: string, account: string, id: string) =>
+  `Dear Customer, You have made an online RTGS payment of Rs. ${amount} towards ${payee} on ${date} at 01:53 a.m. from your ICICI Bank Savings Account XXXX${account}. The Transaction ID is ${id}. If you have not initiated this request, please call our Customer Care. Never share your card number, OTP, CVV, user ID, password, etc. with anyone, even if the person claims to be from ICICI Bank. Bank employees will never ask you for these details.`
+
+// Gmail's plain text: the message, then the sign-off in a cell of its own.
+const alert = (...parts: Parameters<typeof message>) => `| |\n\n| |\n| ${message(...parts)} |\n| |\n| Sincerely, Team ICICI Bank |`
 
 const SUBJECT = 'RTGS transaction through ICICI Bank iMobile.'
 
-const fields = (amountMinor: number, description: string, date: string, reference: string): AlertFields => ({
+const fields = (amountMinor: number, description: string, date: string, account: string, reference: string): AlertFields => ({
   institution: 'ICICI Bank',
-  identifier: { type: 'account', value: '1234' },
+  identifier: { type: 'account', value: account },
   accountKind: 'savings',
   direction: 'debit',
   amountMinor,
@@ -27,11 +30,11 @@ export const iciciRtgsPayment: Rule<AlertFields> = {
   from: ICICI,
   pattern: new RegExp(
     [
-      String.raw`^(?:Dear Customer, )?You have made an online RTGS payment of Rs\.? ?(?<amount>[\d,.]{1,20}) towards (?<description>[^©]{1,100}?) `,
+      String.raw`^Dear Customer, You have made an online RTGS payment of Rs\.? ?(?<amount>[\d,.]{1,20}) towards (?<description>[^©]{1,100}?) `,
       String.raw`on (?<month>[A-Za-z]{3}) (?<day>\d{1,2}), (?<year>\d{4}) at \d{1,2}:\d{2} [ap]\.m\. from your ICICI Bank Savings Account X{0,12}(?<account>\d{4})\. `,
-      String.raw`The Transaction ID is (?<reference>\w{1,40})\.`,
-      // shortcut: only the start of this alert was noted from a real mail, so what follows is any short text; write it out once a whole one is seen.
-      String.raw`(?: [^©]{0,600})?$`,
+      String.raw`The Transaction ID is (?<reference>\w{1,40})\. If you have not initiated this request, please call our Customer Care\. `,
+      String.raw`Never share your card number, OTP, CVV, user ID, password, etc\. with anyone, even if the person claims to be from ICICI Bank\. `,
+      String.raw`Bank employees will never ask you for these details\. Sincerely, Team ICICI Bank$`,
     ].join(''),
   ),
   fields: (g) => ({
@@ -49,22 +52,28 @@ export const iciciRtgsPayment: Rule<AlertFields> = {
     {
       from: 'ICICI Bank <customernotification@icici.bank.in>',
       subject: SUBJECT,
-      text: alert('5,00,000.00', 'SAMPLE BUILDERS', 'Aug 06, 2026', 'ICICR52026080600000123'),
-      fields: fields(50_000_000, 'SAMPLE BUILDERS', '2026-08-06', 'ICICR52026080600000123'),
+      text: alert('5,00,000.00', 'SAMPLE NAME', 'Aug 06, 2026', '1234', 'ICICR12026080600000001'),
+      fields: fields(50_000_000, 'SAMPLE NAME', '2026-08-06', '1234', 'ICICR12026080600000001'),
     },
     {
-      // With a greeting and a closing the owner's note did not record: what follows the transaction id is not read.
-      from: 'customernotification@icici.bank.in',
+      // A payee with a full stop in its name, a day of one digit, and the time after noon.
+      from: 'customernotification@icicibank.com',
       subject: SUBJECT,
-      text: `Dear Customer,\n\n${alert('2,15,000.00', 'RAVI KUMAR', 'Dec 01, 2026', 'ICICR52026120100000456')} Please call 1800 1080 if you have not made this payment.\n\nSincerely,\nTeam ICICI Bank`,
-      fields: fields(21_500_000, 'RAVI KUMAR', '2026-12-01', 'ICICR52026120100000456'),
+      text: alert('2,15,000.50', 'SAMPLE BUILDERS PVT. LTD', 'Dec 1, 2026', '5678', 'ICICR52026120100000456').replace('01:53 a.m.', '11:20 p.m.'),
+      fields: fields(21_500_050, 'SAMPLE BUILDERS PVT. LTD', '2026-12-01', '5678', 'ICICR52026120100000456'),
     },
   ],
   mustNotRead: [
     {
       from: 'customernotification@icici.bank.in',
       subject: 'Your payments in iMobile',
-      text: `Dear Customer, your recent payment: ${alert('5,00,000.00', 'SAMPLE BUILDERS', 'Aug 06, 2026', 'ICICR52026080600000123')}`,
+      text: `Dear Customer, your recent payment: ${alert('5,00,000.00', 'SAMPLE NAME', 'Aug 06, 2026', '1234', 'ICICR12026080600000001')}`,
+    },
+    {
+      // The alert copied with a line after it, as a reminder or a statement might: not the alert's own body.
+      from: 'customernotification@icici.bank.in',
+      subject: SUBJECT,
+      text: `${alert('5,00,000.00', 'SAMPLE NAME', 'Aug 06, 2026', '1234', 'ICICR12026080600000001')}\n\nThis is a copy for your records.`,
     },
   ],
 }
