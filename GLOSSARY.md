@@ -68,9 +68,13 @@ _Avoid_: Function, plugin, action
 A Member's questions to Ask and its answers, with the records each answer linked. Held for that Member alone: no Guardian or other Member sees it, or that it exists.
 _Avoid_: Chat, thread, session
 
-**Handle**:
-What stands for a person's name in what a model is sent, such as "Person A" for a Person or "Payee B" for a Payee who may be a person. The answer the Member reads has the names back.
-_Avoid_: Alias (a Payee's raw name), pseudonym, placeholder
+**Stand-in**:
+What stands for a person's name in what a model is sent, such as "Person A" for a Person or "Payee B" for a Payee who may be a person. Each stands for one record, so two Persons with one name have two. The answer the Member reads has the names back.
+_Avoid_: Handle, alias (a Payee's raw name), pseudonym, placeholder
+
+**Figure**:
+A number in an Ask answer: an amount, a count, a percentage or a date. Only a figure a tool result declared, as the server wrote it, may be shown.
+_Avoid_: Number, value, stat
 
 ## Areas
 

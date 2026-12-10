@@ -17,14 +17,14 @@ Members ask questions about the family's money in plain language. The AI must ne
   - Spending tools apply the scope to Spender. Balance, net-worth and holdings tools apply it to Owner, and Almirah-owned Accounts appear only in the Almirah scope.
   - Every call runs as the asking Member's Viewer through the shared data-access layer (ADR 0004).
   - An Almirah-scope total that excludes hidden records is labelled "as visible to you".
-- **Tools do the maths.** Totals, XIRR and ratios are computed in code, and every number in an answer must come from a tool result.
+- **Tools do the maths.** Totals, XIRR and ratios are computed in code. Each result declares its figures by kind (amounts with sign and currency, written by the server as the Member reads them; counts; percentages a tool computed; dates), and an answer is shown only if every figure in it is a declared one of its kind. Digits in names authorise nothing, and numbers with scale words or in words are never shown (amended in #60 after review).
 - **Citations:** answers link to the Transactions, Accounts and Bills they used, and a "how I got this" panel shows the tool calls.
 - **What leaves the server:**
   - **Sent:** the question, plus tool results with identifiers masked ("ICICI ••12").
   - **Never sent:** account or card numbers, PAN, raw emails, PDFs, PDF passwords.
 
   Each Member can turn AI off.
-- **Chat history:** Private to its Member, who can delete it.
+- **Chat history:** Private to its Member, who can delete it from the live database; backup Snapshots made before keep it until they age out (amended in #60).
 - **A model per job.** Each job (Ask, Discovery, Parse fallback, later Health and insights) has its own `provider:model` setting, and cloud and local models can be mixed.
   - A job can be marked local-only. Falling back from local to cloud is opt-in per job.
   - Changing a job's model first runs that job's eval against a synthetic Almirah.
