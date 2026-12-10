@@ -117,7 +117,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
-    .route('/api/status', statusRoutes({ core, jobs, version }))
+    .route('/api/status', statusRoutes({ core, jobs, backups, version }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 

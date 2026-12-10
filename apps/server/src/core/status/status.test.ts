@@ -38,3 +38,22 @@ test('a job that fails five times appears in Status as failed, in words the serv
   expect(JSON.stringify(status)).not.toContain('4321')
   expect(JSON.stringify(status)).not.toContain('alerts@example.test')
 })
+
+test('Status is a Full Member\'s: no session gets 401, a Limited Member 403 (APP-15, HH-32)', async () => {
+  const s = await startSignedIn()
+  const kavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  expect((await s.app.request('/api/status')).status).toBe(401)
+  expect((await s.app.request('/api/status', kavi())).status).toBe(403)
+})
+
+test('Status shows each target\'s last Snapshot and Document copy, and each Member\'s Gmail connection as Sources does (OPS-35)', async () => {
+  const s = await startSignedIn()
+  await s.db.insertInto('backup_target').values({ id: 't1', name: 'Made-up USB disk', folder: 'almirah', added_at: 0, last_snapshot_at: 1_000, last_copy_at: 2_000 }).execute()
+  const person = await s.db.selectFrom('person').select('id').executeTakeFirstOrThrow()
+  await s.db.insertInto('gmail_connection').values({ id: 'g1', person_id: person.id, address: 'made-up@example.test', status: 'rejected', connected_at: 0, rejected_at: 5 }).execute()
+  const status = await statusOf(s)
+  expect(status.targets).toEqual([{ name: 'Made-up USB disk', lastSnapshotAt: 1_000, lastCopyAt: 2_000, failingSince: null, failing: false }])
+  const sources: { connections: Status['connections'] } = await (await s.app.request('/api/sources/gmail', s.signedIn())).json()
+  expect(status.connections).toEqual(sources.connections.map(({ name, address, status }) => ({ name, address, status })))
+  expect(status.connections).toMatchObject([{ address: 'made-up@example.test', status: 'rejected' }])
+})
