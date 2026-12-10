@@ -83,3 +83,9 @@ export const downloadFile: ((url: string) => void) | null = (url) => {
   link.href = url
   link.click()
 }
+
+/**
+ * CAT-27, CAT-28: the web app schedules no reminders. Due and overdue Cycles are in Notifications; Web Push needs a push
+ * service, which v1 does not have (ARCHITECTURE, "Not in v1").
+ */
+export const scheduleReminders = async (_reminders: readonly { id: string; on: string; title: string; body: string }[]): Promise<void> => {}

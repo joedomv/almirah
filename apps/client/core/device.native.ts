@@ -2,6 +2,7 @@ import { expoClient } from '@better-auth/expo/client'
 import { twoFactorClient } from 'better-auth/client/plugins'
 import { createAuthClient } from 'better-auth/react'
 import * as DocumentPicker from 'expo-document-picker'
+import * as Notifications from 'expo-notifications'
 import { File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
 import { Share } from 'react-native'
@@ -70,3 +71,24 @@ export const onDroppedFile = (_take: unknown): (() => void) => () => {}
 // shortcut: the iOS app cannot download a Document's file yet; it needs the Keychain session on a file download
 // (expo-file-system). Add it with pinned Documents (APP-21).
 export const downloadFile: ((url: string) => void) | null = null
+
+// iOS keeps at most 64 pending local notifications for an app: the earliest are kept.
+const MOST_REMINDERS = 60
+
+/**
+ * CAT-27: replaces the local notifications this app scheduled with these, each at 9 in the morning of its day, on this
+ * device's clock. Nothing leaves the phone: no push service is involved. Asks for permission once; refused, it does nothing.
+ */
+export const scheduleReminders = async (reminders: readonly { id: string; on: string; title: string; body: string }[]): Promise<void> => {
+  const { granted } = (await Notifications.getPermissionsAsync()).granted ? { granted: true } : await Notifications.requestPermissionsAsync()
+  if (!granted) return
+  await Notifications.cancelAllScheduledNotificationsAsync()
+  for (const reminder of [...reminders].sort((a, b) => a.on.localeCompare(b.on)).slice(0, MOST_REMINDERS)) {
+    const [year, month, day] = reminder.on.split('-').map(Number)
+    await Notifications.scheduleNotificationAsync({
+      identifier: reminder.id,
+      content: { title: reminder.title, body: reminder.body },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(year!, month! - 1, day!, 9) },
+    })
+  }
+}

@@ -227,15 +227,20 @@ test('with no Account to count, the card says so', async () => {
   expect(await screen.findByText('No Accounts with a balance yet.')).toBeTruthy()
 })
 
-test("the card's figures follow Home's scope: for a Person, their Accounts and what they spent; this month is the server's (APP-8, findings 11, 13)", async () => {
+test("the card's figures follow Home's scope: for a Person, their Accounts, what they spent and their Bills due; this month is the server's (APP-8, APP-9, findings 11, 13)", async () => {
   const asked: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     asked.push(`${url.pathname}${url.search}`)
     if (url.pathname === '/api/finance/net-worth') return Response.json({ totals: [{ currency: 'INR', amountMinor: 2_000 }], asVisibleToYou: false })
+    // One Cycle overdue and one paid, on a confirmed Bill; one due on a suggestion, which is no Bill yet (CAT-19, CAT-25).
+    const cycles = [{ status: 'overdue' }, { status: 'paid' }]
+    if (url.pathname === '/api/finance/bills') return Response.json({ today: '2026-12-10', bills: [{ status: 'confirmed', cycles }, { status: 'suggested', cycles: [{ status: 'due' }] }] })
     return Response.json({ month: '2026-12', from: '2026-12-01', to: '2026-12-31', currency: 'INR', totalMinor: 45_000, groups: [], unconverted: [], asVisibleToYou: false })
   })
   show(<FinanceCard personId="p2" />)
   expect(await screen.findByText('Spent this month: INR 450.00')).toBeTruthy()
-  expect(asked.sort()).toEqual(['/api/finance/net-worth?persons=p2', '/api/finance/spending?by=account&persons=p2'])
+  expect(await screen.findByText('1 Bill due')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Bills' }).getAttribute('href')).toBe('/bills')
+  expect(asked.sort()).toEqual(['/api/finance/bills?persons=p2', '/api/finance/net-worth?persons=p2', '/api/finance/spending?by=account&persons=p2'])
 })

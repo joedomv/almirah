@@ -14,6 +14,8 @@ interface Loaded {
   /** CAT-10: the Transaction whose Category was suggested, and the list. */
   transaction?: { payee: string | null; category: { id: string; name: string } | null }
   categories?: Category[]
+  /** CAT-24: the Cycles a payment could pay. */
+  cycles?: { id: string; bill: string; dueOn: string; expectedMinor: number }[]
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -24,6 +26,7 @@ const picking: Record<string, { ask: string; save: string }> = {
   'finance.duplicate': { ask: 'Which payment is it?', save: 'Save which payment it is' },
   'finance.transfer': { ask: 'Which is its other side?', save: 'Save its other side' },
   'finance.refund': { ask: 'Which purchase does it refund?', save: 'Save what it refunds' },
+  'finance.bill-payment': { ask: 'Which Bill did it pay?', save: 'Save which Bill it paid' },
 }
 
 /** What each kind asks (TXN-8, TXN-9, TXN-12, TXN-18, TXN-22). */
@@ -33,6 +36,7 @@ const questions: Record<string, string> = {
   'finance.duplicate': 'It may be a payment that is already recorded. Which is it?',
   'finance.transfer': 'It may be one side of a Transfer between two of your Accounts. Which is the other side?',
   'finance.refund': 'It comes from someone this Account has paid, but it is more than was paid, or long after. Does it refund one of these?',
+  'finance.bill-payment': 'It could pay more than one Bill. Which did it pay?',
   'finance.unreadable': 'Its amount or date could not be read, so it cannot become a Transaction.',
 }
 
@@ -80,6 +84,8 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
   const duplicate = kind === 'finance.duplicate'
   const transfer = kind === 'finance.transfer'
   const refund = kind === 'finance.refund'
+  const billPayment = kind === 'finance.bill-payment'
+  const cycles = (loaded.cycles ?? []).map((cycle) => ({ value: cycle.id, label: `${cycle.bill}, due ${cycle.dueOn}, ${money(cycle.expectedMinor, fields.currency)}` }))
   const transactions = loaded.candidates.map((t) => ({ value: t.id, label: `${t.accountName ? `${t.accountName}: ` : ''}${t.date}. ${t.description ?? 'No description'}. ${money(t.amountMinor, t.currency)}` }))
   const accounts = loaded.accounts.map((account) => ({ value: account.id, label: account.name }))
   // A Transfer's other side is a Transaction, or for a payment its counterparty recognises, the Account it went into (TXN-19).
@@ -89,13 +95,16 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
       ? [...transactions, ...accounts, { value: OWN, label: 'Not a Transfer' }]
       : refund
         ? [...transactions, { value: OWN, label: 'Not a refund' }]
-        : accounts
+        : billPayment
+          ? [...cycles, { value: OWN, label: 'None of these' }]
+          : accounts
   const decide = () =>
     submit(async () => {
       if (choice === undefined) return kind in picking ? 'Choose which it is.' : 'Choose an Account.'
       // A suspected duplicate is about one Account already: the server knows which (TXN-12).
       const isAccount = accounts.some((account) => account.value === choice)
-      const json = !isAccount ? { transactionId: choice === OWN ? null : choice } : { accountId: choice }
+      const picked = choice === OWN ? null : choice
+      const json = billPayment ? { cycleId: picked } : !isAccount ? { transactionId: picked } : { accountId: choice }
       const res = await api().api.finance.review[':id'].$post({ param: { id: item.id }, json })
       if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
       onDecided()

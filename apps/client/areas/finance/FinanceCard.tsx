@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api } from '../../core/api'
 import { AsVisibleToYou, Body, Problem, size, useNewest } from '../../core/ui'
+import { useBillsDue } from './Bills'
 import { money } from './money'
 
 interface NetWorth {
@@ -12,7 +13,7 @@ interface NetWorth {
 
 /**
  * Finance's summary card on Home (APP-9).
- * shortcut: net worth is one total for each currency until exchange rates (#57); Bills due arrive with their ticket.
+ * shortcut: net worth is one total for each currency until exchange rates (#57).
  */
 export function FinanceCard({ personId }: { personId?: string | undefined }) {
   const [worth, setWorth] = useState<NetWorth>()
@@ -20,6 +21,7 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
   const [problem, setProblem] = useState<string | null>(null)
   const newestWorth = useNewest()
   const newestSpent = useNewest()
+  const due = useBillsDue(personId)
   useEffect(() => {
     // Another scope: the last one's figures go at once, and only this one's are shown (APP-8).
     setSpent(undefined)
@@ -60,12 +62,16 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
       <AsVisibleToYou when={worth?.asVisibleToYou === true} />
       {spent && <Body>{`Spent this month: ${money(spent.totalMinor, spent.currency)}`}</Body>}
       <AsVisibleToYou when={spent?.asVisibleToYou === true} />
+      {due !== undefined && <Body>{due === 1 ? '1 Bill due' : `${due} Bills due`}</Body>}
       <Problem>{problem}</Problem>
       <Link href="/manage/accounts" accessibilityLabel="Accounts">
         <Body>Accounts</Body>
       </Link>
       <Link href="/spending" accessibilityLabel="Spending">
         <Body>Spending</Body>
+      </Link>
+      <Link href="/bills" accessibilityLabel="Bills">
+        <Body>Bills</Body>
       </Link>
     </View>
   )
