@@ -303,3 +303,14 @@ test('a refund of a payment still waiting on "Is this a Transfer?" waits with it
   ]))
   expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 0 })
 })
+
+test('an other asset\'s value below zero is refused, and so is an Overdraft loan\'s limit and owed whose surplus could not be kept exactly (TXN-36, TXN-39, review finding 12)', async () => {
+  const s = await start()
+  const add = async (kind: string) => {
+    const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: `Made-up ${kind}`, kind, ownerId: s.ashaPerson, currency: 'INR' })))).json()
+    return added.id
+  }
+  const values = (id: string, body: unknown) => s.app.request(`/api/finance/accounts/${id}/snapshots`, s.signedIn(jsonInit('POST', body)))
+  expect((await values(await add('other_asset'), { onDate: '2026-12-01', amountMinor: -1 })).status).toBe(400)
+  expect((await values(await add('overdraft_loan'), { onDate: '2026-12-01', amountMinor: -1, limitMinor: Number.MAX_SAFE_INTEGER })).status).toBe(400)
+})

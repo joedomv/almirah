@@ -390,6 +390,9 @@ export function routes(core: Core) {
         const account = await c.var.scoped.selectFrom('account').select('kind').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
         if (limitMinor !== undefined && account.kind !== 'overdraft_loan') return c.json({ error: 'Only an Overdraft loan has a limit.' }, 400)
+        // Review finding 12: an asset valued by hand is worth nothing or more; a surplus is kept only when it is exact.
+        if (account.kind === 'other_asset' && amountMinor < 0) return c.json({ error: 'A value cannot be below zero.' }, 400)
+        if (limitMinor !== undefined && !Number.isSafeInteger(limitMinor - amountMinor)) return c.json({ error: 'The limit less what is owed is too large to keep exactly.' }, 400)
         const id = newId()
         const result = await written(c.var.scoped, {}, () =>
           c.var.scoped.transaction(
