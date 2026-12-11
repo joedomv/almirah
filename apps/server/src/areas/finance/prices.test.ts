@@ -45,9 +45,9 @@ async function start(at = '2026-12-10T06:30:00Z') {
   const ravi = await personOf(asRavi)
 
   /** An Account, with a Balance snapshot when `balanceMinor` is given. */
-  const account = async ({ owner = null as string | null, isPrivate = false, kind = 'investment', currency = 'INR', name = 'Made-up demat', balance }: { owner?: string | null; isPrivate?: boolean; kind?: string; currency?: string; name?: string; balance?: [day: string, minor: number] } = {}) => {
+  const account = async ({ owner = null as string | null, isPrivate = false, kind = 'investment', currency = 'INR', name = 'Made-up demat', balance, inTotals = true }: { owner?: string | null; isPrivate?: boolean; kind?: string; currency?: string; name?: string; balance?: [day: string, minor: number]; inTotals?: boolean } = {}) => {
     const id = newId()
-    await finance.insertInto('account').values({ id, name, kind, institution: null, currency, owner_id: owner, private: isPrivate ? 1 : 0, in_totals: 1, proposed_for: null }).execute()
+    await finance.insertInto('account').values({ id, name, kind, institution: null, currency, owner_id: owner, private: isPrivate ? 1 : 0, in_totals: inTotals ? 1 : 0, proposed_for: null }).execute()
     if (balance) await snapshot(id, ...balance)
     return id
   }
@@ -488,4 +488,20 @@ test('with BSE failing, as it does from Node today, an Instrument only BSE lists
     { name: 'MADE-UP BSE ONLY LIMITED', valueMinor: 40_00, valuedOn: '2026-11-30', tag: 'from-statement' },
     { name: 'MADE-UP INE9MU101018', valueMinor: 100_00, tag: null },
   ])
+})
+
+test('"As visible to you" is said only when an Account that would be in this very total is hidden: not for another Person\'s scope, nor for one left out of totals; a Limited Member always gets it (HLD-21, review finding 4)', async () => {
+  const s = await start()
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  await s.account({ owner: s.ravi, kind: 'savings', name: 'Made-up Ravi', balance: ['2026-12-01', 1_000_00] })
+  // Asha's Private other asset, left out of household totals.
+  await s.account({ owner: s.asha, kind: 'other_asset', name: 'Made-up gold', isPrivate: true, inTotals: false, balance: ['2026-12-01', 5_000_00] })
+  expect((await s.netWorth(s.asRavi)).asVisibleToYou).toBe(false)
+  // Now one in totals: it is in the Almirah's total, and in Asha's, never in Ravi's own.
+  await s.account({ owner: s.asha, kind: 'savings', name: 'Made-up private savings', isPrivate: true, balance: ['2026-12-01', 7_000_00] })
+  expect((await s.netWorth(s.asRavi)).asVisibleToYou).toBe(true)
+  expect((await s.netWorth(s.asRavi, `?persons=${s.ravi}`)).asVisibleToYou).toBe(false)
+  expect((await s.netWorth(s.asRavi, `?persons=${s.asha}`)).asVisibleToYou).toBe(true)
+  expect((await s.netWorth(s.signedIn)).asVisibleToYou).toBe(false)
+  expect((await s.netWorth(asKavi)).asVisibleToYou).toBe(true)
 })

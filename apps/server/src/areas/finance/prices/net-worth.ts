@@ -46,7 +46,8 @@ export async function netWorthOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
     currency: home,
     ...total,
     trend: day >= today ? [...trend, { day: today, valueMinor: total.totalMinor }] : trend,
-    asVisibleToYou: await scoped.hidesAny('account'),
+    // HLD-21: only a hidden Account that would be in this very total, of this scope and counted in totals, is said.
+    asVisibleToYou: await scoped.hidesAny('account', { in_totals: [1], ...(persons && { owner_id: persons }) }),
     // APP-31: whether the Viewer sees any Account at all, whatever the scope, so Home says how to begin until one exists.
     hasAccounts: seen.length > 0,
   }

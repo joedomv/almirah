@@ -111,9 +111,10 @@ export interface Limited<DB> {
 export interface Scoped<DB> extends Writer<DB> {
   /**
    * True when the table holds a record this Viewer cannot see: what "As visible to you" is shown for (APP-10).
-   * Always true for a Limited Member, so it never says whether anyone else has a record.
+   * Always true for a Limited Member, so it never says whether anyone else has a record. `matching` counts only records
+   * whose columns hold one of the values given, such as the Accounts that would be in one total (HLD-21).
    */
-  hidesAny(table: keyof DB & string): Promise<boolean>
+  hidesAny(table: keyof DB & string, matching?: Record<string, readonly unknown[]>): Promise<boolean>
   /** Several writes that happen together or not at all: if `run` throws, none of them is kept. */
   transaction<T>(run: (write: Writer<DB>) => Promise<T>): Promise<T>
 }
@@ -448,11 +449,16 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         viewer,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
         selectFrom: ((from: Any) => reader.selectFrom(from)) as Scoped<DB>['selectFrom'],
-        async hidesAny(table: string) {
+        async hidesAny(table: string, matching: Record<string, readonly unknown[]> = {}) {
           // A Limited Member sees only their own, so the answer is always yes: asking would tell them whether others have records.
           if (viewer.role === 'limited') return true
           // A record held for someone else is no record at all to this Viewer, so it is never counted as hidden.
-          const row = await db.selectFrom(table).select('id').where((eb) => eb.and([eb.not(visible(viewer, table)), eb.not(held(table))])).limit(1).executeTakeFirst()
+          const row = await db
+            .selectFrom(table)
+            .select('id')
+            .where((eb) => eb.and([eb.not(visible(viewer, table)), eb.not(held(table)), ...Object.entries(matching).map(([column, values]) => (values.length ? eb(`${table}.${column}`, 'in', values) : eb.lit(false)))]))
+            .limit(1)
+            .executeTakeFirst()
           return row !== undefined
         },
         alsoSeen: (table: string, id: string, others: readonly { table: string; id: string }[]) => transaction((write) => write.alsoSeen(table, id, others)),
