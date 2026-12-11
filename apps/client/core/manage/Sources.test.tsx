@@ -333,7 +333,7 @@ test('a Full Member sets the Tiingo key here, told what Tiingo learns; a Limited
   render(<Sources personId="p1" full />)
   await settled()
   expect(screen.getByRole('group', { name: 'Tiingo key' })).toBeTruthy()
-  expect(screen.getByText(/so Tiingo learns which US tickers are held/)).toBeTruthy()
+  expect(screen.getByText(/so Tiingo learns which US tickers are held, and that year/)).toBeTruthy()
   cleanup()
   server()
   render(<Sources personId="p2" full={false} />)

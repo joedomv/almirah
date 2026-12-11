@@ -100,7 +100,7 @@ test('the Tiingo key says what Tiingo learns from it, whether it is set, and is 
   const calls = server()
   render(<TiingoKey />)
   await settled()
-  expect(screen.getByText('Tiingo is asked for the price of each US share or fund the family holds, one ticker at a time, with this key, so Tiingo learns which US tickers are held. Every other price comes from whole public files, which say nothing about what is held. Without a key, US holdings are valued from their last statement.')).toBeTruthy()
+  expect(screen.getByText('Tiingo is asked for the prices of each US share or fund the family holds, one ticker at a time, with this key, from 1 January of the year it was first held: so Tiingo learns which US tickers are held, and that year. Every other price comes from whole public files fetched every day, which say nothing about what is held. Without a key, US holdings are valued from their last statement.')).toBeTruthy()
   expect(row('Tiingo key').getByText('Not set')).toBeTruthy()
   fireEvent.change(row('Tiingo key').getByLabelText('New Tiingo key'), { target: { value } })
   fireEvent.click(row('Tiingo key').getByRole('button', { name: 'Save Tiingo key' }))

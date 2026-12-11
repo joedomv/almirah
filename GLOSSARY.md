@@ -188,6 +188,10 @@ _Avoid_: Snapshot (that is a balance), import, batch
 A public source of prices or exchange rates the Almirah fetches each day, such as NSE's closing prices, AMFI's NAVs or RBI's USD/INR rate. Not family data, and not a Source: nothing in it is about the family.
 _Avoid_: Source (that is where family data comes from), price API
 
+**History window**:
+The fixed span of past days whose public price files the Almirah fetches: from 1 January of last year to today, whatever is held and since when, so no request says what the family holds. Earlier days have no price.
+_Avoid_: Backfill range, lookback
+
 **No current price**:
 A Holding's tag when its feed has no price for the most recent trading day. It keeps its last known value, marked old, and that value stays in totals, which say how many such Holdings they include.
 _Avoid_: Stale, out of date

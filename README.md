@@ -118,15 +118,15 @@ Choose one. Each says what to set in `.env`; `docker compose up -d` applies it.
 
 Nothing about the family leaves the server unless a line below says so. Each is the server's own request, and each can be turned off.
 
-- **Market data, once a day** (HLD-11). On unless `MARKET_DATA=off` in `.env`. Whole public files are fetched and filtered on the server, so these hosts learn that an Almirah fetched their file that day, and nothing about what it holds:
+- **Market data, once a day** (HLD-11). On unless `MARKET_DATA=off` in `.env`. Whole public files are fetched every day whether or not anything is held, and filtered on the server, so these hosts learn that an Almirah fetched their file that day, and nothing about what it holds:
   - `nsearchives.nseindia.com` and `www.bseindia.com`: each exchange's closing prices, one file per trading day;
     **BSE is currently unreadable from Node:** since 2026-12-11 its replies carry a header Node's HTTP parser refuses, so every BSE request fails and Notifications shows BSE as a failing feed. NSE and AMFI cover most holdings; an Instrument only BSE lists is valued from its statement and tagged "valued from statement".
   - `portal.amfiindia.com`: mutual fund NAVs, one report per day;
   - `npstrust.org.in`: NPS NAVs, the latest file;
-  - `www.rbi.org.in`, then `www.fbil.org.in` when RBI does not answer, then `www.ecb.europa.eu`: the USD/INR reference rate. FBIL allows no commercial use of its rates without its written permission; a family's own server is not commercial use.
+  - `www.rbi.org.in`, then `www.fbil.org.in` when RBI does not answer, then `www.ecb.europa.eu` (its whole-history archive): the USD/INR reference rate. FBIL allows no commercial use of its rates without its written permission; a family's own server is not commercial use.
 
-  Past days' files are fetched the same way when a Holding is dated earlier than the prices kept. A host is asked only while the family holds something it prices (the rates always).
-- **`api.tiingo.com`**, only once a Full Member sets a Tiingo key in Manage → Sources: the one feed asked per Instrument, so **Tiingo learns which US tickers the family holds**, with the key of the self-hoster's own free account. Without a key, US holdings are valued from their last statement.
+  Past days' files are fetched over a fixed window, from 1 January of last year, whatever is held and since when; a burst of them follows when a newly held Instrument is first priced, which says that something new is held, never what.
+- **`api.tiingo.com`**, only once a Full Member sets a Tiingo key in Manage → Sources: the one feed asked per Instrument, from 1 January of the year each was first held, so **Tiingo learns which US tickers the family holds, and those years**, with the key of the self-hoster's own free account. Without a key, US holdings are valued from their last statement.
 - **`api.github.com`**, only with `RELEASE_CHECK=on`: once a day, whether a newer release exists (OPS-30).
 - **Google**, once a Member connects Gmail; **a model provider**, once one's key is set in Manage → AI models (what is sent is in the spec, *Ask and AI*); **your backup targets**, encrypted.
 

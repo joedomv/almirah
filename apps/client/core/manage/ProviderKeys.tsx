@@ -52,7 +52,7 @@ export function TiingoKey() {
   return (
     <View style={{ gap: 8 }}>
       <Text accessibilityRole="header">US prices</Text>
-      <Text>Tiingo is asked for the price of each US share or fund the family holds, one ticker at a time, with this key, so Tiingo learns which US tickers are held. Every other price comes from whole public files, which say nothing about what is held. Without a key, US holdings are valued from their last statement.</Text>
+      <Text>Tiingo is asked for the prices of each US share or fund the family holds, one ticker at a time, with this key, from 1 January of the year it was first held: so Tiingo learns which US tickers are held, and that year. Every other price comes from whole public files fetched every day, which say nothing about what is held. Without a key, US holdings are valued from their last statement.</Text>
       {failed && <Text accessibilityRole="alert">Could not load whether the key is set.</Text>}
       <ProviderKey name="tiingo-api-key" label="Tiingo" status={set === undefined ? '…' : set.includes('tiingo-api-key') ? 'Set' : 'Not set'} onSaved={() => saved('tiingo-api-key')} />
     </View>
