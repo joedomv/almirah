@@ -196,16 +196,26 @@ export const billsTool: FinanceTool = {
     const payeeIds = [...new Set(bills.flatMap((bill) => (bill.payeeId ? [bill.payeeId] : [])))]
     const accounts = new Map(accountIds.length ? (await run.read.selectFrom('account').select(['id', 'name']).where('id', 'in', accountIds).execute()).map((row) => [row.id, row.name]) : [])
     const payees = new Map(payeeIds.length ? (await run.read.selectFrom('payee').select(['id', 'name', 'kind']).where('id', 'in', payeeIds).execute()).map((row) => [row.id, row]) : [])
-    bills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    const listed = bills.slice(0, MAX_ROWS)
+    /**
+     * A Bill's name may come from a Payee's name or a payment's own words (CAT-17), so it goes out only when it cannot name
+     * a person: a card's, loan's or interest Bill, or one whose Payee is a business. A person's Bill is named by its Payee's
+     * stand-in, and one with no Payee seen by its Account (review finding 2).
+     */
+    const sentName = (bill: (typeof bills)[number]) => {
+      const payee = bill.payeeId ? payees.get(bill.payeeId) : undefined
+      if (bill.kind !== 'payee' || payee?.kind === 'business') return run.label(bill.name)
+      return payee ? `Bill to ${run.payee(payee.id)}` : `A Bill on ${run.label(accounts.get(bill.accountId) ?? '')}`
+    }
+    const named = bills.map((bill) => ({ bill, name: sentName(bill) })).sort((a, b) => a.name.localeCompare(b.name) || a.bill.id.localeCompare(b.bill.id))
+    const listed = named.slice(0, MAX_ROWS)
     return {
       result: {
         from: run.date(from),
         to: run.date(to),
-        bills: listed.map((bill) => {
+        bills: listed.map(({ bill, name }) => {
           const payee = bill.payeeId ? payees.get(bill.payeeId) : undefined
           return {
-            name: run.label(bill.name),
+            name,
             kind: bill.kind,
             account: run.label(accounts.get(bill.accountId) ?? ''),
             ...(payee && { payee: payeeOf({ payee_id: payee.id, payee_name: payee.name, payee_kind: payee.kind }, run) }),
@@ -218,7 +228,7 @@ export const billsTool: FinanceTool = {
         }),
         ...(bills.length > MAX_ROWS && { notListed: `and ${run.count(bills.length - MAX_ROWS)} more` }),
       },
-      links: listed.map((bill) => ({ table: 'bill', id: bill.id, title: bill.name, path: '/bills' })),
+      links: listed.map(({ bill }) => ({ table: 'bill', id: bill.id, title: bill.name, path: '/bills' })),
       used: { bill: bills.map((bill) => bill.id), cycle: bills.flatMap((bill) => bill.cycles.map((cycle) => cycle.id)), account: [...accounts.keys()] },
       asVisibleToYou: await run.read.hidesAny('account', persons && { owner_id: persons }),
     }

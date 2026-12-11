@@ -284,3 +284,21 @@ describe('anomalies need history, and the floor is ₹1,000 whatever the Home cu
     expect(body.answer).toBe('Yes: online shopping.\n\nA Category is an anomaly when its spending in the month is at least 50% above or below its median month of the six before, and differs from that median by at least ₹1,000.00.')
   })
 })
+
+test("a Bill's name goes to the model only when it cannot name a person: a person's Bill by its Payee's stand-in, one with no Payee by its Account (review finding 2)", async () => {
+  const asker = fakeAsker(({ step }): AskTurn => (step === 1 ? { calls: [{ name: 'bills', input: { scope: ['Person B'] } }] } : { text: 'Made-up answer.' }))
+  const s = await startSynthetic(asker)
+  const db = financeOf(s)
+  const account = db.selectFrom('account').select('id').where('name', '=', 'Made-up IDFC savings')
+  const helper = db.selectFrom('payee').select('id').where('name', '=', 'MADE-UP HELPER')
+  for (const [id, name, payee] of [['made-up-bill-a', 'MADE-UP HELPER monthly', helper], ['made-up-bill-b', 'MADE-UP NEIGHBOUR rent', null]] as const) {
+    await db.insertInto('bill').values({ id, account_id: account, kind: 'payee', name, payee_id: payee, instruction: null, every: 'month', every_days: null, expected_minor: 6_000_75, fixed: 0, status: 'confirmed', first_due: '2026-12-01', rate_bp: null }).execute()
+    await db.insertInto('cycle').values({ id: `${id}-cycle`, bill_id: id, due_on: '2026-12-01', scheduled_on: '2026-12-01', expected_minor: 6_000_75, status: 'paid', transaction_id: null }).execute()
+  }
+  const body: Answer = await (await s.app.request('/api/ask', s.as.asha!(jsonInit('POST', { question: 'A made-up question?' })))).json()
+  const sent = asker.requests.join('\n')
+  expect(sent).not.toContain('HELPER')
+  expect(sent).not.toContain('NEIGHBOUR')
+  expect(sent).toContain('Bill to Payee A')
+  expect(body.steps[0]!.result).toMatchObject({ bills: [{ name: 'A Bill on Made-up IDFC savings' }, { name: 'Bill to MADE-UP HELPER' }] })
+})
