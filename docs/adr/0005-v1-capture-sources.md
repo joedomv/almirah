@@ -17,6 +17,7 @@ From 2027-01-01, Indian banks must email an alert for every electronic transacti
   - **Uploads:** web drag-and-drop and an iOS file picker.
   - **Parsers needed for v1:** HDFC, ICICI, IDFC and Kotak.
 - **Market data** (not Sources): AMFI, NSE/BSE, NPS Trust, Tiingo (each self-hoster's own key), and the RBI reference rate. All fetched daily.
+  (Amended 2026-12-11, #57: whole public files are fetched and filtered on the server, so no request says what the family holds; Tiingo, asked per ticker, is the one exception, and the screen where its key is set says so. FBIL, then the ECB, stand in for RBI when it does not answer. The operator turns every market data request off with `MARKET_DATA=off`; the README lists every host the server asks.)
 - **INDmoney Cross-check:** optional per Member. Each day Almirah compares its holdings against INDmoney's snapshot, and a difference above the threshold becomes a Review item. INDmoney may also supply Balance snapshots for balance-only Accounts (EPF, NPS, PPF). It never writes Transactions or Holdings. This is in v1 if the INDmoney task confirms that a self-hosted MCP client works; otherwise it moves to after v1.
 - **No broker APIs in v1.** The depository CAS covers demat holdings.
 - **No reverse-engineered APIs for Finance, ever.** (Health may allow them per app, which the Health map decides.)

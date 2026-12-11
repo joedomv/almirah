@@ -45,6 +45,7 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-}
       # Whether Status asks GitHub, once a day, for a newer release (OPS-30). Off unless "on".
       RELEASE_CHECK: ${RELEASE_CHECK:-}
+      MARKET_DATA: ${MARKET_DATA:-}
     volumes:
       - ./data:/data
       # The master key, kept apart from the data, and read-only: only the `keys` service above writes it (OPS-5).

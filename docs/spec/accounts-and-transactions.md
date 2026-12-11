@@ -77,7 +77,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 ### Money and totals
 
 - **TXN-29** Amounts are whole minor units with an ISO currency code. v1 is built and tested for INR and USD.
-- **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date. (Built as, #44: a rate is an exact decimal, applied without floating point, halves rounding away from zero, so a purchase and its full refund cancel. Until exchange rates arrive with #57, no rate is known, so the spending total lists each foreign currency's amount apart, as not converted, and never guesses it into the total.)
+- **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date. (Built as, #44: a rate is an exact decimal, applied without floating point, halves rounding away from zero, so a purchase and its full refund cancel. Built as, #57: the rate is RBI's USD/INR reference rate kept for each day (HLD-11); on a day with none, a weekend or a holiday, the last one published before it. An amount in a currency with no rate kept is still listed apart, as not converted.)
 - **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender. (Built as, #44 and #50: grouped by Account, Spender, Category or Payee; a refund counts against its purchase's Category and Payee as they are now.)
 
 ## Data
@@ -101,7 +101,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 | `GET /api/finance/accounts`, `POST`, `PATCH /:id` | List, add, edit Accounts. Each listed Account carries `statementsAlways`: the Viewer's own "always for this Account", `{ id, says }` (TXN-25) |
 | `DELETE /api/finance/accounts/:id/always/:alwaysId` | The Viewer turns off their own "always for this Account"; anyone else's, or none, is 404 alike (TXN-25) |
 | `POST /api/finance/statements/review/:id` | #56's: `{ choice: 'place' | 'retry', always? }`; `always: true` with `place` on `finance.statement-private` places it always for that Account (TXN-25) |
-| `GET /api/finance/net-worth` | What the Viewer's Accounts are worth, one total per currency until #57. `persons=` counts only those Persons' Accounts (APP-8). `hasAccounts`: whether the Viewer sees any Account at all, whatever `persons`, so Home says how to begin until one exists (APP-31) |
+| `GET /api/finance/net-worth` | Net worth as the Viewer sees it, in the Home currency, today or on a past day (`on`), with its trend; see *Holdings and net worth*, API. `persons=` counts only those Persons' Accounts (APP-8). `hasAccounts`: whether the Viewer sees any Account at all, whatever `persons`, so Home says how to begin until one exists (APP-31) |
 | `GET /api/finance/accounts/proposed`, `POST /:id/confirm` | Proposed Accounts: the Viewer's own. Confirm takes `{ name, ownerId, private }` (and optionally `kind`, `institution`, `inTotals`), or `{ accountId }` to attach the identifier to an Account they have |
 | `GET /api/finance/transactions` | List, filtered by Account, period, Payee, Category, Spender, scope. (Built so far: `?accountId=`, required.) Each Transaction lists its Captures' ids, oldest first |
 | `PATCH /api/finance/transactions/:id` | A Member's edits, each recorded as set by them (TXN-14). (Built so far: `spenderId`, `notes`, `refundOf`, `payeeId`, `categoryId`, and `always`, which makes the Category its Payee's rule, CAT-9.) |

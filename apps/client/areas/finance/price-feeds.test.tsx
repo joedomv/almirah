@@ -15,7 +15,7 @@ test('each feed failing for three days is said in words, with since when and wha
   fakeFetch(async () => Response.json({ failing: [{ feed: 'nse', words: 'NSE\'s daily prices', since: '2026-12-08' }] }))
   render(<PriceFeedNotice />)
   await settled()
-  expect(within(screen.getByRole('list', { name: 'Price feeds failing' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+  expect(within(screen.getByRole('list', { name: 'Market data feeds failing' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
     'NSE\'s daily prices could not be fetched since 2026-12-08. Holdings it prices keep their last value and are marked as having no current price.',
   ])
 })

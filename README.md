@@ -114,6 +114,21 @@ Choose one. Each says what to set in `.env`; `docker compose up -d` applies it.
 
   **Headscale:** set `TS_LOGIN_SERVER=https://headscale.example.org`, and the sidecar registers with it. The HTTPS certificate is another matter: Tailscale issues it, and whether your Headscale can is for you to arrange and check ([Headscale's DNS and certificates](https://headscale.net/development/ref/dns/)). Until it can, the Almirah is not reachable over HTTPS that way.
 
+### What the server asks of the internet
+
+Nothing about the family leaves the server unless a line below says so. Each is the server's own request, and each can be turned off.
+
+- **Market data, once a day** (HLD-11). On unless `MARKET_DATA=off` in `.env`. Whole public files are fetched and filtered on the server, so these hosts learn that an Almirah fetched their file that day, and nothing about what it holds:
+  - `nsearchives.nseindia.com` and `www.bseindia.com`: each exchange's closing prices, one file per trading day;
+  - `portal.amfiindia.com`: mutual fund NAVs, one report per day;
+  - `npstrust.org.in`: NPS NAVs, the latest file;
+  - `www.rbi.org.in`, then `www.fbil.org.in` when RBI does not answer, then `www.ecb.europa.eu`: the USD/INR reference rate. FBIL allows no commercial use of its rates without its written permission; a family's own server is not commercial use.
+
+  Past days' files are fetched the same way when a Holding is dated earlier than the prices kept. A host is asked only while the family holds something it prices (the rates always).
+- **`api.tiingo.com`**, only once a Full Member sets a Tiingo key in Manage → Sources: the one feed asked per Instrument, so **Tiingo learns which US tickers the family holds**, with the key of the self-hoster's own free account. Without a key, US holdings are valued from their last statement.
+- **`api.github.com`**, only with `RELEASE_CHECK=on`: once a day, whether a newer release exists (OPS-30).
+- **Google**, once a Member connects Gmail; **a model provider**, once one's key is set in Manage → AI models (what is sent is in the spec, *Ask and AI*); **your backup targets**, encrypted.
+
 ### iPhone app
 
 The family installs it through TestFlight: see [Building the iOS app for TestFlight](docs/ios-testflight.md). Anyone else can add the web app to their Home Screen from Safari.

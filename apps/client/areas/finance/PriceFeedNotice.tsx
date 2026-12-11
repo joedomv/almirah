@@ -23,7 +23,7 @@ export function PriceFeedNotice() {
   }, [])
   if (!failing.length) return null
   return (
-    <View role="list" aria-label="Price feeds failing" style={{ gap: 4 }}>
+    <View role="list" aria-label="Market data feeds failing" style={{ gap: 4 }}>
       {failing.map((feed) => (
         <View role="listitem" key={feed.feed}>
           <Body>{`${feed.words} could not be fetched since ${feed.since}. Holdings it prices keep their last value and are marked as having no current price.`}</Body>

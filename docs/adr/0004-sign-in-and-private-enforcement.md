@@ -35,6 +35,7 @@ A family Almirah has a few Members. The risk worth designing against is one Memb
   - Every read goes through one data-access layer that requires a Viewer and applies the shared visibility filter.
   - Routes and AI tools never receive the raw database handle.
   - Background jobs run as the System and never serve data to a screen.
+    (Added 2026-12-11, #57: a job about public data, such as the daily market prices, runs as no Member: a Viewer who is no Person and sees only the lists every Member reads alike, never a family record. A job that stores data derived from family records, such as each Account's daily value, runs as each Member and writes only what that Member sees; what it stores inherits from the record it is derived from, so it is seen exactly as that is.)
   - A privacy test suite asserts that no endpoint or AI tool returns another Member's Private record.
 - **Web:** the same Hono process serves `/api`, the server-rendered `/setup` page, and the Expo web build at `/`. The web app has full parity with the iOS app.
 

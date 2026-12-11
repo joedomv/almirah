@@ -39,29 +39,44 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 ### Prices and exchange rates
 
 - **HLD-11** Once a day the Almirah fetches: AMFI's NAV file; NSE and BSE daily price files; NPS Trust's NAV file; Tiingo end-of-day prices for the US tickers held; the RBI reference rate for USD/INR.
+  (Built as, #57: one Almirah job, `market-prices`, every 24 hours. It runs as no Member: it sees only the lists every Member reads alike (Instruments, prices, rates) and never a Holding. NSE and BSE give one closing-price file per trading day and AMFI one NAV report per day: each day since the last file a feed gave is fetched (at most the last ten days), and a past weekday with no file is that feed's holiday. AMFI's report for a day is used, rather than its latest-NAV file, so a day missed is fetched later like any other. NPS Trust publishes only its latest file. Each feed is one adapter (`areas/finance/prices/`) with a made-up sample in its real layout; a reply is read whole within 8 MB and 60 seconds, over https, a redirect followed only on the same host, every row checked, and a row that does not have its shape is skipped and counted. Checked against the real files on 2026-12-11: AMFI, NSE (with the server's own User-Agent), BSE, NPS Trust, RBI, FBIL (four business days behind RBI) and the ECB's 90-day file were reached and read. **Tiingo is unverified**: it refuses requests without a key, and the Almirah has none; its adapter follows Tiingo's documented layout. `MARKET_DATA=off` in `.env` turns every one of these requests off; the README lists each host. Whole files are fetched and filtered on the server, so no request says what the family holds, except Tiingo's (HLD-14).)
 - **HLD-12** Only prices for Instruments the Almirah holds are stored, with their date.
+  (Built as, #57: an Instrument is priced by the first feed that lists it, NSE before BSE before AMFI, and keeps that feed. Prices are kept only for Instruments some Holding names. The feed's public name replaces the statement's label as the Instrument's name, shown for every Holding of it, when it has the shape of a security's name (#56's rule, `%` now allowed for bonds).)
 - **HLD-13** A Holding with no price for the most recent trading day is tagged "No current price". It shows its last known value and that value's date, marked as old. A price from the last trading day is current on a weekend or a market holiday.
+  (Built as, #57: a price is current on a day when it is from that feed's trading day: the weekday on or before the day, or for today the weekday before it, since a day's file comes out in the evening; a feed's holidays are skipped. On a Sunday, Friday's price is current.)
 - **HLD-29** A tagged Holding's last known value stays in every total. A total that includes one says so: "includes 3 holdings without a current price". The `holdings` and `net_worth` tools carry the same note, and an answer repeats it.
+  (Built as, #57: the total, the Holdings view and Home say "includes N holdings without a current price", and count what is not valued apart. Ask's `net_worth` and `holdings` tools carry the note in their result; an answer that leaves it out has it added below it, so every answer repeats it.)
 - **HLD-30** A Holding that no feed covers is valued from the value printed on its latest statement, and tagged "valued from statement". With no statement value either, it is tagged "not valued" and left out of totals.
+  (Built as, #57: a Holding no feed has a price for on or before the day is valued at the value its statement printed, converted at the day's rate; an investment Account with Holdings is valued from them alone, so the Balance snapshot its statement wrote is not counted beside them.)
 - **HLD-31** A feed that has failed for three days raises an item for all Full Members.
+  (Built as, #57: each feed notes since when it fails; one failing on three days in a row is listed for every Full Member in Notifications, by `GET /api/finance/prices/feeds`, until it answers again. A failed feed is asked again at the next run.)
 - **HLD-14** The Tiingo key is the self-hoster's own, stored as a secret. Without it, US holdings are valued at their last statement price.
+  (Built as, #57: the key is the Almirah-owned secret `tiingo-api-key`, set by a Full Member in Manage → Sources, which says that Tiingo is asked per ticker and so learns which US tickers are held. It is sent in a header, never in an address. A US Instrument is a ticker on a US exchange, in USD. Without the key, Tiingo is never asked.)
 - **HLD-15** When the RBI rate is unavailable, the Almirah falls back to FBIL's published rate, then to the ECB's.
+  (Built as, #57: USD/INR only, from RBI's archive form; when RBI fails, FBIL's; when that fails, the ECB's INR and USD euro rates divided, exactly, to six places. Rates are kept back to the earliest day a USD Instrument is held, and at least 400 days.)
 
 ### Value and returns
 
 - **HLD-16** A Holding's value on a date is its units times the Instrument's price on that date, converted to the Home currency at that date's rate.
+  (Built as, #57: units, prices and rates are exact decimals; a value is worked out in BigInt and rounded once, to minor units, halves away from zero. On a day with no rate, the last one before it.)
 - **HLD-17** Cost basis and XIRR are computed in code from investment Transactions. Where a Holding has no Transactions (a depository CAS only), the Almirah shows its value and marks the return as unavailable.
 - **HLD-18** A balance-only Account (EPF, PPF, NPS, deposits, plain loans, other assets) is valued from its latest Balance snapshot. An Overdraft loan is valued from its Transactions, checked against each statement's balance (TXN-32).
+  (Built as, #57: any Account without Holdings by its latest Balance snapshot on or before the day, in its currency at the day's rate; an Overdraft loan by that snapshot plus what was drawn less what was paid in since, as what is owed. An Account with no rate for its currency counts as not valued.)
 
 ### Net worth
 
 - **HLD-19** Net worth is the sum of the values of the Accounts the Viewer can see that are flagged "include in household totals", with loans and card balances negative. An Account owned by the Almirah counts once.
+  (Built as, #57: in the Home currency, one total. Today's is worked out as it is read, from what the Viewer sees through `scoped(viewer)`; a past day's is the stored values, HLD-34.)
 - **HLD-20** A scope of Persons filters on Owner. Accounts owned by the Almirah appear only in the Almirah scope.
 - **HLD-21** When the Viewer's total leaves out an Account they cannot see, it is labelled "As visible to you". It never says what is hidden.
 - **HLD-22** The Almirah stores each Account's value once a day. A day's value is built from what was held on that day and that day's own prices and rates, so a later change in prices never alters it.
+  (Built as, #57: table `account_value`, which inherits its Account, so it is seen exactly as the Account is; the job `account-values`, every hour as each Member, stores each Account it sees, from its first dated fact to today. A day stored as today is worked out again once it is past, so its own prices then count.)
 - **HLD-32** When anything dated in the past is added or corrected, the affected Account's stored values are worked out again from that date forward. This covers a Holding added with an earlier date, a statement that arrives late, a Transaction or Balance snapshot that is added, merged or corrected, and a price that arrives late (HLD-13).
+  (Built as, #57: triggers in the database note the earliest day changed for each Account (`value_due`), whatever wrote the fact: a Holding set or Holding, a Balance snapshot, an Overdraft loan's Transaction, an Account's kind or currency, a price, a rate, or a feed's day. The `account-values` job works the Account out again from that day, at most 400 days a run, and carries on at its next run; never inside a request.)
 - **HLD-33** When an Instrument is first held, the Almirah fetches its price history back to the earliest date it was held. A past day with no price is tagged as in HLD-13.
+  (Built as, #57: the earliest day any Holding of an Instrument is dated is kept on it; once a feed prices it, that feed's past days' files are fetched back to that day, newest first, at most 30 a run, the job running again at once until done. NPS keeps no past files, so its past days have no price.)
 - **HLD-34** Net worth for a past date is always the sum of the stored Account values for that date, so a recalculation shows in the trend at once, for every Viewer who can see that Account.
+  (Built as, #57: `GET /api/finance/net-worth` with `on` answers a past day's sum of stored values; its trend is each day's sum over the last year (or since `from`). Both count only the Accounts the Viewer sees, in the scope, that count in totals.)
 
 ### INDmoney Cross-check
 
@@ -80,9 +95,11 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 | `holding_set` | Account, date, the value the statement states, its Balance snapshot, the Document, the depository's statement id, the file's hash (built, #56) | inherits from `account` |
 | `holding` | Holding set, Instrument, the statement's label, units (as printed), folio, the value the statement states, the amount it says was invested | inherits from `holding_set` |
 | `investment_transaction` | Account, Instrument, date, type, units, amount | inherits from `account` |
-| `price` | Instrument, date, price, source | not family data |
-| `fx_rate` | currency pair, date, rate, source | not family data |
-| `account_value` | Account, date, value in the Home currency | inherits from `account` |
+| `price` | Instrument, date, price, source (built, #57) | not family data: every Member reads it; shown only through the Holdings a Viewer sees |
+| `fx_rate` | currency, date, INR for one unit, source (built, #57) | not family data |
+| `price_day`, `price_feed` | each feed's trading days and holidays; when it last answered, since when it fails (built, #57) | not family data |
+| `account_value` | Account, date, value in the Home currency, and how many of its Holdings had no current price, were valued from a statement or not at all (built, #57) | inherits from `account` |
+| `value_due` | Account, the day its stored values are worked out again from (built, #57) | inherits from `account` |
 | `indmoney_connection` | Member, encrypted tokens, status | visible to that Member |
 | `cross_check` | Member, date, Instrument or Account, both figures, status | visible to that Member |
 
@@ -90,21 +107,25 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/finance/holdings` | Holdings as of a date, by asset class, with value and return. Built (#56): `on` (a day; each Account's latest set on or before it, else its latest) and `persons` (APP-8); each Holding has its statement's label, ISIN, units, folio, Account, date, the statement's value, the invested amount and currency; no return yet (HLD-17) |
+| `GET /api/finance/holdings` | Holdings as of a date, by asset class, with value and return. Built (#56): `on` (a day; each Account's latest set on or before it, else its latest) and `persons` (APP-8); each Holding has its statement's label, ISIN, units, folio, Account, date, the statement's value, the invested amount and currency; no return yet (HLD-17). #57: each Holding also has its value on that day in the Home currency (`valueMinor`), the day of its price or statement (`valuedOn`), its `tag` (`no-current-price`, `from-statement`, `not-valued`) and the statement's own value (`statementValueMinor`); the answer counts `stale` and `unvalued` |
 | `POST /api/finance/statements/review/:id` | Built (#56): the Owner's answer to a statement's Review item held for them: `{ choice: "retry" }` reads an unread one again, `{ choice: "place" }` places a held-back one anyway, recorded on its Capture; answers `{ outcome }` (`merged`, `ignored`, `review` or `waiting`). Dismissing the item leaves it unread |
-| `GET /api/finance/net-worth` | A total as of a date, or a series, for a scope |
-| `GET /api/finance/instruments/:id` | An Instrument and its price history |
+| `GET /api/finance/net-worth` | A total as of a date, or a series, for a scope. Built (#57): `on`, `from`, `persons`; answers `currency`, `totalMinor`, `stale`, `fromStatement`, `unvalued`, `trend` (stored days, then today), `asVisibleToYou`, `hasAccounts` |
+| `GET /api/finance/prices/feeds` | Built (#57), Full Members: the feeds failing on three days in a row (HLD-31) |
+| `GET /api/finance/instruments/:id` | An Instrument and its price history. Not built (#57): no screen asks for it |
 | `POST /api/sources/indmoney/connect`, `DELETE /api/sources/indmoney` | Connect and disconnect INDmoney |
 | `GET /api/finance/cross-checks` | Differences found |
 
 ## Screens
 
 - **Finance → Investments:** Holdings by asset class, with value, invested amount, return and "as of".
+  (#57: each Holding at the day's price, or "No current price" with its last value and the day it is from, marked old, or valued from its statement, or not valued and left out, each in words.)
   (Built, #56: from the Finance card on Home; Holdings grouped by what the Instrument is (Shares, Funds and ETFs, Government bonds, Other securities), each group a labelled list with its total; each Holding in words with its units, Account, folio, the value its statement states and that statement's date, and the invested amount where the statement gives one. It says when it is loading, and once that returns are not available from a depository CAS. No scope chips yet. Manage → Documents says, beside Private, that making a statement Private after it has been read does not hide what it put on an Account others see.)
 - **Finance → Net worth:** the total, its trend, and the Accounts behind it, with "As visible to you" where it applies.
+  (Built, #57, on Home's Finance card rather than a screen of its own: the total, the change over the last 90 days in words and as bars a screen reader reads as those words, "As visible to you", and how many holdings lack a current price or are not valued. The Accounts behind it are Manage → Accounts.)
 - **Notifications:** Cross-check differences, unreadable statements, a failing price feed, "Reconnect INDmoney".
   (Built, #56: a statement waiting for its Owner says why in words, with its one choice: read it again; place a Private statement on the shared Accounts; "it is mine" for one naming someone else; use it for a day already read. Dismissing leaves it unread.)
 - **Manage → Sources:** INDmoney connection per Member, the Tiingo key.
+  (#57: the Tiingo key, for Full Members, with what Tiingo learns from it.)
 
 ## Acceptance
 
@@ -131,3 +152,4 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 4. **Which encryption real CAS PDFs use.** Checked on 2026-12-11 on one real CDSL CAS: AES-256 (revision 6), opened by the PAN in capitals. NSDL's is unchecked.
 5. **US broker statement format** is unknown until the owner uploads one.
 6. **NSDL CAS.** Not built (#56): no real NSDL CAS has been seen. Its reader needs one to check its layout against.
+7. **Tiingo's reply** has not been seen: the adapter follows its documentation (#57). Check it once a self-hoster sets a key.

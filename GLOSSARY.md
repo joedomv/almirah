@@ -180,6 +180,18 @@ _Avoid_: Category (that is a Transaction's), segment
 One statement's Holdings in one investment Account on one day, with the value it states and the Document it came from. A newer set is the Account's Holdings from its day on; earlier ones are history.
 _Avoid_: Snapshot (that is a balance), import, batch
 
+**Market data feed**:
+A public source of prices or exchange rates the Almirah fetches each day, such as NSE's closing prices, AMFI's NAVs or RBI's USD/INR rate. Not family data, and not a Source: nothing in it is about the family.
+_Avoid_: Source (that is where family data comes from), price API
+
+**No current price**:
+A Holding's tag when its feed has no price for the most recent trading day. It keeps its last known value, marked old, and that value stays in totals, which say how many such Holdings they include.
+_Avoid_: Stale, out of date
+
+**Account value**:
+What one Account adds to net worth on one day, in the Home currency, debts below zero; stored once a day and worked out again when a fact behind it changes. Net worth for a past day is the sum of these.
+_Avoid_: Balance (that is a Balance snapshot's), valuation
+
 **Home currency**:
 The single currency the Almirah reports totals in. Other currencies are converted at each day's rate.
 _Avoid_: Base currency, reporting currency, default currency
