@@ -27,8 +27,8 @@ Members ask questions about the family's money in plain language. The AI must ne
 - **Chat history:** Private to its Member, who can delete it from the live database; backup Snapshots made before keep it until they age out (amended in #60).
 - **A model per job.** Each job (Ask, Discovery, Parse fallback, later Health and insights) has its own `provider:model` setting, and cloud and local models can be mixed.
   - A job can be marked local-only. Falling back from local to cloud is opt-in per job.
-  - Changing a job's model first runs that job's eval against a synthetic Almirah.
-  - There's a cap of 5 tool steps per question, and a monthly cloud spend cap with a warning at 80%.
+  - Changing a job's model first runs that job's eval against a synthetic Almirah. Only Ask has an eval so far, so a model chosen for another job takes effect at once (amended in #62).
+  - There's a cap of 5 tool steps per question, and a monthly cloud spend cap with a warning at 80%. Spend is an estimate: each call's reported usage at a dated price table kept in the repo; a call whose usage is not reported counts at its worst case (amended in #62).
   - Defaults: Sonnet 5.5 for Ask, Haiku 5.5 for Discovery and the Parse fallback.
 - **Where you ask:** one Ask screen on iOS and web, plus an "Ask about this" button on any record.
 

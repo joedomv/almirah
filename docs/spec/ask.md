@@ -66,9 +66,11 @@ Let a Member ask about the family's money in plain language and get an answer wh
 - **ASK-20** Each job has its own model setting, written `provider:model`: Ask, Discovery, Parse fallback, and Categorise. (Built as, #50: an Area defines its own hourly model job with `core.modelJob`; Categorise is the first.) A provider is Anthropic, OpenAI, Ollama, or any service that speaks the OpenAI API.
 - **ASK-21** A job can be marked local-only. A local-only job never calls a cloud provider. If its model is down, it waits.
 - **ASK-22** A job falls back from a local model to a cloud one only when that is switched on for the job.
-  (Built as, #45, for the Parse fallback job: `createModels` in `core/ai/models.ts`, on the Vercel AI SDK. A setting is a `provider:model`, a local-only flag and a fallback `provider:model`, none meaning falling back is off; with none stored, the job uses its default (ASK-25). Providers: `anthropic` and `openai`, cloud, with the Almirah's `anthropic-api-key` and `openai-api-key`; `ollama`, local, at `OLLAMA_URL`. A local-only job skips every cloud provider at the call itself, whatever its setting says, and the local provider's requests go only to a host that resolves wholly to loopback or private-network addresses (100.64/10, Tailscale's, included), checked before every request and redirect; a redirect to another host is refused. A cloud provider is pinned to its own API origin (environment overrides ignored, no redirect followed), so its key goes nowhere else. OpenAI is asked not to store responses. Not built yet: another OpenAI-compatible service (it needs an address setting), and the settings screen and eval of ASK-23 (#62).)
+  (Built as, #45, for the Parse fallback job: `createModels` in `core/ai/models.ts`, on the Vercel AI SDK. A setting is a `provider:model`, a local-only flag and a fallback `provider:model`, none meaning falling back is off; with none stored, the job uses its default (ASK-25). Providers: `anthropic` and `openai`, cloud, with the Almirah's `anthropic-api-key` and `openai-api-key`; `ollama`, local, at `OLLAMA_URL`. A local-only job skips every cloud provider at the call itself, whatever its setting says, and the local provider's requests go only to a host that resolves wholly to loopback or private-network addresses (100.64/10, Tailscale's, included), checked before every request and redirect; a redirect to another host is refused. A cloud provider is pinned to its own API origin (environment overrides ignored, no redirect followed), so its key goes nowhere else. OpenAI is asked not to store responses. Not built: another OpenAI-compatible service. It would need an address a Member types, which could point the server at any internal address, so the only address the server calls besides the cloud providers' own is `OLLAMA_URL`, set by whoever runs the server.)
 - **ASK-23** Only a Full Member changes a job's model. Changing it first runs that job's eval and shows the score. The Member then confirms or cancels.
+  (Built as, #62: Manage → AI models has a row for every job the code defines, with its model, local-only switch and fallback; a Limited Member sees nothing of models, keys, spend or the cap, and the server refuses them. A model is checked against the providers the server knows and a plain model id; no address is taken. A local-only job refuses a cloud model as its model or fallback when it is saved, and again at every call (ASK-21); Discovery asks only when every model it may call is local, whatever is chosen; a conversation marked local-only (ASK-16) stays so. Only Ask has an eval, so only a new model or fallback for Ask waits on one: the Model trial runs as a job, never in the request, asking Ask's questions (ASK-26) of the Synthetic Almirah on a throwaway server through the server's own providers, so nothing of the family's is sent, and its calls count toward the cap as "Eval runs". The row then shows the score and what the eval cost, and the Member uses the new model or keeps the old one. Cancelling, before or during the run, stops it before its next question. A model that cannot answer the first question was not reached: the row says so plainly and nothing changes. Choosing a model for another job, or switching local-only alone, takes effect at once.)
 - **ASK-24** The Almirah has a monthly spend cap for cloud models, counted from each call's reported usage. At 80% all Full Members are told. At 100%, Ask is refused and the hourly job waits for the next month or a higher cap.
+  (Built as, #62: each cloud call is priced from the tokens its provider reports, at the rates in `core/ai/prices.json`, one file with the date it was last updated, which the screen shows beside the words that spend is an estimate. A call whose usage is not reported is counted at its worst case: every byte of the request a token, plus 1,000, and the longest reply (1,000 tokens); a model not in the table is priced at its `unlisted` rate, the dearest. A call cut off at its deadline is counted at its worst case; one the provider refused or never received, at nothing. Spend is kept in the database per job and calendar month in the Almirah's time zone, so it survives a restart. Before a cloud call is sent, its worst case is held against the cap; a call that could pass it is not sent, so calls sent together pass it by at most one call's worst case, and only when one is counted while another is being checked. At the cap no cloud model is asked for any job, local models still are, and each job fails as it does with no model: Ask says the cap is reached, the hourly jobs wait. Full Members see one standing notice on Home and in Notifications at 80% and another at the cap, and the spend per job, never anyone's questions. The default cap is $10 a month (open question 1).)
 - **ASK-25** The defaults are Sonnet 5.5 for Ask, and Haiku 5.5 for the other jobs.
 
 ### Eval
@@ -84,8 +86,9 @@ Let a Member ask about the family's money in plain language and get an answer wh
 |---|---|---|
 | `conversation` | Member, title, created at | Private to the Member, held for them alone: no Guardian |
 | `message` | conversation, question, answer, links, the records it used, the Stand-ins used, whether it may only go to a local model | as its conversation |
-| `model_setting` | job, `provider:model`, local-only, fallback allowed | shared by the Almirah |
-| `model_usage` | job, month, tokens, cost | shared by the Almirah |
+| `ai_job` | job, `provider:model`, local-only, fallback (null: off) | the Almirah's setting, read by the server only (Full Members see it in Manage) |
+| `model_trial` | job, the model chosen, its eval's state, score and cost | as `ai_job` |
+| `model_usage` | job, month, calls, tokens, cost in millionths of a dollar | as `ai_job`; the cap is `meta.spend-cap-micros` |
 | `member_ai` | Member, AI on or off, discovery on or off | visible to that Member |
 
 Provider keys are secrets (see *Backups and operations*).
@@ -97,13 +100,14 @@ Provider keys are secrets (see *Backups and operations*).
 | `POST /api/ask` | Ask a question (`question`, optional `conversationId`, or `about: { table, id }`); answers `{ answer, verified, links, steps, asVisibleToYou }` whole (open question 2) |
 | `GET`, `PUT /api/ask/ai` | The asking Member's AI switch (ASK-17) |
 | `GET /api/ask/conversations`, `DELETE /:id`, `DELETE` | History |
-| `GET /api/settings/models`, `PUT /:job` | Model settings; `PUT` runs the eval first |
-| `GET /api/settings/usage` | This month's spend against the cap |
+| `GET /api/settings/models`, `PUT /:job` | Model settings, Full Members only; `PUT` of a new model for Ask answers 202 and starts its Model trial instead |
+| `POST`, `DELETE /api/settings/models/:job/trial` | Use the scored model; cancel or dismiss the trial |
+| `GET`, `PUT /api/settings/usage` | This month's spend per job against the cap; `PUT { capUsd }` sets the cap |
 
 ## Screens
 
 - **Ask:** the question box, suggested questions, the answer with links, "How I got this", past conversations.
-- **Manage → AI models:** one row per job with its model, local-only and fallback switches, the eval score, the cap and this month's spend, each Member's on/off switch.
+- **Manage → AI models:** one row per job with its model, local-only and fallback switches, the eval score, the cap and this month's spend, and the provider keys. Each Member's own on/off switch is on the Ask screen (#60).
 
 ## Acceptance
 
@@ -120,6 +124,6 @@ Provider keys are secrets (see *Backups and operations*).
 
 ## Open questions
 
-1. **The cap's default.** No amount has been chosen. Proposal: $10 a month, shown in Manage.
+1. **The cap's default.** No amount has been chosen. Proposal: $10 a month, shown in Manage. **Decided in build (#62), owner to confirm:** $10 a month.
 2. **Streaming on the Ask screen** is assumed. It should be confirmed against the client stack at build time. **Decided in build (#60), owner to confirm:** no streaming. ASK-11 needs the whole answer before any of it is shown, so the answer comes back whole.
 3. **Local models for Ask.** Research found small local models are noticeably weaker at multi-step tool use. The eval score in ASK-23 is how a self-hoster finds out.

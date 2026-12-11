@@ -80,6 +80,18 @@ _Avoid_: Demo data, fixture family, sample household
 An Almirah `almirah demo` filled with the Synthetic Almirah. It says so on every screen and on Status, refuses every real Source, and stays a demo: real data goes in a fresh Almirah.
 _Avoid_: Sandbox, trial, sample install
 
+**Model setting**:
+A job's model, written `provider:model`, whether it is local-only, and its fallback. Each AI job (Ask, Categorise, Discovery, Parse fallback) has one, and only a Full Member changes it, in Manage → AI models.
+_Avoid_: Model config, AI preference
+
+**Model trial**:
+A model a Full Member chose for Ask, waiting on its eval: Ask's questions are asked of the Synthetic Almirah through it, as a job, and scored and priced. The old model stays until the Member confirms the new one; cancelling leaves it.
+_Avoid_: Test run, benchmark
+
+**Spending cap**:
+The most the Almirah spends on cloud models in a calendar month in its time zone, estimated from what each call's provider says it used and a dated price table. At 80% every Full Member is told; at the cap no cloud model is asked until next month or a higher cap, and local models keep working.
+_Avoid_: Budget, quota, limit
+
 **Stand-in**:
 What stands for a person's name in what a model is sent, such as "Person A" for a Person or "Payee B" for a Payee who may be a person. Each stands for one record, so two Persons with one name have two. The answer the Member reads has the names back.
 _Avoid_: Handle, alias (a Payee's raw name), pseudonym, placeholder
