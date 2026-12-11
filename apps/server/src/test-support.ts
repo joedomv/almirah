@@ -35,8 +35,8 @@ export const qrOf = (text: string): Promise<string> => QRCode.toString(text, { t
 /** The setup password every test server is started with. */
 export const SETUP_PASSWORD = 'made-up setup words'
 
-/** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL. */
-export async function startFresh({ now, clientDir, publicUrl, googleFetch, providers }: { now?: () => number; clientDir?: string; publicUrl?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider> } = {}) {
+/** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL, `trustedProxy` TRUSTED_PROXY. */
+export async function startFresh({ now, clientDir, publicUrl, trustedProxy, googleFetch, providers }: { now?: () => number; clientDir?: string; publicUrl?: string; trustedProxy?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider> } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const masterKey = randomBytes(32)
@@ -55,7 +55,7 @@ export async function startFresh({ now, clientDir, publicUrl, googleFetch, provi
   // The keys stay in memory in tests; this folder only stands where KEYS_DIR would be.
   const keysDir = mkdtempSync(join(tmpdir(), 'almirah-keys-'))
   const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: rcloneForTests ?? join(dataDir, 'no-rclone'), timeoutMs: 20_000, now: time, log })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, backups, clientDir, publicUrl, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, backups, clientDir, publicUrl, trustedProxy, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log })
   return { app, db, secrets, visibility, jobs, models, backups, dataDir, keysDir, masterKey, clock, logs }
 }
 

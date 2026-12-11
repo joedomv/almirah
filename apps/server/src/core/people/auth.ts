@@ -5,6 +5,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { twoFactor } from 'better-auth/plugins'
 import { createHash, randomBytes } from 'node:crypto'
 import { newId } from '../db/id.ts'
+import { CLIENT_ADDRESS } from '../proxy.ts'
 import type { Db } from '../db/open.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 
@@ -59,7 +60,8 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     },
     // HH-9: one long-lived session per device, renewed while the device keeps being used.
     session: { expiresIn: 365 * 24 * 60 * 60 },
-    advanced: { database: { generateId: () => newId() } },
+    // OPS-7: the client's address as `proxyHeaders` decided it, never a header a client could set itself.
+    advanced: { database: { generateId: () => newId() }, ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS] } },
     verification: { storeIdentifier: { default: 'plain', overrides: { [RESET]: { hash: async (id) => storedResetIdentifier(id) } } } },
     // HH-27: a Member who left is given no session, however they came by a way to sign in.
     databaseHooks: {

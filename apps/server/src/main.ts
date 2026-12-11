@@ -31,7 +31,7 @@ try {
   const timeZone = process.env.TZ || undefined
   // rclone is in the image (ADR 0001); RCLONE names another binary.
   const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, release: releaseFrom(process.env.RELEASE_CHECK, { db, fetch, now: Date.now }), clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, release: releaseFrom(process.env.RELEASE_CHECK, { db, fetch, now: Date.now }), clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, trustedProxy: process.env.TRUSTED_PROXY || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
   serve({ fetch: app.fetch, port })
   jobs.start()
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)

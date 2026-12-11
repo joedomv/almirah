@@ -4,6 +4,7 @@ import type { Auth } from './auth.ts'
 
 // HH-32: every endpoint declares the role it needs, as the first middleware it runs. These are the declarations.
 const declarations = new WeakSet<object>()
+const passThrough = new WeakSet<object>()
 
 /** Marks `middleware` as a role declaration: the check an endpoint runs first, before anything else of its own. */
 export const declaresRole = <M extends MiddlewareHandler<any>>(middleware: M): M => {
@@ -34,12 +35,18 @@ export const requireFullMember = (auth: Auth): MiddlewareHandler =>
     await next()
   })
 
+/** Marks `middleware` as running before every endpoint and deciding nobody's access, such as `proxyHeaders`: the role check looks past it. */
+export const beforeEveryEndpoint = <M extends MiddlewareHandler<any>>(middleware: M): M => {
+  passThrough.add(middleware)
+  return middleware
+}
+
 /**
  * Mounted first on the whole app (HH-32): refuses a request when the first thing its route would run is not a role
  * declaration, so an endpoint added without one refuses every request. A path no route answers stays a 404.
  */
 export const rolesDeclared: MiddlewareHandler = async (c, next) => {
-  const first = matchedRoutes(c).find((route) => route.handler !== rolesDeclared)
+  const first = matchedRoutes(c).find((route) => route.handler !== rolesDeclared && !passThrough.has(route.handler))
   if (first && !declarations.has(first.handler)) return c.json({ error: 'This endpoint declares no role, so it refuses every request (HH-32).' }, 403)
   await next()
 }

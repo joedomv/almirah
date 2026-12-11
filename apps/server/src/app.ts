@@ -10,7 +10,7 @@ import { createJobs, type Jobs } from './core/jobs/jobs.ts'
 import { devicesRoutes } from './core/people/devices.ts'
 import { resetRoutes } from './core/people/reset-link.ts'
 import { createAuth } from './core/people/auth.ts'
-import { anyone, rolesDeclared, signInGate, webApp } from './core/people/roles.ts'
+import { anyone, beforeEveryEndpoint, rolesDeclared, signInGate, webApp } from './core/people/roles.ts'
 import { invitesRoutes } from './core/people/invites.ts'
 import { leaveRoutes } from './core/people/leave.ts'
 import { meRoutes, membersRoutes, peopleRoutes, peopleTables } from './core/people/routes.ts'
@@ -29,6 +29,7 @@ import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
 import { askRoutes, askTables, createAskRegistry } from './core/ask/ask.ts'
+import { proxyHeaders, trustedProxies } from './core/proxy.ts'
 import { releaseOff, statusRoutes, type Release } from './core/status/status.ts'
 
 /** Every migration: the core's and each Area's, in one sequence. Open the database with these. */
@@ -45,6 +46,8 @@ export interface AppOptions {
   clientDir?: string
   /** PUBLIC_URL from `.env`: the address Members reach the server on. Links and QR codes are built from it, else from each request (OPS-6). */
   publicUrl?: string
+  /** TRUSTED_PROXY from `.env`: the proxies whose forwarded headers are believed (OPS-7). Left out, none are. */
+  trustedProxy?: string
   /** The setup password from `.env` (HH-2). Left out, the server makes one and logs it. */
   setupPassword?: string
   /** Where a generated setup password is printed, when `.env` sets none (HH-2). */
@@ -64,8 +67,9 @@ export interface AppOptions {
   release?: (version: string) => Promise<Release>
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), release = releaseOff, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, trustedProxy, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), release = releaseOff, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
+  const trusted = trustedProxies(trustedProxy)
   const auth = await createAuth(db, secrets, now, publicUrl)
   // What Areas and the routes that serve records are given: no database in it (HH-23).
   // The Areas' rules, which the Gmail fetch job runs on each message (CAP-16).
@@ -99,6 +103,8 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   const app = new Hono()
     // HH-32: first, so an endpoint that declares no role refuses every request.
     .use('*', rolesDeclared)
+    // OPS-7: forwarded headers are believed from a TRUSTED_PROXY only, before any handler reads an address or builds a link.
+    .use('*', beforeEveryEndpoint(proxyHeaders(trusted)))
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', anyone, async (c) => {
       if (!jobs.alive()) return c.text('unavailable', 503)
