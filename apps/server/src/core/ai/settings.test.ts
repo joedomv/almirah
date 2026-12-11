@@ -3,6 +3,12 @@ import { fakeAsker, jsonInit as json, startSignedIn } from '../../test-support.t
 
 // Model settings and the spending cap (ASK-20 to ASK-25; acceptance 7, 8 and 9 of the Ask spec). Every value is made up.
 
+/** A refusal's words. */
+const errorOf = async (res: Response) => {
+  const body: { error: string } = await res.json()
+  return body.error
+}
+
 /** Asha (Full) and Ravi; Ask's model is `asker:model`, a cloud model; `local:model` is a local one. */
 async function start() {
   const asker = fakeAsker(() => ({ text: 'Nothing to count here.' }))
@@ -12,7 +18,10 @@ async function start() {
   const s = await startSignedIn(undefined, undefined, undefined, undefined, { asker: asker.provider, local: local.provider, candidate: candidate.provider })
   await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   const ask = (question = 'What did we spend on books?', as = s.signedIn) => s.app.request('/api/ask', as(json('POST', { question })))
-  const settings = async () => (await (await s.app.request('/api/settings/models', s.signedIn())).json()) as Settings
+  const settings = async () => {
+    const body: Settings = await (await s.app.request('/api/settings/models', s.signedIn())).json()
+    return body
+  }
   const trial = async () => (await settings()).jobs.find((row) => row.job === 'ask')?.trial
   /** Runs what is due, the eval among it. */
   const run = async () => {
@@ -26,11 +35,12 @@ test('at 100% of the cap, Ask is refused with a clear message and sends nothing 
   await s.models.setCap(0)
   const res = await s.ask()
   expect(res.status).toBe(429)
-  expect(((await res.json()) as { error: string }).error).toBe("This month's spending cap for cloud models is reached, so Ask cannot use its model until next month or until a Full Member raises the cap.")
+  expect((await errorOf(res))).toBe("This month's spending cap for cloud models is reached, so Ask cannot use its model until next month or until a Full Member raises the cap.")
   expect(s.asker.requests).toEqual([])
 })
 
-type Settings = { jobs: { job: string; model: string; localOnly: boolean; fallback: string | null; localOrNothing: boolean; evaluated: boolean; trial: unknown }[]; providers: { name: string; local: boolean; keySet: boolean | null }[] }
+type Trial = { model: string; localOnly: boolean; fallback: string | null; state: string; passed: number | null; total: number | null; costMicros: number; message: string | null }
+type Settings = { jobs: { job: string; model: string; localOnly: boolean; fallback: string | null; localOrNothing: boolean; evaluated: boolean; trial: Trial | null }[]; providers: { name: string; local: boolean; keySet: boolean | null }[] }
 
 test('a Full Member sees every job with its model, and each provider with whether its key is set, never the key (ASK-20, ASK-25)', async () => {
   const s = await start()
@@ -94,7 +104,7 @@ test('a job marked local-only refuses a cloud model as its model or its fallback
   ]) {
     const res = await s.app.request('/api/settings/models/categorise', s.signedIn(json('PUT', body)))
     expect(res.status).toBe(400)
-    expect(((await res.json()) as { error: string }).error).toBe('A local-only job may use only local models, as its model and its fallback.')
+    expect((await errorOf(res))).toBe('A local-only job may use only local models, as its model and its fallback.')
   }
   const saved = await s.app.request('/api/settings/models/categorise', s.signedIn(json('PUT', { model: 'ollama:qwen3:8b', localOnly: true, fallback: 'local:model' })))
   expect(saved.status).toBe(200)
@@ -124,7 +134,7 @@ test('choosing a new model for Ask runs the eval first, as a job, and shows its 
   expect(s.candidate.requests).toHaveLength(20)
   const scored = await s.trial()
   expect(scored).toMatchObject({ ...CANDIDATE, state: 'scored', passed: 2, total: 22 })
-  expect((scored as { costMicros: number }).costMicros).toBeGreaterThan(0)
+  expect(scored?.costMicros).toBeGreaterThan(0)
   expect(await s.models.settingOf('ask')).toEqual(ASKER)
   expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(200)
   expect(await s.models.settingOf('ask')).toEqual(CANDIDATE)
@@ -138,9 +148,9 @@ test('the eval sends only the synthetic Almirah, and counts toward the cap as it
   const sent = s.candidate.requests.join('\n')
   expect(sent).toContain('Person A')
   for (const ours of ['The Example Family', 'Asha Example', 'asha@example.test']) expect(sent).not.toContain(ours)
-  const usage = (await (await s.app.request('/api/settings/usage', s.signedIn())).json()) as { byJob: Record<string, number> }
+  const usage: { byJob: Record<string, number> } = await (await s.app.request('/api/settings/usage', s.signedIn())).json()
   // Counted only for the chosen model's 20 requests, at the unlisted price: the scripted pass that judges it sends nothing.
-  const { costMicros } = (await s.trial()) as { costMicros: number }
+  const costMicros = (await s.trial())?.costMicros
   expect(usage.byJob.eval).toBe(costMicros)
   expect(costMicros).toBe(20 * (1 * 10 + 1 * 50))
 })
@@ -201,7 +211,7 @@ test('a conversation already marked local-only stays so after the settings chang
   // A question holding what looks like a code goes to the local model only, and marks its conversation.
   const first = await s.ask('Which payment had the reference 4417 2093?')
   expect(first.status).toBe(200)
-  const { conversationId } = (await first.json()) as { conversationId: string }
+  const { conversationId }: { conversationId: string } = await first.json()
   expect(s.local.requests).toHaveLength(1)
   // A Full Member then chooses a cloud model for Ask, and confirms it after its eval.
   await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
