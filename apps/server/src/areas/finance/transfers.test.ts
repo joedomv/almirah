@@ -604,9 +604,9 @@ test("net worth for a scope of Persons counts their Accounts only, as Home's chi
   for (const [name, ownerId, as] of [['Made-up Asha cash', s.ashaPerson, s.signedIn], ['Made-up Ravi cash', s.raviPerson, s.asRavi]] as const) {
     await s.app.request('/api/finance/accounts', as(json('POST', { name, kind: 'cash', currency: 'INR', ownerId, balanceMinor: ownerId === s.ashaPerson ? 1_000 : 2_000 })))
   }
-  const worth = async (query: string) => (await s.get<{ totals: { amountMinor: number }[] }>(`/api/finance/net-worth${query}`)).totals
-  expect(await worth('')).toEqual([{ currency: 'INR', amountMinor: 3_000 }])
-  expect(await worth(`?persons=${s.raviPerson}`)).toEqual([{ currency: 'INR', amountMinor: 2_000 }])
+  const worth = async (query: string) => (await s.get<{ totalMinor: number }>(`/api/finance/net-worth${query}`)).totalMinor
+  expect(await worth('')).toBe(3_000)
+  expect(await worth(`?persons=${s.raviPerson}`)).toBe(2_000)
 })
 
 /** Asha uploads a made-up HDFC statement for the savings Account ending 9914, and the statement job reads it. */
