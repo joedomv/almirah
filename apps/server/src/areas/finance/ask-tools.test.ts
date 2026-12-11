@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { GONE } from '../../core/ask/ask.ts'
 import { fakeAsker, jsonInit, startSynthetic, type AskTurn } from '../../test-support.ts'
 import { anomalous, periodOf } from './ask-explain.ts'
+import type { FinanceTables } from './schema/tables.ts'
 
 // Finance's Ask tools after `spending_summary` (ASK-5, ASK-6, ASK-8 to ASK-11), each read on the synthetic Almirah
 // (`eval/almirah.json`, today 2026-12-10). Asha is Person A, Ravi Person B, to the model; "How I got this" shows their names.
@@ -119,7 +120,7 @@ test('spending_anomalies finds the Category far from its six-month median by a r
     month: '2026-11',
     from: '2026-11-01',
     to: '2026-11-30',
-    comparedWith: { from: '2026-05-01', to: '2026-10-31' },
+    comparedWith: { from: '2026-05-01', to: '2026-10-31', monthsWithHistory: 6 },
     rule: 'A Category is an anomaly when its spending in the month is at least 50% above or below its median month of the six before, and differs from that median by at least ₹1,000.00.',
     categoriesChecked: 9,
     anomalies: [
@@ -141,7 +142,7 @@ test('spending_anomalies finds the Category far from its six-month median by a r
   expect((await called('spending_anomalies', { scope: ['Person B'], month: '2026-11' })).result).toMatchObject({ categoriesChecked: 2, anomalies: [] })
   const ravi = await called('spending_anomalies', { scope: 'almirah', month: '2026-11' }, { who: 'ravi', answer: 'Online shopping is the anomaly.' })
   expect(ravi.result).toMatchObject({ categoriesChecked: 8 })
-  expect(ravi.body.answer).toBe('Online shopping is the anomaly. As visible to you.')
+  expect(ravi.body.answer).toBe('Online shopping is the anomaly.\n\nA Category is an anomaly when its spending in the month is at least 50% above or below its median month of the six before, and differs from that median by at least ₹1,000.00. As visible to you.')
   expect((await called('spending_anomalies', { scope: 'almirah', month: '2026-12' })).result).toEqual({ error: 'month must be a whole month before this one, written YYYY-MM.' })
 })
 
@@ -211,5 +212,75 @@ describe('an answer is kept only while its Member sees every record behind it, T
     const { s } = await called('explain_card_cycle', { scope: 'almirah' }, { who: 'ravi', answer: 'It was a flight.' })
     await s.db.updateTable('capture').set({ private: 1 }).where('kind', '=', 'document').execute()
     expect(await kept(s)).toBe(GONE)
+  })
+})
+
+/** Finance's tables, for a test that changes the synthetic Almirah under a tool. */
+
+const financeOf = (s: Awaited<ReturnType<typeof startSynthetic>>) => s.db.withTables<{ [T in keyof FinanceTables]: FinanceTables[T] }>()
+type Write = ReturnType<typeof financeOf>
+
+/** Asks once with `change` made to the synthetic Almirah first. */
+async function calledAfter(change: (db: Write) => Promise<unknown>, name: string, input: unknown, answer = 'Made-up answer.') {
+  const asker = fakeAsker(({ step }): AskTurn => (step === 1 ? { calls: [{ name, input }] } : { text: answer }))
+  const s = await startSynthetic(asker)
+  await change(financeOf(s))
+  const body: Answer = await (await s.app.request('/api/ask', s.as.asha!(jsonInit('POST', { question: 'A made-up question?' })))).json()
+  return { body, result: body.steps[0]!.result }
+}
+
+test('two Categories whose names mask alike are still two: totals are kept by record (review finding 10)', async () => {
+  const { result } = await calledAfter(
+    async (db) => {
+      for (const [id, name] of [['made-up-cat-a', 'Made-up ' + '100000000001'], ['made-up-cat-b', 'Made-up ' + '200000000001']]) await db.insertInto('category').values({ id: id!, name: name!, parent_id: null, kind: 'expense', builtin: null }).execute()
+      await db.updateTable('transaction').set({ category_id: 'made-up-cat-a' }).where('on_date', '=', '2026-11-18').execute()
+      await db.updateTable('transaction').set({ category_id: 'made-up-cat-b' }).where('description', '=', 'MADE-UP POWER').execute()
+    },
+    'spending_anomalies',
+    { scope: 'almirah', month: '2026-11' },
+  )
+  expect(result.anomalies).toContainEqual(expect.objectContaining({ category: 'Made-up XXXX0001', spent: '₹18,765.40', median: '₹0.00' }))
+})
+
+test('an amount with no exchange rate is listed, and the totals it is missing from say so (review finding 6)', async () => {
+  const usd = (db: Write) => db.insertInto('transaction').values({ id: 'made-up-usd', account_id: db.selectFrom('account').select('id').where('name', '=', 'Made-up ICICI card'), on_date: '2026-11-10', at_time: null, amount_minor: 120_00, currency: 'USD', direction: 'debit', description: 'MADE-UP US SHOP', spender_id: null, notes: null, status: 'confirmed', original_amount_minor: null, original_currency: null, reference: null, refund_of: null, payee_id: null, alias_id: null, category_id: null }).execute()
+  const incomplete = 'Some amounts have no exchange rate for their day, so they are left out of these totals: see notConverted.'
+  const card = await calledAfter(usd, 'explain_card_cycle', { scope: 'almirah' })
+  expect(card.result).toMatchObject({ spent: '₹26,804.40', notConverted: ['USD 120.00'], incomplete })
+  const anomalies = await calledAfter(usd, 'spending_anomalies', { scope: 'almirah', month: '2026-11' })
+  expect(anomalies.result).toMatchObject({ notConverted: ['USD 120.00'], incomplete })
+})
+
+test('a Person scope explains only their spending on the card: the whole bill is for the Almirah scope alone (review finding 7)', async () => {
+  const ravi = await called('explain_card_cycle', { scope: ['Person B'] })
+  expect(ravi.result).toMatchObject({ spent: '₹0.00' })
+  expect(ravi.result.cycle).not.toHaveProperty('billed')
+  const asha = await called('explain_card_cycle', { scope: ['Person A'] })
+  expect(asha.result).toMatchObject({ spent: '₹26,804.40', cycle: { scopedTo: 'the spending of the people in scope only' } })
+  expect(asha.result.cycle).not.toHaveProperty('billed')
+})
+
+describe('anomalies need history, and the floor is ₹1,000 whatever the Home currency (review finding 9)', () => {
+  test('months before any Transaction are no history, not months of nothing spent', async () => {
+    // May 2026 is the first month of groceries: before it, only a streaming charge in April.
+    const { result } = await called('spending_anomalies', { scope: 'almirah', month: '2026-05' })
+    expect(result).toMatchObject({ anomalies: 'not known: fewer than 3 of the 6 months before have any Transactions to compare with' })
+  })
+
+  test('with US dollars as the Home currency, the floor is ₹1,000.00 at the day\'s rate', async () => {
+    const { result } = await calledAfter(
+      async (db) => {
+        await db.updateTable('almirah').set({ home_currency: 'USD' }).execute()
+        await db.insertInto('fx_rate').values({ id: 'made-up-rate', currency: 'USD', on_date: '2026-04-01', rate: '84.00', source: 'rbi' }).execute()
+      },
+      'spending_anomalies',
+      { scope: 'almirah', month: '2026-11' },
+    )
+    expect(result.rule).toBe('A Category is an anomaly when its spending in the month is at least 50% above or below its median month of the six before, and differs from that median by at least ₹1,000.00 (USD 11.90).')
+  })
+
+  test('the rule is a note, so an answer that leaves it out has it added', async () => {
+    const { body } = await called('spending_anomalies', { scope: 'almirah', month: '2026-11' }, { answer: 'Yes: online shopping.' })
+    expect(body.answer).toBe('Yes: online shopping.\n\nA Category is an anomaly when its spending in the month is at least 50% above or below its median month of the six before, and differs from that median by at least ₹1,000.00.')
   })
 })
