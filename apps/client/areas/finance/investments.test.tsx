@@ -6,8 +6,8 @@ import { Investments } from './Investments'
 
 // Finance → Investments: Holdings by asset class (HLD-2, HLD-4, HLD-30, APP-10, APP-23).
 
-const holding = { id: 'h1', name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, investedMinor: null, currency: 'INR' }
-const fund = { id: 'h2', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR' }
+const holding = { id: 'h1', name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 18_517_500, investedMinor: null, currency: 'INR' }
+const fund = { id: 'h2', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR' }
 
 function server(answer: () => Response) {
   const asked: string[] = []
@@ -27,6 +27,9 @@ test('each asset class is a labelled list with its total; each Holding says its 
   const asked = server(() =>
     Response.json({
       onDate: null,
+      currency: 'INR',
+      stale: 0,
+      unvalued: 0,
       groups: [
         { assetClass: 'equity', valueMinor: 18_517_500, holdings: [holding] },
         { assetClass: 'mutual_fund', valueMinor: 5_169_913, holdings: [fund] },
@@ -49,8 +52,39 @@ test('each asset class is a labelled list with its total; each Holding says its 
   expect(screen.queryByText('As visible to you')).toBeNull()
 })
 
+test('a Holding at the day\'s price says its day; one without a current price says its value is old; one not valued says it is left out; the page counts those without a current price (HLD-13, HLD-29, HLD-30, APP-23)', async () => {
+  server(() =>
+    Response.json({
+      onDate: null,
+      currency: 'INR',
+      stale: 1,
+      unvalued: 1,
+      groups: [
+        {
+          assetClass: 'equity',
+          valueMinor: 18_600_000 + 50_000,
+          holdings: [
+            { ...holding, valueMinor: 18_600_000, valuedOn: '2026-12-09', tag: null },
+            { ...holding, id: 'h3', name: 'MADE-UP FOODS LIMITED', units: '10', valueMinor: 50_000, valuedOn: '2026-12-04', tag: 'no-current-price' },
+            { ...holding, id: 'h4', name: 'MADE-UP UNVALUED LIMITED', units: '5', valueMinor: null, valuedOn: null, tag: 'not-valued', statementValueMinor: null },
+          ],
+        },
+      ],
+      asVisibleToYou: false,
+    }),
+  )
+  render(<Investments />)
+  await settled()
+  expect(screen.getByText('Includes 1 holding without a current price.')).toBeTruthy()
+  expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,86,000.00, at the price of 2026-12-09.',
+    'MADE-UP FOODS LIMITED: 10 units in EXAMPLE BROKING LIMITED demat. No current price: INR 500.00 is its last known value, at the price of 2026-12-04, which is old.',
+    'MADE-UP UNVALUED LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Not valued: left out of the totals.',
+  ])
+})
+
 test('with no Holdings it says how they arrive, and a total that leaves something out says "As visible to you" (APP-10)', async () => {
-  server(() => Response.json({ onDate: null, groups: [], asVisibleToYou: true }))
+  server(() => Response.json({ onDate: null, currency: 'INR', stale: 0, unvalued: 0, groups: [], asVisibleToYou: true }))
   render(<Investments />)
   await settled()
   expect(screen.getByText('No Holdings yet. They come from a depository CAS: upload one in Manage → Documents, or let Gmail bring it.')).toBeTruthy()

@@ -203,12 +203,12 @@ test('two Members: one adds a Private Account, and the other\'s Home total leave
 
   // Asha's Home counts both, and says nothing is left out.
   const ashasHome = await asha.open('/')
-  await ashasHome.see('INR 6,000.00')
+  await ashasHome.see('Net worth: INR 6,000.00')
   expect(ashasHome.text()).not.toContain('As visible to you')
 
   // Ravi's Home counts only what he can see, and says so (APP-10).
   const ravisHome = await ravi.open('/')
-  await ravisHome.see('INR 1,000.00')
+  await ravisHome.see('Net worth: INR 1,000.00')
   // Net worth and this month's spending each leave out her Private Account.
   await ravisHome.see(/^Spent this month: /)
   expect(await ravisHome.page.findAllByText('As visible to you')).toHaveLength(2)

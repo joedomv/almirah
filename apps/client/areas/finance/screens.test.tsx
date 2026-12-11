@@ -20,7 +20,10 @@ const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: '
 const account = { id: 'a1', name: 'Made-up savings', kind: 'savings', institution: 'Example Bank', currency: 'INR', ownerId: null, private: false, inTotals: true, balanceMinor: 1_250_000, balanceOn: '2026-03-04' }
 
 /** A made-up server holding Accounts. It refuses a body that does not say it is JSON, as the real one does. */
-function server({ accounts = [] as (typeof account | object)[], asVisibleToYou = false, totals = [] as object[], refuse = '' } = {}) {
+/** Net worth as the server answers it: today's total in the Home currency, and the trend of stored days ending today. */
+const worthOf = (totalMinor: number, more: object = {}) => ({ onDate: '2026-12-10', currency: 'INR', totalMinor, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-12-10', valueMinor: totalMinor }], ...more })
+
+function server({ accounts = [] as (typeof account | object)[], asVisibleToYou = false, worth = worthOf(0), refuse = '' } = {}) {
   const calls: string[] = []
   fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -30,7 +33,7 @@ function server({ accounts = [] as (typeof account | object)[], asVisibleToYou =
     if (request.method !== 'GET' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method !== 'GET' && refuse) return Response.json({ error: refuse }, { status: 403 })
     if (path === '/api/people') return Response.json({ people: [asha, ravi] })
-    if (path === '/api/finance/net-worth') return Response.json({ totals, asVisibleToYou, hasAccounts: accounts.length > 0 })
+    if (path === '/api/finance/net-worth') return Response.json({ ...worth, asVisibleToYou, hasAccounts: accounts.length > 0 })
     if (path === '/api/finance/spending') return Response.json({ currency: 'INR', totalMinor: 65_000, groups: [], unconverted: [], asVisibleToYou })
     if (request.method === 'POST') {
       const sent = JSON.parse(body)
@@ -210,18 +213,30 @@ test('every control on the Accounts screen has a screen-reader label (APP-23)', 
   expect(container.innerHTML).not.toMatch(/font-size:\s*\d+px/)
 })
 
-test('the Finance card on Home shows net worth, one total for each currency (APP-9)', async () => {
-  server({ accounts: [account], totals: [{ currency: 'INR', amountMinor: 6_300_000 }, { currency: 'USD', amountMinor: 50_000 }] })
+test('the Finance card on Home shows net worth in the Home currency, and its trend in words and as a picture a screen reader names (APP-9, HLD-19, HLD-34)', async () => {
+  const trend = [{ day: '2026-09-11', valueMinor: 6_200_000 }, { day: '2026-11-01', valueMinor: 6_250_000 }, { day: '2026-12-10', valueMinor: 6_300_000 }]
+  server({ accounts: [account], worth: worthOf(6_300_000, { trend }) })
   show(<FinanceCard />)
   await settled()
-  const totals = within(screen.getByRole('list', { name: 'Net worth' })).getAllByRole('listitem')
-  expect(totals.map((total) => total.textContent)).toEqual(['INR 63,000.00', 'USD 500.00'])
+  expect(screen.getByText('Net worth: INR 63,000.00')).toBeTruthy()
+  const words = 'Up INR 1,000.00 since 2026-09-11, from INR 62,000.00.'
+  expect(screen.getByText(words)).toBeTruthy()
+  expect(screen.getByRole('img', { name: `Net worth since 2026-09-11. ${words}` })).toBeTruthy()
+  expect(screen.queryByText(/without a current price|not valued/)).toBeNull()
   expect(screen.queryByText('As visible to you')).toBeNull()
   expect(screen.getByRole('link', { name: 'Accounts' }).getAttribute('href')).toBe('/manage/accounts')
 })
 
+test('a total that includes Holdings without a current price, or leaves some out, says so in words (HLD-29, HLD-30)', async () => {
+  server({ accounts: [account], worth: worthOf(6_300_000, { stale: 3, unvalued: 1 }) })
+  show(<FinanceCard />)
+  await settled()
+  expect(screen.getByText('Includes 3 holdings without a current price.')).toBeTruthy()
+  expect(screen.getByText('1 holding or Account could not be valued and is left out.')).toBeTruthy()
+})
+
 test('a net worth that leaves out a hidden Account is labelled "As visible to you" (APP-10)', async () => {
-  server({ accounts: [account], totals: [{ currency: 'INR', amountMinor: 100 }], asVisibleToYou: true })
+  server({ accounts: [account], worth: worthOf(100), asVisibleToYou: true })
   show(<FinanceCard />)
   // Net worth and this month's spending each leave out the hidden Account.
   await settled()
@@ -237,11 +252,12 @@ test("the card shows this month's spending, as visible to the Viewer, and opens 
   expect(screen.getByRole('link', { name: 'Spending' }).getAttribute('href')).toBe('/spending')
 })
 
-test('with Accounts but no balance to count, the card says so', async () => {
+test('with Accounts but nothing yet to value them by, the card says so, with no figure', async () => {
   server({ accounts: [{ ...account, balanceMinor: null }] })
   show(<FinanceCard />)
   await settled()
-  expect(screen.getByText('No Accounts with a balance yet.')).toBeTruthy()
+  expect(screen.getByText('No Accounts with a value yet.')).toBeTruthy()
+  expect(screen.queryByText(/Net worth:/)).toBeNull()
 })
 
 test("the card's figures follow Home's scope: for a Person, their Accounts, what they spent and their Bills due; this month is the server's (APP-8, APP-9, findings 11, 13)", async () => {
@@ -249,7 +265,7 @@ test("the card's figures follow Home's scope: for a Person, their Accounts, what
   fakeFetch(async (input: RequestInfo | URL) => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
     asked.push(`${url.pathname}${url.search}`)
-    if (url.pathname === '/api/finance/net-worth') return Response.json({ totals: [{ currency: 'INR', amountMinor: 2_000 }], asVisibleToYou: false, hasAccounts: true })
+    if (url.pathname === '/api/finance/net-worth') return Response.json({ ...worthOf(2_000), asVisibleToYou: false, hasAccounts: true })
     // A Bill with one Cycle overdue and the next due, and one paid; a suggestion with one due, which is no Bill yet: one Bill due (review finding 15).
     const cycles = [{ status: 'paid' }, { status: 'overdue' }, { status: 'due' }]
     if (url.pathname === '/api/finance/bills') return Response.json({ today: '2026-12-10', bills: [{ status: 'confirmed', cycles }, { status: 'suggested', cycles: [{ status: 'due' }] }] })
@@ -271,7 +287,8 @@ test('before any data exists, the card says "Connect Gmail to begin" and shows n
   expect(screen.getByText('Connect Gmail to begin.')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Connect Gmail' }).getAttribute('href')).toBe('/manage/sources')
   // Its figures come once there are Accounts: no zero, no made-up total, no empty list.
-  expect(screen.queryByRole('list', { name: 'Net worth' })).toBeNull()
+  expect(screen.queryByText(/Net worth:/)).toBeNull()
+  expect(screen.queryByRole('img')).toBeNull()
   expect(screen.queryByText(/INR|Spent this month|Bills? due/)).toBeNull()
 })
 

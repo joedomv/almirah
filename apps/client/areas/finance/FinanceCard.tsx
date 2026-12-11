@@ -7,15 +7,42 @@ import { useBillsDue } from './Bills'
 import { money } from './money'
 
 interface NetWorth {
-  totals: { currency: string; amountMinor: number }[]
+  currency: string
+  totalMinor: number
+  stale: number
+  unvalued: number
+  trend: { day: string; valueMinor: number }[]
   asVisibleToYou: boolean
   hasAccounts: boolean
 }
 
-/**
- * Finance's summary card on Home (APP-9).
- * shortcut: net worth is one total for each currency until exchange rates (#57).
- */
+/** How many of the trend's last days the card shows. */
+const TREND_DAYS = 90
+
+/** HLD-34: the change over the trend in words, so no one needs the picture: "Up INR 1,000.00 since 2026-09-11, from …". */
+function changeOf(trend: NetWorth['trend'], currency: string) {
+  const first = trend[0]
+  const last = trend.at(-1)
+  if (!first || !last || first === last) return undefined
+  const change = last.valueMinor - first.valueMinor
+  const direction = change > 0 ? `Up ${money(change, currency)}` : change < 0 ? `Down ${money(-change, currency)}` : 'No change'
+  return { since: first.day, words: `${direction} since ${first.day}, from ${money(first.valueMinor, currency)}.` }
+}
+
+/** The trend as bars, lowest to highest, read by a screen reader as its words. Height alone, no colour, carries it (APP-23). */
+function Trend({ trend, label }: { trend: NetWorth['trend']; label: string }) {
+  const values = trend.map((point) => point.valueMinor)
+  const [low, high] = [Math.min(...values), Math.max(...values)]
+  return (
+    <View role="img" aria-label={label} style={{ flexDirection: 'row', alignItems: 'flex-end', height: size(3), gap: 1 }}>
+      {trend.map((point) => (
+        <View key={point.day} style={{ flex: 1, height: `${high === low ? 100 : 10 + (90 * (point.valueMinor - low)) / (high - low)}%`, backgroundColor: 'gray' }} />
+      ))}
+    </View>
+  )
+}
+
+/** Finance's summary card on Home (APP-9): net worth in the Home currency and its trend (HLD-19, HLD-34), spending, Bills due. */
 export function FinanceCard({ personId }: { personId?: string | undefined }) {
   const [worth, setWorth] = useState<NetWorth>()
   const [spent, setSpent] = useState<{ totalMinor: number; currency: string; asVisibleToYou: boolean }>()
@@ -65,15 +92,7 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
       )}
       {anyAccount && (
         <>
-          <Body>Net worth</Body>
-          {worth?.totals.length === 0 && <Body>No Accounts with a balance yet.</Body>}
-          <View role="list" aria-label="Net worth">
-            {worth?.totals.map((total) => (
-              <View role="listitem" key={total.currency}>
-                <Text style={{ fontSize: size(1.5), fontWeight: 'bold' }}>{money(total.amountMinor, total.currency)}</Text>
-              </View>
-            ))}
-          </View>
+          {worth && <NetWorthSummary worth={worth} />}
           <AsVisibleToYou when={worth?.asVisibleToYou === true} />
           {spent && <Body>{`Spent this month: ${money(spent.totalMinor, spent.currency)}`}</Body>}
           <AsVisibleToYou when={spent?.asVisibleToYou === true} />
@@ -94,5 +113,21 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
         <Body>Investments</Body>
       </Link>
     </View>
+  )
+}
+
+function NetWorthSummary({ worth }: { worth: NetWorth }) {
+  // Nothing dated tells any Account's value yet: no figure, rather than a zero (APP-31).
+  if (worth.totalMinor === 0 && worth.unvalued === 0 && worth.trend.length <= 1) return <Body>No Accounts with a value yet.</Body>
+  const shown = worth.trend.slice(-TREND_DAYS)
+  const change = changeOf(shown, worth.currency)
+  return (
+    <>
+      <Text style={{ fontSize: size(1.5), fontWeight: 'bold' }}>{`Net worth: ${money(worth.totalMinor, worth.currency)}`}</Text>
+      {change && <Trend trend={shown} label={`Net worth since ${change.since}. ${change.words}`} />}
+      {change && <Body>{change.words}</Body>}
+      {worth.stale > 0 && <Body>{`Includes ${worth.stale} holding${worth.stale === 1 ? '' : 's'} without a current price.`}</Body>}
+      {worth.unvalued > 0 && <Body>{`${worth.unvalued} holding or Account could not be valued and ${worth.unvalued === 1 ? 'is' : 'are'} left out.`}</Body>}
+    </>
   )
 }

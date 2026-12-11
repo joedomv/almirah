@@ -25,7 +25,7 @@ const answers: Record<string, unknown> = {
   '/api/backups/targets': { state: 'later', passwordSet: false, targets: [], timeZone: 'Asia/Kolkata' },
   '/api/onboarding': { show: true, dismissed: false, steps: [{ key: 'gmail', title: 'Connect Gmail', href: '/manage/sources', state: 'to do', detail: '' }] },
   '/api/people': { people: [{ id: 'p-asha', name: 'Asha Example' }] },
-  '/api/finance/net-worth': { totals: [{ currency: 'INR', amountMinor: 4_321_00 }], asVisibleToYou: false, hasAccounts: true },
+  '/api/finance/net-worth': { onDate: '2026-03-04', currency: 'INR', totalMinor: 4_321_00, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-03-04', valueMinor: 4_321_00 }], asVisibleToYou: false, hasAccounts: true },
   '/api/finance/spending': { totalMinor: 1_200_00, currency: 'INR', asVisibleToYou: false, rows: [] },
   '/api/finance/bills': { bills: [], today: '2026-03-04', reminders: [] },
 }
@@ -58,7 +58,7 @@ test('with the server unreachable, the last loaded Home opens, says when it was 
   fakeFetch(() => Promise.reject(new TypeError('Failed to fetch')))
   shell()
   await settled()
-  expect(screen.getByText('INR 4,321.00')).toBeTruthy()
+  expect(screen.getByText('Net worth: INR 4,321.00')).toBeTruthy()
   expect(screen.getByText(/Offline\. Last updated/)).toBeTruthy()
   expect(screen.getByText(/Nothing can be changed until the server can be reached/)).toBeTruthy()
   const editing = screen.getAllByRole('button').filter((button) => button.getAttribute('aria-label') !== 'Try again')
