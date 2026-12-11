@@ -16,10 +16,10 @@ type Transaction = { id: string; date: string; amountMinor: number; direction: s
 async function start(options: Parameters<typeof startWithAlerts>[0] = {}) {
   const s = await startWithAlerts(options)
   /** Asha (unless named) uploads a PDF, and the jobs run until nothing is due: statements are read every five minutes. */
-  const uploads = async (pdf: Uint8Array, as: As = s.signedIn, name = 'statement.pdf') => {
+  const uploads = async (pdf: Uint8Array, as: As = s.signedIn, name = 'statement.pdf', isPrivate = false) => {
     const form = new FormData()
     form.set('file', new File([new Uint8Array(pdf)], name, { type: 'application/pdf' }))
-    form.set('private', 'false')
+    form.set('private', String(isPrivate))
     const res = await s.app.request('/api/documents', as({ method: 'POST', body: form }))
     expect(res.status).toBe(201)
     s.clock.now += 5 * 60_000
@@ -27,11 +27,11 @@ async function start(options: Parameters<typeof startWithAlerts>[0] = {}) {
     const { id }: { id: string } = await res.json()
     return id
   }
-  /** Asha confirms her one proposed Account as an open one of hers. */
-  const confirm = async () => {
+  /** Asha confirms her one proposed Account as an open one of hers, or of the Almirah's. */
+  const confirm = async (ownerId: string | null = s.ashaPerson) => {
     const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
     expect(proposed).toHaveLength(1)
-    const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: false })))
+    const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up savings', ownerId, private: false })))
     expect(res.status).toBe(200)
     return proposed[0]!.id
   }
@@ -175,4 +175,37 @@ test('a statement email is known by its sender and subject: its covering note is
   expect(await s.db.selectFrom('capture').select(['kind', 'status']).where('kind', '=', 'unmatched').execute()).toEqual([{ kind: 'unmatched', status: 'ignored' }])
   const { proposed } = await s.get<{ proposed: { name: string; transactions: number }[] }>('/api/finance/accounts/proposed')
   expect(proposed).toEqual([expect.objectContaining({ name: 'ICICI Bank ending 6789', transactions: 4 })])
+})
+
+test('a Private statement for an Account others see is not placed: nothing is written, and its Owner alone is asked whether to place it (TXN-25, review finding 1)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  // The Almirah's Account: Ravi sees it, but not Asha's Private Document.
+  const accountId = await s.confirm(null)
+  const before = await s.transactions(accountId)
+  const statement = await hdfc(10_000_00, [{ date: '09/12/2026', narration: ['MADE-UP PRIVATE SHOP'], minor: 777_00, out: true }])
+  await s.uploads(statement, s.signedIn, 'private.pdf', true)
+  expect(await s.transactions(accountId)).toEqual(before)
+  expect((await s.get<{ transactions: unknown[] }>(`/api/finance/transactions?accountId=${accountId}`, s.asRavi)).transactions).toHaveLength(1)
+  const { accounts } = await s.get<{ accounts: { id: string; balanceMinor: number | null }[] }>('/api/finance/accounts', s.asRavi)
+  expect(accounts.find((a) => a.id === accountId)?.balanceMinor).toBeNull()
+  expect(await s.review(s.asRavi)).toEqual([])
+  const items = await s.review()
+  expect(items.map((item) => item.kind)).toEqual(['finance.statement-shared'])
+  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ kind: 'finance.statement-shared', document: { name: 'private.pdf' }, statement: { accountName: 'Made-up savings', to: '2026-12-31' } })
+  // She leaves it unread: nothing is written.
+  expect((await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(jsonInit('POST', { place: false })))).status).toBe(200)
+  expect(await s.review()).toEqual([])
+  expect(await s.transactions(accountId)).toEqual(before)
+})
+
+test('its Owner may place a Private statement on the shared Account anyway, and then everyone who sees the Account sees its rows (TXN-25, review finding 1)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm(null)
+  await s.uploads(await hdfc(10_000_00, [{ date: '09/12/2026', narration: ['MADE-UP PRIVATE SHOP'], minor: 777_00, out: true }]), s.signedIn, 'private.pdf', true)
+  const [item] = await s.review()
+  expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(jsonInit('POST', { place: true })))).status).toBe(200)
+  const seen = (await s.get<{ transactions: { amountMinor: number; status: string }[] }>(`/api/finance/transactions?accountId=${accountId}`, s.asRavi)).transactions
+  expect(seen).toContainEqual(expect.objectContaining({ amountMinor: 77_700, status: 'confirmed' }))
 })

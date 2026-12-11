@@ -25,7 +25,7 @@ interface Loaded {
   document?: { name: string } | null
   reason?: string | null
   /** TXN-24: the Account whose balance does not add up, and by how much. */
-  statement?: { accountName: string | null; to: string | null; closingMinor: number; expectedMinor: number; gapMinor: number; currency: string | null } | null
+  statement?: { accountName: string | null; from?: string | null; to: string | null; closingMinor?: number; expectedMinor?: number; gapMinor?: number; currency?: string | null } | null
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -72,8 +72,27 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
   if (!loaded) return <Problem>{problem}</Problem>
   const { fields, kind } = loaded
   // TXN-24, TXN-27: about a whole statement; only read, then dismissed.
-  if (kind === 'finance.balance-gap' && loaded.statement) {
-    const { accountName, to, closingMinor, expectedMinor, gapMinor, currency } = loaded.statement
+  // TXN-25: a Private statement for an Account others see waits for its Owner to place it there, or leave it unread.
+  if (kind === 'finance.statement-shared' && loaded.statement) {
+    const { accountName, from, to } = loaded.statement
+    const place = (yes: boolean) =>
+      submit(async () => {
+        const res = await api().api.finance.review[':id'].$post({ param: { id: item.id }, json: { place: yes } })
+        if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+        onDecided()
+        return null
+      })
+    return (
+      <>
+        <Body>{`${loaded.document?.name ?? 'A statement'} is Private, and ${accountName ?? 'the Account'}, the Account it is for (${from} to ${to}), is seen by others. Placing it there shows its rows to everyone who sees that Account.`}</Body>
+        <Problem>{refused}</Problem>
+        <Button label={`Place it on ${accountName ?? 'the Account'}`} onPress={() => place(true)} disabled={busy} />
+        <Button label="Leave it unread" onPress={() => place(false)} disabled={busy} />
+      </>
+    )
+  }
+  if (kind === 'finance.balance-gap' && loaded.statement?.gapMinor !== undefined) {
+    const { accountName, to, closingMinor = 0, expectedMinor = 0, gapMinor, currency } = loaded.statement
     const inIts = (minor: number) => money(minor, currency ?? 'INR')
     return <Body>{`${accountName ?? 'An Account'}: the balance doesn't add up. Its statement to ${to} closes at ${inIts(closingMinor)}; the last statement and the Transactions since make it ${inIts(expectedMinor)}, a gap of ${inIts(Math.abs(gapMinor))}.`}</Body>
   }

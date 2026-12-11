@@ -9,7 +9,7 @@ import { rememberPartial } from './proposed.ts'
 import { askedAbout, dayOf, questionsOf, summaryOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
-import { rowDecided } from './statements/reading.ts'
+import { placeHeld, rowDecided } from './statements/reading.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
@@ -99,8 +99,8 @@ export async function reviewView(write: Writer<Tables>, id: string, today: strin
   }
 }
 
-/** The kinds about a statement as a whole, which a Member only reads and dismisses (TXN-24, TXN-27). */
-const STATEMENT_KINDS = ['finance.statement-unreadable', 'finance.balance-gap'] as const
+/** The kinds about a statement as a whole: read and dismissed (TXN-24, TXN-27), or, for a held Private one, placed or left (TXN-25). */
+const STATEMENT_KINDS = ['finance.statement-unreadable', 'finance.balance-gap', 'finance.statement-shared'] as const
 
 /**
  * A statement item as its Member sees it: the Document, as far as they may see it, and why it could not be loaded (TXN-27);
@@ -118,11 +118,13 @@ async function statementOf(write: Writer<Tables>, id: string) {
     .where('review_item.kind', 'in', STATEMENT_KINDS)
     .executeTakeFirst()
   if (!item) return undefined
+  // TXN-25: a held statement names the Account it would go on, which its Owner sees, and its period.
+  const held = item.kind === 'finance.statement-shared' && item.account_id ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date } : null
   const gap =
     item.kind === 'finance.balance-gap' && item.account_id && item.closing_minor !== null && item.gap_minor !== null
       ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date, closingMinor: item.closing_minor, expectedMinor: item.closing_minor - item.gap_minor, gapMinor: item.gap_minor, currency: item.currency }
       : null
-  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: item.reason, statement: gap, accounts: [], cycles: [], candidates: [] }
+  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: item.reason, statement: gap ?? held, accounts: [], cycles: [], candidates: [] }
 }
 
 /** CAT-13: an opened question item: each person paid that date, their payments and the likeliest Categories; and the list. */
@@ -137,13 +139,23 @@ export async function questionsView(write: Writer<Tables>, id: string, today: st
  * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9);
  * or the Cycle a payment paid, null for none (CAT-24); or what the payments to a person it was shown were for, perhaps always (CAT-14).
  */
-export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: undefined } | { payeeId: string; paymentIds: string[]; categoryId: string; always?: boolean } | { cycleId: string | null }
+export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: undefined } | { payeeId: string; paymentIds: string[]; categoryId: string; always?: boolean } | { cycleId: string | null } | { place: boolean }
 
 type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
 /** Carries out a Member's decision on a Finance Review item. Choosing an Account may raise a new item, for a suspected duplicate there. */
 export async function decide(write: Writer<Tables>, id: string, decision: Decision, linker: Linker, today: string): Promise<Outcome> {
-  if (await statementOf(write, id)) return { refused: 400, error: 'This item only tells you something: dismiss it once you have looked.' }
+  const about = await statementOf(write, id)
+  if (about?.kind === 'finance.statement-shared') {
+    if (!('place' in decision)) return { refused: 400, error: 'Say whether to place the statement on the Account, as place: true or false.' }
+    const item = await write.selectFrom('review_item').select(['id', 'capture_id']).where('id', '=', id).executeTakeFirstOrThrow()
+    const status = await placeHeld(write, item.capture_id, decision.place)
+    if (!status) return { refused: 409, error: 'That Account is no longer one this statement can go on.' }
+    await settled(write, item, status)
+    return { ok: status === 'ignored' ? 'merged' : status }
+  }
+  if (about) return { refused: 400, error: 'This item only tells you something: dismiss it once you have looked.' }
+  if ('place' in decision) return { refused: 400, error: 'Only a held statement is decided with place.' }
   const item = await itemOf(write, id)
   if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const { readable } = item
@@ -203,7 +215,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
 async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision, linker: Linker): Promise<Outcome> {
   const side = item.behind ? await sideOf(write, item.behind) : undefined
   if (!side) return { refused: 404, error: 'There is no Review item of yours with that id.' }
-  if ('categoryId' in decision || 'cycleId' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
+  if ('categoryId' in decision || 'cycleId' in decision || 'place' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
   let freed: string[]
   if ('accountId' in decision) {
     if (!(await intoAccounts(write, side)).some((account) => account.id === decision.accountId)) return { refused: 400, error: 'That is not an Account this payment could have gone into.' }

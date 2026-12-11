@@ -12,7 +12,7 @@ import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { viewerOf } from './core/people/viewer.ts'
-import { hdfcSavings } from './areas/finance/statements/hdfc-savings.ts'
+import { hdfcSavings, madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
 import { createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
@@ -215,10 +215,16 @@ async function world(privateIds?: Record<string, string>) {
   for (const from of ['statements@samplecard.example', ...(privateIds ? ['alerts@samplewallet.example'] : [])]) {
     google.deliver('asha@example.test', { from, subject: 'Your statement for February-2026 is ready', text: 'Made-up body', date: Date.parse('2026-03-04T09:59:00Z') })
   }
-  // On the second only: two Private statements of Asha's, read as her (TXN-25, TXN-27): one no rule reads, which raises an
-  // item for her alone; one for an account no one has, which proposes an Account held for her, with its confirmed rows.
+  // On both servers, an Almirah Account everyone sees (TXN-25, review finding 1).
+  const shared = newId()
+  await (s.db as Kysely<any>).insertInto('account').values({ id: shared, name: 'Made-up shared savings', kind: 'savings', institution: 'HDFC Bank', currency: 'INR', owner_id: null, private: 0, in_totals: 1, proposed_for: null }).execute()
+  await (s.db as Kysely<any>).insertInto('account_identifier').values({ id: newId(), account_id: shared, type: 'account', value: '9922', holder_id: null }).execute()
+  // On the second only: three Private statements of Asha's, read as her (TXN-25, TXN-27): one no rule reads, which raises an
+  // item for her alone; one for an account no one has, which proposes an Account held for her, with its confirmed rows; and
+  // one for the shared Account, which is held for her and writes nothing anyone else could see.
   if (privateIds) {
-    for (const [bytes, name] of [[await madeUpPdf('Made-up Bank savings account statement for February 2026'), 'made-up-unknown.pdf'], [await madeUpPdf(hdfcSavings.fixtures[0]!.pages), 'made-up-hdfc.pdf']] as const) {
+    const forShared = madeUpHdfcStatement('50100000009922', '01/02/2026', '28/02/2026', 10_000_00, [{ date: '05/02/2026', narration: ['MADE-UP PRIVATE SHOP'], minor: 777_00, out: true }], 10)
+    for (const [bytes, name] of [[await madeUpPdf('Made-up Bank savings account statement for February 2026'), 'made-up-unknown.pdf'], [await madeUpPdf(hdfcSavings.fixtures[0]!.pages), 'made-up-hdfc.pdf'], [await madeUpPdf(forShared), 'made-up-shared.pdf']] as const) {
       const form = upload(bytes, name)
       form.set('private', 'true')
       await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
@@ -226,11 +232,11 @@ async function world(privateIds?: Record<string, string>) {
   }
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   if (privateIds) {
-    // Both were read as Asha's: one loaded, one unreadable; Ravi sees neither, nor their Captures. (Asha leaves at the end
+    // All were read as Asha's: one held, one loaded, one unreadable; Ravi sees neither, nor their Captures. (Asha leaves at the end
     // of the run, which deletes them, so this is checked here.)
     const finance: Kysely<any> = s.db
     const read = await finance.selectFrom('statement').select(['capture_id', 'outcome']).orderBy('outcome').execute()
-    expect(read.map((row) => row.outcome)).toEqual(['read', 'unreadable'])
+    expect(read.map((row) => row.outcome)).toEqual(['held', 'read', 'unreadable'])
     const ravi = await s.db.selectFrom('member').select(['personId', 'role']).where('email', '=', 'ravi@example.test').executeTakeFirstOrThrow()
     const asRaviSees = s.visibility.scoped<any>(await viewerOf(s.db, ravi))
     for (const table of ['statement', 'capture']) expect(await asRaviSees.selectFrom(table).select('id').where(table === 'statement' ? 'capture_id' : 'id', 'in', read.map((row) => row.capture_id)).execute()).toEqual([])

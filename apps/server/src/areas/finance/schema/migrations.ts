@@ -277,12 +277,12 @@ const m0024: Migration = {
 const m0029: Migration = {
   // TXN-25 to TXN-27: what Finance made of each Document it looked at, by the Document's Capture: a statement it read (its
   // rule, Account, period, balances, and the gap its closing balance left, TXN-24, null until worked out), one it could not
-  // read and why, or no statement.
+  // read and why, or no statement; or one held, as read, for its Owner to place on an Account others see, and one they left.
   up: async (db: Kysely<unknown>) => {
     await sql`create table statement (
       id text not null primary key,
       capture_id text not null unique references capture (id) on delete cascade,
-      outcome text not null check (outcome in ('read', 'unreadable', 'not-a-statement')),
+      outcome text not null check (outcome in ('read', 'unreadable', 'not-a-statement', 'held', 'left')),
       rule text,
       reason text,
       account_id text references account (id) on delete set null,
@@ -290,7 +290,8 @@ const m0029: Migration = {
       to_date text,
       opening_minor integer,
       closing_minor integer,
-      gap_minor integer
+      gap_minor integer,
+      held text
     )`.execute(db)
     await sql`create index statement_account_idx on statement (account_id)`.execute(db)
   },

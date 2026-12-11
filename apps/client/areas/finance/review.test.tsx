@@ -236,3 +236,24 @@ test('a statement whose balance does not add up says which Account, what the sta
   await settled()
   expect(screen.getByText("unknown-bank.pdf could not be loaded as a statement: No rule reads this statement's format yet. It is kept in Documents.")).toBeTruthy()
 })
+
+test('a Private statement held for its Owner says the Account is shared and offers to place it there or leave it unread (TXN-25)', async () => {
+  const sent: string[] = []
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    if (request.method === 'POST') {
+      sent.push(await request.text())
+      return Response.json({ status: 'merged' })
+    }
+    return Response.json({ id: 's1', kind: 'finance.statement-shared', fields: null, document: { name: 'december.pdf' }, reason: null, statement: { accountId: 'a1', accountName: 'Made-up family savings', from: '2026-12-01', to: '2026-12-31' }, accounts: [], cycles: [], candidates: [] })
+  })
+  const decided = vi.fn()
+  show(<FinanceReview item={{ id: 's1', kind: 'finance.statement-shared' }} onDecided={decided} />)
+  await settled()
+  expect(screen.getByText('december.pdf is Private, and Made-up family savings, the Account it is for (2026-12-01 to 2026-12-31), is seen by others. Placing it there shows its rows to everyone who sees that Account.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Leave it unread' }))
+  await settled()
+  expect(sent).toEqual(['{"place":false}'])
+  expect(decided).toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Place it on Made-up family savings' })).toBeTruthy()
+})

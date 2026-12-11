@@ -30,7 +30,7 @@ export interface FinanceTables {
   statement: {
     id: string
     capture_id: string
-    outcome: 'read' | 'unreadable' | 'not-a-statement'
+    outcome: 'read' | 'unreadable' | 'not-a-statement' | 'held' | 'left'
     rule: string | null
     /** Why it could not be read, in words for its Member (TXN-27). */
     reason: string | null
@@ -41,6 +41,8 @@ export interface FinanceTables {
     closing_minor: number | null
     /** Its closing balance less what the last statement's and the Transactions since make it; null until worked out (TXN-24). */
     gap_minor: number | null
+    /** A Private statement held for its Owner (TXN-25): what its rule read, as JSON, until they place it or leave it. */
+    held: string | null
   }
   account_identifier: { id: string; account_id: string; type: IdentifierType; value: string; holder_id: string | null }
   transaction: {

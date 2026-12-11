@@ -92,7 +92,20 @@ async function recorded(write: Writer<StatementTables>, document: DocumentCaptur
     return
   }
   const account = matches[0] ?? (await propose(write, document.personId, statement))
-  await write.insert('statement', { id, capture_id: document.id, outcome: 'read', rule: rule.id, account_id: account.id, from_date: statement.from, to_date: statement.to, opening_minor: statement.openingMinor, closing_minor: statement.closingMinor })
+  const record = { id, capture_id: document.id, rule: rule.id, account_id: account.id, from_date: statement.from, to_date: statement.to, opening_minor: statement.openingMinor, closing_minor: statement.closingMinor }
+  // A statement is placed by itself only when everyone who sees the Account sees the Document too: a Private statement on
+  // an Account others see waits for its Owner, and nothing of it is written (TXN-25).
+  if (!(await write.alsoSeen('account', account.id, [{ table: 'document', id: document.documentId }]))) {
+    await write.insert('statement', { ...record, outcome: 'held', held: JSON.stringify({ rule: rule.id, statement }) })
+    await raise(write, document, 'finance.statement-shared')
+    return
+  }
+  await write.insert('statement', { ...record, outcome: 'read' })
+  await loaded(write, document, id, rule, statement, account)
+}
+
+/** A statement's rows as Captures on its Account, placed; its closing balance kept; its balance checked (TXN-24, TXN-25). */
+async function loaded(write: Writer<Tables>, document: DocumentCapture, id: string, rule: Pick<StatementRule, 'id' | 'kind'>, statement: Statement, account: Placed) {
   const rows: Readable[] = []
   for (const row of statement.rows) {
     const fields = { institution: statement.institution, identifier: statement.identifier, accountKind: statement.accountKind, currency: statement.currency, ...row, statement: true as const }
@@ -117,6 +130,28 @@ async function recorded(write: Writer<StatementTables>, document: DocumentCaptur
   await write.insert('balance_snapshot', { id: newId(), account_id: account.id, on_date: statement.to, amount_minor: statement.closingMinor, source: 'statement' })
   await write.update('capture', document.id, { status: 'merged' })
   await checked(write, id)
+}
+
+/**
+ * TXN-25: the Owner of a held Private statement places it on the Account others see, or leaves it unread. Undefined when
+ * the item is not theirs or its Account is gone for them.
+ */
+export async function placeHeld(write: Writer<Tables>, captureId: string, place: boolean) {
+  const held = await write.selectFrom('statement').innerJoin('capture', 'capture.id', 'statement.capture_id').select(['statement.id', 'statement.held', 'statement.account_id', 'capture.document_id', 'capture.person_id', 'capture.source']).where('statement.capture_id', '=', captureId).where('statement.outcome', '=', 'held').executeTakeFirst()
+  if (!held?.held || !held.document_id || !held.person_id) return undefined
+  if (!place) {
+    await write.update('statement', held.id, { outcome: 'left', held: null })
+    return 'ignored' as const
+  }
+  const account = await write.selectFrom('account').select(['id', 'owner_id']).where('id', '=', held.account_id ?? '').executeTakeFirst()
+  const { rule, statement }: { rule: string; statement: Statement } = JSON.parse(held.held)
+  const known = statementRules.find((each) => each.id === rule)
+  if (!account || !known) return undefined
+  await write.update('statement', held.id, { outcome: 'read', held: null })
+  await loaded(write, { id: captureId, personId: held.person_id, documentId: held.document_id, source: held.source }, held.id, known, statement, account)
+  // Placed, it may have raised a balance gap on the same Capture (TXN-24).
+  const now = await write.selectFrom('capture').select('status').where('id', '=', captureId).executeTakeFirst()
+  return now?.status === 'review' && (await write.selectFrom('review_item').select('id').where('capture_id', '=', captureId).where('kind', '=', 'finance.balance-gap').executeTakeFirst()) ? ('review' as const) : ('merged' as const)
 }
 
 /**

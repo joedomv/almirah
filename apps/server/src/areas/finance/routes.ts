@@ -117,6 +117,8 @@ function checkedDecision(body: unknown): string | Decision {
     if (!Array.isArray(paymentIds) || !paymentIds.length || paymentIds.length > 500 || !paymentIds.every((id) => typeof id === 'string')) return 'paymentIds must be the payments you were shown.'
     return { payeeId, paymentIds: paymentIds.filter((id): id is string => typeof id === 'string'), categoryId: sent.categoryId, ...always }
   }
+  // TXN-25: whether a held Private statement goes on the Account others see.
+  if (typeof sent?.place === 'boolean') return { place: sent.place }
   if (sent && 'cycleId' in sent) return sent.cycleId === null || typeof sent.cycleId === 'string' ? { cycleId: sent.cycleId } : 'cycleId must be a Cycle, or null.'
   const { transactionId } = sent ?? {}
   if (transactionId === null || typeof transactionId === 'string') return { transactionId }
