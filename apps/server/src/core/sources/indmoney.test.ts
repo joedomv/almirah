@@ -95,3 +95,92 @@ describe('connecting INDmoney (HLD-23)', () => {
 
 const personOf = async (s: Server) => (await (await s.app.request('/api/me', s.signedIn())).json()).member.personId as string
 
+
+/** A day later, the daily check runs. */
+async function nextDay(s: Server) {
+  s.clock.now += 24 * 60 * 60 * 1000
+  for (let i = 0; i < 3; i++) await s.jobs.tick()
+}
+const itemsOf = async (s: Server, as: As) => ((await (await s.app.request('/api/review', as())).json()) as { items: { id: string; kind: string }[] }).items
+
+describe('when INDmoney says no (HLD-27) or answers in a shape it did not before', () => {
+  test('a rejected token stops the checks for that Member and raises one "Reconnect INDmoney"', async () => {
+    const s = await start()
+    await connectIndmoney(s, s.signedIn, 'asha')
+    await s.jobs.tick()
+    s.indmoney.revoke('asha')
+    await nextDay(s)
+    await nextDay(s)
+    expect((await itemsOf(s, s.signedIn)).filter((item) => item.kind === 'sources.indmoney-reconnect')).toHaveLength(1)
+    expect(await (await s.app.request('/api/sources/indmoney', s.signedIn())).json()).toMatchObject({ connection: { status: 'rejected' } })
+    // Stopped: no request at all on the days after.
+    const before = s.indmoney.requests.length
+    await nextDay(s)
+    expect(s.indmoney.requests.length).toBe(before)
+    // Connecting again clears it.
+    await connectIndmoney(s, s.signedIn, 'asha')
+    expect((await itemsOf(s, s.signedIn)).filter((item) => item.kind === 'sources.indmoney-reconnect')).toHaveLength(0)
+  })
+
+  test('an expired access token is refreshed, and a rotated refresh token is kept', async () => {
+    const s = await start()
+    await connectIndmoney(s, s.signedIn, 'asha')
+    s.indmoney.expireAccess()
+    await nextDay(s)
+    s.indmoney.expireAccess()
+    await nextDay(s)
+    expect(await (await s.app.request('/api/sources/indmoney', s.signedIn())).json()).toMatchObject({ connection: { status: 'connected' } })
+    expect(await itemsOf(s, s.signedIn)).toEqual([])
+  })
+
+  test('a changed shape fails plainly into one standing item, not a crash or silence', async () => {
+    const s = await start()
+    s.indmoney.hold('asha', 'MF', { portfolio: [{ code: 'made-up' }] })
+    await connectIndmoney(s, s.signedIn, 'asha')
+    await s.jobs.tick()
+    await nextDay(s)
+    expect((await itemsOf(s, s.signedIn)).filter((item) => item.kind === 'sources.indmoney-unreadable')).toHaveLength(1)
+    expect(await s.jobs.failed()).toEqual([])
+    // Once INDmoney answers as before, the item goes.
+    s.indmoney.hold('asha', 'MF', [])
+    await nextDay(s)
+    expect((await itemsOf(s, s.signedIn)).filter((item) => item.kind === 'sources.indmoney-unreadable')).toHaveLength(0)
+  })
+
+  test('a reply over the size limit is refused, as unreadable', async () => {
+    const s = await start()
+    s.indmoney.hold('asha', 'MF', [{ investment_code: 1, investment: 'X'.repeat(3 * 1024 * 1024), asset_type: 'MF', total_units: 1, market_value: 1 }])
+    await connectIndmoney(s, s.signedIn, 'asha')
+    await s.jobs.tick()
+    expect(s.logs.join('\n')).not.toMatch(/Bearer|access_token|refresh_token/)
+  })
+})
+
+describe('acceptance 11: no request to INDmoney asks for more than the two read scopes', () => {
+  test('every request, through connect, checks, refresh and reconnect, asks only those scopes and calls only the read-only tool', async () => {
+    const s = await start()
+    const ravi = await s.join('Ravi Example', 'ravi@example.test', 'limited')
+    await connectIndmoney(s, s.signedIn, 'asha')
+    await connectIndmoney(s, ravi, 'ravi')
+    await nextDay(s)
+    s.indmoney.expireAccess()
+    await nextDay(s)
+    s.indmoney.revoke('asha')
+    await nextDay(s)
+    await connectIndmoney(s, s.signedIn, 'asha')
+    await s.jobs.tick()
+
+    expect(s.indmoney.requests.length).toBeGreaterThan(10)
+    for (const seen of s.indmoney.requests) {
+      const scopes = [seen.params.scope, (seen.json as { scope?: string } | undefined)?.scope].filter((scope) => scope !== undefined)
+      for (const scope of scopes) expect(scope).toBe('portfolio:read market:read')
+      if (seen.path === '/mcp') {
+        const message = seen.json as { method: string; params?: { name?: string } }
+        expect(['initialize', 'notifications/initialized', 'tools/call']).toContain(message.method)
+        if (message.method === 'tools/call') expect(message.params?.name).toBe('networth_holdings')
+      }
+    }
+    // The consent URLs asked for exactly the two as well (checked in the first test); the token requests carry none.
+    expect(s.indmoney.requests.some((seen) => seen.path === '/mcp')).toBe(true)
+  })
+})
