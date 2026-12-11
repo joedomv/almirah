@@ -37,11 +37,11 @@ test('each asset class is a labelled list with its total; each Holding says its 
   render(<Investments />)
   await settled()
   expect(asked).toEqual(['/api/finance/holdings'])
-  expect(screen.getByText('Equity: INR 1,85,175.00')).toBeTruthy()
-  expect(within(screen.getByRole('list', { name: 'Equity' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+  expect(screen.getByText('Shares: INR 1,85,175.00')).toBeTruthy()
+  expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
     'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31.',
   ])
-  expect(within(screen.getByRole('list', { name: 'Mutual funds' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+  expect(within(screen.getByRole('list', { name: 'Funds and ETFs' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
     'Made-up Flexi Cap Fund - Direct Plan - Growth: 523.456 units in Mutual funds, folio 1234567/89. INR 51,699.13, valued from the statement of 2026-10-31. Invested: INR 43,210.00.',
   ])
   // HLD-17: a depository CAS gives no Transactions, so no return.
@@ -62,4 +62,12 @@ test('a failure is said in words (APP-23)', async () => {
   render(<Investments />)
   await settled()
   expect(screen.getByText(/The Holdings could not be loaded\./)).toBeTruthy()
+})
+
+test('while the Holdings load, it says so in words (#56 review finding 14)', async () => {
+  server(() => Response.json({ onDate: null, groups: [], asVisibleToYou: false }))
+  render(<Investments />)
+  expect(screen.getByText('Loading Holdings…')).toBeTruthy()
+  await settled()
+  expect(screen.queryByText('Loading Holdings…')).toBeNull()
 })

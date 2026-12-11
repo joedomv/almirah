@@ -232,3 +232,24 @@ test('a statement no reader could read says so in words and points to Documents,
   expect(screen.getByRole('link', { name: 'Open Documents' }).getAttribute('href')).toBe('/manage/documents')
   expect(asked).toEqual([])
 })
+
+test.each([
+  ['finance.statement-unread', 'Read it again', 'retry'],
+  ['finance.statement-private', 'Place it on the shared Accounts', 'place'],
+  ['finance.statement-holder', 'It is mine: read it', 'place'],
+  ['finance.statement-conflict', 'Use this statement for that day', 'place'],
+])('a statement waiting as %s says why in words and offers one choice, sent as it is (#56 review findings 1, 3, 7, 11)', async (kind, label, choice) => {
+  const sent: string[] = []
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    sent.push(`${request.method} ${new URL(request.url).pathname} ${await request.text()}`)
+    return Response.json({ outcome: 'merged' })
+  })
+  const decided = vi.fn()
+  render(<FinanceReview item={{ id: 'r9', kind }} onDecided={decided} />)
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  await settled()
+  expect(sent).toEqual([`POST /api/finance/statements/review/r9 {"choice":"${choice}"}`])
+  expect(decided).toHaveBeenCalled()
+})

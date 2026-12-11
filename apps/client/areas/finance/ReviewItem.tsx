@@ -45,18 +45,49 @@ const questions: Record<string, string> = {
   'finance.unreadable': 'Its amount or date could not be read, so it cannot become a Transaction.',
 }
 
-/** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs; or a statement it could not read. */
-export const FinanceReview: ReviewView = (props) => (props.item.kind === 'finance.statement-unread' ? <StatementUnread /> : <AlertReview {...props} />)
+/** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs; or a statement waiting for its Owner. */
+export const FinanceReview: ReviewView = (props) => (props.item.kind in statements ? <StatementReview {...props} /> : <AlertReview {...props} />)
 
-/** HLD-10: a statement no reader could read. There is nothing to decide: its Document is kept, and the item is dismissed. */
-const StatementUnread = () => (
-  <>
-    <Body>A statement of yours could not be read, so nothing was taken from it. It is kept in Documents.</Body>
-    <Link href="/manage/documents" accessibilityLabel="Open Documents">
-      <Body>Open Documents</Body>
-    </Link>
-  </>
-)
+/**
+ * HLD-10, #56 review findings 1, 3, 7, 11: why a statement of theirs was not read, and the one thing its Owner can do about
+ * it here. Dismissing leaves it unread; its Document is kept either way.
+ */
+const statements: Record<string, { says: string; label: string; choice: 'place' | 'retry' }> = {
+  'finance.statement-unread': { says: 'A statement of yours could not be read, so nothing was taken from it. It is kept in Documents.', label: 'Read it again', choice: 'retry' },
+  'finance.statement-private': {
+    says: 'A Private statement of yours is for Accounts that others see, so nothing was taken from it. Placing it there shows what it holds to everyone who sees those Accounts.',
+    label: 'Place it on the shared Accounts',
+    choice: 'place',
+  },
+  'finance.statement-holder': { says: 'A statement you uploaded names someone else as its holder, so nothing was taken from it. Read it only if it is yours.', label: 'It is mine: read it', choice: 'place' },
+  'finance.statement-conflict': {
+    says: 'Another statement already gave these Accounts their Holdings for that day, so nothing was taken from this one. Using it replaces that day\'s Holdings.',
+    label: 'Use this statement for that day',
+    choice: 'place',
+  },
+}
+
+const StatementReview: ReviewView = ({ item, onDecided }) => {
+  const { busy, problem, submit } = useSubmit()
+  const { says, label, choice } = statements[item.kind]!
+  const decide = () =>
+    submit(async () => {
+      const res = await api().api.finance.statements.review[':id'].$post({ param: { id: item.id }, json: { choice } })
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      onDecided()
+      return null
+    })
+  return (
+    <>
+      <Body>{says}</Body>
+      <Button label={label} onPress={decide} disabled={busy} />
+      <Problem>{problem}</Problem>
+      <Link href="/manage/documents" accessibilityLabel="Open Documents">
+        <Body>Open Documents</Body>
+      </Link>
+    </>
+  )
+}
 
 const AlertReview: ReviewView = ({ item, onDecided }) => {
   const [loaded, setLoaded] = useState<Loaded>()

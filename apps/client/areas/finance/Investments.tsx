@@ -20,8 +20,9 @@ interface Loaded {
   asVisibleToYou: boolean
 }
 
-// HLD-1: each asset class in words.
-const classNames: Record<string, string> = { equity: 'Equity', mutual_fund: 'Mutual funds', bond: 'Bonds', other: 'Other' }
+// HLD-1: each group in words, named for what the Instruments are, not what they invest in: a fund of shares is a fund here
+// (#56 review finding 13). Exposure by asset class needs public classifications (#57).
+const classNames: Record<string, string> = { equity: 'Shares', mutual_fund: 'Funds and ETFs', bond: 'Government bonds', other: 'Other securities' }
 
 /** One Holding in words: its units, where, its folio, and the value its statement states, as of when (HLD-30). */
 const said = (holding: Holding) =>
@@ -52,6 +53,7 @@ export function Investments() {
 
   return (
     <Screen title="Investments">
+      {!loaded && !problem && <Body>Loading Holdings…</Body>}
       {loaded && loaded.groups.length === 0 && <Body>No Holdings yet. They come from a depository CAS: upload one in Manage → Documents, or let Gmail bring it.</Body>}
       {loaded && loaded.groups.length > 0 && <Body>Returns are not available: a depository CAS does not list the purchases they are worked out from.</Body>}
       {loaded?.groups.map((group) => {
