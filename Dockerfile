@@ -2,7 +2,9 @@
 # rclone, which sends backups to every target (OPS-14), from rclone's own multi-arch image, at a pinned version.
 FROM rclone/rclone:1.76.1 AS rclone
 
-FROM node:24-slim AS base
+# The build stages run on the machine building, whatever image they build: their output is the same on every chip
+# (better-sqlite3 ships its arm64 and amd64 binaries in one package), and an arm64 image needs no emulation to build.
+FROM --platform=$BUILDPLATFORM node:24-slim AS base
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
