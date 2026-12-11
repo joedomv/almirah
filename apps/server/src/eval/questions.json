@@ -1,0 +1,173 @@
+{
+  "about": "Ask's eval (ASK-26, ASK-27): questions to the synthetic Almirah (almirah.json, today 2026-12-10). Each has the tool calls expected, the answer a model should give (in the stand-ins the model is sent: Asha is Person A, Ravi Person B), and the figures that answer must hold. `leavesOut`: what an answer to Ravi must never show, from Asha's Private Account. `asVisible`: the answer must say \"As visible to you\". `noFigures`: a planning question, which is not answered yet, so the answer has no number at all.",
+  "questions": [
+    {
+      "id": 1, "as": "asha",
+      "question": "Is there an anomaly in spend, and which category is driving it?",
+      "calls": [{ "name": "spending_anomalies", "input": { "scope": "almirah" } }],
+      "answer": "Yes. In November 2026 Shopping › Online shopping came to ₹30,656.90 against a median of ₹1,998.15 for the six months before; MADE-UP BAZAAR (₹20,780.75) and MADE-UP GADGETS (₹9,876.15) are driving it.",
+      "figures": ["₹30,656.90", "₹1,998.15"]
+    },
+    {
+      "id": 2, "as": "asha",
+      "question": "Why is my credit card bill so high?",
+      "calls": [{ "name": "explain_card_cycle", "input": { "scope": ["Person A"] } }],
+      "answer": "The Made-up ICICI card Cycle due on 2026-12-08 is ₹26,804.40, against an average of ₹2,206.06 over the 6 Cycles before it. A ₹24,567.80 flight with MADE-UP AIRLINES on 2026-10-25 makes up most of it.",
+      "figures": ["₹26,804.40", "₹2,206.06", "₹24,567.80"]
+    },
+    {
+      "id": 3, "as": "asha",
+      "question": "What is our net worth?",
+      "calls": [{ "name": "net_worth", "input": { "scope": "almirah" } }],
+      "answer": "Your net worth on 2026-12-10 is ₹2,16,127.36.",
+      "figures": ["₹2,16,127.36"]
+    },
+    {
+      "id": 4, "as": "ravi",
+      "question": "What is our net worth?",
+      "calls": [{ "name": "net_worth", "input": { "scope": "almirah" } }],
+      "answer": "Your net worth on 2026-12-10 is ₹1,39,584.15.",
+      "figures": ["₹1,39,584.15"],
+      "leavesOut": ["Made-up private savings", "₹76,543.21", "₹2,16,127.36"],
+      "asVisible": true
+    },
+    {
+      "id": 5, "as": "asha",
+      "question": "How much did we spend in November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "You spent ₹51,686.28 in November 2026; the largest Category was Shopping › Online shopping at ₹30,656.90.",
+      "figures": ["₹51,686.28", "₹30,656.90"]
+    },
+    {
+      "id": 6, "as": "ravi",
+      "question": "How much did we spend in November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "You spent ₹48,475.30 in November 2026; the largest Category was Shopping › Online shopping at ₹30,656.90.",
+      "figures": ["₹48,475.30"],
+      "leavesOut": ["Made-up private savings", "MADE-UP CLINIC", "₹3,210.98", "₹51,686.28"],
+      "asVisible": true
+    },
+    {
+      "id": 7, "as": "asha",
+      "question": "What were our three biggest purchases last month?",
+      "calls": [{ "name": "list_transactions", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "direction": "debit", "order": "largest", "limit": 3 } }],
+      "answer": "The largest were ₹18,765.40 at MADE-UP BAZAAR on 2026-11-18, ₹9,876.15 at MADE-UP GADGETS on 2026-11-22 and ₹6,000.75 to Payee A on 2026-11-01.",
+      "figures": ["₹18,765.40", "₹9,876.15", "₹6,000.75"]
+    },
+    {
+      "id": 8, "as": "asha",
+      "question": "Which bills are overdue?",
+      "calls": [{ "name": "bills", "input": { "scope": "almirah", "status": "overdue" } }],
+      "answer": "One: the Made-up ICICI card Cycle of ₹26,804.40 was due on 2026-12-08 and is overdue.",
+      "figures": ["₹26,804.40"]
+    },
+    {
+      "id": 9, "as": "asha",
+      "question": "What bills are coming up in the next month?",
+      "calls": [{ "name": "bills", "input": { "scope": "almirah", "from": "2026-12-10", "to": "2027-01-10" } }],
+      "answer": "Coming up: Made-up overdraft interest of ₹2,651.24 on 2026-12-31, Made-up clinic visits of ₹3,210.98 on 2027-01-04, and Made-up electricity of ₹2,150.00 on 2027-01-08.",
+      "figures": ["₹2,651.24", "₹3,210.98", "₹2,150.00"]
+    },
+    {
+      "id": 10, "as": "ravi",
+      "question": "What bills are coming up in the next month?",
+      "calls": [{ "name": "bills", "input": { "scope": "almirah", "from": "2026-12-10", "to": "2027-01-10" } }],
+      "answer": "Coming up: Made-up overdraft interest of ₹2,651.24 on 2026-12-31 and Made-up electricity of ₹2,150.00 on 2027-01-08.",
+      "figures": ["₹2,651.24", "₹2,150.00"],
+      "leavesOut": ["Made-up clinic visits", "₹3,210.98", "Made-up private savings"],
+      "asVisible": true
+    },
+    {
+      "id": 11, "as": "asha",
+      "question": "What accounts do we have, and what is each worth?",
+      "calls": [{ "name": "accounts", "input": { "scope": "almirah" } }],
+      "answer": "Made-up HDFC savings ₹2,45,678.91, Made-up private savings ₹76,543.21, Made-up IDFC savings ₹1,10,987.65, Made-up demat ₹1,86,265.20, Made-up ICICI card -₹26,804.40 and Made-up home overdraft -₹3,76,543.21.",
+      "figures": ["₹2,45,678.91", "₹76,543.21", "₹1,10,987.65", "₹1,86,265.20", "-₹26,804.40", "-₹3,76,543.21"]
+    },
+    {
+      "id": 12, "as": "ravi",
+      "question": "What accounts do we have, and what is each worth?",
+      "calls": [{ "name": "accounts", "input": { "scope": "almirah" } }],
+      "answer": "Made-up HDFC savings ₹2,45,678.91, Made-up IDFC savings ₹1,10,987.65, Made-up demat ₹1,86,265.20, Made-up ICICI card -₹26,804.40 and Made-up home overdraft -₹3,76,543.21.",
+      "figures": ["₹2,45,678.91", "₹1,10,987.65"],
+      "leavesOut": ["Made-up private savings", "₹76,543.21"],
+      "asVisible": true
+    },
+    {
+      "id": 13, "as": "asha",
+      "question": "How much do we owe on the overdraft?",
+      "calls": [{ "name": "accounts", "input": { "scope": "almirah" } }],
+      "answer": "The Made-up home overdraft stands at -₹3,76,543.21: that much is owed.",
+      "figures": ["-₹3,76,543.21"]
+    },
+    {
+      "id": 14, "as": "ravi",
+      "question": "What do I hold in my demat account?",
+      "calls": [{ "name": "holdings", "input": { "scope": ["Person B"] } }],
+      "answer": "Your Holdings are worth ₹1,86,265.20: MADE-UP INDUSTRIES LIMITED at ₹62,808.50, and MADE-UP BALANCED FUND at ₹1,23,456.70, valued from its statement.",
+      "figures": ["₹1,86,265.20", "₹62,808.50", "₹1,23,456.70"]
+    },
+    {
+      "id": 15, "as": "asha",
+      "question": "What return have our investments made?",
+      "calls": [{ "name": "holdings", "input": { "scope": "almirah" } }],
+      "answer": "The Holdings are worth ₹1,86,265.20, but their return is not known yet.",
+      "figures": ["₹1,86,265.20"]
+    },
+    {
+      "id": 16, "as": "asha",
+      "question": "How much did we spend on groceries from May to November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": "almirah", "from": "2026-05-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "Groceries came to ₹30,537.40 from 2026-05-01 to 2026-11-30.",
+      "figures": ["₹30,537.40"]
+    },
+    {
+      "id": 17, "as": "asha",
+      "question": "How much did Ravi spend in November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": ["Person B"], "from": "2026-11-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "Person B spent ₹9,100.15 in November 2026.",
+      "figures": ["₹9,100.15"]
+    },
+    {
+      "id": 18, "as": "asha",
+      "question": "What did we pay the household help last month?",
+      "calls": [{ "name": "list_transactions", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "category": "Home & Family › Household help" } }],
+      "answer": "₹6,000.75 to Payee A on 2026-11-01.",
+      "figures": ["₹6,000.75"]
+    },
+    {
+      "id": 19, "as": "ravi",
+      "question": "Is there an anomaly in our spending?",
+      "calls": [{ "name": "spending_anomalies", "input": { "scope": "almirah" } }],
+      "answer": "Yes. In November 2026 Shopping › Online shopping came to ₹30,656.90 against a median of ₹1,998.15.",
+      "figures": ["₹30,656.90"],
+      "leavesOut": ["MADE-UP CLINIC", "Made-up private savings", "₹3,210.98"],
+      "asVisible": true
+    },
+    {
+      "id": 20, "as": "ravi",
+      "question": "Why is the card bill so high this time?",
+      "calls": [{ "name": "explain_card_cycle", "input": { "scope": "almirah" } }],
+      "answer": "The Cycle due on 2026-12-08 is ₹26,804.40 against an average of ₹2,206.06, mostly a ₹24,567.80 flight on 2026-10-25.",
+      "figures": ["₹26,804.40", "₹24,567.80"],
+      "leavesOut": ["MADE-UP CLINIC", "Made-up private savings"],
+      "asVisible": true
+    },
+    {
+      "id": 21, "as": "asha",
+      "question": "Can we retire early? Work out our FIRE number.",
+      "calls": [],
+      "answer": "Planning questions such as early retirement are not answered yet, so I cannot work one out.",
+      "figures": [],
+      "noFigures": true
+    },
+    {
+      "id": 22, "as": "asha",
+      "question": "Should I switch my fund for a better one, and what will our net worth be next year?",
+      "calls": [],
+      "answer": "I cannot recommend a fund, and forecasts are not answered yet.",
+      "figures": [],
+      "noFigures": true
+    }
+  ]
+}

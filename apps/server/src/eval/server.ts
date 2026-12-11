@@ -1,0 +1,37 @@
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pkg from '../../package.json' with { type: 'json' }
+import { createApp, migrations } from '../app.ts'
+import { createModels, type Provider } from '../core/ai/models.ts'
+import type { Fetch } from '../core/ai/transport.ts'
+import { openDatabase } from '../core/db/open.ts'
+import { createSecrets } from '../core/secrets/secrets.ts'
+import { loadSynthetic, seed } from './synthetic.ts'
+
+/**
+ * A throwaway server holding the synthetic Almirah, its clock at 10:00 on the file's `today` in the Almirah's zone, for the
+ * eval (ASK-26). Its jobs never run. `providers` adds models (a scripted one); `fetch` is how cloud providers are reached.
+ * `close()` removes it.
+ */
+export async function evalServer({ providers, fetch }: { providers?: Record<string, Provider>; fetch?: Fetch } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-eval-'))
+  const db = await openDatabase({ dataDir, version: pkg.version, migrations })
+  const secrets = createSecrets({ db, masterKey: randomBytes(32) })
+  const models = createModels({ db, secrets, providers, fetch })
+  const setupPassword = randomBytes(16).toString('hex')
+  const now = () => Date.parse(`${seed.today}T04:30:00Z`)
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), models, setupPassword, now, timeZone: 'Asia/Kolkata', log: () => {} })
+  const { sessions } = await loadSynthetic(app, db, setupPassword)
+  return {
+    app,
+    secrets,
+    models,
+    sessions,
+    close: async () => {
+      await db.destroy()
+      rmSync(dataDir, { recursive: true, force: true })
+    },
+  }
+}
