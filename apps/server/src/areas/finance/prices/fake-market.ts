@@ -48,6 +48,8 @@ export function createFakeMarket() {
   const asked: { url: string; method: string; headers: Record<string, string> }[] = []
   /** Days whose file prints another day in its rows: `feed day` → the day printed. */
   const misdated = new Map<string, string>()
+  /** `feed day` answered with the feed's web page, as AMFI answers for a day whose report is not out yet. */
+  const notYet = new Set<string>()
   const hooks = { during: (_url: string) => {} }
   /** The body of every POST. */
   const sent: string[] = []
@@ -87,6 +89,7 @@ export function createFakeMarket() {
     if (feed === 'amfi') {
       const [d, mon, y] = url.searchParams.get('frmdt')!.split('-')
       const day = `${y}-${String(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(mon!) + 1).padStart(2, '0')}-${d}`
+      if (notYet.has(`amfi ${day}`)) return ok('\r\n\r\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Frameset//EN"><html><body>Made-up page</body></html>')
       const quotes = fileOf('amfi', day)
       // AMFI's answer for a day with no NAVs: its header and nothing else.
       if (!quotes) return ok('Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r\n')
@@ -152,6 +155,8 @@ export function createFakeMarket() {
     misdate: (feed: 'nse' | 'bse', day: string, printed: string) => void misdated.set(`${feed} ${day}`, printed),
     /** Runs on every request, before it is answered: a test moves the clock there. */
     hooks,
+    /** `day`'s report is not out yet: the feed answers with its web page. */
+    notYet: (feed: 'amfi', day: string) => void notYet.add(`${feed} ${day}`),
     up: (feed: FeedName) => void down.delete(feed),
   }
 }

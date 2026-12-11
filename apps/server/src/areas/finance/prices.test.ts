@@ -727,3 +727,17 @@ test('a Tiingo failure is shown only to Members who see a Holding it prices (rev
   expect(await feeds(s.signedIn)).toEqual(['tiingo'])
   expect(await feeds(s.asRavi)).toEqual([])
 })
+
+test('AMFI\'s web page for today, whose report is not out yet, is no failure; for a past day it is one (seen 2026-12-11; review finding 10)', async () => {
+  const s = await start()
+  await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INF9MU201CD3', units: '1' }])
+  s.market.price('amfi', '2026-12-09', 'INF9MU201CD3', '100.00')
+  s.market.notYet('amfi', '2026-12-10')
+  await s.tick()
+  const amfiState = async () => s.finance.selectFrom('price_feed').select(['failed_days', 'newest_day']).where('feed', '=', 'amfi').executeTakeFirstOrThrow()
+  expect(await amfiState()).toEqual({ failed_days: 0, newest_day: '2026-12-09' })
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ valueMinor: 100_00, valuedOn: '2026-12-09' }])
+  // The next day, 10 December's report is still that page: now it is a failure.
+  await s.later(1)
+  expect(await amfiState()).toMatchObject({ failed_days: 1 })
+})

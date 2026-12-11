@@ -164,7 +164,9 @@ async function fileFeed(shared: Shared, get: Outbound, feed: PriceFeed, today: s
           }
           // A holiday it already said it has no file for is not asked again.
           if (await shared.selectFrom('price_day').select('id').where('feed', '=', feed.name).where('on_date', '=', day).where('open', '=', 0).executeTakeFirst()) continue
-          const file = await feed.day(get, day)
+          // Today's file may not be out yet, and AMFI then answers with its web page (seen 2026-12-11): today's unreadable file is
+          // no failure, and is asked again tomorrow as a past day, when it is one.
+          const file = day === today ? await feed.day(get, day).catch(() => null) : await feed.day(get, day)
           // No file today may only mean it is not out yet; a past weekday without one is a holiday.
           if (!file) {
             if (day < today) await known(shared, feed.name, day, false)
