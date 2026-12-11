@@ -105,8 +105,12 @@ What routes a Capture to an Account: an account's or a card's last four digits, 
 _Avoid_: Account number, handle, alias
 
 **Overdraft loan**:
-A loan Account the borrower can pay into and draw from, up to a limit the lender lowers over time. It holds Transactions like a bank account, and what is owed is its balance.
+A loan Account the borrower can pay into and draw from, up to a limit the lender lowers over time. It holds Transactions like a bank account, and what is owed is its balance: the limit less the surplus parked in it. Each interest entry is spending; money paid in or drawn out is a Transfer.
 _Avoid_: OD account, home saver, flexi loan, credit line
+
+**Available to withdraw**:
+An Overdraft loan's surplus: its limit less what is owed on a day. Shown on the Account, never added to net worth, because it already lowers the debt.
+_Avoid_: Surplus balance, headroom, drawing power
 
 **Transaction**:
 One canonical movement of money in an Account, merged from one or more Captures. It inherits Owner and Private from its Account.
@@ -161,7 +165,7 @@ A Category the Categorise job's model chose, applied at once and marked as a sug
 _Avoid_: Guess, auto-category
 
 **Balance snapshot**:
-An Account's balance on a given date, taken from a statement, an alert or entered by hand.
+An Account's balance on a given date, taken from a statement, an alert or entered by hand. An other asset's value is only these: each holds from its date until the next.
 _Avoid_: Statement balance, checkpoint
 
 **Instrument**:
