@@ -232,3 +232,14 @@ test('the bank\'s statement email, from either of its addresses, is set aside wi
   const { proposed } = await s.get<{ proposed: { name: string; kind: string; transactions: number }[] }>('/api/finance/accounts/proposed')
   expect(proposed).toEqual([expect.objectContaining({ name: 'ICICI Bank ending 7702', kind: 'overdraft_loan', transactions: 5 })])
 })
+
+test('a debit whose words only end a long number in the loan\'s four digits is no interest collection: it is not paired by itself, waits in Transfer Review, and stays out of spending until decided (TXN-18, review finding 5)', async () => {
+  const s = await start()
+  await s.uploads(november!.pages)
+  await s.confirm()
+  // A merchant's order number that happens to end in 7702, for the same amount as October's interest collection.
+  await s.uploads(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 123_456_78, [{ date: '02/11/2026', narration: [`${'1234' + '56787702'}:MADE-UP ORDER`], minor: 15_321_09, out: true }], 10))
+  await s.confirm('savings')
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toContain('finance.transfer')
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 15_321_09 })
+})

@@ -103,6 +103,8 @@ export async function spentIn(scoped: Pick<Scoped<Tables>, 'selectFrom'>, { from
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
+    // TXN-18: one still waiting on "Is this a Transfer?" is not counted until a Member decides; dismissing it counts it again.
+    .where((eb) => eb.not(eb.exists(eb.selectFrom('review_item').innerJoin('transaction_capture', 'transaction_capture.capture_id', 'review_item.capture_id').select('review_item.id').whereRef('transaction_capture.transaction_id', '=', 'transaction.id').where('review_item.kind', '=', 'finance.transfer'))))
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()

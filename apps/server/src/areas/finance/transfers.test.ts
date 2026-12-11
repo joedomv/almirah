@@ -125,10 +125,10 @@ test('two debits and one credit of the same amount: the pair the rule made is re
   const [second, first] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
   const [credit] = await transactionsOf(s, card)
   // The first was the only one when it came, so it paired; the second could be it as well, so that pair is undone and
-  // nothing is guessed: both count as spending until the Member says.
+  // nothing is guessed: the one Review asks about stays out of spending until the Member says (#49 review findings 5 to 7).
   expect(first!.transfer).toBeNull()
   expect(second!.transfer).toBeNull()
-  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2 * 2_875_040)
+  expect((await spending(s, 'month=2026-11')).totalMinor).toBe(2_875_040)
   const { items } = await reviewOf(s)
   expect(items).toEqual([{ id: expect.any(String), kind: 'finance.transfer' }])
   const view = await s.get<{ candidates: { id: string; accountName: string }[] }>(`/api/finance/review/${items[0]!.id}`)

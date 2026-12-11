@@ -10,7 +10,7 @@ import { questioned } from '../questions.ts'
 import type { Tables } from '../schema/tables.ts'
 import { statementRules } from './index.ts'
 import { linesOf, wordsOf } from './layout.ts'
-import { addsUp, isDebt, type Statement, type StatementRule } from './statement.ts'
+import { addsUp, isDebt, masked, type Statement, type StatementRule } from './statement.ts'
 import { STATEMENT_PRIVATE, STATEMENT_UNREAD, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
 
 // Bank and card statements (TXN-23 to TXN-28): each rule is a reader of the one statements job (#56), which extracts a
@@ -91,7 +91,9 @@ export const balanceChecks = async (scoped: Scoped<Tables>) => {
 async function loaded(write: Writer<Tables>, source: StatementSource, id: string, rule: Pick<StatementRule, 'id' | 'kind'>, statement: Statement, account: Placed) {
   const rows: Readable[] = []
   const seen = new Map<string, number>()
-  for (const row of statement.rows) {
+  for (const read of statement.rows) {
+    // Its words and reference with any long number masked, before anything is kept or matched (TXN-25).
+    const row = { ...read, description: read.description && masked(read.description), reference: read.reference && masked(read.reference) }
     const same = [row.date, row.direction, row.amountMinor, (row.description ?? '').replace(/\s+/g, ' ').trim().toUpperCase()].join('|')
     const nth = seen.get(same) ?? 0
     seen.set(same, nth + 1)

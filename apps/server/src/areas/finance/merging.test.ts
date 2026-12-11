@@ -4,6 +4,7 @@ import { hdfcCardDebit } from './parsers/hdfc-card-debit.ts'
 import { hdfcEmandatePaid } from './parsers/hdfc-emandate-paid.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { capturing } from './proposed.ts'
+import { sameReference } from './merging.ts'
 
 // Captures merging into Transactions, and the Review items they raise: TXN-9 to TXN-15, APP-11 to APP-14.
 
@@ -397,7 +398,7 @@ test("confirming a proposed Account keeps a Spender the Member set on its Transa
 async function attaching(s: World, held: { reference: string | null; amount?: number; notes?: string }) {
   const savings = await add(s, 'Made-up family savings', null)
   const asha = s.visibility.scoped<any>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
-  await asha.insert('transaction', { id: 'made-up-held', account_id: savings, on_date: '2026-12-05', amount_minor: held.amount ?? 20_000, currency: 'INR', direction: 'debit', status: 'provisional', reference: held.reference, ...(held.notes && { notes: held.notes, member_set: '["notes"]' }) })
+  await asha.insert('transaction', { id: 'made-up-held', account_id: savings, on_date: '2026-12-05', amount_minor: held.amount ?? 20_000, currency: 'INR', direction: 'debit', status: 'provisional', reference: sameReference(held.reference), ...(held.notes && { notes: held.notes, member_set: '["notes"]' }) })
   await s.arrives()
   const { proposed }: { proposed: { id: string }[] } = await s.get('/api/finance/accounts/proposed')
   return { savings, proposal: proposed[0]!.id }

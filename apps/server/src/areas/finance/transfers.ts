@@ -141,17 +141,26 @@ async function corroborated(write: Writer<Tables>, debit: Side, credit: Side) {
   return (await names(write, debit.description, credit.account_id)) || (await names(write, credit.description, debit.account_id))
 }
 
+/**
+ * TXN-34: ICICI's interest collection for a loan, as a statement keeps it (the loan's account number masked to its last
+ * four, TXN-25): `XXXXXXXX1234:Int.Coll:<period>` on the paying side, `…:Transfer Int.Coll:…` on the loan. It names the
+ * Account only when that Account is a loan or an Overdraft loan whose own identifier is those four digits.
+ */
+async function collects(write: Writer<Tables>, said: string, accountId: string) {
+  const digits = /^X{5,}(\d{4}):(?:TRANSFER )?INT\.COLL:/.exec(said)?.[1]
+  if (!digits) return false
+  const own = await write.selectFrom('account').innerJoin('account_identifier', 'account_identifier.account_id', 'account.id').select('account.id').where('account.id', '=', accountId).where('account.kind', 'in', ['loan', 'overdraft_loan']).where('account_identifier.value', '=', digits).executeTakeFirst()
+  return own !== undefined
+}
+
 /** An alert's other side names an Account: one of its identifiers, or its Owner's own name. */
 async function names(write: Writer<Tables>, description: string | null, accountId: string) {
   const said = counterpartyOf(description)
   if (!said) return false
   const identifiers = await write.selectFrom('account_identifier').select('value').where('account_id', '=', accountId).execute()
-  const named = (value: string) => {
-    const id = value.toUpperCase().replace(/[^0-9A-Z]/g, '')
-    // Or a whole account number opening the line, as ICICI names the loan it collects interest for (`<account>:Int.Coll:…`).
-    return new RegExp(`(^|[^0-9A-Z])${id}($|[^0-9A-Z])`).test(said) || (/^\d+$/.test(id) && new RegExp(`^\\d{5,14}${id}:`).test(said))
-  }
+  const named = (value: string) => new RegExp(`(^|[^0-9A-Z])${value.toUpperCase().replace(/[^0-9A-Z]/g, '')}($|[^0-9A-Z])`).test(said)
   if (identifiers.some(({ value }) => named(value))) return true
+  if (await collects(write, said, accountId)) return true
   const owner = await write.selectFrom('account').innerJoin('person', 'person.id', 'account.owner_id').select('person.name').where('account.id', '=', accountId).executeTakeFirst()
   return owner !== undefined && counterpartyOf(owner.name) === said
 }

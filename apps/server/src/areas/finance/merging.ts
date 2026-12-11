@@ -6,6 +6,7 @@ import { handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
+import { masked } from './statements/statement.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
 
@@ -34,7 +35,8 @@ export interface Readable {
 }
 
 /** A reference as banks write it, without spaces, hyphens or case, so one reference written two ways is one (TXN-10). */
-export const sameReference = (reference: string | null) => reference?.replace(/[ -]/g, '').toUpperCase() || null
+// A long number in it keeps only its last four digits, as a statement keeps it (TXN-25), so the two still compare equal.
+export const sameReference = (reference: string | null) => (reference && masked(reference.replace(/[ -]/g, '').toUpperCase())) || null
 
 /** TXN-17: the card's holder when one is named; else the Account's Owner when that is a Person; else the Member whose inbox it came from. */
 export const spenderOf = (holderId: string | null, ownerId: string | null, inboxPersonId: string | null) => holderId ?? ownerId ?? inboxPersonId

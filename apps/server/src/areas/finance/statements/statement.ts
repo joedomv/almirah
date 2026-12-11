@@ -75,3 +75,9 @@ export function addsUp(statement: Statement) {
 
 /** Account kinds whose balance is what is owed (net worth counts them below zero). */
 export const isDebt = (kind: AccountKind) => kind === 'credit_card' || kind === 'loan' || kind === 'overdraft_loan'
+
+/**
+ * TXN-25: an account or card number in a statement's words is never kept whole. Any run of nine or more digits keeps its
+ * last four and the rest become X, as banks mask them; the last four are what matching uses.
+ */
+export const masked = (text: string) => text.replace(/\d{9,}/g, (run) => 'X'.repeat(run.length - 4) + run.slice(-4))
