@@ -165,7 +165,7 @@ A Category the Categorise job's model chose, applied at once and marked as a sug
 _Avoid_: Guess, auto-category
 
 **Balance snapshot**:
-An Account's balance on a given date, taken from a statement, an alert or entered by hand. An other asset's value is only these: each holds from its date until the next.
+An Account's balance on a given date, taken from a statement, an alert or entered by hand. An other asset's value is only these: each holds from its date until the next. One a Member entered they can move, correct or delete; a statement's or an alert's stays.
 _Avoid_: Statement balance, checkpoint
 
 **Instrument**:
