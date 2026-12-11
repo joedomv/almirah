@@ -11,9 +11,10 @@ import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, setByMember, type CategoryEdit } from './payees.ts'
 import { proposal, settle } from './proposed.ts'
+import { dated } from './parsers/alert.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
-import { overdraftOn } from './overdraft.ts'
+import { overdraftOn, owedOn } from './overdraft.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
@@ -91,6 +92,25 @@ function checkedNew(body: unknown): string | AccountInput {
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return 'The currency must be an ISO code, such as INR.'
   if (balanceMinor !== null && (typeof balanceMinor !== 'number' || !Number.isSafeInteger(balanceMinor))) return 'The balance must be whole minor units, such as paise.'
   return { ...edit, name, kind, ownerId, currency, balanceMinor }
+}
+
+/** TXN-39, TXN-23: a value a Member gives an Account by hand, on a day up to today. */
+export interface ValueInput {
+  /** `YYYY-MM-DD`: the value counts from this day until a later one replaces it. */
+  onDate: string
+  amountMinor: number
+}
+
+/** Checks a value a Member sends. Returns what is wrong, as a string. */
+function checkedValue(body: unknown, today: string): string | ValueInput {
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the value as a JSON object.'
+  const { onDate, amountMinor } = sent
+  const parts = typeof onDate === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(onDate) : null
+  if (!parts || !dated(parts[3]!, parts[2]!, parts[1]!)) return 'The day must be a real date, as YYYY-MM-DD.'
+  if (parts[0] > today) return 'The day cannot be after today.'
+  if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor)) return 'The value must be whole minor units, such as paise.'
+  return { onDate: parts[0], amountMinor }
 }
 
 /** TXN-8: what a Member sends to confirm a proposed Account: a name, an Owner and a Private setting; or an Account it belongs to. */
@@ -352,6 +372,25 @@ export function routes(core: Core) {
         )
         if ('error' in result) return c.json({ error: result.error }, result.status)
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
+      },
+    )
+    // TXN-39, TXN-23: a Member's value for an Account on a day, a Balance snapshot; a day in the past counts from that day on (HLD-32).
+    .post(
+      '/accounts/:id/snapshots',
+      validator('json', (body: unknown, c) => {
+        const input = checkedValue(body, core.today())
+        return typeof input === 'string' ? c.json({ error: input }, 400) : input
+      }),
+      async (c) => {
+        const { onDate, amountMinor } = c.req.valid('json')
+        const accountId = c.req.param('id')
+        const account = await c.var.scoped.selectFrom('account').select('id').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
+        if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
+        const id = newId()
+        const result = await written(c.var.scoped, {}, () =>
+          c.var.scoped.transaction(thenQuestioned(core.today(), (write) => write.insert('balance_snapshot', { id, account_id: accountId, on_date: onDate, amount_minor: amountMinor, source: 'member' }))),
+        )
+        return 'error' in result ? c.json({ error: result.error }, result.status) : c.json({ id }, 201)
       },
     )
     // TXN-6, TXN-7: the Accounts proposed to this Member from their own inbox, waiting for them: held for them, so nobody else's show.
@@ -643,31 +682,53 @@ export function routes(core: Core) {
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.
     // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.
     // APP-8: `persons`, a scope of Person ids joined by commas, counts only their Accounts. Left out: the whole Almirah.
-    .get('/net-worth', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
-      const { persons } = c.req.valid('query')
-      const scope = persons?.split(',').filter(Boolean)
-      // Only what a total needs: no identifiers or alert lookups, which the Accounts list alone shows (#55 review finding 12).
-      const rows = await c.var.scoped
-        .selectFrom('account')
-        .select(['account.kind', 'account.currency', 'account.owner_id', 'account.in_totals'])
-        .select((eb) => newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'))
-        .where('account.proposed_for', 'is', null)
-        .execute()
-      const totals = new Map<string, number>()
-      for (const account of rows) {
-        if (!account.in_totals || account.balance_minor === null) continue
-        if (scope && !scope.includes(account.owner_id ?? '')) continue
-        const signed = debts.includes(account.kind) ? -account.balance_minor : account.balance_minor
-        totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
-      }
-      return c.json(
-        {
-          totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
-          asVisibleToYou: await c.var.scoped.hidesAny('account'),
-          // APP-31: whether the Viewer sees any Account at all, whatever the scope, so Home says how to begin until one exists.
-          hasAccounts: rows.length > 0,
-        },
-        200,
-      )
-    })
+    // TXN-39, HLD-32: `on` (YYYY-MM-DD) is the day it is worked out for, from the values known for that day; today when left out.
+    .get(
+      '/net-worth',
+      validator('query', (query, c) => {
+        const on = typeof query.on === 'string' ? query.on : undefined
+        const parts = on === undefined ? undefined : /^(\d{4})-(\d{2})-(\d{2})$/.exec(on)
+        if (on !== undefined && (!parts || !dated(parts[3]!, parts[2]!, parts[1]!))) return c.json({ error: 'on must be a real date, as YYYY-MM-DD.' }, 400)
+        return { ...(typeof query.persons === 'string' && { persons: query.persons }), ...(on !== undefined && { on }) }
+      }),
+      async (c) => {
+        const { persons, on } = c.req.valid('query')
+        const scope = persons?.split(',').filter(Boolean)
+        // Only what a total needs: no identifiers or alert lookups, which the Accounts list alone shows (#55 review finding 12).
+        const rows = await c.var.scoped
+          .selectFrom('account')
+          .select(['account.id', 'account.kind', 'account.currency', 'account.owner_id', 'account.in_totals'])
+          .select((eb) =>
+            eb
+              .selectFrom('balance_snapshot')
+              .whereRef('balance_snapshot.account_id', '=', 'account.id')
+              .$if(on !== undefined, (query) => query.where('balance_snapshot.on_date', '<=', on!))
+              .orderBy('balance_snapshot.on_date', 'desc')
+              .orderBy('balance_snapshot.id', 'desc')
+              .limit(1)
+              .select('balance_snapshot.amount_minor')
+              .as('balance_minor'),
+          )
+          .where('account.proposed_for', 'is', null)
+          .execute()
+        // HLD-18: an Overdraft loan is valued from its Transactions since its newest balance; "available to withdraw" never counts (TXN-33).
+        for (const account of rows) if (account.kind === 'overdraft_loan' && account.balance_minor !== null) account.balance_minor = await owedOn(c.var.scoped, account.id, on)
+        const totals = new Map<string, number>()
+        for (const account of rows) {
+          if (!account.in_totals || account.balance_minor === null) continue
+          if (scope && !scope.includes(account.owner_id ?? '')) continue
+          const signed = debts.includes(account.kind) ? -account.balance_minor : account.balance_minor
+          totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
+        }
+        return c.json(
+          {
+            totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
+            asVisibleToYou: await c.var.scoped.hidesAny('account'),
+            // APP-31: whether the Viewer sees any Account at all, whatever the scope, so Home says how to begin until one exists.
+            hasAccounts: rows.length > 0,
+          },
+          200,
+        )
+      },
+    )
 }

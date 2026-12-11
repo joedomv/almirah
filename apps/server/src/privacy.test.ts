@@ -76,6 +76,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'GET /api/members/me/archive': { body: undefined, ignore: ['digest'] },
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
+  // TXN-39: a value by hand for the open example Account, dated before today.
+  'POST /api/finance/accounts/:id/snapshots': { body: { onDate: '2026-01-02', amountMinor: 12_345 }, ignore: ['id'] },
   // The Account proposed from the alert in Asha's inbox, on the server that has it (TXN-8).
   'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
   // Asha's two Review items, on the server that has them (APP-12): she decides one and dismisses the other.
