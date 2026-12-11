@@ -17,6 +17,7 @@ import { holdingsOf } from './statements/holdings.ts'
 import { netWorthOf } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
 import { failingFeeds } from './prices/market.ts'
+import { dayOf } from './prices/feeds.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
@@ -644,7 +645,9 @@ export function routes(core: Core) {
       '/net-worth',
       validator('query', (query, c) => {
         const { persons, on, from } = query
-        for (const day of [on, from]) if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) return c.json({ error: 'Give on and from as days, such as 2026-10-31.' }, 400)
+        const real = (day: unknown) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && dayOf(day.slice(0, 4), Number(day.slice(5, 7)), day.slice(8)) === day
+        for (const day of [on, from]) if (day !== undefined && !real(day)) return c.json({ error: 'Give on and from as days, such as 2026-10-31.' }, 400)
+        if (typeof on === 'string' && on > core.today()) return c.json({ error: 'Net worth is known up to today.' }, 400)
         if (persons !== undefined && typeof persons !== 'string') return c.json({ error: 'Give persons once, as Person ids joined by commas.' }, 400)
         return { ...(typeof persons === 'string' && { persons }), ...(typeof on === 'string' && { on }), ...(typeof from === 'string' && { from }) }
       }),

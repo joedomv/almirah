@@ -391,3 +391,9 @@ test('an Overdraft loan counts what is owed as debt: its Balance snapshot, plus 
   await s.hour()
   expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')).toMatchObject({ '2026-12-03': -55_000_00, '2026-12-04': -60_000_00, '2026-12-05': -40_000_00, '2026-12-09': -40_000_00 })
 })
+
+test('net worth is not given for a day to come, nor for a day that is not one', async () => {
+  const s = await start()
+  for (const query of ['?on=2026-12-11', '?on=2026-02-30', '?from=made-up']) expect((await s.app.request(`/api/finance/net-worth${query}`, s.signedIn())).status).toBe(400)
+  expect((await s.app.request('/api/finance/net-worth?on=2026-12-10', s.signedIn())).status).toBe(200)
+})
