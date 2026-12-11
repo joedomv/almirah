@@ -257,3 +257,10 @@ test('a Private statement held for its Owner says the Account is shared and offe
   expect(decided).toHaveBeenCalled()
   expect(screen.getByRole('button', { name: 'Place it on Made-up family savings' })).toBeTruthy()
 })
+
+test('a balance gap across days no statement covers says the gap may lie there (TXN-24)', async () => {
+  fakeFetch(async () => Response.json({ id: 'g2', kind: 'finance.balance-gap', fields: null, document: null, reason: null, statement: { accountId: 'a1', accountName: 'Made-up savings', from: '2026-11-01', to: '2026-11-30', closingMinor: 940_000, expectedMinor: 890_000, gapMinor: 50_000, currency: 'INR', uncovered: { from: '2026-10-01', to: '2026-10-31' } }, accounts: [], cycles: [], candidates: [] }))
+  show(<FinanceReview item={{ id: 'g2', kind: 'finance.balance-gap' }} onDecided={() => {}} />)
+  await settled()
+  expect(screen.getByText(/No statement covers 2026-10-01 to 2026-10-31, so the gap may lie there\.$/)).toBeTruthy()
+})

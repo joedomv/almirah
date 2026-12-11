@@ -322,3 +322,28 @@ test('a statement\'s balance is checked once its last row leaves Review, however
   for (let i = 0; i < 3; i++) await s.jobs.tick()
   expect((await s.review()).map((item) => item.kind)).toEqual(['finance.balance-gap'])
 })
+
+test('an earlier statement arriving later checks the next one again: a close that disagrees with its opening is flagged (TXN-24, review finding 9)', async () => {
+  const s = await start()
+  // November alone adds up, from its own opening balance.
+  await s.uploads(await hdfc(10_000_00, [{ date: '05/11/2026', narration: ['MADE-UP CHARGE'], minor: 100_00, out: true }], '01/11/2026', '30/11/2026'), s.signedIn, 'november.pdf')
+  await s.confirm()
+  expect(await s.review()).toEqual([])
+  // October closes at ₹9,000.00, but November opened at ₹10,000.00.
+  await s.uploads(await hdfc(9_500_00, [{ date: '05/10/2026', narration: ['MADE-UP SHOP'], minor: 500_00, out: true }], '01/10/2026', '31/10/2026'), s.signedIn, 'october.pdf')
+  const items = await s.review()
+  expect(items.map((item) => item.kind)).toEqual(['finance.balance-gap'])
+  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ statement: { to: '2026-11-30', gapMinor: 100_000 } })
+})
+
+test('a gap across days no statement covers says so, and clears when the statement for them arrives and explains it (TXN-24, review finding 9)', async () => {
+  const s = await start()
+  await s.uploads(await hdfc(10_000_00, [{ date: '05/09/2026', narration: ['MADE-UP CHARGE'], minor: 1_000_00, out: true }], '01/09/2026', '30/09/2026'), s.signedIn, 'september.pdf')
+  await s.confirm()
+  // November opens at ₹9,500.00; October, not yet here, received ₹500.00.
+  await s.uploads(await hdfc(9_500_00, [{ date: '05/11/2026', narration: ['MADE-UP SHOP'], minor: 100_00, out: true }], '01/11/2026', '30/11/2026'), s.signedIn, 'november.pdf')
+  const [gap] = await s.review()
+  expect(await s.get(`/api/finance/review/${gap!.id}`)).toMatchObject({ kind: 'finance.balance-gap', statement: { gapMinor: 50_000, uncovered: { from: '2026-10-01', to: '2026-10-31' } } })
+  await s.uploads(await hdfc(9_000_00, [{ date: '15/10/2026', narration: ['MADE-UP REFUND'], minor: 500_00, out: false }], '01/10/2026', '31/10/2026'), s.signedIn, 'october.pdf')
+  expect(await s.review()).toEqual([])
+})

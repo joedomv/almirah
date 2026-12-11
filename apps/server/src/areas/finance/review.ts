@@ -9,7 +9,7 @@ import { rememberPartial } from './proposed.ts'
 import { askedAbout, dayOf, questionsOf, summaryOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
-import { placeHeld, rowDecided, siblingsTaken } from './statements/reading.ts'
+import { placeHeld, rowDecided, siblingsTaken, uncovered } from './statements/reading.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
@@ -122,7 +122,7 @@ async function statementOf(write: Writer<Tables>, id: string) {
   const held = item.kind === 'finance.statement-shared' && item.account_id ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date } : null
   const gap =
     item.kind === 'finance.balance-gap' && item.account_id && item.closing_minor !== null && item.gap_minor !== null
-      ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date, closingMinor: item.closing_minor, expectedMinor: item.closing_minor - item.gap_minor, gapMinor: item.gap_minor, currency: item.currency }
+      ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date, closingMinor: item.closing_minor, expectedMinor: item.closing_minor - item.gap_minor, gapMinor: item.gap_minor, currency: item.currency, uncovered: await uncovered(write, item.account_id, item.from_date ?? '', item.to_date ?? '') }
       : null
   return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: item.reason, statement: gap ?? held, accounts: [], cycles: [], candidates: [] }
 }

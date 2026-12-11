@@ -1,4 +1,5 @@
 import { sql } from 'kysely'
+import { settled } from '../../../core/core.ts'
 import type { Core, DocumentFile, DocumentTables } from '../../../core/core.ts'
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
@@ -262,10 +263,10 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
  * before it (or its own opening balance, for the first) plus the Transactions on the Account since. A gap is kept on the
  * statement and raised for whoever reviews the Account: "balance doesn't add up".
  */
-export async function checked(write: Writer<Tables>, statementId: string) {
+export async function checked(write: Writer<Tables>, statementId: string, again = false) {
   const statement = await write.selectFrom('statement').select(['id', 'capture_id', 'account_id', 'from_date', 'to_date', 'opening_minor', 'closing_minor', 'gap_minor']).where('id', '=', statementId).executeTakeFirst()
   const account = statement?.account_id ? await write.selectFrom('account').select(['id', 'owner_id', 'kind']).where('id', '=', statement.account_id).executeTakeFirst() : undefined
-  if (!statement || !account || statement.gap_minor !== null) return
+  if (!statement || !account || (statement.gap_minor !== null && !again)) return
   const capture = await write.selectFrom('capture').select(['document_id', 'person_id']).where('id', '=', statement.capture_id).executeTakeFirstOrThrow()
   // Only a row not yet placed holds it back: one behind a Transaction counts already, whatever else Review asks of it.
   const waiting = await write
@@ -285,7 +286,27 @@ export async function checked(write: Writer<Tables>, statementId: string) {
   const sign = isDebt(account.kind) ? -1 : 1
   const gap = closing - since.reduce((sum, t) => sum + (t.direction === 'credit' ? sign : -sign) * t.amount_minor, base.amount_minor)
   await write.update('statement', statement.id, { gap_minor: gap })
-  if (gap !== 0) await raise(write, { id: statement.capture_id, personId: capture.person_id }, 'finance.balance-gap', account)
+  const flag = await write.selectFrom('review_item').select(['id', 'capture_id']).where('capture_id', '=', statement.capture_id).where('kind', '=', 'finance.balance-gap').executeTakeFirst()
+  if (gap === 0 && flag) await settled(write, flag, 'merged')
+  if (gap !== 0 && !flag) {
+    // Flagged once before and cleared, its Capture is already seen as the Account is.
+    const about = await write.selectFrom('capture_account').select('id').where('capture_id', '=', statement.capture_id).executeTakeFirst()
+    if (about) {
+      await write.insert('review_item', { id: newId(), capture_id: statement.capture_id, person_id: account.owner_id, kind: 'finance.balance-gap' })
+      await write.update('capture', statement.capture_id, { status: 'review' })
+    } else await raise(write, { id: statement.capture_id, personId: capture.person_id }, 'finance.balance-gap', account)
+  }
+  // An earlier statement arriving later is the next one's base: that one is checked again, its gap raised or cleared (review finding 9).
+  if (!again) {
+    const next = await write.selectFrom('statement').select('id').where('account_id', '=', account.id).where('outcome', '=', 'read').where('to_date', '>', to).where('gap_minor', 'is not', null).orderBy('to_date').orderBy('id').executeTakeFirst()
+    if (next) await checked(write, next.id, true)
+  }
+}
+
+/** TXN-24: the days between the statement a check was based on and this one's first day, which no statement covers; null when none. */
+export async function uncovered(write: Writer<Tables>, accountId: string, from: string, to: string) {
+  const last = await write.selectFrom('balance_snapshot').select('on_date').where('account_id', '=', accountId).where('source', '=', 'statement').where('on_date', '<', to).orderBy('on_date', 'desc').executeTakeFirst()
+  return last && last.on_date < shifted(from, -1) ? { from: shifted(last.on_date, 1), to: shifted(from, -1) } : null
 }
 
 /** A statement row's Review item was decided: its statement is checked once none of its rows waits any more (TXN-24). */

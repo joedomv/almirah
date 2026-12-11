@@ -25,7 +25,7 @@ interface Loaded {
   document?: { name: string } | null
   reason?: string | null
   /** TXN-24: the Account whose balance does not add up, and by how much. */
-  statement?: { accountName: string | null; from?: string | null; to: string | null; closingMinor?: number; expectedMinor?: number; gapMinor?: number; currency?: string | null } | null
+  statement?: { accountName: string | null; from?: string | null; to: string | null; closingMinor?: number; expectedMinor?: number; gapMinor?: number; currency?: string | null; uncovered?: { from: string; to: string } | null } | null
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -92,9 +92,9 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
     )
   }
   if (kind === 'finance.balance-gap' && loaded.statement?.gapMinor !== undefined) {
-    const { accountName, to, closingMinor = 0, expectedMinor = 0, gapMinor, currency } = loaded.statement
+    const { accountName, to, closingMinor = 0, expectedMinor = 0, gapMinor, currency, uncovered } = loaded.statement
     const inIts = (minor: number) => money(minor, currency ?? 'INR')
-    return <Body>{`${accountName ?? 'An Account'}: the balance doesn't add up. Its statement to ${to} closes at ${inIts(closingMinor)}; the last statement and the Transactions since make it ${inIts(expectedMinor)}, a gap of ${inIts(Math.abs(gapMinor))}.`}</Body>
+    return <Body>{`${accountName ?? 'An Account'}: the balance doesn't add up. Its statement to ${to} closes at ${inIts(closingMinor)}; the last statement and the Transactions since make it ${inIts(expectedMinor)}, a gap of ${inIts(Math.abs(gapMinor))}.${uncovered ? ` No statement covers ${uncovered.from} to ${uncovered.to}, so the gap may lie there.` : ''}`}</Body>
   }
   if (kind === 'finance.statement-unreadable') return <Body>{`${loaded.document?.name ?? 'A Document'} could not be loaded as a statement: ${loaded.reason ?? ''} It is kept in Documents.`}</Body>
   if (!fields) return <Problem>This item could not be shown.</Problem>
