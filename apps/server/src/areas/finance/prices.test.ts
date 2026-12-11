@@ -397,3 +397,78 @@ test('net worth is not given for a day to come, nor for a day that is not one', 
   for (const query of ['?on=2026-12-11', '?on=2026-02-30', '?from=made-up']) expect((await s.app.request(`/api/finance/net-worth${query}`, s.signedIn())).status).toBe(400)
   expect((await s.app.request('/api/finance/net-worth?on=2026-12-10', s.signedIn())).status).toBe(200)
 })
+
+/** #49's routes: an Account added by a Member, and the values they give it on a day. */
+const asMember = (s: Awaited<ReturnType<typeof start>>) => {
+  const send = (method: string, path: string, body?: unknown) => s.app.request(path, s.signedIn({ method, headers: { 'content-type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) }))
+  return {
+    add: async (body: object) => {
+      const added: { id: string } = await (await send('POST', '/api/finance/accounts', { ownerId: s.asha, ...body })).json()
+      return added.id
+    },
+    value: async (accountId: string, body: object) => {
+      const res = await send('POST', `/api/finance/accounts/${accountId}/snapshots`, body)
+      expect(res.status).toBe(201)
+      const made: { id: string } = await res.json()
+      return made.id
+    },
+    change: async (accountId: string, snapshotId: string, body: object) => expect((await send('PATCH', `/api/finance/accounts/${accountId}/snapshots/${snapshotId}`, body)).status).toBe(200),
+    remove: async (accountId: string, snapshotId: string) => expect((await send('DELETE', `/api/finance/accounts/${accountId}/snapshots/${snapshotId}`)).status).toBe(204),
+    owed: async (accountId: string) => {
+      const { accounts }: { accounts: { id: string; overdraft?: { owedMinor: number; availableMinor: number } }[] } = await (await send('GET', '/api/finance/accounts')).json()
+      return accounts.find((account) => account.id === accountId)!.overdraft!
+    },
+  }
+}
+
+test('an Overdraft loan counts what is owed as debt, today and in each stored day, and never what is available to withdraw (HLD-18, HLD-19, TXN-33, #49)', async () => {
+  const s = await start()
+  const member = asMember(s)
+  const loan = await member.add({ name: 'Made-up Money Saver', kind: 'overdraft_loan', currency: 'INR' })
+  await member.value(loan, { onDate: '2026-12-01', amountMinor: 12_345_67, limitMinor: 50_000_00 })
+  await s.finance.insertInto('transaction').values({ id: newId(), account_id: loan, on_date: '2026-12-04', amount_minor: 1_000_00, currency: 'INR', direction: 'debit', description: 'MADE-UP DRAWN', status: 'confirmed' }).execute()
+  await s.hour()
+  const owed = await member.owed(loan)
+  expect(owed).toMatchObject({ owedMinor: 13_345_67, availableMinor: 36_654_33 })
+  const worth = await s.netWorth(s.signedIn)
+  expect(worth.totalMinor).toBe(-owed.owedMinor)
+  expect(byDay(worth, '2026-12-10')).toMatchObject({ '2026-12-01': -12_345_67, '2026-12-03': -12_345_67, '2026-12-04': -13_345_67, '2026-12-09': -13_345_67 })
+})
+
+test('a value a Member gave, corrected, moved to another day and deleted, changes the stored trend from the earliest day it touched, and no day before (HLD-32, TXN-39, #49)', async () => {
+  const s = await start()
+  const member = asMember(s)
+  const gold = await member.add({ name: 'Made-up gold', kind: 'other_asset', currency: 'INR' })
+  await member.value(gold, { onDate: '2026-11-01', amountMinor: 1_000_00 })
+  const later = await member.value(gold, { onDate: '2026-12-05', amountMinor: 2_000_00 })
+  await s.hour()
+  const trend = async () => byDay(await s.netWorth(s.signedIn), '2026-12-10')
+  expect(await trend()).toMatchObject({ '2026-12-02': 1_000_00, '2026-12-05': 2_000_00, '2026-12-09': 2_000_00 })
+
+  await member.change(gold, later, { amountMinor: 2_500_00 })
+  await s.hour()
+  expect(await trend()).toMatchObject({ '2026-12-04': 1_000_00, '2026-12-05': 2_500_00, '2026-12-09': 2_500_00 })
+  await member.change(gold, later, { onDate: '2026-12-02' })
+  await s.hour()
+  expect(await trend()).toMatchObject({ '2026-12-01': 1_000_00, '2026-12-02': 2_500_00, '2026-12-04': 2_500_00, '2026-12-09': 2_500_00 })
+  await member.remove(gold, later)
+  await s.hour()
+  const after = await trend()
+  expect(Object.entries(after).filter(([day]) => day >= '2026-11-01').every(([, value]) => value === 1_000_00)).toBe(true)
+  expect(after['2026-10-31']).toBeUndefined()
+})
+
+test('an other asset in another currency is counted in the Home currency at each day\'s own rate (HLD-16, HLD-18, TXN-39, #49)', async () => {
+  const s = await start()
+  const member = asMember(s)
+  const coins = await member.add({ name: 'Made-up dollar coins', kind: 'other_asset', currency: 'USD' })
+  await member.value(coins, { onDate: '2026-12-01', amountMinor: 100_00 })
+  s.market.rate('2026-12-01', '88.0000')
+  s.market.rate('2026-12-04', '89.5000')
+  s.market.rate('2026-12-09', '90.2500')
+  await s.tick()
+  await s.hour()
+  // A weekend, or a day with no rate, takes the last rate before it.
+  expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')).toMatchObject({ '2026-12-01': 8_800_00, '2026-12-03': 8_800_00, '2026-12-04': 8_950_00, '2026-12-06': 8_950_00, '2026-12-09': 9_025_00 })
+  expect((await s.netWorth(s.signedIn)).totalMinor).toBe(9_025_00)
+})

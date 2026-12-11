@@ -108,7 +108,7 @@ const waitingFor = (write: Writer<Tables>, t: Side) =>
   write
     .selectFrom('transfer')
     .innerJoin('transaction as debit', 'debit.id', 'transfer.debit_id')
-    .select(['transfer.id', 'transfer.debit_id', 'transfer.linked_by'])
+    .select(['transfer.id', 'transfer.debit_id', 'transfer.linked_by', 'debit.on_date as debit_on'])
     .where('transfer.credit_id', 'is', null)
     .where('transfer.to_account_id', '=', t.account_id)
     .where('debit.amount_minor', '=', t.amount_minor)
@@ -117,6 +117,24 @@ const waitingFor = (write: Writer<Tables>, t: Side) =>
     .where('debit.on_date', '<=', shifted(t.on_date, 3))
     .orderBy('transfer.id')
     .execute()
+
+/** Other credits in `t`'s Account, in no Transfer, of its amount and within three days of the debit waiting for one. */
+async function rivalCredits(write: Writer<Tables>, t: Side, debitOn: string) {
+  const rivals = await write
+    .selectFrom('transaction')
+    .select('id')
+    .where('account_id', '=', t.account_id)
+    .where('id', '!=', t.id)
+    .where('direction', '=', 'credit')
+    .where('amount_minor', '=', t.amount_minor)
+    .where('currency', '=', t.currency)
+    .where('on_date', '>=', shifted(debitOn, -3))
+    .where('on_date', '<=', shifted(debitOn, 3))
+    .where('member_set', 'not like', '%"transfer"%')
+    .where('id', 'not in', write.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
+    .execute()
+  return rivals.length
+}
 
 /** Links a debit and its credit, or for a one-sided Transfer the Account it went into, as a Transfer. */
 async function linked(write: Writer<Tables>, debit: Side, credit: Side | null, toAccountId: string, linkedBy: 'rule' | 'member') {
@@ -141,17 +159,37 @@ async function corroborated(write: Writer<Tables>, debit: Side, credit: Side) {
   return (await names(write, debit.description, credit.account_id)) || (await names(write, credit.description, debit.account_id))
 }
 
+/**
+ * TXN-34: ICICI's interest collection for a loan, as a statement keeps it (the loan's account number masked to its last
+ * four, TXN-25): `XXXXXXXX1234:Int.Coll:<period>` on the paying side, `…:Transfer Int.Coll:…` on the loan. It names the
+ * Account only when that Account is a loan or an Overdraft loan whose own identifier is those four digits.
+ */
+async function collects(write: Writer<Tables>, said: string, accountId: string) {
+  const digits = /^X{5,}(\d{4}):(?:TRANSFER )?INT\.COLL:/.exec(said)?.[1]
+  if (!digits) return false
+  const own = await write.selectFrom('account').innerJoin('account_identifier', 'account_identifier.account_id', 'account.id').select('account.id').where('account.id', '=', accountId).where('account.kind', 'in', ['loan', 'overdraft_loan']).where('account_identifier.value', '=', digits).executeTakeFirst()
+  return own !== undefined
+}
+
 /** An alert's other side names an Account: one of its identifiers, or its Owner's own name. */
 async function names(write: Writer<Tables>, description: string | null, accountId: string) {
   const said = counterpartyOf(description)
   if (!said) return false
   const identifiers = await write.selectFrom('account_identifier').select('value').where('account_id', '=', accountId).execute()
-  if (identifiers.some(({ value }) => new RegExp(`(^|[^0-9A-Z])${value.toUpperCase().replace(/[^0-9A-Z]/g, '')}($|[^0-9A-Z])`).test(said))) return true
+  const named = (value: string) => new RegExp(`(^|[^0-9A-Z])${value.toUpperCase().replace(/[^0-9A-Z]/g, '')}($|[^0-9A-Z])`).test(said)
+  if (identifiers.some(({ value }) => named(value))) return true
+  if (await collects(write, said, accountId)) return true
   const owner = await write.selectFrom('account').innerJoin('person', 'person.id', 'account.owner_id').select('person.name').where('account.id', '=', accountId).executeTakeFirst()
   return owner !== undefined && counterpartyOf(owner.name) === said
 }
 
 export type Paired = 'paired' | 'none' | 'ambiguous'
+
+/** A debit out of a loan or an Overdraft loan that is not an interest charge (TXN-34, TXN-35). */
+async function drawnOut(write: Writer<Tables>, t: Side) {
+  if (t.direction !== 'debit' || /\bINT\.? ?COLL\b|\bINTEREST\b/.test(counterpartyOf(t.description) ?? '')) return false
+  return (await write.selectFrom('account').select('id').where('id', '=', t.account_id).where('kind', 'in', ['loan', 'overdraft_loan']).executeTakeFirst()) !== undefined
+}
 
 /**
  * TXN-18, TXN-19: pairs a Transaction in no Transfer, when the evidence settles it:
@@ -166,6 +204,8 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   if (!t || decided(t) || (await transferOf(write, t.id))) return 'none'
   if (t.direction === 'credit') {
     const waiting = await waitingFor(write, t)
+    // Another credit that could fill the same one-sided Transfer: nothing is guessed (review finding 6).
+    if (waiting.length === 1 && (await rivalCredits(write, t, waiting[0]!.debit_on)) > 0) return 'ambiguous'
     if (waiting.length === 1) {
       await write.update('transfer', waiting[0]!.id, { credit_id: t.id })
       return 'paired'
@@ -175,7 +215,8 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   const candidates = await otherSides(write, t)
   if (candidates.length === 0) {
     const [into, ...others] = await intoAccounts(write, t)
-    if (!into) return 'none'
+    // TXN-34: money drawn out of a loan is a Transfer, never spending; with no other side seen yet, the Member is asked.
+    if (!into) return (await drawnOut(write, t)) ? 'ambiguous' : 'none'
     if (others.length > 0) return 'ambiguous'
     await linked(write, t, null, into.id, 'rule')
     return 'paired'

@@ -441,7 +441,7 @@ test('an EMI a Member says went into the loan pays its Cycle at once (review fin
   expect(await cycleOf(s, emi.id)).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
 })
 
-test('an Overdraft withdrawal first taken for interest stops paying the interest Cycle once it is paired as a Transfer (review finding 5)', async () => {
+test('an Overdraft withdrawal is never taken for interest: it waits as a Transfer and pays no interest Cycle, before or after it is paired (#52 review finding 5, #49 review finding 7)', async () => {
   const s = await startWithAlerts()
   await shared(s)
   await identified(s, 'overdraft_loan', '7702', { balanceMinor: 100_000_000 })
@@ -449,7 +449,7 @@ test('an Overdraft withdrawal first taken for interest stops paying the interest
   const interest = (await suggestions(s)).find((b) => b.kind === 'interest')!
   await confirm(s, interest.id, { dueOn: '2026-12-12' })
   await captured(s, { identifier: { type: 'account', value: '7702' }, amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP TRANSFER TO 9914' })
-  expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'paid' })
+  expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'upcoming', transactionId: null })
   await captured(s, { direction: 'credit', amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP FROM OVERDRAFT' })
   expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'upcoming', transactionId: null })
 })
@@ -629,4 +629,30 @@ test('the Bills answer lists when the phone should remind: 9 in the morning, the
   const { reminders } = await s.get<{ reminders: { at: string }[] }>('/api/finance/bills')
   // 9:00 in Asia/Kolkata is 3:30 UTC.
   expect(reminders.map((r) => r.at)).toEqual(['2026-12-17T03:30:00.000Z', '2026-12-21T03:30:00.000Z'])
+})
+
+test('an Overdraft loan with more parked in it than is owed expects no interest, not the last estimate (CAT-29, #49 review finding 10)', async () => {
+  const s = await startWithAlerts()
+  const overdraft = await identified(s, 'overdraft_loan', '7702', { balanceMinor: 100_000_000 })
+  await daily(s)
+  const interest = (await suggestions(s)).find((b) => b.kind === 'interest')!
+  expect((await confirm(s, interest.id, { dueOn: '2026-12-31', rateBp: 900 })).status).toBe(200)
+  const expected = async () => (await bills(s)).find((b) => b.id === interest.id)!.cycles[0]!.expectedMinor
+  expect(await expected()).toBe(750_000)
+  // ₹12,345.67 more parked than owed.
+  expect((await s.app.request(`/api/finance/accounts/${overdraft}/snapshots`, s.signedIn(json('POST', { onDate: '2026-12-06', amountMinor: -1_234_567 })))).status).toBe(201)
+  expect(await expected()).toBe(0)
+})
+
+test('a shared Cycle a visible payment paid stays paid when a Private leg pairs with that payment later: nobody sees it change (ADR 0014, #49 review finding 4)', async () => {
+  const s = await startWithAlerts()
+  const { billId } = await cardBill(s)
+  await identified(s, 'savings', '9917', { ownerId: s.ashaPerson, private: true })
+  // The card's own "payment received" comes first, and pays the Cycle for everyone.
+  await captured(s, { institution: 'ICICI Bank', identifier: { type: 'card', value: '5521' }, direction: 'credit', amountMinor: 2_875_040, date: '2026-12-19', description: null }, iciciCardPayment.kind)
+  const paid = await cycleOf(s, billId, s.asRavi)
+  expect(paid).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
+  // Then Asha's Private savings debit for it pairs with that credit.
+  await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor: 2_875_040, date: '2026-12-19', description: 'MADE-UP CARD PAYMENT' })
+  expect(await cycleOf(s, billId, s.asRavi)).toEqual(paid)
 })

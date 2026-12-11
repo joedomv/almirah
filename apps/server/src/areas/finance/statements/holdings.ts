@@ -4,6 +4,7 @@ import type { IdentifierType, Tables } from '../schema/tables.ts'
 import { valuer } from '../prices/valuation.ts'
 import { casReaders, readCas, type Cas, type CasHolding } from './cas.ts'
 import { STATEMENT_CONFLICT, STATEMENT_HOLDER, STATEMENT_PRIVATE, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
+import { masked } from './statement.ts'
 
 /** The Account all of a Person's mutual fund folios sit in (HLD-3). */
 const MUTUAL_FUNDS = 'Mutual funds'
@@ -130,7 +131,7 @@ async function setOf(write: Writer<Tables>, accountId: string, plan: Planned, so
   const setId = newId()
   await write.insert('holding_set', { id: setId, account_id: accountId, on_date: plan.onDate, value_minor: plan.valueMinor, snapshot_id: snapshotId, document_id: source.documentId, statement_key: key, content_hash: source.hash })
   for (const holding of plan.holdings) {
-    await write.insert('holding', { id: newId(), set_id: setId, instrument_id: await instrumentOf(write, holding), label: holding.name, units: holding.units, folio: holding.folio ?? null, value_minor: holding.valueMinor, invested_minor: holding.investedMinor ?? null })
+    await write.insert('holding', { id: newId(), set_id: setId, instrument_id: await instrumentOf(write, holding), label: masked(holding.name), units: holding.units, folio: holding.folio ?? null, value_minor: holding.valueMinor, invested_minor: holding.investedMinor ?? null })
   }
 }
 

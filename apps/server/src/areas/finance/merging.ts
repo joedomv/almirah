@@ -2,10 +2,11 @@ import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import type { Tables } from './schema/tables.ts'
-import { handedOn, paying, suggestedBy } from './bills.ts'
+import { estimated, handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
 import { pair, reopened, transferOf } from './transfers.ts'
+import { masked } from './statements/statement.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
 
@@ -34,7 +35,8 @@ export interface Readable {
 }
 
 /** A reference as banks write it, without spaces, hyphens or case, so one reference written two ways is one (TXN-10). */
-export const sameReference = (reference: string | null) => reference?.replace(/[ -]/g, '').toUpperCase() || null
+// A long number in it keeps only its last four digits, as a statement keeps it (TXN-25), so the two still compare equal.
+export const sameReference = (reference: string | null) => (reference && masked(reference.replace(/[ -]/g, '').toUpperCase())) || null
 
 /** TXN-17: the card's holder when one is named; else the Account's Owner when that is a Person; else the Member whose inbox it came from. */
 export const spenderOf = (holderId: string | null, ownerId: string | null, inboxPersonId: string | null) => holderId ?? ownerId ?? inboxPersonId
@@ -165,7 +167,12 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   await named(write, transactionId)
   const paired = await pair(write, transactionId)
   // Until a Member says whether it is a Transfer, it gets no Category, nor a suggestion (acceptance 11).
-  if (paired === 'ambiguous') return about ? ask(write, about, 'finance.transfer') : 'merged'
+  if (paired === 'ambiguous') {
+    // What is owed on a loan changed whatever the answer will be: its interest is estimated again (CAT-29).
+    const t = await write.selectFrom('transaction').select('account_id').where('id', '=', transactionId).executeTakeFirst()
+    if (t) await estimated(write, t.account_id)
+    return about ? ask(write, about, 'finance.transfer') : 'merged'
+  }
   // A credit that is no Transfer may give back what the Account paid someone (TXN-22).
   const refunded = paired === 'none' ? await refund(write, transactionId) : 'none'
   const status = await categorised(write, transactionId, refunded === 'review' && about ? await ask(write, about, 'finance.refund') : 'merged', about)

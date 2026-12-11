@@ -6,19 +6,22 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { billRoutes } from './bill-routes.ts'
-import { rechecked, repaid } from './bills.ts'
+import { estimated, rechecked, repaid } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, setByMember, type CategoryEdit } from './payees.ts'
 import { proposal, settle } from './proposed.ts'
+import { dated } from './parsers/alert.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
+import { overdraftOn, owedOn } from './overdraft.ts'
+import { isDebt } from './statements/statement.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { netWorthOf } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
 import { failingFeeds } from './prices/market.ts'
 import { dayOf } from './prices/feeds.ts'
-import { decided } from './statements/statements.ts'
+import { decided, unplaced } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
@@ -91,6 +94,37 @@ function checkedNew(body: unknown): string | AccountInput {
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return 'The currency must be an ISO code, such as INR.'
   if (balanceMinor !== null && (typeof balanceMinor !== 'number' || !Number.isSafeInteger(balanceMinor))) return 'The balance must be whole minor units, such as paise.'
   return { ...edit, name, kind, ownerId, currency, balanceMinor }
+}
+
+/** TXN-39, TXN-23: a value a Member gives an Account by hand, on a day up to today. */
+export interface ValueInput {
+  /** `YYYY-MM-DD`: the value counts from this day until a later one replaces it. */
+  onDate: string
+  amountMinor: number
+  /** TXN-36: an Overdraft loan's limit (the principal outstanding) on that day, beside what is owed. */
+  limitMinor?: number
+}
+
+/** Checks a value a Member sends. Returns what is wrong, as a string. */
+function checkedValue(body: unknown, today: string): string | ValueInput {
+  const sent = fieldsOf(body)
+  if (!sent) return 'Send the value as a JSON object.'
+  const { onDate, amountMinor, limitMinor } = sent
+  const parts = typeof onDate === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(onDate) : null
+  if (!parts || !dated(parts[3]!, parts[2]!, parts[1]!)) return 'The day must be a real date, as YYYY-MM-DD.'
+  if (parts[0] > today) return 'The day cannot be after today.'
+  if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor)) return 'The value must be whole minor units, such as paise.'
+  if (limitMinor !== undefined && (typeof limitMinor !== 'number' || !Number.isSafeInteger(limitMinor) || limitMinor < 0)) return 'The limit must be whole minor units, such as paise.'
+  return { onDate: parts[0], amountMinor, ...(limitMinor !== undefined && { limitMinor }) }
+}
+
+/** Why a value cannot go on an Account of this kind (TXN-36, TXN-39, review finding 12); undefined when it can. */
+function refusedValue(kind: AccountKind, { amountMinor, limitMinor }: ValueInput) {
+  if (limitMinor !== undefined && kind !== 'overdraft_loan') return 'Only an Overdraft loan has a limit.'
+  // An asset valued by hand is worth nothing or more; a surplus is kept only when it is exact.
+  if (kind === 'other_asset' && amountMinor < 0) return 'A value cannot be below zero.'
+  if (limitMinor !== undefined && !Number.isSafeInteger(limitMinor - amountMinor)) return 'The limit less what is owed is too large to keep exactly.'
+  return undefined
 }
 
 /** TXN-8: what a Member sends to confirm a proposed Account: a name, an Owner and a Private setting; or an Account it belongs to. */
@@ -244,7 +278,7 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
   const always = rows.length ? await scoped.selectFrom('statement_always').select(['id', 'account_id', 'reader']).where('account_id', 'in', rows.map((row) => row.id)).orderBy('id').execute() : []
   // The day ALERTS_MISSING_DAYS before today: an alert on it or before is that many days old or more.
   const quietSince = new Date(Date.parse(today) - ALERTS_MISSING_DAYS * 86_400_000).toISOString().slice(0, 10)
-  return rows.map((row) => ({
+  return Promise.all(rows.map(async (row) => ({
     id: row.id,
     name: row.name,
     kind: row.kind,
@@ -259,7 +293,9 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     statementsAlways: always.filter((said) => said.account_id === row.id).map((said) => ({ id: said.id, says: alwaysSays(said.reader) })),
     lastAlertOn: row.last_alert_on ?? null,
     alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') <= quietSince,
-  }))
+    // TXN-33, TXN-38: an Overdraft loan's limit, what is owed and "available to withdraw", today.
+    overdraft: row.kind === 'overdraft_loan' ? await overdraftOn(scoped, row.id, today) : null,
+  })))
 }
 
 /** TXN-3: the identifiers of some Accounts, by Account. */
@@ -268,6 +304,22 @@ async function identifiersOf(scoped: Scoped<Tables>, accountIds: string[]) {
     ? await scoped.selectFrom('account_identifier').select(['account_id', 'type', 'value', 'holder_id']).where('account_id', 'in', accountIds).orderBy('id').execute()
     : []
   return (accountId: string) => rows.filter((row) => row.account_id === accountId).map(({ type, value, holder_id }) => ({ type, value, holderId: holder_id }))
+}
+
+/** A value a Member entered by hand on an Account they see, with its Account's kind and the limit entered with it (review finding 13). */
+async function byHand(scoped: Scoped<Tables>, accountId: string, snapshotId: string) {
+  const snapshot = await scoped
+    .selectFrom('balance_snapshot')
+    .innerJoin('account', 'account.id', 'balance_snapshot.account_id')
+    .select(['balance_snapshot.id', 'balance_snapshot.account_id', 'balance_snapshot.on_date', 'balance_snapshot.amount_minor', 'balance_snapshot.source', 'account.kind'])
+    .where('balance_snapshot.id', '=', snapshotId)
+    .where('balance_snapshot.account_id', '=', accountId)
+    .where('account.proposed_for', 'is', null)
+    .executeTakeFirst()
+  if (!snapshot) return { error: 'There is no such value on that Account.', status: 404 as const }
+  if (snapshot.source !== 'member') return { error: 'Only a value entered by hand can be changed; a statement or an alert gave this one.', status: 409 as const }
+  const limit = await scoped.selectFrom('account_limit').select(['id', 'limit_minor']).where('snapshot_id', '=', snapshot.id).executeTakeFirst()
+  return { snapshot, kind: snapshot.kind, limit }
 }
 
 /** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
@@ -352,6 +404,75 @@ export function routes(core: Core) {
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Account with that id.' }, 404)
       },
     )
+    // TXN-39, TXN-23: a Member's value for an Account on a day, a Balance snapshot; a day in the past counts from that day on (HLD-32).
+    .post(
+      '/accounts/:id/snapshots',
+      validator('json', (body: unknown, c) => {
+        const input = checkedValue(body, core.today())
+        return typeof input === 'string' ? c.json({ error: input }, 400) : input
+      }),
+      async (c) => {
+        const { onDate, amountMinor, limitMinor } = c.req.valid('json')
+        const accountId = c.req.param('id')
+        const account = await c.var.scoped.selectFrom('account').select('kind').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
+        if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
+        const refused = refusedValue(account.kind, { onDate, amountMinor, limitMinor })
+        if (refused) return c.json({ error: refused }, 400)
+        const id = newId()
+        const result = await written(c.var.scoped, {}, () =>
+          c.var.scoped.transaction(
+            thenQuestioned(core.today(), async (write) => {
+              await write.insert('balance_snapshot', { id, account_id: accountId, on_date: onDate, amount_minor: amountMinor, source: 'member' })
+              // TXN-36: what is owed and the limit, kept with the day, as a statement's are; the interest Bill follows what is owed.
+              if (limitMinor !== undefined) await write.insert('account_limit', { id: newId(), account_id: accountId, on_date: onDate, limit_minor: limitMinor, surplus_minor: limitMinor - amountMinor, rate_bp: null, interest_minor: null, interest_saved_minor: null, source: 'member', snapshot_id: id })
+              if (account.kind === 'overdraft_loan') await estimated(write, accountId)
+            }),
+          ),
+        )
+        return 'error' in result ? c.json({ error: result.error }, result.status) : c.json({ id }, 201)
+      },
+    )
+    // Review finding 13: a Member moves, corrects or deletes a value entered by hand on an Account they see; the days it
+    // covered follow, since every total is worked out from the values as they are. A statement's or an alert's stays.
+    .patch(
+      '/accounts/:id/snapshots/:snapshotId',
+      validator('json', (body: unknown, c) => {
+        const sent = fieldsOf(body)
+        if (!sent || !['onDate', 'amountMinor', 'limitMinor'].some((key) => key in sent)) return c.json({ error: 'Send onDate, amountMinor or limitMinor.' }, 400)
+        return { ...('onDate' in sent && { onDate: sent.onDate }), ...('amountMinor' in sent && { amountMinor: sent.amountMinor }), ...('limitMinor' in sent && { limitMinor: sent.limitMinor }) }
+      }),
+      async (c) => {
+        const found = await byHand(c.var.scoped, c.req.param('id'), c.req.param('snapshotId'))
+        if ('error' in found) return c.json({ error: found.error }, found.status)
+        const { snapshot, kind, limit } = found
+        const input = checkedValue({ onDate: snapshot.on_date, amountMinor: snapshot.amount_minor, ...(limit && { limitMinor: limit.limit_minor }), ...c.req.valid('json') }, core.today())
+        const refused = typeof input === 'string' ? input : refusedValue(kind, input)
+        if (refused || typeof input === 'string') return c.json({ error: refused ?? 'That value cannot be kept.' }, 400)
+        await c.var.scoped.transaction(
+          thenQuestioned(core.today(), async (write) => {
+            await write.update('balance_snapshot', snapshot.id, { on_date: input.onDate, amount_minor: input.amountMinor })
+            const limitRow = { on_date: input.onDate, limit_minor: input.limitMinor ?? 0, surplus_minor: (input.limitMinor ?? 0) - input.amountMinor }
+            if (limit && input.limitMinor !== undefined) await write.update('account_limit', limit.id, limitRow)
+            else if (input.limitMinor !== undefined) await write.insert('account_limit', { id: newId(), account_id: snapshot.account_id, ...limitRow, rate_bp: null, interest_minor: null, interest_saved_minor: null, source: 'member', snapshot_id: snapshot.id })
+            if (kind === 'overdraft_loan') await estimated(write, snapshot.account_id)
+          }),
+        )
+        return c.json({ ok: true }, 200)
+      },
+    )
+    .delete('/accounts/:id/snapshots/:snapshotId', async (c) => {
+      const found = await byHand(c.var.scoped, c.req.param('id'), c.req.param('snapshotId'))
+      if ('error' in found) return c.json({ error: found.error }, found.status)
+      const { snapshot, kind, limit } = found
+      await c.var.scoped.transaction(
+        thenQuestioned(core.today(), async (write) => {
+          if (limit) await write.delete('account_limit', limit.id)
+          await write.delete('balance_snapshot', snapshot.id)
+          if (kind === 'overdraft_loan') await estimated(write, snapshot.account_id)
+        }),
+      )
+      return c.body(null, 204)
+    })
     // TXN-6, TXN-7: the Accounts proposed to this Member from their own inbox, waiting for them: held for them, so nobody else's show.
     .get('/accounts/proposed', async (c) => {
       const rows = await c.var.scoped
@@ -381,7 +502,11 @@ export function routes(core: Core) {
             const proposed = await proposal(write, c.req.param('id'))
             // Someone else's proposal is held for them, so it is answered as one that does not exist (TXN-7).
             if (!proposed) return { refused: 404 as const, error: 'There is no proposed Account of yours with that id.' }
+            // TXN-25, review finding 3: a Private statement behind it goes where others see it only once its Owner says so.
+            const unasked = "A Private statement of yours is behind this Account. Say in Review whether it may go where others see it; nothing has moved."
             if (!('accountId' in input)) {
+              const kept = input.private && input.ownerId === c.var.viewer.personId
+              if (await unplaced(write, proposed.id, proposed.id, async () => !kept)) return { refused: 409 as const, error: unasked }
               await write.update('account', proposed.id, { ...columns(input), proposed_for: null })
               await settle(write, { id: proposed.id, owner_id: input.ownerId })
               return { id: proposed.id }
@@ -389,7 +514,7 @@ export function routes(core: Core) {
             // Only an Account an alert from this inbox could go to: the Member's own or the Almirah's (TXN-8).
             const target = await write
               .selectFrom('account')
-              .select(['id', 'owner_id', 'institution'])
+              .select(['id', 'owner_id', 'institution', 'kind', 'currency'])
               .where('id', '=', input.accountId)
               .where('proposed_for', 'is', null)
               .where((eb) => eb.or([eb('owner_id', '=', c.var.viewer.personId), eb('owner_id', 'is', null)]))
@@ -399,6 +524,11 @@ export function routes(core: Core) {
             if (target.institution && target.institution !== proposed.institution) {
               return { refused: 400 as const, error: `That Account is at ${target.institution}, and this one is at ${proposed.institution}.` }
             }
+            // Its balances mean the same there only in the same currency, and as an asset or as a debt alike (review finding 9).
+            if (target.currency !== proposed.currency || isDebt(target.kind) !== isDebt(proposed.kind)) {
+              return { refused: 400 as const, error: 'That Account is of another kind or currency, so this one cannot be added to it.' }
+            }
+            if (await unplaced(write, proposed.id, target.id, async (documentId) => !(await write.alsoSeen('account', target.id, [{ table: 'document', id: documentId }])))) return { refused: 409 as const, error: unasked }
             if (!target.institution) await write.update('account', target.id, { institution: proposed.institution })
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
               await write.update('account_identifier', id, { account_id: target.id })
@@ -406,6 +536,7 @@ export function routes(core: Core) {
             await attach(write, proposed.id, target)
             // Its statements and their balances go with its Transactions, so later ones are checked against them (TXN-24).
             for (const { id } of await write.selectFrom('balance_snapshot').select('id').where('account_id', '=', proposed.id).execute()) await write.update('balance_snapshot', id, { account_id: target.id })
+            for (const { id } of await write.selectFrom('account_limit').select('id').where('account_id', '=', proposed.id).execute()) await write.update('account_limit', id, { account_id: target.id })
             for (const { id } of await write.selectFrom('statement').select('id').where('account_id', '=', proposed.id).execute()) await write.update('statement', id, { account_id: target.id })
             await write.delete('account', proposed.id)
             return { id: target.id }
@@ -519,19 +650,22 @@ export function routes(core: Core) {
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
       },
     )
-    // TXN-20: a Member links a debit and a credit as a Transfer.
+    // TXN-20: a Member links a debit and a credit as a Transfer; or, TXN-37, a debit and the Account it went into, ahead of
+    // that Account's statement, whose row then becomes its credit (TXN-19).
     .post(
       '/transfers',
       validator('json', (body: unknown, c) => {
-        const { debitId, creditId } = fieldsOf(body) ?? {}
-        return typeof debitId === 'string' && typeof creditId === 'string' ? { debitId, creditId } : c.json({ error: 'Send debitId and creditId, the two Transactions.' }, 400)
+        const { debitId, creditId, accountId } = fieldsOf(body) ?? {}
+        if (typeof debitId === 'string' && typeof creditId === 'string' && accountId === undefined) return { debitId, other: { creditId } }
+        if (typeof debitId === 'string' && typeof accountId === 'string' && creditId === undefined) return { debitId, other: { accountId } }
+        return c.json({ error: 'Send debitId, and creditId (the other Transaction) or accountId (the Account it went into).' }, 400)
       }),
       async (c) => {
-        const { debitId, creditId } = c.req.valid('json')
+        const { debitId, other } = c.req.valid('json')
         const linker = await linkerOf(c.var.scoped, c.var.viewer)
         const result = await written(c.var.scoped, {}, () =>
           c.var.scoped.transaction(thenQuestioned(core.today(), async (write) => {
-            const linked = await linkByMember(write, linker, debitId, { creditId })
+            const linked = await linkByMember(write, linker, debitId, other)
             // What a pair the rule had made leaves is classified again (TXN-18).
             if (!('refused' in linked)) for (const id of linked.freed) await classify(write, id)
             return linked

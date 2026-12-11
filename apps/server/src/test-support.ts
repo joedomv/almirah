@@ -97,6 +97,7 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
 
 /** A one-page PDF with made-up text, locked when asked (CAP-31). */
 export { madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
+export { iciciOverdraft } from './areas/finance/statements/icici-overdraft.ts'
 export { inflatingPdf, madeUpPdf, type Cipher } from './core/documents/made-up-pdf.ts'
 
 /** Every market data host, faked with made-up files in each feed's layout: pass its `get` to `startSignedIn` (HLD-11). */

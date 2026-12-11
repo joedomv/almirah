@@ -16,7 +16,7 @@ async function pagesOf(pages: Placed[][]) {
 }
 
 test('every statement rule has a made-up fixture and a finance.statement kind (TXN-26)', () => {
-  expect(statementRules.length).toBe(5)
+  expect(statementRules.length).toBe(6)
   for (const rule of statementRules) {
     expect(rule.fixtures.length, rule.id).toBeGreaterThan(0)
     expect(rule.kind).toMatch(/^finance\.statement\./)
@@ -76,4 +76,29 @@ test('a statement of 20,000 rows is laid out in one pass, well within a second (
   const started = performance.now()
   for (const align of ['top', 'middle'] as const) expect(rowsOf([page], { header: ['Txn Date', 'Withdrawals', 'Deposits'], money: ['Withdrawals', 'Deposits'], date: /^\d{2}\/\d{2}\/\d{4}$/, align }).rows).toHaveLength(20_000)
   expect(performance.now() - started).toBeLessThan(1_000)
+})
+
+test('an Overdraft loan statement whose printed net balance is not the surplus less the principal outstanding is refused (TXN-36)', async () => {
+  const rule = ruleOf('icici.overdraft-statement')
+  const net = `-${(rule.fixtures[0]!.read.closingMinor / 100).toFixed(2)}`
+  const pages = rule.fixtures[0]!.pages.map((page) => page.map((word) => (word.text.endsWith(net) ? { ...word, text: word.text.replace(net, '-1.00') } : word)))
+  expect(rule.read(await pagesOf(pages))).toBe('Page 1: the printed net balance is not the surplus less the principal outstanding.')
+})
+
+test('an Overdraft loan statement with a dated line that is no row is refused, naming the page (TXN-26)', async () => {
+  const rule = ruleOf('icici.overdraft-statement')
+  const stray: Placed = { x: 40.9, y: 300, text: '15-11-2026' }
+  expect(rule.read(await pagesOf([[...rule.fixtures[0]!.pages[0]!, stray]]))).toBe('Page 1: a dated line was not read as a row.')
+})
+
+test('an Overdraft loan statement whose rows lost their dates is refused, not read without them (review finding 8)', async () => {
+  const rule = ruleOf('icici.overdraft-statement')
+  // Both of the month's interest rows, as if their dates had not come out of the PDF.
+  const pages = rule.fixtures[0]!.pages.map((page) => page.filter((word) => !(word.text === '01-12-2026' || word.text === '02-12-2026')))
+  expect(rule.read(await pagesOf(pages))).toBe('Page 1: a line of the table was not read as a row.')
+})
+
+test('an Overdraft loan statement whose month\'s interest is not one charge and one collection of the printed amount on its last day is refused (review finding 8)', async () => {
+  const rule = ruleOf('icici.overdraft-statement')
+  expect(rule.read(await pagesOf(altered(rule.fixtures[0]!.pages, '13273.97', '13273.98')))).toBe('Page 1: the month\'s interest is not one charge and one collection of the printed amount.')
 })

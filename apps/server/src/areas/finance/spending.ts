@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import type { Scoped } from '../../core/visibility/visibility.ts'
 import { categoryName } from './catalogue.ts'
 import type { Tables } from './schema/tables.ts'
@@ -103,6 +104,30 @@ export async function spentIn(scoped: Pick<Scoped<Tables>, 'selectFrom'>, { from
     .where('transaction.on_date', '<=', to)
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
+    // TXN-18: one still waiting on "Is this a Transfer?" is not counted until a Member decides; dismissing it counts it again.
+    // A refund of one still waiting waits with it.
+    .where((eb) => eb.not(eb.exists(eb.selectFrom('review_item').innerJoin('transaction_capture', 'transaction_capture.capture_id', 'review_item.capture_id').select('review_item.id').where((w) => w.or([w('transaction_capture.transaction_id', '=', w.ref('transaction.id')), w('transaction_capture.transaction_id', '=', w.ref('transaction.refund_of'))])).where('review_item.kind', '=', 'finance.transfer'))))
+    // And a debit that may be the other side of a credit waiting on that question, in another Account (review finding 15).
+    .where((eb) =>
+      eb.or([
+        eb('transaction.direction', '=', 'credit'),
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('transaction as other')
+              .innerJoin('transaction_capture as behind', 'behind.transaction_id', 'other.id')
+              .innerJoin('review_item as asked', 'asked.capture_id', 'behind.capture_id')
+              .select('other.id')
+              .where('asked.kind', '=', 'finance.transfer')
+              .where('other.direction', '=', 'credit')
+              .whereRef('other.account_id', '!=', 'transaction.account_id')
+              .whereRef('other.amount_minor', '=', 'transaction.amount_minor')
+              .whereRef('other.currency', '=', 'transaction.currency')
+              .where(sql<boolean>`${sql.ref('other.on_date')} between date(${sql.ref('transaction.on_date')}, '-3 days') and date(${sql.ref('transaction.on_date')}, '+3 days')`),
+          ),
+        ),
+      ]),
+    )
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()

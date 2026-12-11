@@ -26,6 +26,21 @@ export interface Statement {
   openingMinor: number
   closingMinor: number
   rows: StatementRow[]
+  /** An Overdraft loan's summary (TXN-36, TXN-38); its closing balance is what is owed, the limit less the surplus. */
+  overdraft?: OverdraftSummary
+}
+
+/** What an Overdraft loan statement's summary states, as on its last day (TXN-36, TXN-38). */
+export interface OverdraftSummary {
+  /** The principal outstanding: the limit, which the lender lowers over time. */
+  limitMinor: number
+  /** The surplus parked in the account: what is available to withdraw. */
+  surplusMinor: number
+  /** The yearly rate of interest, in basis points. */
+  rateBp: number
+  /** The interest for the month, and the interest the surplus saved. */
+  interestMinor: number
+  interestSavedMinor: number
 }
 
 /**
@@ -60,3 +75,9 @@ export function addsUp(statement: Statement) {
 
 /** Account kinds whose balance is what is owed (net worth counts them below zero). */
 export const isDebt = (kind: AccountKind) => kind === 'credit_card' || kind === 'loan' || kind === 'overdraft_loan'
+
+/**
+ * TXN-25: an account or card number in a statement's words is never kept whole. Any run of nine or more digits keeps its
+ * last four and the rest become X, as banks mask them; the last four are what matching uses.
+ */
+export const masked = (text: string) => text.replace(/\d{9,}/g, (run) => 'X'.repeat(run.length - 4) + run.slice(-4))

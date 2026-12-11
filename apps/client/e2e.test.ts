@@ -1,4 +1,4 @@
-import { cdslCasPages, createFakeGoogle, createFakeMarket, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
+import { cdslCasPages, createFakeGoogle, createFakeMarket, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, iciciOverdraft, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -751,4 +751,41 @@ test('the next day\'s prices value Asha\'s Holdings: Investments shows each at i
   const home = await asha.open('/')
   await home.see(/^Net worth: INR /)
   await home.see('Includes 1 holding without a current price.')
+
+test('Asha uploads her Overdraft loan statement; once confirmed, its Account says what is owed, its limit and what is available to withdraw; and she gives an other asset a value dated three months ago (TXN-33, TXN-36, TXN-39)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const documents = await asha.open('/manage/documents')
+  await documents.heading('Documents')
+  documents.drop(await madeUpPdf(iciciOverdraft.fixtures[0]!.pages), 'made-up-loan.pdf')
+  await documents.page.findByRole('group', { name: 'made-up-loan.pdf' }, { timeout: 20_000 })
+  server.clock.now += 5 * 60_000
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  const notices = await asha.open('/notifications')
+  await notices.press('radio', 'A new Account')
+  await notices.type('Name for ICICI Bank ending 7702', 'Made-up home loan')
+  await notices.press('button', 'Confirm ICICI Bank ending 7702')
+  const accounts = await asha.open('/manage/accounts')
+  const link = await accounts.page.findByRole('link', { name: 'Transactions of Made-up home loan' }, { timeout: 20_000 })
+  const loan = await asha.open(link.getAttribute('href') ?? '')
+  await loan.heading('Made-up home loan')
+  await loan.see('Owed INR 19,11,111.11')
+  await loan.see('Limit INR 25,34,567.89, as on 2026-12-02')
+  await loan.see(/^Available to withdraw INR [\d,]+\.\d\d\. It already lowers what is owed, so it is not added to net worth\.$/)
+  await loan.see('Interest rate 8.50% a year')
+
+  // Three months before the server's today, in the Almirah's time zone.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(server.clock.now)
+  const day = new Date(Date.parse(`${today}T00:00:00Z`) - 91 * 24 * 60 * 60_000).toISOString().slice(0, 10)
+  const more = await asha.open('/manage/accounts')
+  await more.type('Name', 'Made-up gold coins')
+  await more.press('radio', 'Other asset')
+  await more.press('radio', 'Asha Example')
+  await more.press('button', 'Add the Account')
+  const gold = await asha.open((await more.page.findByRole('link', { name: 'Transactions of Made-up gold coins' }, { timeout: 20_000 })).getAttribute('href') ?? '')
+  await gold.see('No value yet')
+  await gold.type('Value of Made-up gold coins', '2,34,567.89')
+  await gold.type('On the day, as YYYY-MM-DD', day)
+  await gold.press('button', 'Save the value')
+  await gold.see(`Value INR 2,34,567.89, as on ${day}`)
 }, 120_000)

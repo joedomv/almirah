@@ -28,7 +28,7 @@ export const named = (write: Writer<Tables>, personId: string | null, institutio
   write
     .selectFrom('account_identifier')
     .innerJoin('account', 'account.id', 'account_identifier.account_id')
-    .select(['account.id', 'account.owner_id'])
+    .select(['account.id', 'account.owner_id', 'account.kind', 'account.currency'])
     .distinct()
     .where('account.institution', '=', institution)
     .where('account_identifier.type', '=', identifier.type)
@@ -105,7 +105,7 @@ export async function billed(write: Writer<Tables>, capture: Readable) {
 }
 
 /** A proposed Account the Viewer may confirm: one held for them, as no other can be seen (TXN-7, TXN-8). */
-export const proposal = (write: Writer<Tables>, id: string) => write.selectFrom('account').select(['id', 'institution']).where('id', '=', id).where('proposed_for', 'is not', null).executeTakeFirst()
+export const proposal = (write: Writer<Tables>, id: string) => write.selectFrom('account').select(['id', 'institution', 'kind', 'currency']).where('id', '=', id).where('proposed_for', 'is not', null).executeTakeFirst()
 
 /**
  * Once a proposed Account is confirmed: each Transaction's Spender follows its new Owner (TXN-17), unless a Member set it

@@ -2,6 +2,7 @@ import { sql } from 'kysely'
 import { settled } from '../../../core/core.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import { newId } from '../../../core/db/id.ts'
+import { estimated } from '../bills.ts'
 import { candidates, classify, join, link, made, raise, sameReference, type Placed, type Readable } from '../merging.ts'
 import { shifted } from '../parsers/alert.ts'
 import { named, propose } from '../proposed.ts'
@@ -9,7 +10,7 @@ import { questioned } from '../questions.ts'
 import type { Tables } from '../schema/tables.ts'
 import { statementRules } from './index.ts'
 import { linesOf, wordsOf } from './layout.ts'
-import { addsUp, isDebt, type Statement, type StatementRule } from './statement.ts'
+import { addsUp, isDebt, masked, type Statement, type StatementRule } from './statement.ts'
 import { STATEMENT_PRIVATE, STATEMENT_UNREAD, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
 
 // Bank and card statements (TXN-23 to TXN-28): each rule is a reader of the one statements job (#56), which extracts a
@@ -18,6 +19,7 @@ import { STATEMENT_PRIVATE, STATEMENT_UNREAD, type Outcome, type StatementReader
 
 /** The words a Member is shown when a statement that adds up still cannot be loaded (TXN-27). */
 const NOT_ADDING_UP = 'Its rows do not take its opening balance to its closing one, so none was loaded.'
+const ANOTHER_KIND = 'The Account it names is of another kind or currency, so nothing was put on it.'
 const TWO_ACCOUNTS = 'More than one of your Accounts has the account or card it names, so none was chosen.'
 
 /** A rule as a reader of the one statements job: it recognises its format, reads it whole or says why not, and records it. */
@@ -47,7 +49,7 @@ async function noted(write: Writer<StatementTables>, source: StatementSource, no
 }
 
 /** What each reader's statements are called, for where "always" is said (TXN-25). */
-const TITLES: Record<string, string> = { 'hdfc.savings-statement': 'HDFC Bank savings statements', 'hdfc.card-statement': 'HDFC Bank credit card statements', 'icici.savings-statement': 'ICICI Bank savings statements', 'icici.card-statement': 'ICICI Bank credit card statements', 'idfc.savings-statement': 'IDFC FIRST Bank savings statements' }
+const TITLES: Record<string, string> = { 'hdfc.savings-statement': 'HDFC Bank savings statements', 'hdfc.card-statement': 'HDFC Bank credit card statements', 'icici.savings-statement': 'ICICI Bank savings statements', 'icici.card-statement': 'ICICI Bank credit card statements', 'idfc.savings-statement': 'IDFC FIRST Bank savings statements', 'icici.overdraft-statement': 'ICICI Bank Money Saver (Overdraft loan) statements' }
 
 /** TXN-25: "always for this Account", said in words where it is set and where it is turned off. */
 export const alwaysSays = (reader: string) => `Your Private ${TITLES[reader] ?? 'statements of this kind'} for this Account go on it by themselves, and everyone who sees it sees their rows.`
@@ -59,7 +61,13 @@ const always = async (write: Writer<StatementTables>, accountId: string, personI
 /** A read statement placed on its Account, as its Owner: or held for them when the Account is seen by others the Document is not. */
 async function recorded(write: Writer<StatementTables>, source: StatementSource, rule: StatementRule, statement: Statement, today: () => string): Promise<Outcome> {
   // TXN-8: the one Account of the Owner's own or the Almirah's that its institution and identifier name; none proposes one.
-  const matches = await named(write, source.ownerId, statement.institution, statement.identifier)
+  const found = await named(write, source.ownerId, statement.institution, statement.identifier)
+  // Only an Account whose balance means what the statement's does: its currency, and an asset or a debt alike (review finding 9).
+  const matches = found.filter((account) => account.currency === statement.currency && isDebt(account.kind) === isDebt(statement.accountKind))
+  if (matches.length === 0 && found.length > 0) {
+    await noted(write, source, { unread: ANOTHER_KIND })
+    return { review: STATEMENT_UNREAD }
+  }
   if (matches.length > 1) {
     await noted(write, source, { unread: TWO_ACCOUNTS })
     return { review: STATEMENT_UNREAD }
@@ -90,7 +98,9 @@ export const balanceChecks = async (scoped: Scoped<Tables>) => {
 async function loaded(write: Writer<Tables>, source: StatementSource, id: string, rule: Pick<StatementRule, 'id' | 'kind'>, statement: Statement, account: Placed) {
   const rows: Readable[] = []
   const seen = new Map<string, number>()
-  for (const row of statement.rows) {
+  for (const read of statement.rows) {
+    // Its words and reference with any long number masked, before anything is kept or matched (TXN-25).
+    const row = { ...read, description: read.description && masked(read.description), reference: read.reference && masked(read.reference) }
     const same = [row.date, row.direction, row.amountMinor, (row.description ?? '').replace(/\s+/g, ' ').trim().toUpperCase()].join('|')
     const nth = seen.get(same) ?? 0
     seen.set(same, nth + 1)
@@ -114,6 +124,13 @@ async function loaded(write: Writer<Tables>, source: StatementSource, id: string
   for (const [n, row] of rows.entries()) await write.update('capture', row.id, { status: statuses[n]! })
   // TXN-25: its closing balance is a Balance snapshot on its last day.
   await write.insert('balance_snapshot', { id: newId(), account_id: account.id, on_date: statement.to, amount_minor: statement.closingMinor, source: 'statement' })
+  // TXN-36, TXN-38: an Overdraft loan's limit and what its summary says, kept with the statement's day; the rate feeds the
+  // interest Bill's estimate, as what is owed does.
+  const overdraft = statement.overdraft
+  if (overdraft) {
+    await write.insert('account_limit', { id: newId(), account_id: account.id, on_date: statement.to, limit_minor: overdraft.limitMinor, surplus_minor: overdraft.surplusMinor, rate_bp: overdraft.rateBp, interest_minor: overdraft.interestMinor, interest_saved_minor: overdraft.interestSavedMinor, source: 'statement', snapshot_id: null })
+    await estimated(write, account.id)
+  }
   await checked(write, id)
 }
 
@@ -182,6 +199,7 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
   for (const row of rows) for (const t of (await candidates(write, account.id, row.fields)).all) claims.set(t.id, (claims.get(t.id) ?? 0) + 1)
   const taken: string[] = []
   const statuses: ('merged' | 'review')[] = []
+  const fresh: { at: number; id: string; row: Readable }[] = []
   const joined = async (row: Readable, id: string) => {
     taken.push(id)
     statuses.push(await join(write, row, account, id))
@@ -206,9 +224,12 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
       const id = await made(write, row, account)
       taken.push(id)
       await link(write, row.id, id)
-      statuses.push(await classify(write, id, row))
+      fresh.push({ at: statuses.length, id, row })
+      statuses.push('merged')
     }
   }
+  // Classified once every row is in, so a Transfer waiting for one of them sees all that could be it (review finding 6).
+  for (const { at, id, row } of fresh) statuses[at] = await classify(write, id, row)
   return statuses
 }
 
