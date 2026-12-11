@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { api, refusal, refusalOf } from '../api'
 import type { ReviewView } from '../review/Review'
+import { TiingoKey } from './ProviderKeys'
 import { Body, Button, Field, Problem, Screen, size, Toggle, useNewest, useSubmit } from '../ui'
 
 interface Connection {
@@ -283,6 +284,8 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
       <Button label="Track this sender" onPress={() => track({ address: address.trim(), area: 'finance', months: Number(months) })} disabled={busy || !address.trim()} />
         </>
       )}
+      {/* HLD-14: a Full Member sets the key US prices are asked with. */}
+      {full && <TiingoKey />}
       <Problem>{problem}</Problem>
       {/* APP-26: refused until backups are set up, the Member is told where that is done, or whom to ask. */}
       {backupsFirst &&

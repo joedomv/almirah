@@ -327,3 +327,16 @@ test.each([
   await settled()
   expect(screen.getAllByText(/before backups are set up/)).toHaveLength(1)
 })
+
+test('a Full Member sets the Tiingo key here, told what Tiingo learns; a Limited Member is not offered it (HLD-14, APP-15)', async () => {
+  server()
+  render(<Sources personId="p1" full />)
+  await settled()
+  expect(screen.getByRole('group', { name: 'Tiingo key' })).toBeTruthy()
+  expect(screen.getByText(/so Tiingo learns which US tickers are held/)).toBeTruthy()
+  cleanup()
+  server()
+  render(<Sources personId="p2" full={false} />)
+  await settled()
+  expect(screen.queryByRole('group', { name: 'Tiingo key' })).toBeNull()
+})

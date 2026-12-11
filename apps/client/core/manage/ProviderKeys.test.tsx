@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { fakeFetch, settled } from '../../test-support'
-import { ProviderKeys } from './ProviderKeys'
+import { ProviderKeys, TiingoKey } from './ProviderKeys'
 
 // Built from pieces so the secrets scan does not take it for a real key.
 const value = 'made-up-' + 'provider-key-' + 'for-tests'
@@ -94,4 +94,18 @@ test('the key is typed into a password box, and every control has a label (APP-2
   for (const control of document.querySelectorAll('input, button, [role=button]')) {
     expect(control.getAttribute('aria-label'), control.outerHTML).toBeTruthy()
   }
+})
+
+test('the Tiingo key says what Tiingo learns from it, whether it is set, and is saved like any key; never shown back (HLD-14, OPS-11)', async () => {
+  const calls = server()
+  render(<TiingoKey />)
+  await settled()
+  expect(screen.getByText('Tiingo is asked for the price of each US share or fund the family holds, one ticker at a time, with this key, so Tiingo learns which US tickers are held. Every other price comes from whole public files, which say nothing about what is held. Without a key, US holdings are valued from their last statement.')).toBeTruthy()
+  expect(row('Tiingo key').getByText('Not set')).toBeTruthy()
+  fireEvent.change(row('Tiingo key').getByLabelText('New Tiingo key'), { target: { value } })
+  fireEvent.click(row('Tiingo key').getByRole('button', { name: 'Save Tiingo key' }))
+  await settled()
+  expect(calls.at(-1)).toEqual({ method: 'PUT', path: '/api/secrets/tiingo-api-key', body: JSON.stringify({ value }) })
+  expect(row('Tiingo key').getByText('Set')).toBeTruthy()
+  expect(screen.queryByDisplayValue(value)).toBeNull()
 })

@@ -1,4 +1,5 @@
 import { BillNotices } from '../areas/finance/Bills'
+import { PriceFeedNotice } from '../areas/finance/PriceFeedNotice'
 import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
 import { DocumentReview } from '../core/manage/Documents'
@@ -16,6 +17,8 @@ export default function Notifications() {
     <Screen title="Notifications">
       {/* OPS-22, OPS-23: a target failing for a day, or Documents missing from one, is every Full Member's to know. */}
       {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
+      {/* HLD-31: a market data feed failing for three days is every Full Member's to know. */}
+      {member.role === 'full' && <PriceFeedNotice />}
       <GmailNotice personId={member.personId} />
       <ProposedAccounts />
       <BillNotices />
