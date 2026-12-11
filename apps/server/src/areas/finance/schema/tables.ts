@@ -184,7 +184,7 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
-  account_limit: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-02', limit_minor: 2_000_000, surplus_minor: 500_000, rate_bp: 850, source: 'member' } },
+  account_limit: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-02', limit_minor: 2_034_567, surplus_minor: 512_345, rate_bp: 850, source: 'member' } },
   // Seen as the Document's Capture is: its Owner's alone, Private, until a gap Review item links it to its Account (TXN-24).
   statement: { inherits: 'capture', via: 'capture_id', example: { rule: 'made-up.statement', from_date: '2026-01-01', to_date: '2026-01-31', opening_minor: 100_000, closing_minor: 90_000 } },
   // TXN-25: held for the Person who said it, while they see the Account; no one else ever learns of it.

@@ -744,8 +744,8 @@ test('Asha uploads her Overdraft loan statement; once confirmed, its Account say
   const link = await accounts.page.findByRole('link', { name: 'Transactions of Made-up home loan' }, { timeout: 20_000 })
   const loan = await asha.open(link.getAttribute('href') ?? '')
   await loan.heading('Made-up home loan')
-  await loan.see('Owed INR 19,00,000.00')
-  await loan.see('Limit INR 25,00,000.00, as on 2026-12-02')
+  await loan.see('Owed INR 19,11,111.11')
+  await loan.see('Limit INR 25,34,567.89, as on 2026-12-02')
   await loan.see(/^Available to withdraw INR [\d,]+\.\d\d\. It already lowers what is owed, so it is not added to net worth\.$/)
   await loan.see('Interest rate 8.50% a year')
 

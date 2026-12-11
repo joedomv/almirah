@@ -43,9 +43,9 @@ test('an Overdraft loan statement keeps what is owed as the balance and its summ
   const id = await s.confirm()
   expect(await s.account(id)).toMatchObject({
     kind: 'overdraft_loan',
-    balanceMinor: 1_900_000_00,
+    balanceMinor: 1_911_111_11,
     balanceOn: '2026-12-02',
-    overdraft: { limitMinor: 2_500_000_00, limitOn: '2026-12-02', owedMinor: 1_900_000_00, availableMinor: 600_000_00, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 },
+    overdraft: { limitMinor: 2_534_567_89, limitOn: '2026-12-02', owedMinor: 1_911_111_11, availableMinor: 623_456_78, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 },
   })
 })
 
@@ -66,7 +66,7 @@ test('the savings account\'s interest collection, naming the Overdraft loan\'s a
   const s = await start()
   await s.uploads(november!.pages)
   await s.confirm()
-  await s.uploads(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 100_000_00, [{ date: '02/11/2026', narration: ['000000007702:Int.Coll:01-10-2026 to 31-10-2026'], minor: 15_321_09, out: true }], 10))
+  await s.uploads(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 123_456_78, [{ date: '02/11/2026', narration: ['000000007702:Int.Coll:01-10-2026 to 31-10-2026'], minor: 15_321_09, out: true }], 10))
   await s.confirm('savings')
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).not.toContain('finance.transfer')
   expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 15_321_09 })
@@ -74,24 +74,24 @@ test('the savings account\'s interest collection, naming the Overdraft loan\'s a
 
 type NetWorth = { totals: { currency: string; amountMinor: number }[] }
 
-test('an other asset given ₹10,00,000 dated three months ago adds it to net worth on every day since, until a later value replaces it; a value dated earlier changes only the days from its own (TXN-39, acceptance 16, HLD-32)', async () => {
+test('an other asset given a value dated three months ago adds it to net worth on every day since, until a later value replaces it; a value dated earlier changes only the days from its own (TXN-39, acceptance 16, HLD-32)', async () => {
   const s = await start()
   const added = await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up gold', kind: 'other_asset', ownerId: s.ashaPerson, currency: 'INR' })))
   const { id }: { id: string } = await added.json()
   const values = (body: unknown) => s.app.request(`/api/finance/accounts/${id}/snapshots`, s.signedIn(jsonInit('POST', body)))
   const on = async (day: string) => (await s.get<NetWorth>(`/api/finance/net-worth?on=${day}`)).totals.find((t) => t.currency === 'INR')?.amountMinor ?? 0
   // Today is 6 December 2026.
-  expect((await values({ onDate: '2026-09-06', amountMinor: 1_000_000_00 })).status).toBe(201)
+  expect((await values({ onDate: '2026-09-06', amountMinor: 1_023_456_78 })).status).toBe(201)
   expect(await on('2026-09-05')).toBe(0)
-  for (const day of ['2026-09-06', '2026-10-15', '2026-12-06']) expect(await on(day)).toBe(1_000_000_00)
-  expect((await s.get<NetWorth>('/api/finance/net-worth')).totals).toEqual([{ currency: 'INR', amountMinor: 1_000_000_00 }])
-  expect((await values({ onDate: '2026-11-01', amountMinor: 1_200_000_00 })).status).toBe(201)
-  expect(await on('2026-10-31')).toBe(1_000_000_00)
-  expect(await on('2026-11-01')).toBe(1_200_000_00)
-  expect((await values({ onDate: '2026-08-01', amountMinor: 800_000_00 })).status).toBe(201)
-  expect([await on('2026-08-01'), await on('2026-09-05'), await on('2026-09-06'), await on('2026-12-06')]).toEqual([800_000_00, 800_000_00, 1_000_000_00, 1_200_000_00])
+  for (const day of ['2026-09-06', '2026-10-15', '2026-12-06']) expect(await on(day)).toBe(1_023_456_78)
+  expect((await s.get<NetWorth>('/api/finance/net-worth')).totals).toEqual([{ currency: 'INR', amountMinor: 1_023_456_78 }])
+  expect((await values({ onDate: '2026-11-01', amountMinor: 1_234_567_89 })).status).toBe(201)
+  expect(await on('2026-10-31')).toBe(1_023_456_78)
+  expect(await on('2026-11-01')).toBe(1_234_567_89)
+  expect((await values({ onDate: '2026-08-01', amountMinor: 812_345_67 })).status).toBe(201)
+  expect([await on('2026-08-01'), await on('2026-09-05'), await on('2026-09-06'), await on('2026-12-06')]).toEqual([812_345_67, 812_345_67, 1_023_456_78, 1_234_567_89])
   // The Account shows its newest value.
-  expect(await s.account(id)).toMatchObject({ balanceMinor: 1_200_000_00, balanceOn: '2026-11-01' })
+  expect(await s.account(id)).toMatchObject({ balanceMinor: 1_234_567_89, balanceOn: '2026-11-01' })
 })
 
 test('a value is refused for a day after today, a day that does not exist, or an amount that is not whole minor units; an Account the Member cannot see is no Account (TXN-39)', async () => {
@@ -120,12 +120,12 @@ test('a Private statement for the Almirah\'s joint Overdraft loan waits for its 
   s.clock.now = Date.parse('2027-02-10T10:00:00Z')
   const interest = '000000007702:Transfer Int.Coll:01-01-2027 to 31-0'
   await s.uploads(
-    madeUpIciciOverdraft({ account: '000000007702', asOn: '02/02/2027', sanctionMinor: 3_000_000_00, limitMinor: 2_450_000_00, surplusMinor: 600_000_00, rate: '8.50', interestMinor: 12_987_01, savedMinor: 4_331_51, rows: [{ valueDate: '01-02-2027', date: '02-02-2027', remarks: interest, minor: 12_987_01, out: true }, { valueDate: '01-02-2027', date: '02-02-2027', remarks: interest, minor: 12_987_01, out: false }] }),
+    madeUpIciciOverdraft({ account: '000000007702', asOn: '02/02/2027', sanctionMinor: 3_123_456_78, limitMinor: 2_456_789_01, surplusMinor: 623_456_78, rate: '8.50', interestMinor: 12_987_01, savedMinor: 4_331_51, rows: [{ valueDate: '01-02-2027', date: '02-02-2027', remarks: interest, minor: 12_987_01, out: true }, { valueDate: '01-02-2027', date: '02-02-2027', remarks: interest, minor: 12_987_01, out: false }] }),
     s.signedIn,
     true,
   )
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.statement-private')).toEqual([])
-  expect(await s.account(id, s.asRavi)).toMatchObject({ overdraft: { limitMinor: 2_450_000_00, limitOn: '2027-02-02', owedMinor: 1_850_000_00, availableMinor: 600_000_00 } })
+  expect(await s.account(id, s.asRavi)).toMatchObject({ overdraft: { limitMinor: 2_456_789_01, limitOn: '2027-02-02', owedMinor: 1_833_332_23, availableMinor: 623_456_78 } })
 })
 
 test('a Member sets an Overdraft loan\'s limit by hand beside what is owed, and "available to withdraw" follows; a limit for any other kind of Account is refused (TXN-36, acceptance 14)', async () => {
@@ -136,20 +136,20 @@ test('a Member sets an Overdraft loan\'s limit by hand beside what is owed, and 
   }
   const overdraft = await add('overdraft_loan')
   const values = (id: string, body: unknown) => s.app.request(`/api/finance/accounts/${id}/snapshots`, s.signedIn(jsonInit('POST', body)))
-  expect((await values(overdraft, { onDate: '2026-11-01', amountMinor: 1_500_000_00, limitMinor: 2_000_000_00 })).status).toBe(201)
-  expect(await s.account(overdraft)).toMatchObject({ balanceMinor: 1_500_000_00, overdraft: { limitMinor: 2_000_000_00, limitOn: '2026-11-01', owedMinor: 1_500_000_00, availableMinor: 500_000_00, rateBp: null } })
+  expect((await values(overdraft, { onDate: '2026-11-01', amountMinor: 1_523_456_78, limitMinor: 2_045_678_90 })).status).toBe(201)
+  expect(await s.account(overdraft)).toMatchObject({ balanceMinor: 1_523_456_78, overdraft: { limitMinor: 2_045_678_90, limitOn: '2026-11-01', owedMinor: 1_523_456_78, availableMinor: 522_222_12, rateBp: null } })
   // The lender lowers the limit; what is owed stays.
-  expect((await values(overdraft, { onDate: '2026-12-01', amountMinor: 1_500_000_00, limitMinor: 1_900_000_00 })).status).toBe(201)
-  expect(await s.account(overdraft)).toMatchObject({ overdraft: { limitMinor: 1_900_000_00, availableMinor: 400_000_00 } })
+  expect((await values(overdraft, { onDate: '2026-12-01', amountMinor: 1_523_456_78, limitMinor: 1_934_567_89 })).status).toBe(201)
+  expect(await s.account(overdraft)).toMatchObject({ overdraft: { limitMinor: 1_934_567_89, availableMinor: 411_111_11 } })
   // "Available to withdraw" never counts in net worth: only what is owed does, as debt.
-  expect((await s.get<NetWorth>('/api/finance/net-worth')).totals).toEqual([{ currency: 'INR', amountMinor: -1_500_000_00 }])
+  expect((await s.get<NetWorth>('/api/finance/net-worth')).totals).toEqual([{ currency: 'INR', amountMinor: -1_523_456_78 }])
   expect((await values(await add('other_asset'), { onDate: '2026-12-01', amountMinor: 1, limitMinor: 2 })).status).toBe(400)
   expect((await values(overdraft, { onDate: '2026-12-01', amountMinor: 1, limitMinor: 1.5 })).status).toBe(400)
 })
 
-/** A made-up statement of the Overdraft loan ending 7702 as on `asOn` (`dd/mm/yyyy`), its limit ₹25,00,000. */
+/** A made-up statement of the Overdraft loan ending 7702 as on `asOn` (`dd/mm/yyyy`), its limit ₹25,34,567.89. */
 const loan = (asOn: string, surplusMinor: number, rows: { date: string; remarks: string; minor: number; out: boolean }[]) =>
-  madeUpIciciOverdraft({ account: '000000007702', asOn, sanctionMinor: 3_000_000_00, limitMinor: 2_500_000_00, surplusMinor, rate: '8.50', interestMinor: 0, savedMinor: 0, rows: rows.map((row) => ({ ...row, valueDate: row.date })) })
+  madeUpIciciOverdraft({ account: '000000007702', asOn, sanctionMinor: 3_123_456_78, limitMinor: 2_534_567_89, surplusMinor, rate: '8.50', interestMinor: 0, savedMinor: 0, rows: rows.map((row) => ({ ...row, valueDate: row.date })) })
 /** A made-up savings statement of the account ending 9914. */
 const savings = (from: string, to: string, opening: number, rows: Parameters<typeof madeUpHdfcStatement>[4]) => madeUpHdfcStatement('50100000009914', from, to, opening, rows, 10)
 const interest = (period: string) => `000000007702:Transfer Int.Coll:${period}`
@@ -160,49 +160,49 @@ test('a payment a Member marked as a Transfer to the Overdraft loan ahead of its
   s.clock.now = Date.parse('2027-01-10T10:00:00Z')
   await s.uploads(loan('02/11/2026', 0, []))
   const loanId = await s.confirm()
-  await s.uploads(savings('01/11/2026', '30/11/2026', 1_000_000_00, [{ date: '10/11/2026', narration: ['NEFT-MADE-UP TRANSFER'], minor: 500_000_00, out: true }]))
+  await s.uploads(savings('01/11/2026', '30/11/2026', 1_023_456_78, [{ date: '10/11/2026', narration: ['NEFT-MADE-UP TRANSFER'], minor: 512_345_67, out: true }]))
   const savingsId = await s.confirm('savings')
   const transactions = async (accountId: string) => (await s.get<{ transactions: Listed[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
   const [paid] = await transactions(savingsId)
   const marked = await s.app.request('/api/finance/transfers', s.signedIn(jsonInit('POST', { debitId: paid!.id, accountId: loanId })))
   expect(marked.status).toBe(201)
   const { id: transferId }: { id: string } = await marked.json()
-  await s.uploads(loan('02/12/2026', 500_000_00, [{ date: '10-11-2026', remarks: 'INF/INFT/041100000078/Self', minor: 500_000_00, out: false }]))
+  await s.uploads(loan('02/12/2026', 512_345_67, [{ date: '10-11-2026', remarks: 'INF/INFT/041100000078/Self', minor: 512_345_67, out: false }]))
   const [paidIn] = await transactions(loanId)
-  expect(paidIn).toMatchObject({ direction: 'credit', amountMinor: 500_000_00, transfer: { id: transferId, otherId: paid!.id } })
+  expect(paidIn).toMatchObject({ direction: 'credit', amountMinor: 512_345_67, transfer: { id: transferId, otherId: paid!.id } })
   expect((await transactions(savingsId))[0]).toMatchObject({ transfer: { id: transferId, otherId: paidIn!.id, toAccountId: loanId } })
 })
 
-test('paying ₹5,00,000 into an Overdraft loan and drawing it out a month later leaves spending unchanged in both months, and net worth changes only by the interest charged (TXN-34, acceptance 12)', async () => {
+test('paying a sum into an Overdraft loan and drawing it out a month later leaves spending unchanged in both months, and net worth changes only by the interest charged (TXN-34, acceptance 12)', async () => {
   const s = await start()
   s.clock.now = Date.parse('2027-01-10T10:00:00Z')
   await s.uploads(loan('02/11/2026', 0, []))
   const loanId = await s.confirm()
-  await s.uploads(savings('01/11/2026', '30/11/2026', 1_000_000_00, [{ date: '10/11/2026', narration: ['NEFT-MADE-UP TRANSFER'], minor: 500_000_00, out: true }]))
+  await s.uploads(savings('01/11/2026', '30/11/2026', 1_023_456_78, [{ date: '10/11/2026', narration: ['NEFT-MADE-UP TRANSFER'], minor: 512_345_67, out: true }]))
   const savingsId = await s.confirm('savings')
-  await s.uploads(loan('02/12/2026', 500_000_00, [
-    { date: '10-11-2026', remarks: 'INF/INFT/041100000078/Self', minor: 500_000_00, out: false },
-    { date: '02-12-2026', remarks: interest('01-11-2026 to 30-1'), minor: 14_000_00, out: true },
-    { date: '02-12-2026', remarks: interest('01-11-2026 to 30-1'), minor: 14_000_00, out: false },
+  await s.uploads(loan('02/12/2026', 512_345_67, [
+    { date: '10-11-2026', remarks: 'INF/INFT/041100000078/Self', minor: 512_345_67, out: false },
+    { date: '02-12-2026', remarks: interest('01-11-2026 to 30-1'), minor: 14_123_45, out: true },
+    { date: '02-12-2026', remarks: interest('01-11-2026 to 30-1'), minor: 14_123_45, out: false },
   ]))
-  await s.uploads(savings('01/12/2026', '31/12/2026', 500_000_00, [
-    { date: '02/12/2026', narration: ['000000007702:Int.Coll:01-11-2026 to 30-11-2026'], minor: 14_000_00, out: true },
-    { date: '10/12/2026', narration: ['NEFT-MADE-UP TRANSFER BACK'], minor: 500_000_00, out: false },
+  await s.uploads(savings('01/12/2026', '31/12/2026', 511_111_11, [
+    { date: '02/12/2026', narration: ['000000007702:Int.Coll:01-11-2026 to 30-11-2026'], minor: 14_123_45, out: true },
+    { date: '10/12/2026', narration: ['NEFT-MADE-UP TRANSFER BACK'], minor: 512_345_67, out: false },
   ]))
-  await s.uploads(loan('02/01/2027', 0, [{ date: '10-12-2026', remarks: 'INF/INFT/041100000079/Self', minor: 500_000_00, out: true }]))
+  await s.uploads(loan('02/01/2027', 0, [{ date: '10-12-2026', remarks: 'INF/INFT/041100000079/Self', minor: 512_345_67, out: true }]))
   // Nothing corroborates the two moves by itself, so Asha says each is a Transfer.
   const transactions = async (accountId: string) => (await s.get<{ transactions: Listed[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
-  const moves = [...(await transactions(savingsId)), ...(await transactions(loanId))].filter((t) => t.amountMinor === 500_000_00)
+  const moves = [...(await transactions(savingsId)), ...(await transactions(loanId))].filter((t) => t.amountMinor === 512_345_67)
   for (const month of ['2026-11', '2026-12']) {
     const [debit, credit] = [moves.find((t) => t.date.startsWith(month) && t.direction === 'debit')!, moves.find((t) => t.date.startsWith(month) && t.direction === 'credit')!]
     expect((await s.app.request('/api/finance/transfers', s.signedIn(jsonInit('POST', { debitId: debit.id, creditId: credit.id })))).status).toBe(201)
   }
   expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 0 })
-  expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: 14_000_00 })
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: 14_123_45 })
   const worth = async (day: string) => (await s.get<NetWorth>(`/api/finance/net-worth?on=${day}`)).totals[0]!.amountMinor
-  // Owed ₹20,00,000 with ₹5,00,000 in savings after paying in; owed ₹25,00,000 with ₹10,00,000 less the interest after drawing it out.
-  expect(await worth('2026-11-30')).toBe(-1_500_000_00)
-  expect(await worth('2026-12-31')).toBe(-1_500_000_00 - 14_000_00)
+  // Owed ₹20,22,222.22 with ₹5,11,111.11 in savings after paying in; owed ₹25,34,567.89 with ₹10,09,333.33 (₹5,11,111.11 back, less the interest) after drawing it out.
+  expect(await worth('2026-11-30')).toBe(-1_511_111_11)
+  expect(await worth('2026-12-31')).toBe(-1_511_111_11 - 14_123_45)
 })
 
 test('the bank\'s statement email, from either of its addresses, is set aside with no model asked; its PDF, locked with the account number, is read once Asha gives that password (TXN-37, CAP-21, CAP-31)', async () => {
