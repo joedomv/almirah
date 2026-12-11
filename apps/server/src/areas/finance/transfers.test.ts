@@ -1,3 +1,5 @@
+import { madeUpHdfcStatement } from './statements/hdfc-savings.ts'
+import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
@@ -605,4 +607,38 @@ test("net worth for a scope of Persons counts their Accounts only, as Home's chi
   const worth = async (query: string) => (await s.get<{ totals: { amountMinor: number }[] }>(`/api/finance/net-worth${query}`)).totals
   expect(await worth('')).toEqual([{ currency: 'INR', amountMinor: 3_000 }])
   expect(await worth(`?persons=${s.raviPerson}`)).toEqual([{ currency: 'INR', amountMinor: 2_000 }])
+})
+
+/** Asha uploads a made-up HDFC statement for the savings Account ending 9914, and the statement job reads it. */
+async function statementArrives(s: World, rows: Parameters<typeof madeUpHdfcStatement>[4]) {
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(await madeUpPdf(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 100_000_00, rows, 10)))], 'statement.pdf', { type: 'application/pdf' }))
+  form.set('private', 'false')
+  expect((await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))).status).toBe(201)
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+}
+
+test('a statement that moves a payment\'s day past the Transfer window undoes the Transfer the rule made on it (TXN-13, TXN-18, #48 review finding 7)', async () => {
+  const s = await startWithAlerts()
+  const { savings } = await savingsAndCard(s)
+  await s.arrives(paid({ amount: '28,750.40', date: '21-11-26', reference: '100000000301', to: 'ICICI CARD PAYMENT' }))
+  // The bank booked it on 18 November, four days before the card received it.
+  await statementArrives(s, [{ date: '18/11/2026', narration: ['ICICI CARD PAYMENT', 'Value Dt 18/11/2026 Ref 100000000301'], minor: 28_750_40, out: true }])
+  const [debit] = (await transactionsOf(s, savings)).filter((t) => t.amountMinor === 2_875_040)
+  expect(debit).toMatchObject({ date: '2026-11-18', status: 'confirmed', transfer: null })
+})
+
+test('a statement that moves a refund before the purchase it refunded undoes the refund code made (TXN-13, TXN-22, #48 review finding 7)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await s.arrives(paid({ amount: '450.00', date: '10-11-26', reference: '100000000302', to: 'MADE-UP STORE' }))
+  await captured(s, credited(15_000, '2026-11-15', 'MADE-UP STORE', '100000000305'))
+  const refunded = (await transactionsOf(s, savings)).find((t) => t.amountMinor === 15_000)
+  expect(refunded?.refundOf).not.toBeNull()
+  await statementArrives(s, [
+    { date: '12/11/2026', narration: ['MADE-UP STORE REFUND', 'Value Dt 12/11/2026 Ref 100000000305'], minor: 150_00, out: false },
+    { date: '13/11/2026', narration: ['MADE-UP STORE', 'Value Dt 13/11/2026 Ref 100000000302'], minor: 450_00, out: true },
+  ])
+  expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 15_000)).toMatchObject({ date: '2026-11-12', status: 'confirmed', refundOf: null })
 })

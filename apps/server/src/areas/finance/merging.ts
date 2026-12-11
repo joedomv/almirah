@@ -113,7 +113,7 @@ export async function place(write: Writer<Tables>, capture: Readable, account: P
  * Spender (TXN-17), unless a Member set the Spender (TXN-14).
  */
 export async function join(write: Writer<Tables>, capture: Readable, account: Placed, transactionId: string) {
-  const transaction = await write.selectFrom('transaction').select(['reference', 'member_set']).where('id', '=', transactionId).executeTakeFirstOrThrow()
+  const transaction = await write.selectFrom('transaction').select(['reference', 'member_set', 'on_date', 'amount_minor']).where('id', '=', transactionId).executeTakeFirstOrThrow()
   const reference = sameReference(capture.fields.reference)
   const holder = await holderOf(write, account.id, capture.fields)
   const memberSet: string[] = JSON.parse(transaction.member_set)
@@ -122,8 +122,36 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
   const confirmed = capture.fields.statement && { status: 'confirmed' as const, on_date: capture.fields.date, amount_minor: capture.fields.amountMinor }
   if (Object.keys(changes).length || confirmed) await write.update('transaction', transactionId, { ...changes, ...confirmed })
   await link(write, capture.id, transactionId)
+  // A statement that moved its day or amount takes away the evidence a rule-made Transfer or a code-made refund stood on.
+  const moved = confirmed && (confirmed.on_date !== transaction.on_date || confirmed.amount_minor !== transaction.amount_minor) ? await loosened(write, transactionId) : []
   // This Capture's Member may see an Account the Transaction's first Member could not: they may pair it (TXN-18).
-  return classify(write, transactionId, capture)
+  const status = await classify(write, transactionId, capture)
+  for (const id of moved) await classify(write, id)
+  return status
+}
+
+/**
+ * TXN-18, TXN-22: a Transaction whose amount, date or Captures changed loses the links code made on that evidence: a Transfer
+ * the rule paired, a refund code linked it to, and refunds code linked to it. A link a Member made is never undone (TXN-14).
+ * Returns the other Transactions freed, for the caller to classify again with it; Cycles they paid are matched again then (CAT-24).
+ */
+async function loosened(write: Writer<Tables>, transactionId: string) {
+  const freed = new Set((await reopened(write, transactionId)).filter((id) => id !== transactionId))
+  const codeMade = (row: { member_set: string; refund_of: string | null }) => {
+    const set: string[] = JSON.parse(row.member_set)
+    return row.refund_of !== null && !set.includes('refund_of')
+  }
+  const own = await write.selectFrom('transaction').select(['member_set', 'refund_of']).where('id', '=', transactionId).executeTakeFirst()
+  if (own && codeMade(own)) {
+    freed.add(own.refund_of!)
+    await write.update('transaction', transactionId, { refund_of: null })
+  }
+  for (const credit of await write.selectFrom('transaction').select(['id', 'member_set', 'refund_of']).where('refund_of', '=', transactionId).execute()) {
+    if (!codeMade(credit)) continue
+    freed.add(credit.id)
+    await write.update('transaction', credit.id, { refund_of: null })
+  }
+  return [...freed]
 }
 
 /**
@@ -158,7 +186,7 @@ export async function categorised(write: Writer<Tables>, transactionId: string, 
 /** TXN-18: Transactions whose evidence changed: the pairs the rule made on them go, and they and their old other sides are classified again. */
 async function reclassify(write: Writer<Tables>, transactionIds: readonly string[]) {
   const again = new Set(transactionIds)
-  for (const id of transactionIds) for (const side of await reopened(write, id)) again.add(side)
+  for (const id of transactionIds) for (const side of await loosened(write, id)) again.add(side)
   for (const id of again) await classify(write, id)
 }
 
