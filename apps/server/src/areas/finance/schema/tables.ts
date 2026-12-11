@@ -177,6 +177,27 @@ export interface FinanceTables {
   /** A Member's (or the Cross-check's) word that the units of an Instrument worked out from emails were right on a day. */
   units_check: { id: string; account_id: string; instrument_id: string; on_date: string; units: string; source: 'member' | 'cross-check' }
   /**
+   * HLD-24 to HLD-28: the INDmoney Cross-check's finding for one of INDmoney's codes, held for the Member whose INDmoney it
+   * is. `target_id`: the Instrument (stocks and funds) or Account (EPF, NPS, PPF) it was matched to, or the Member chose
+   * (`chosen`; null with `chosen` = not held in the Almirah). `capture_id`: the Capture of its waiting Review item.
+   */
+  cross_check: {
+    id: string
+    person_id: string
+    code: string
+    asset_type: string
+    name: string
+    status: 'agrees' | 'differs' | 'unmatched' | 'kept' | 'not held'
+    target_id: string | null
+    chosen: Generated<number>
+    their_units: string | null
+    their_value_minor: number
+    our_units: string | null
+    our_value_minor: number | null
+    checked_on: string
+    capture_id: string | null
+  }
+  /**
    * HLD-4: one statement's Holdings in one Account on one day, with the value it states; the Balance snapshot it wrote, the
    * Document it came from, the depository's statement id and the file's hash (#56 review findings 3, 7, 9).
    */
@@ -307,6 +328,8 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   instrument_alias: { owner: 'person_id', private: 'private', heldFor: 'person_id', goesWithOwner: true, example: { name: 'MADE-UP COMPANY INC' } },
   // Seen exactly as its Account.
   units_check: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', units: '3.141593', source: 'member' } },
+  // Spec, Data: visible to that Member alone, no Guardian; it goes when they leave.
+  cross_check: { owner: 'person_id', heldFor: 'person_id', goesWithOwner: true, example: { code: 'MADE-UP-1', asset_type: 'MF', name: 'Made-up Fund', status: 'agrees', their_units: '1.5', their_value_minor: 150_000, checked_on: '2026-01-01' } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

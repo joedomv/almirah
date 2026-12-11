@@ -18,6 +18,7 @@ import { viewerOf } from './core/people/viewer.ts'
 import { ALMIRAH } from './core/secrets/secrets.ts'
 import { addressOf, type Message } from './core/sources/capturing.ts'
 import { createFakeGoogle } from './core/sources/fake-google.ts'
+import type { FakeIndmoney } from './core/sources/fake-indmoney.ts'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createModels, type Provider } from './core/ai/models.ts'
 import type { Outbound } from './core/outbound.ts'
@@ -103,6 +104,17 @@ export { inflatingPdf, madeUpPdf, type Cipher } from './core/documents/made-up-p
 
 /** INDmoney's MCP and OAuth servers, faked as issue #21 recorded them: pass its `fetch` to `startSignedIn` (HLD-23). */
 export { createFakeIndmoney, type FakeIndmoney } from './core/sources/fake-indmoney.ts'
+
+/** A Member connects INDmoney as `account` on the fake: starts, signs in on INDmoney, comes back, and confirms (HLD-23). */
+export async function connectIndmoney(app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, indmoney: FakeIndmoney, as: (init?: RequestInit) => RequestInit, account: string) {
+  const started = await app.request('/api/sources/indmoney/connect', as({ method: 'POST' }))
+  if (started.status !== 200) throw new Error(`connect answered ${started.status}`)
+  const { url }: { url: string } = await started.json()
+  const { code, state } = indmoney.consent(account, url)
+  await app.request(`/api/sources/indmoney/callback?${new URLSearchParams({ code, state })}`)
+  const confirmed = await app.request('/api/sources/indmoney/confirm', as({ method: 'POST' }))
+  if (confirmed.status !== 200) throw new Error(`confirm answered ${confirmed.status}`)
+}
 
 /** Every market data host, faked with made-up files in each feed's layout: pass its `get` to `startSignedIn` (HLD-11). */
 export { createFakeMarket, type FakeMarket } from './areas/finance/prices/fake-market.ts'

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { createFakeIndmoney, startSignedIn, type FakeIndmoney } from '../../test-support.ts'
+import { connectIndmoney as connected, createFakeIndmoney, startSignedIn } from '../../test-support.ts'
 
 // HLD-23, HLD-24, HLD-27 and acceptance 11 of the Holdings spec, against a fake INDmoney shaped as issue #21 recorded it.
 
@@ -24,11 +24,7 @@ async function consent(s: Server, as: As, account: string) {
 }
 
 /** Consent, then the Member confirms in the app. */
-export async function connectIndmoney(s: { app: Server['app']; indmoney: FakeIndmoney }, as: As, account: string) {
-  await consent(s as Server, as, account)
-  const res = await s.app.request('/api/sources/indmoney/confirm', as({ method: 'POST' }))
-  expect(res.status).toBe(200)
-}
+const connectIndmoney = (s: Server, as: As, account: string) => connected(s.app, s.indmoney, as, account)
 
 describe('connecting INDmoney (HLD-23)', () => {
   test('a Member connects their own INDmoney, asking only the two read scopes, and it waits for their confirm', async () => {

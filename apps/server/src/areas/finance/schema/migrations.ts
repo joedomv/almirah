@@ -545,6 +545,31 @@ const m0034: Migration = {
   },
 }
 
+const m0037: Migration = {
+  // HLD-24 to HLD-28: what the INDmoney Cross-check found for one of INDmoney's codes, held for its Member alone: both
+  // figures, what it was matched to (an Instrument, or for EPF, NPS and PPF an Account) and whether the Member chose it
+  // (HLD-28: remembered for the code), and the Capture behind its Review item while one waits.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create table cross_check (
+      id text not null primary key,
+      person_id text not null references person (id),
+      code text not null,
+      asset_type text not null,
+      name text not null,
+      status text not null check (status in ('agrees', 'differs', 'unmatched', 'kept', 'not held')),
+      target_id text,
+      chosen integer not null default 0 check (chosen in (0, 1)),
+      their_units text,
+      their_value_minor integer not null,
+      our_units text,
+      our_value_minor integer,
+      checked_on text not null,
+      capture_id text references capture (id) on delete set null,
+      unique (person_id, asset_type, code)
+    )`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -559,4 +584,6 @@ export const migrations: Record<string, Migration> = {
   '0032_finance_overdraft': m0032,
   '0033_finance_prices': m0033,
   '0034_finance_investment_transactions': m0034,
+  // 0035 is #62's (core), 0036 the INDmoney connection (core).
+  '0037_finance_cross_check': m0037,
 }

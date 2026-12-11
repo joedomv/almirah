@@ -3,6 +3,7 @@ import { billsDaily, BILLS_EVERY_MS } from './bills-daily.ts'
 import { asking } from './ask-tools.ts'
 import { categoriseRun } from './categorise-job.ts'
 import { capturing, confirmAccounts } from './proposed.ts'
+import { crossChecked } from './cross-check.ts'
 import { questioned } from './questions.ts'
 import { routes } from './routes.ts'
 import { investing } from './us-stocks.ts'
@@ -41,6 +42,8 @@ export function register(core: Core) {
   core.latestPrices<Tables>(async (scoped) => (await scoped.selectFrom('price').select((eb) => eb.fn.max('on_date').as('day')).where('instrument_id', 'in', scoped.selectFrom('holding').select('instrument_id')).executeTakeFirst())?.day ?? null)
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
   core.ask(asking(core))
+  // HLD-24 to HLD-28: each connected Member's INDmoney holdings, compared daily as that Member.
+  core.crossCheck(crossChecked(core))
   // APP-24: "Confirm Accounts" on the Get started card.
   core.gettingStarted(confirmAccounts)
   return routes(core)
