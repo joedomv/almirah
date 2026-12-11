@@ -184,6 +184,18 @@ _Avoid_: Category (that is a Transaction's), segment
 One statement's Holdings in one investment Account on one day, with the value it states and the Document it came from. A newer set is the Account's Holdings from its day on; earlier ones are history.
 _Avoid_: Snapshot (that is a balance), import, batch
 
+**Investment Transaction**:
+Units of one Instrument bought, sold, or moved into or out of an investment Account on a day, or a dividend, with the amount where one is stated: from a CAS's own month of transactions, INDmoney's US stock emails, or a Member. Cost basis and XIRR are worked out from them.
+_Avoid_: Trade, order, lot, Transaction (that is money on an Account)
+
+**Unexplained units**:
+Units a Holding has that no Investment Transaction explains, because they were held before the oldest statement or email. Their cost is "not known" until a Member gives it, and no return is shown while any are held.
+_Avoid_: Legacy units, opening balance
+
+**Opening position**:
+US stock a Member says an Account held on a day before INDmoney's emails begin, with its cost if known, entered by hand.
+_Avoid_: Import, initial holding
+
 **Market data feed**:
 A public source of prices or exchange rates the Almirah fetches each day, such as NSE's closing prices, AMFI's NAVs or RBI's USD/INR rate. Not family data, and not a Source: nothing in it is about the family.
 _Avoid_: Source (that is where family data comes from), price API
