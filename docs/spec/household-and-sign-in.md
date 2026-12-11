@@ -38,7 +38,7 @@ Let a family create its Almirah, sign in on their devices, and trust that a Priv
 - **HH-30** A Limited Member sees only the records they own. They can connect their own Gmail and INDmoney, confirm their own Accounts, upload their own Documents, set their own PDF passwords, act on their own Review items, manage their own devices, and use Ask over their own records. Every other change is refused.
 - **HH-31** A Full Member can raise a Limited Member to Full. A Full Member's role can be lowered only by that Member, and never when they are the last Full Member.
 - **HH-32** Every endpoint and every Ask tool declares the role it needs. One with no declaration refuses every request. An endpoint, or the route group it belongs to, declares its role as the first check it runs: anyone, any signed-in Member, or a Full Member. The web app's files are for anyone but never answer an `/api` path. Of the sign-in library's endpoints, only those the app uses are reachable, each declared as anyone or signed-in Member; the rest answer 404.
-- **HH-14** A Full Member creates an invite as a QR code and a link, choosing its role and, for a Limited Member, any Guardians. It works once and expires after 24 hours. It carries the server URL, an invite token and the server's public key.
+- **HH-14** A Full Member creates an invite as a QR code and a link, choosing its role and, for a Limited Member, any Guardians. It works once and expires after 24 hours. It carries the server URL (`PUBLIC_URL`, else the address the request came in on, as OPS-6 and OPS-7 say), an invite token and the server's public key.
 - **HH-15** Accepting an invite creates a Person and a Member with their own password.
 - **HH-16** A Full Member can cancel an invite that has not been used.
 

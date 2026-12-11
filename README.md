@@ -16,7 +16,7 @@ The first version, the money Area, is designed and being built.
 
 ### What you need
 
-- A Linux machine (or a Mac or Windows PC with Docker Desktop) with Docker and Docker Compose, on `amd64` or `arm64` (a Raspberry Pi 4 or 5 works).
+- A Linux machine (or a Mac or Windows PC with Docker Desktop) with Docker and Docker Compose 2.24 or later (tested with 5.8), on `amd64` or `arm64` (a Raspberry Pi 4 or 5 works).
 - **1 CPU and 1 GB of memory at least** (OPS-8). Measured: the container uses about 85 MB at rest, and at most 220 MB while backing up or running an operator command. 2 GB leaves room for everything else.
 - Disk for the database and every Document the family keeps, and somewhere else to keep backups (another disk, or a cloud drive).
 
@@ -26,11 +26,12 @@ The first version, the money Area, is designed and being built.
 mkdir -p /srv/almirah && cd /srv/almirah
 curl -fsSLO https://raw.githubusercontent.com/joedomv/almirah/main/compose.yml
 curl -fsSL -o .env https://raw.githubusercontent.com/joedomv/almirah/main/.env.example
-# Edit .env: set SETUP_PASSWORD to at least 12 characters of your own. Read the rest; each line says what it does.
+# Edit .env: set SETUP_PASSWORD to at least 12 characters of your own, and PUID and PGID to the numbers `id -u` and
+# `id -g` print for the user who should own the Almirah's files. Read the rest; each line says what it does.
 docker compose up -d
 ```
 
-Open `http://<this machine>:8080/setup`, enter the setup password, and create the Almirah and its first Member. On an iPhone with the app, scan the QR code the page shows instead. Once the first Member exists the setup password opens nothing; you may delete it from `.env`.
+Open `http://localhost:8080/setup` on this machine (to open it from another one, see [Reach it](#reach-it)), enter the setup password, and create the Almirah and its first Member. On an iPhone with the app, scan the QR code the page shows instead. Once the first Member exists the setup password opens nothing; you may delete it from `.env`.
 
 What it made beside `compose.yml`:
 
@@ -39,16 +40,15 @@ What it made beside `compose.yml`:
 
 The `keys` service in `compose.yml` runs before every start and exits: it writes the key on the first start, and is the only thing that may write `keys/`. The server mounts `keys/` read-only.
 
-**The server runs as the user `node` (uid 1000), not root.** On each start the container gives `data/` and `keys/` to uid 1000, so on the host they belong to whoever has uid 1000. A backup target that is a folder on this machine must be writable by uid 1000 too: `sudo chown -R 1000:1000 /mnt/usb-disk/almirah`.
+**The server runs as `PUID`:`PGID` from `.env` (1000 unless you set them), never as root.** On the first start Docker makes `data/` and `keys/` owned by root, and the container gives them to that user and group, saying so in its log; a folder owned by anyone else it leaves alone. Whoever has that uid on this machine can read the database and the master key, so choose your own. A backup target that is a folder on this machine must be writable by that user too: `sudo chown -R "$(id -u):$(id -g)" /mnt/usb-disk/almirah`.
 
 ### Backups
 
 In the app: **Manage → Backups**. Set the backup password first (write it down: without it no backup can be restored, and it cannot be changed), then add a target by pasting what `rclone config` wrote for it: Google Drive, Dropbox, OneDrive, S3, B2, WebDAV, or a local folder. Everything sent is encrypted with the backup password. Documents are copied within minutes; the database is sent every 24 hours, with the master key, as a Snapshot.
 
-A local folder (a USB disk) must be mounted into the container. Add it to `compose.yml` under both `keys` and `almirah`:
+A local folder (a USB disk) must be mounted into the container. In `compose.yml`, add this line to the end of the `volumes:` list of both `keys` and `almirah`, at the same indent as the lines already there:
 
 ```yaml
-    volumes:
       - /mnt/usb-disk/almirah:/backup
 ```
 
@@ -56,9 +56,11 @@ and add it in Manage as `[usb]` / `type = local`, folder `/backup`.
 
 ### Restore
 
+A Snapshot holds every Member's records, Private ones included, and the master key: anyone with the backup password and the target can restore the whole Almirah, and see all of it. Keep both apart.
+
 On a new machine, or after losing `data/` or `keys/`:
 
-1. Install as above, and `mkdir data`, but do not start it.
+1. On a new machine, install as above and `mkdir data`, but do not start it. On this one, stop the server first: `docker compose stop almirah`.
 2. Put an rclone config that reaches your target in `data/rclone.conf` (`rclone config` writes one; for a local folder it is two lines: `[usb]` and `type = local`, with the folder mounted as above).
 3. Run, and type the backup password when asked:
 
@@ -77,22 +79,40 @@ docker compose pull && docker compose up -d
 
 The server copies the database to `data/pre-upgrade/` before it changes anything, then upgrades it. Nothing updates by itself. Read the release notes first: when `compose.yml` changes, download it again.
 
-### Reach it from elsewhere
+**Upgrading an install from before the server stopped running as root:** first set `PUID` and `PGID` in `.env` to your own `id -u` and `id -g`. Those older images wrote `data/` and `keys/` as root; on the first start of a newer one the container gives both folders, with the database and the master key, to `PUID`:`PGID`, and without them that is uid 1000, which on a shared machine may be someone else. A local backup folder the old image wrote is root's too: give it to the same user (`sudo chown -R "$(id -u):$(id -g)" /mnt/usb-disk/almirah`), or its backups fail.
 
-The phones need HTTPS. Two ways:
+### Reach it
 
-- **Tailscale (simplest).** Add to `.env`:
+Choose one. Each says what to set in `.env`; `docker compose up -d` applies it.
+
+- **This machine only** (the default). Nothing to set: the Almirah is published on `127.0.0.1:8080`, and nothing else on the network can reach it. `HOST_PORT` changes the port.
+- **The home network, over plain HTTP.** For a browser on the same network; the iPhone app needs HTTPS, so use one of the next two for it.
 
   ```sh
-  COMPOSE_FILE=compose.yml:compose.tailscale.yml
+  BIND_ADDRESS=0.0.0.0                       # or this machine's own address on the home network
+  PUBLIC_URL=http://192.168.1.20:8080        # this machine's address, as the other devices type it
+  ```
+
+  Passwords cross the home network unencrypted this way, so do not publish this port beyond it.
+- **Behind your own reverse proxy** (Caddy, Traefik, nginx) on this machine, with a real certificate. Point it at `127.0.0.1:8080`, and:
+
+  ```sh
+  PUBLIC_URL=https://almirah.example.org
+  TRUSTED_PROXY=172.20.0.1                   # see below
+  ```
+
+  The proxy reaches the server through Docker, so the server sees it at the Almirah network's gateway address: `docker network inspect almirah_default --format '{{(index .IPAM.Config 0).Gateway}}'` prints it (the network is named after the folder holding `compose.yml`). Name that one address, or a subnet that holds only your proxy; never a wide range such as `172.16.0.0/12`, which would believe any container on this machine about who is connecting. Only requests from `TRUSTED_PROXY` may say, in `X-Forwarded-For`, who the client is, and, while `PUBLIC_URL` is empty, which address they used (`X-Forwarded-Proto`, `X-Forwarded-Host`, one value each); the proxy must set these headers itself, replacing any a client sent. Without `TRUSTED_PROXY` they are ignored.
+- **Tailscale.** Download `compose.tailscale.yml` beside `compose.yml`, and set:
+
+  ```sh
+  COMPOSE_FILE=compose.yml:compose.tailscale.yml   # on Windows, separate them with ; instead
   TS_AUTHKEY=tskey-auth-...        # from Tailscale's admin console → Settings → Keys; a secret
   PUBLIC_URL=https://almirah.<your tailnet>.ts.net
   ```
 
-  and download `compose.tailscale.yml` beside `compose.yml`. `docker compose up -d` then starts a Tailscale sidecar; the Almirah shares its network, publishes no port on this machine, and is at `https://almirah.<your tailnet>.ts.net` for every device on your tailnet. With **Headscale**, also set `TS_LOGIN_SERVER=https://headscale.example.org`. Turn on HTTPS certificates for the tailnet in Tailscale's admin console (DNS → HTTPS Certificates).
-- **Your own reverse proxy** (Caddy, Traefik, nginx) with a real certificate. Point it at port 8080, set `PUBLIC_URL` to its address, and set `TRUSTED_PROXY` to the address the proxy connects from (for a proxy in another Docker network on this host, `172.16.0.0/12`). Without `TRUSTED_PROXY`, the server ignores `X-Forwarded-*` headers.
+  `docker compose up -d` then starts a Tailscale sidecar; the Almirah shares its network, publishes no port on this machine, and is at `https://almirah.<your tailnet>.ts.net` for every device on your tailnet. Turn on HTTPS certificates for the tailnet in Tailscale's admin console (DNS → HTTPS Certificates). The auth key is used for the first login only: the node's identity is then kept in `tailscale/`, and a one-off key may be removed from `.env`. `TS_HOSTNAME` changes the `almirah` in the address; `PUBLIC_URL` must match it. Instead of `COMPOSE_FILE`, you may pass both files every time: `docker compose -f compose.yml -f compose.tailscale.yml up -d`.
 
-`HOST_PORT` in `.env` changes the port published on this machine (8080).
+  **Headscale:** set `TS_LOGIN_SERVER=https://headscale.example.org`, and the sidecar registers with it. The HTTPS certificate is another matter: Tailscale issues it, and whether your Headscale can is for you to arrange and check ([Headscale's DNS and certificates](https://headscale.net/development/ref/dns/)). Until it can, the Almirah is not reachable over HTTPS that way.
 
 ### iPhone app
 

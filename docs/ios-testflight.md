@@ -53,9 +53,19 @@ npx eas-cli@latest init           # creates the project on expo.dev and writes i
 
 ## Letting the family install it
 
-1. In [App Store Connect](https://appstoreconnect.apple.com) → **Users and Access**, invite each adult who will test, by their Apple ID email. Any role will do; "Customer Support" sees the least. Internal testers must be users of your team.
+There are two ways. **Internal testing** suits a few adults you trust with a place on your Apple team; **external testing** needs no team role at all.
+
+**Internal testing** (up to 100 people, no review by Apple):
+
+1. In [App Store Connect](https://appstoreconnect.apple.com) → **Users and Access**, invite each adult who will test, by their Apple ID email, with a role that may be an internal tester. Not every role may: Customer Support, for one, cannot be added to a testing group. Apple lists the roles in [Add internal testers](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/); choose the one among them that grants the least else in your account.
 2. In **Apps → Almirah → TestFlight → Internal Testing**, make a group (for example "Family"), add those users, and add the build.
 3. Each person installs **TestFlight** from the App Store, opens the email invitation on their iPhone, and taps **Install**.
+
+**External testing** (for people who should have no role on your team):
+
+1. In **TestFlight → External Testing**, make a group, add the build, and invite each person by email, or share the group's public link.
+2. Apple reviews the first build sent to external testers before anyone can install it, usually within a day or two; later builds of the same version may not need it. The review needs a way in: give Apple a made-up demo Almirah it can reach, or expect questions.
+3. Each person installs TestFlight and accepts the invitation, as above.
 4. In the app, they scan the setup or invite QR code from the Almirah's web page, or type its address (`PUBLIC_URL`, such as `https://almirah.example.ts.net`). The phone must reach that address: with the Tailscale sidecar, each phone needs the Tailscale app on the same tailnet.
 
 ## Every new build
