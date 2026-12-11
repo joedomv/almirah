@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { validator } from 'hono/validator'
 import { evalModel } from '../../eval/model-eval.ts'
 import type { Core, SignedIn } from '../core.ts'
 import { newId } from '../db/id.ts'
@@ -41,7 +42,8 @@ export function settingsRoutes({ db, core, models, secrets, jobs, now }: { db: D
   /** A body that is exactly a setting with known providers, or why not. */
   const settingFrom = (body: unknown): ModelSetting | string => {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Send {"model", "localOnly", "fallback"}.'
-    const { model, localOnly, fallback, ...rest } = { ...body }
+    const fields: Record<string, unknown> = { ...body }
+    const { model, localOnly, fallback, ...rest } = fields
     if (Object.keys(rest).length > 0) return `Unknown field: ${Object.keys(rest).join(', ')}.`
     const valid = (name: unknown): name is string => {
       if (typeof name !== 'string') return false
@@ -72,25 +74,31 @@ export function settingsRoutes({ db, core, models, secrets, jobs, now }: { db: D
       const providers = Object.entries(models.providers).map(([name, provider]) => ({ name, local: provider.local, keySet: provider.secret ? keys.includes(provider.secret) : null }))
       return c.json({ jobs: rows, providers }, 200)
     })
-    .put('/models/:job', async (c) => {
-      const job = c.req.param('job')
-      if (!isJob(job)) return c.json({ error: 'No such job.' }, 404)
-      const setting = settingFrom(await c.req.json().catch(() => undefined))
-      if (typeof setting === 'string') return c.json({ error: setting }, 400)
-      const current = await models.settingOf(job)
-      // A new model for a job with an eval waits on it (ASK-23); switching local-only alone chooses no new model.
-      if (EVALUATED.includes(job) && (setting.model !== current.model || setting.fallback !== current.fallback)) {
-        const run = newId()
-        const row = { run, model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback, state: 'running', passed: null, total: null, cost_micros: 0, message: null, started_at: now() }
-        await db.transaction().execute(async (trx) => {
-          await trx.insertInto('model_trial').values({ id: job, ...row }).onConflict((oc) => oc.column('id').doUpdateSet(row)).execute()
-          await jobs.enqueue('model-eval', { job, run }, trx)
-        })
-        return c.json({ trial: 'running' }, 202)
-      }
-      await models.set(job, setting)
-      return c.json({ setting }, 200)
-    })
+    .put(
+      '/models/:job',
+      validator('json', (body: unknown, c) => {
+        const setting = settingFrom(body)
+        return typeof setting === 'string' ? c.json({ error: setting }, 400) : setting
+      }),
+      async (c) => {
+        const job = c.req.param('job')
+        if (!isJob(job)) return c.json({ error: 'No such job.' }, 404)
+        const setting = c.req.valid('json')
+        const current = await models.settingOf(job)
+        // A new model for a job with an eval waits on it (ASK-23); switching local-only alone chooses no new model.
+        if (EVALUATED.includes(job) && (setting.model !== current.model || setting.fallback !== current.fallback)) {
+          const run = newId()
+          const row = { run, model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback, state: 'running', passed: null, total: null, cost_micros: 0, message: null, started_at: now() }
+          await db.transaction().execute(async (trx) => {
+            await trx.insertInto('model_trial').values({ id: job, ...row }).onConflict((oc) => oc.column('id').doUpdateSet(row)).execute()
+            await jobs.enqueue('model-eval', { job, run }, trx)
+          })
+          return c.json({ trial: 'running' as const }, 202)
+        }
+        await models.set(job, setting)
+        return c.json({ setting }, 200)
+      },
+    )
     // The Member confirms a scored model: only then does it take effect.
     .post('/models/:job/trial', async (c) => {
       const job = c.req.param('job')
@@ -113,11 +121,15 @@ export function settingsRoutes({ db, core, models, secrets, jobs, now }: { db: D
     })
     // ASK-24: this month's spend, per job and in total, against the cap.
     .get('/usage', async (c) => c.json(await models.spend(), 200))
-    .put('/usage', async (c) => {
-      const body: unknown = await c.req.json().catch(() => undefined)
-      const capUsd = typeof body === 'object' && body !== null && 'capUsd' in body ? body.capUsd : undefined
-      if (typeof capUsd !== 'number' || !Number.isFinite(capUsd) || capUsd < 0 || capUsd > 100_000) return c.json({ error: 'Send {"capUsd"}: US dollars a month, from 0 to 100,000.' }, 400)
-      await models.setCap(Math.round(capUsd * 1_000_000))
-      return c.json(await models.spend(), 200)
-    })
+    .put(
+      '/usage',
+      validator('json', (body: unknown, c) => {
+        const capUsd = typeof body === 'object' && body !== null && 'capUsd' in body ? body.capUsd : undefined
+        return typeof capUsd === 'number' && Number.isFinite(capUsd) && capUsd >= 0 && capUsd <= 100_000 ? { capUsd } : c.json({ error: 'Send {"capUsd"}: US dollars a month, from 0 to 100,000.' }, 400)
+      }),
+      async (c) => {
+        await models.setCap(Math.round(c.req.valid('json').capUsd * 1_000_000))
+        return c.json(await models.spend(), 200)
+      },
+    )
 }

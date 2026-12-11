@@ -1,10 +1,11 @@
+import { modelCalls } from '../../core/api'
+import { AiModels } from '../../core/manage/AiModels'
 import { FullOnly } from '../../core/manage/Sections'
-import { ProviderKeys } from '../../core/manage/ProviderKeys'
 
 export default function AiModelsRoute() {
   return (
     <FullOnly>
-      <ProviderKeys />
+      <AiModels calls={modelCalls} />
     </FullOnly>
   )
 }

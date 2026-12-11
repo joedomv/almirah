@@ -487,3 +487,35 @@ export const onboardingCalls: OnboardingCalls = {
     return res.json()
   },
 }
+
+/** Manage → AI models (ASK-20 to ASK-24), as the server answers it: each job's setting and any model waiting on its eval. */
+export type ModelSettings = InferResponseType<ReturnType<typeof api>['api']['settings']['models']['$get'], 200>
+/** This month's spend on cloud models, in millionths of a US dollar, against the cap (ASK-24). */
+export type Usage = InferResponseType<ReturnType<typeof api>['api']['settings']['usage']['$get'], 200>
+export type ModelSetting = { model: string; localOnly: boolean; fallback: string | null }
+/** Manage → AI models' server calls. Each change resolves to null, or the problem in words. */
+export interface ModelCalls {
+  load(): Promise<ModelSettings>
+  usage(): Promise<Usage>
+  /** Saves a job's model; for Ask a new model is tried on the eval first, and waits to be confirmed (ASK-23). */
+  save(job: string, setting: ModelSetting): Promise<string | null>
+  confirm(job: string): Promise<string | null>
+  cancel(job: string): Promise<string | null>
+  setCap(usd: number): Promise<string | null>
+}
+export const modelCalls: ModelCalls = {
+  load: async () => {
+    const res = await api().api.settings.models.$get()
+    if (!res.ok) throw new Error()
+    return res.json()
+  },
+  usage: async () => {
+    const res = await api().api.settings.usage.$get()
+    if (!res.ok) throw new Error()
+    return res.json()
+  },
+  save: async (job, setting) => done(await api().api.settings.models[':job'].$put({ param: { job }, json: setting }), 'Could not save the model. Try again.'),
+  confirm: async (job) => done(await api().api.settings.models[':job'].trial.$post({ param: { job } }), 'Could not switch to the model. Try again.'),
+  cancel: async (job) => done(await api().api.settings.models[':job'].trial.$delete({ param: { job } }), 'Could not cancel. Try again.'),
+  setCap: async (usd) => done(await api().api.settings.usage.$put({ json: { capUsd: usd } }), 'Could not save the cap. Try again.'),
+}
