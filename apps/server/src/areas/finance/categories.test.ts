@@ -532,8 +532,8 @@ test('a name admitted because Categorise was local-only stays local: a switch to
   const s = await startWithAlerts({ model, asker: cloud })
   await settingOf(s, true)
   await savings(s)
-  await s.arrives(paid({ to: 'SAMPLE STORES', reference: '1000000008' + '03' }))
-  await s.arrives(paid({ to: 'SAMPLE MART OTP IS 482913', reference: '1000000008' + '04' }))
+  await s.arrives(paid({ to: 'SAMPLE STORES', reference: '100000000803' }))
+  await s.arrives(paid({ to: 'SAMPLE MART OTP IS 482913', reference: '100000000804' }))
   // During the first name's request, a Full Member chooses a cloud model for Categorise.
   model.during = async () => {
     if (model.prompts.at(-1)?.includes('Raw name')) await s.models.set('categorise', { model: 'asker:model', localOnly: false, fallback: null })
