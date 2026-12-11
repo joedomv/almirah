@@ -20,8 +20,11 @@ export interface Movement {
   minor: number | null
 }
 
-/** A figure, or why it is not shown, in words fit to show (HLD-17): never a number standing in for "not known". */
-export type Stated<T> = T | { not: string }
+/** Why a figure is not shown, as a declared value: each screen or tool says it in its own words (Ask's carry no figures). */
+export type Why = 'unsquared' | 'unknown-cost' | 'no-value' | 'incomplete' | 'too-large' | 'one-day' | 'one-way' | 'several-rates' | 'beyond' | 'gap' | 'unchecked'
+
+/** A figure, or why it is not shown, in words fit to show and as its code (HLD-17): never a number standing in for "not known". */
+export type Stated<T> = T | { not: string; because: Why }
 
 export interface Returns {
   /** What the units still held cost, as far as it is known, and how many of them have no known cost (null: none). */
@@ -70,17 +73,17 @@ export function xirr(flows: readonly Flow[]): Stated<{ rate: number }> {
   const byDay = new Map<string, number>()
   for (const flow of flows) byDay.set(flow.day, (byDay.get(flow.day) ?? 0) + flow.minor)
   const days = [...byDay].filter(([, minor]) => minor !== 0).sort(([a], [b]) => a.localeCompare(b))
-  if (days.length < 2) return { not: 'All its money moved on one day, so there is no rate to work out.' }
+  if (days.length < 2) return { not: 'All its money moved on one day, so there is no rate to work out.', because: 'one-day' }
   const signs = days.map(([, minor]) => Math.sign(minor))
   const changes = signs.slice(1).filter((sign, i) => sign !== signs[i]).length
-  if (changes === 0) return { not: 'Money only went one way, so there is no rate to work out.' }
-  if (changes > 1) return { not: 'Money went in and out more than once, so more than one rate can fit; none is shown.' }
+  if (changes === 0) return { not: 'Money only went one way, so there is no rate to work out.', because: 'one-way' }
+  if (changes > 1) return { not: 'Money went in and out more than once, so more than one rate can fit; none is shown.', because: 'several-rates' }
   const timed = days.map(([day, minor]) => ({ t: yearsBetween(days[0]![0], day), minor }))
   const npv = (r: number) => timed.reduce((sum, flow) => sum + flow.minor / (1 + r) ** flow.t, 0)
   let [low, high] = [LOWEST, HIGHEST]
   let atLow = npv(low)
   const atHigh = npv(high)
-  if (!Number.isFinite(atLow) || !Number.isFinite(atHigh) || Math.sign(atLow) === Math.sign(atHigh)) return { not: 'Its rate is past a total loss or a hundredfold gain a year, so it is not shown.' }
+  if (!Number.isFinite(atLow) || !Number.isFinite(atHigh) || Math.sign(atLow) === Math.sign(atHigh)) return { not: 'Its rate is past a total loss or a hundredfold gain a year, so it is not shown.', because: 'beyond' }
   for (let i = 0; i < 200 && high - low > 1e-12; i++) {
     const mid = (low + high) / 2
     const atMid = npv(mid)
@@ -111,7 +114,7 @@ export function returnsOf(movements: readonly Movement[], held: string, valueMin
   const sorted = [...movements].sort((a, b) => a.day.localeCompare(b.day))
   const before = beforeOf(sorted, held)
   if (before < 0n) {
-    const not = { not: 'Its Transactions add up to more units than it holds, so nothing is worked out from them.' }
+    const not = { not: 'Its Transactions add up to more units than it holds, so nothing is worked out from them.', because: 'unsquared' as const }
     return { cost: not, gain: not, xirr: not, opening: null }
   }
   const first = sorted.find((m) => m.kind !== 'opening')?.day ?? null
@@ -157,26 +160,26 @@ export function returnsOf(movements: readonly Movement[], held: string, valueMin
   const cost = lots.reduce((sum, lot) => sum + (lot.cost ?? 0n), 0n)
   const paid = flows.reduce((sum, flow) => sum + BigInt(flow.minor < 0 ? -flow.minor : flow.minor), 0n)
   if (!isSafe(cost) || !isSafe(paid)) {
-    const too = { not: 'Too large to work out exactly.' }
+    const too = { not: 'Too large to work out exactly.', because: 'too-large' as const }
     return { cost: too, gain: too, xirr: too, opening }
   }
   if (unknown > 0n) {
     const units = decimal(unknown)
-    return { cost: { minor: Number(cost), unknownUnits: units }, gain: { not: `Cost not known for ${units} units, so no gain is shown.` }, xirr: { not: `Cost not known for ${units} units, so no return is shown.` }, opening }
+    return { cost: { minor: Number(cost), unknownUnits: units }, gain: { not: `Cost not known for ${units} units, so no gain is shown.`, because: 'unknown-cost' }, xirr: { not: `Cost not known for ${units} units, so no return is shown.`, because: 'unknown-cost' }, opening }
   }
   if (valueMinor === null) {
-    const not = { not: 'It has no value to set its cost against.' }
+    const not = { not: 'It has no value to set its cost against.', because: 'no-value' as const }
     return { cost: { minor: Number(cost), unknownUnits: null }, gain: not, xirr: not, opening }
   }
   const gain = BigInt(valueMinor) - cost
   if (!isSafe(gain)) {
-    const too = { not: 'Too large to work out exactly.' }
+    const too = { not: 'Too large to work out exactly.', because: 'too-large' as const }
     return { cost: { minor: Number(cost), unknownUnits: null }, gain: too, xirr: too, opening }
   }
   return {
     cost: { minor: Number(cost), unknownUnits: null },
     gain: { minor: Number(gain) },
-    xirr: complete ? xirr([...flows, { day: today, minor: valueMinor }]) : { not: 'Some of the money that went in or out is not known, so no return is shown.' },
+    xirr: complete ? xirr([...flows, { day: today, minor: valueMinor }]) : { not: 'Some of the money that went in or out is not known, so no return is shown.', because: 'incomplete' },
     opening,
   }
 }

@@ -134,11 +134,11 @@ export async function returnsFor(read: Reader, rows: readonly Held[], values: Re
     const gap = await gapOf(read, row.account_id, day)
     const derived = transactions.some((t) => t.note !== null)
     if (gap) {
-      const not = { not: `No statement was read for ${gap.from} to ${gap.to}, so its cost and return are not worked out.` }
+      const not = { not: `No statement was read for ${gap.from} to ${gap.to}, so its cost and return are not worked out.`, because: 'gap' as const }
       all.set(row.id, { ...worked, cost: not, gain: not, xirr: not, units, derived })
       continue
     }
-    const xirr = units === 'unchecked' ? { not: UNCHECKED_XIRR } : 'rate' in worked.xirr ? { rate: worked.xirr.rate, excluding: units === 'confirmed' ? EXCLUDING_DIVIDENDS : null } : worked.xirr
+    const xirr = units === 'unchecked' ? { not: UNCHECKED_XIRR, because: 'unchecked' as const } : 'rate' in worked.xirr ? { rate: worked.xirr.rate, excluding: units === 'confirmed' ? EXCLUDING_DIVIDENDS : null } : worked.xirr
     all.set(row.id, { ...worked, xirr, units, derived })
   }
   return all

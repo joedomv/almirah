@@ -570,6 +570,13 @@ describe('net worth and Holdings (HLD-29)', () => {
     await db.insertInto('price').values({ id: id('price'), instrument_id: id('instrument'), on_date: '2026-11-02', price: '100.00', source: 'nse' }).execute()
   }
   const note = 'It includes 1 holding without a current price.'
+  // HLD-17: a statement's ten units with no Transaction behind them: every state in words, its one figure a declared count.
+  const notKnown = {
+    units: 'from a statement',
+    cost: 'not known for 10 units: they were held before the oldest statement or email, and their cost was not given',
+    gain: 'not known: the cost of some units is not known',
+    xirr: 'not known: the cost of some units is not known',
+  }
 
   test('the net_worth tool works out the total in code and notes the Holdings without a current price; an answer that leaves the note out has it added', async () => {
     const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'net_worth', input: { scope: 'almirah' } }] } : { text: 'Your net worth is ₹1,000.00.' }))
@@ -588,7 +595,7 @@ describe('net worth and Holdings (HLD-29)', () => {
     expect(body.steps[0]!.result).toEqual({
       on: '2026-12-06',
       total: '₹1,000.00',
-      groups: [{ assetClass: 'equity', value: '₹1,000.00', holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', account: 'Made-up demat', value: '₹1,000.00', valuedOn: '2026-11-02', tag: 'no current price', return: 'not known' }] }],
+      groups: [{ assetClass: 'equity', value: '₹1,000.00', holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', account: 'Made-up demat', value: '₹1,000.00', valuedOn: '2026-11-02', tag: 'no current price', return: notKnown }] }],
       note,
     })
     expect(body.answer).toBe(`You hold one share, worth ₹1,000.00. ${note}`)
@@ -601,7 +608,19 @@ describe('net worth and Holdings (HLD-29)', () => {
     const unchecked = 'It includes 1 holding worked out from emails; not checked.'
     const { body } = await ask(s, 'What are we worth?')
     expect(body.steps[0]!.result).toEqual({ on: '2026-12-06', total: '₹1,000.00', note: `${note} ${unchecked}` })
-    expect(body.steps[1]!.result).toMatchObject({ groups: [{ holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', units: 'Worked out from emails; not checked' }] }], note: `${note} ${unchecked}` })
+    expect(body.steps[1]!.result).toMatchObject({ groups: [{ holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', return: { units: 'Worked out from emails; not checked', xirr: 'not shown until the units are confirmed' } }] }], note: `${note} ${unchecked}` })
     expect(body.answer).toContain(unchecked)
+  })
+
+  test('a Holding whose every unit has a known cost gives its cost, unrealised gain and XIRR as declared figures, so an answer may repeat them (HLD-17)', async () => {
+    const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'holdings', input: { scope: 'almirah' } }] } : { text: `Bought for ₹800.00, it has gained ₹200.00, 25% a year. ${note}` }))
+    const s = await startWithAlerts({ asker })
+    await stalePrice(s)
+    // Ten units bought for ₹800.00 exactly a year before Sunday 6 December 2026; worth ₹1,000.00 now: by hand, 1,000 / 800 - 1 = 25% a year.
+    const db: import('kysely').Kysely<any> = s.db // Finance's tables are not in the core's type
+    await db.insertInto('investment_transaction').values({ id: 'made-up-buy', account_id: 'made-up-demat', instrument_id: 'made-up-instrument', on_date: '2025-12-06', kind: 'buy', units: '10', amount_minor: 800_00, currency: 'INR', description: 'Made-up purchase', source: 'statement' }).execute()
+    const { body } = await ask(s, 'How have our shares done?')
+    expect(body.steps[0]!.result).toMatchObject({ groups: [{ holdings: [{ return: { units: 'from a statement', cost: '₹800.00', gain: '₹200.00', gainIs: 'unrealised', xirr: '25%' } }] }] })
+    expect(body).toMatchObject({ verified: true, answer: `Bought for ₹800.00, it has gained ₹200.00, 25% a year. ${note}` })
   })
 })

@@ -31,14 +31,14 @@ describe('xirr', () => {
   })
 
   test('when the signs change more than once, more than one rate can fit: -100, +350, -350, +100 a year apart has roots at -50%, 0% and 100%, so none is said (review finding 11)', () => {
-    expect(xirr([{ day: '2025-01-01', minor: -100 }, { day: '2026-01-01', minor: 350 }, { day: '2027-01-01', minor: -350 }, { day: '2028-01-01', minor: 100 }])).toEqual({ not: 'Money went in and out more than once, so more than one rate can fit; none is shown.' })
+    expect(xirr([{ day: '2025-01-01', minor: -100 }, { day: '2026-01-01', minor: 350 }, { day: '2027-01-01', minor: -350 }, { day: '2028-01-01', minor: 100 }])).toEqual({ not: 'Money went in and out more than once, so more than one rate can fit; none is shown.', because: 'several-rates' })
   })
 
   test('cannot be computed, each said in words: every flow on one day, flows of one sign, nothing, or a rate past the solver\'s bounds', () => {
-    expect(xirr([{ day: '2025-01-01', minor: -500 }, { day: '2025-01-01', minor: 600 }])).toEqual({ not: 'All its money moved on one day, so there is no rate to work out.' })
-    expect(xirr([{ day: '2025-01-01', minor: -500 }, { day: '2026-01-01', minor: -600 }])).toEqual({ not: 'Money only went one way, so there is no rate to work out.' })
-    expect(xirr([])).toEqual({ not: 'All its money moved on one day, so there is no rate to work out.' })
-    expect(xirr([{ day: '2025-01-01', minor: -1 }, { day: '2025-01-02', minor: 1_000_000_000 }])).toEqual({ not: 'Its rate is past a total loss or a hundredfold gain a year, so it is not shown.' })
+    expect(xirr([{ day: '2025-01-01', minor: -500 }, { day: '2025-01-01', minor: 600 }])).toEqual({ not: 'All its money moved on one day, so there is no rate to work out.', because: 'one-day' })
+    expect(xirr([{ day: '2025-01-01', minor: -500 }, { day: '2026-01-01', minor: -600 }])).toEqual({ not: 'Money only went one way, so there is no rate to work out.', because: 'one-way' })
+    expect(xirr([])).toEqual({ not: 'All its money moved on one day, so there is no rate to work out.', because: 'one-day' })
+    expect(xirr([{ day: '2025-01-01', minor: -1 }, { day: '2025-01-02', minor: 1_000_000_000 }])).toEqual({ not: 'Its rate is past a total loss or a hundredfold gain a year, so it is not shown.', because: 'beyond' })
   })
 })
 
@@ -68,8 +68,8 @@ describe('returnsOf', () => {
     const result = returnsOf([{ day: '2026-01-01', kind: 'buy', units: '5.5', minor: 1000 }], '15.5', 3000, today)
     expect(result).toEqual({
       cost: { minor: 1000, unknownUnits: '10' },
-      gain: { not: 'Cost not known for 10 units, so no gain is shown.' },
-      xirr: { not: 'Cost not known for 10 units, so no return is shown.' },
+      gain: { not: 'Cost not known for 10 units, so no gain is shown.', because: 'unknown-cost' },
+      xirr: { not: 'Cost not known for 10 units, so no return is shown.', because: 'unknown-cost' },
       opening: { units: '10', before: '2026-01-01' },
     })
   })
@@ -112,7 +112,7 @@ describe('returnsOf', () => {
     expect(result).toEqual({
       cost: { minor: 1000, unknownUnits: null },
       gain: { minor: 100 },
-      xirr: { not: 'Some of the money that went in or out is not known, so no return is shown.' },
+      xirr: { not: 'Some of the money that went in or out is not known, so no return is shown.', because: 'incomplete' },
       opening: { units: '2', before: '2025-06-01' },
     })
   })
@@ -128,12 +128,12 @@ describe('returnsOf', () => {
   })
 
   test('Transactions that explain more units than are held say so, and nothing is worked out', () => {
-    const not = { not: 'Its Transactions add up to more units than it holds, so nothing is worked out from them.' }
+    const not = { not: 'Its Transactions add up to more units than it holds, so nothing is worked out from them.', because: 'unsquared' }
     expect(returnsOf([{ day: '2026-01-01', kind: 'buy', units: '5', minor: 1000 }], '3', 500, today)).toEqual({ cost: not, gain: not, xirr: not, opening: null })
   })
 
   test('a Holding with no value has a cost but no gain or return', () => {
-    expect(returnsOf([{ day: '2026-01-01', kind: 'buy', units: '5', minor: 1000 }], '5', null, today)).toMatchObject({ cost: { minor: 1000 }, gain: { not: 'It has no value to set its cost against.' } })
+    expect(returnsOf([{ day: '2026-01-01', kind: 'buy', units: '5', minor: 1000 }], '5', null, today)).toMatchObject({ cost: { minor: 1000 }, gain: { not: 'It has no value to set its cost against.', because: 'no-value' } })
   })
 
   test('units printed with more than eight places are worked out exactly, not refused (review finding 12)', () => {
@@ -144,7 +144,7 @@ describe('returnsOf', () => {
 
   test('costs that together pass what a number holds exactly are said to be too large, never rounded (review finding 12)', () => {
     const big = Number.MAX_SAFE_INTEGER - 1
-    const too = { not: 'Too large to work out exactly.' }
+    const too = { not: 'Too large to work out exactly.', because: 'too-large' }
     expect(returnsOf([
       { day: '2025-01-01', kind: 'buy', units: '1', minor: big },
       { day: '2026-01-01', kind: 'buy', units: '1', minor: big },

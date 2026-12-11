@@ -63,8 +63,8 @@ test('units held before the oldest statement have no known cost: the cost known 
   expect((await s.holding(s.signedIn, 'Made-up Flexi Cap')).returns).toEqual({
     units: 'statement',
     cost: { minor: 500_000, unknownUnits: '472.825' },
-    gain: { not: 'Cost not known for 472.825 units, so no gain is shown.' },
-    xirr: { not: 'Cost not known for 472.825 units, so no return is shown.' },
+    gain: { not: 'Cost not known for 472.825 units, so no gain is shown.', because: 'unknown-cost' },
+    xirr: { not: 'Cost not known for 472.825 units, so no return is shown.', because: 'unknown-cost' },
     opening: { units: '472.825', before: '2026-10-05' },
     derived: false,
   })
@@ -129,7 +129,7 @@ test('a month whose statement is missing between two read ones withholds cost an
   await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
   // December, with no November: what happened in November is not known.
   await s.upload(s.signedIn, await madeUpPdf(withoutTransactions(inMonth(cdslCasPages, '12', '31', 'Dec', 'AB00000003'))))
-  const not = { not: 'No statement was read for 2026-11-01 to 2026-11-30, so its cost and return are not worked out.' }
+  const not = { not: 'No statement was read for 2026-11-01 to 2026-11-30, so its cost and return are not worked out.', because: 'gap' }
   expect((await s.holding(s.signedIn, 'Made-up Flexi Cap')).returns).toMatchObject({ cost: not, gain: not, xirr: not })
 })
 
