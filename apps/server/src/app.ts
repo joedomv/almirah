@@ -140,7 +140,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen, demo }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
-    .route('/api/settings', settingsRoutes({ core, models, secrets }))
+    .route('/api/settings', settingsRoutes({ db, core, models, secrets, jobs, now }))
     .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
     .route('/api/status', statusRoutes({ core, jobs, backups, version, demo, dataDir: dirname(documentsDir), release, latestPrices: async (scoped) => (prices.read ? prices.read(scoped) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.

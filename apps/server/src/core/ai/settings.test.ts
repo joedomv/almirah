@@ -7,10 +7,18 @@ import { fakeAsker, jsonInit as json, startSignedIn } from '../../test-support.t
 async function start() {
   const asker = fakeAsker(() => ({ text: 'Nothing to count here.' }))
   const local = fakeAsker(() => ({ text: 'Answered on this machine.' }), true)
-  const s = await startSignedIn(undefined, undefined, undefined, undefined, { asker: asker.provider, local: local.provider })
+  // A model a Member may try for Ask: cloud, answering every question without a tool.
+  const candidate = fakeAsker(() => ({ text: 'I cannot tell from here.' }))
+  const s = await startSignedIn(undefined, undefined, undefined, undefined, { asker: asker.provider, local: local.provider, candidate: candidate.provider })
   await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   const ask = (question = 'What did we spend on books?', as = s.signedIn) => s.app.request('/api/ask', as(json('POST', { question })))
-  return { ...s, asker, local, ask }
+  const settings = async () => (await (await s.app.request('/api/settings/models', s.signedIn())).json()) as Settings
+  const trial = async () => (await settings()).jobs.find((row) => row.job === 'ask')?.trial
+  /** Runs what is due, the eval among it. */
+  const run = async () => {
+    for (let i = 0; i < 3; i++) await s.jobs.tick()
+  }
+  return { ...s, asker, local, candidate, ask, settings, trial, run }
 }
 
 test('at 100% of the cap, Ask is refused with a clear message and sends nothing (acceptance 9, ASK-24)', async () => {
@@ -97,4 +105,110 @@ test('Discovery stays local or nothing whatever is chosen: a cloud model may be 
   const s = await start()
   expect((await s.app.request('/api/settings/models/discovery', s.signedIn(json('PUT', { model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: null })))).status).toBe(200)
   expect(await s.models.local('discovery')).toBe(false)
+})
+
+const CANDIDATE = { model: 'candidate:model', localOnly: false, fallback: null }
+const ASKER = { model: 'asker:model', localOnly: false, fallback: null }
+
+test('choosing a new model for Ask runs the eval first, as a job, and shows its score and cost; the change takes effect only when confirmed (acceptance 8, ASK-23)', async () => {
+  const s = await start()
+  const res = await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  expect(res.status).toBe(202)
+  // Nothing was asked inside the request, and nothing has changed yet.
+  expect(s.candidate.requests).toEqual([])
+  expect(await s.trial()).toMatchObject({ ...CANDIDATE, state: 'running' })
+  expect(await s.models.settingOf('ask')).toEqual(ASKER)
+  await s.run()
+  // One request for each of the 22 questions but the two planning ones, which no model is asked (#61) and which pass on
+  // their fixed answer; the made-up model answers none of the others right.
+  expect(s.candidate.requests).toHaveLength(20)
+  const scored = await s.trial()
+  expect(scored).toMatchObject({ ...CANDIDATE, state: 'scored', passed: 2, total: 22 })
+  expect((scored as { costMicros: number }).costMicros).toBeGreaterThan(0)
+  expect(await s.models.settingOf('ask')).toEqual(ASKER)
+  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(200)
+  expect(await s.models.settingOf('ask')).toEqual(CANDIDATE)
+  expect(await s.trial()).toBeNull()
+})
+
+test('the eval sends only the synthetic Almirah, and counts toward the cap as its own line (ASK-23, ASK-24)', async () => {
+  const s = await start()
+  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.run()
+  const sent = s.candidate.requests.join('\n')
+  expect(sent).toContain('Person A')
+  for (const ours of ['The Example Family', 'Asha Example', 'asha@example.test']) expect(sent).not.toContain(ours)
+  const usage = (await (await s.app.request('/api/settings/usage', s.signedIn())).json()) as { byJob: Record<string, number> }
+  // Counted only for the chosen model's 20 requests, at the unlisted price: the scripted pass that judges it sends nothing.
+  const { costMicros } = (await s.trial()) as { costMicros: number }
+  expect(usage.byJob.eval).toBe(costMicros)
+  expect(costMicros).toBe(20 * (1 * 10 + 1 * 50))
+})
+
+test('cancelling leaves the old model in place, before the eval runs or while it runs (acceptance 8)', async () => {
+  const s = await start()
+  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('DELETE')))).status).toBe(204)
+  await s.run()
+  expect(s.candidate.requests).toEqual([])
+  expect(await s.trial()).toBeNull()
+  expect(await s.models.settingOf('ask')).toEqual(ASKER)
+  // Cancelled from the screen while the third question is being asked: no question after it is sent.
+  s.candidate.script = async () => {
+    if (s.candidate.requests.length === 3) await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('DELETE')))
+    return { text: 'I cannot tell from here.' }
+  }
+  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.run()
+  expect(s.candidate.requests).toHaveLength(3)
+  expect(await s.trial()).toBeNull()
+  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(409)
+  expect(await s.models.settingOf('ask')).toEqual(ASKER)
+})
+
+test('a model that cannot be reached shows a plain failure and changes nothing (ASK-23)', async () => {
+  const s = await start()
+  s.candidate.down = true
+  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.run()
+  // It stops at the first question.
+  expect(s.candidate.requests).toHaveLength(1)
+  expect(await s.trial()).toMatchObject({ state: 'failed', message: 'candidate:model could not be reached, so it was not scored. Check its key or that it is running, and try again.' })
+  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(409)
+  expect(await s.models.settingOf('ask')).toEqual(ASKER)
+})
+
+test('an eval stops at the cap like any other cloud call (ASK-24)', async () => {
+  const s = await start()
+  await s.app.request('/api/settings/usage', s.signedIn(json('PUT', { capUsd: 0 })))
+  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.run()
+  expect(s.candidate.requests).toEqual([])
+  expect(await s.trial()).toMatchObject({ state: 'failed', message: "This month's spending cap for cloud models is reached, so candidate:model was not scored." })
+})
+
+test("changing only whether Ask is local-only needs no eval: no new model is chosen (ASK-23)", async () => {
+  const s = await start()
+  await s.models.set('ask', { model: 'local:model', localOnly: false, fallback: null })
+  const res = await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', { model: 'local:model', localOnly: true, fallback: null })))
+  expect(res.status).toBe(200)
+  expect(await s.models.settingOf('ask')).toEqual({ model: 'local:model', localOnly: true, fallback: null })
+})
+
+test('a conversation already marked local-only stays so after the settings change: its next question goes to no cloud model (ASK-16, ASK-21)', async () => {
+  const s = await start()
+  await s.models.set('ask', { model: 'local:model', localOnly: false, fallback: null })
+  // A question holding what looks like a code goes to the local model only, and marks its conversation.
+  const first = await s.ask('Which payment had the reference 4417 2093?')
+  expect(first.status).toBe(200)
+  const { conversationId } = (await first.json()) as { conversationId: string }
+  expect(s.local.requests).toHaveLength(1)
+  // A Full Member then chooses a cloud model for Ask, and confirms it after its eval.
+  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.run()
+  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(200)
+  const sentBefore = s.candidate.requests.length
+  const next = await s.app.request('/api/ask', s.signedIn(json('POST', { question: 'And the one before it?', conversationId })))
+  expect(next.status).toBe(400)
+  expect(s.candidate.requests).toHaveLength(sentBefore)
 })

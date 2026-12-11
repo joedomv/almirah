@@ -34,6 +34,7 @@ export function createSpend({ db, now, timeZone }: { db: Db; now: () => number; 
      * Before a cloud call is sent: holds its worst case (`input` and `output` tokens at the model's price) against this
      * month's cap. Undefined when it would pass the cap: the call must not be sent. Otherwise `settle` it once it is over,
      * with the usage reported (a count missing is taken at its worst case), or 'not sent' when it never reached the provider.
+     * Settling gives what the call was counted at.
      */
     async hold(model: string, input: number, output: number) {
       const worst = costOf(model, input, output)
@@ -44,7 +45,7 @@ export function createSpend({ db, now, timeZone }: { db: Db; now: () => number; 
       held += worst
       return async (job: string, usage: Usage | 'not sent') => {
         try {
-          if (usage === 'not sent') return
+          if (usage === 'not sent') return 0
           const [inputTokens, outputTokens] = [usage.inputTokens ?? input, usage.outputTokens ?? output]
           const row = { calls: 1, input_tokens: inputTokens, output_tokens: outputTokens, cost_micros: costOf(model, inputTokens, outputTokens) }
           await db
@@ -59,6 +60,7 @@ export function createSpend({ db, now, timeZone }: { db: Db; now: () => number; 
               })),
             )
             .execute()
+          return row.cost_micros
         } finally {
           held -= worst
         }

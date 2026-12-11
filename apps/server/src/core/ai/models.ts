@@ -178,6 +178,8 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
     /** This month's spend against the cap (ASK-24). */
     spend: spend.spend,
     setCap: spend.setCap,
+    /** Where this server's cloud calls are counted: the eval's throwaway server counts through it too (ASK-23). */
+    meter: spend,
     /** Whether every model the job may call runs on the family's own machines (ASK-21): local-only, or each provider local. */
     async local(job: Job) {
       const { model, localOnly, fallback } = await settingOf(job)
