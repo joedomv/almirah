@@ -1,14 +1,13 @@
-import type { Outbound } from '../../../core/core.ts'
 import { columns, dayOf, FeedFailed, fileOf, ISIN, monthName, priceOf, type PriceFeed, type Quote, type Read } from './feeds.ts'
 
-// AMFI: one file with every mutual fund scheme's latest NAV, and a history report for a past day (research/indian-investments.md).
-// `www.amfiindia.com` redirects to `portal.amfiindia.com`, another host, so the portal is asked directly.
-const LATEST = 'https://portal.amfiindia.com/spages/NAVAll.txt'
+// AMFI's NAV history report, one day at a time, so a day the fetch missed is fetched later like any other
+// (research/indian-investments.md). `www.amfiindia.com` redirects to `portal.amfiindia.com`, another host, so the portal is
+// asked directly. Its NAVAll.txt, the latest NAVs only, reads the same way (checked 2026-12-11), but cannot fill a missed day.
 const HISTORY = 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx'
 
 const WANTED = { growth: 'ISIN Div Payout/ISIN Growth', reinvest: 'ISIN Div Reinvestment', name: 'Scheme Name', plan: 'Plan', option: 'Option', nav: 'Net Asset Value', date: 'Date' }
 
-/** Both of AMFI's files: semicolon cells under a header, with fund-house and category lines (no semicolon) between. */
+/** AMFI's files: semicolon cells under a header, with fund-house and category lines (no semicolon) between. */
 function read(text: string): Read<Quote> {
   const lines = text.split(/\r?\n/)
   const header = columns(lines[0] ?? '', ';', WANTED)
@@ -36,7 +35,6 @@ function read(text: string): Read<Quote> {
 export const amfi: PriceFeed = {
   name: 'amfi',
   keyOf: ({ isin }) => (isin?.startsWith('INF') ? isin : null),
-  latest: async (get: Outbound) => read((await fileOf(get, 'AMFI', LATEST))?.toString('latin1') ?? ''),
   day: async (get, day) => {
     const [year, month, date] = day.split('-')
     const asked = `${date}-${monthName(Number(month))}-${year}`

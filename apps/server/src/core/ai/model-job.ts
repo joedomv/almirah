@@ -2,7 +2,9 @@ import type { Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import { viewerOf } from '../people/viewer.ts'
 import { RUN_CALLS, RUN_MS } from '../sources/hourly.ts'
-import type { Scoped, Visibility } from '../visibility/visibility.ts'
+import type { Outbound } from '../outbound.ts'
+import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
+import type { Scoped, Viewer, Visibility, Writer } from '../visibility/visibility.ts'
 import { Unavailable, type Job, type Models } from './models.ts'
 
 /** What an Area's model job is given for one Member, each run (ADR 0006, ASK-20). */
@@ -17,6 +19,23 @@ export interface ModelRun<DB> {
   ask(system: string, prompt: string): Promise<{ text: string; model: string; complete: boolean }>
 }
 
+/** The keys an operator gives the Almirah for a public data service, which an Almirah job may read (HLD-14). */
+export const operatorKeys = ['tiingo-api-key'] as const
+export type OperatorKey = (typeof operatorKeys)[number]
+
+/** What an Almirah job is given, each run: no Member's view, the internet, and the operator's keys (HLD-11). */
+export interface AlmirahRun<DB> {
+  /** What every Member sees alike: the lists declared `everyMember` (Categories, Instruments, prices), and nothing else. */
+  shared: Writer<DB>
+  /** The server's bounded request for a public file; null when the operator turned outside requests off. */
+  get: Outbound | null
+  /** An operator's key, never to be logged or sent anywhere but its own service. Undefined when it is not set. */
+  operatorKey(name: OperatorKey): Promise<string | undefined>
+}
+
+/** No one in particular: a Limited Member who is no Person, so sees exactly the lists every Member reads, and no one's records. */
+const noOne: Viewer = { personId: '', role: 'limited', guardianOf: [] }
+
 /** A run has done what it may: the rest waits for the next one. */
 class RunOver extends Error {}
 
@@ -26,7 +45,7 @@ class RunOver extends Error {}
  * when it has, or no model answers, each `ask` throws, which ends that Member's work quietly; the next Member's still runs,
  * and what was not asked waits for the next run, as the hourly mail job does (CAP-25). Do what needs no model first.
  */
-export function createModelJobs({ db, visibility, models, jobs, log, now }: { db: Db; visibility: Visibility; models: Models; jobs: Jobs; log: (line: string) => void; now: () => number }) {
+export function createModelJobs({ db, visibility, models, jobs, log, now, secrets, outbound = null }: { db: Db; visibility: Visibility; models: Models; jobs: Jobs; log: (line: string) => void; now: () => number; secrets?: Secrets; outbound?: Outbound | null }) {
   const defined: Job[] = []
   const plain: [name: string, everyMs: number][] = []
   return {
@@ -40,6 +59,24 @@ export function createModelJobs({ db, visibility, models, jobs, log, now }: { db
         for (const member of await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).orderBy('personId').execute()) {
           await work(visibility.scoped<DB>(await viewerOf(db, member)))
         }
+      })
+    },
+    /**
+     * A job about the Almirah's public data, not any Member's, such as the daily market prices (HLD-11): every `everyMs`, once.
+     * When `work` says `more` (it stopped at its own limit), it runs again straight after.
+     */
+    almirah<DB>(name: string, everyMs: number, work: (run: AlmirahRun<DB>) => Promise<'more' | void>) {
+      plain.push([name, everyMs])
+      const run: AlmirahRun<DB> = {
+        shared: visibility.scoped<DB>(noOne),
+        get: outbound,
+        operatorKey: async (key) => {
+          if (!operatorKeys.includes(key)) throw new Error('Only an operator\'s key for a public data service may be read by an Almirah job.')
+          return secrets?.get(key, ALMIRAH)
+        },
+      }
+      jobs.define(name, async () => {
+        if ((await work(run)) === 'more') await jobs.enqueue(name, {})
       })
     },
     define<DB>(job: Job, work: (run: ModelRun<DB>) => Promise<void>) {

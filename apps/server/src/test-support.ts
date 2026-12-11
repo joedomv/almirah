@@ -20,6 +20,7 @@ import { addressOf, type Message } from './core/sources/capturing.ts'
 import { createFakeGoogle } from './core/sources/fake-google.ts'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createModels, type Provider } from './core/ai/models.ts'
+import type { Outbound } from './core/outbound.ts'
 
 /** A request's init, with its headers as a plain record so a test can read them back. */
 type Signed = RequestInit & { headers: Record<string, string> }
@@ -36,7 +37,7 @@ export const qrOf = (text: string): Promise<string> => QRCode.toString(text, { t
 export const SETUP_PASSWORD = 'made-up setup words'
 
 /** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL, `trustedProxy` TRUSTED_PROXY. */
-export async function startFresh({ now, clientDir, publicUrl, trustedProxy, googleFetch, providers }: { now?: () => number; clientDir?: string; publicUrl?: string; trustedProxy?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider> } = {}) {
+export async function startFresh({ now, clientDir, publicUrl, trustedProxy, googleFetch, providers, market }: { now?: () => number; clientDir?: string; publicUrl?: string; trustedProxy?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider>; market?: Outbound } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const masterKey = randomBytes(32)
@@ -55,17 +56,17 @@ export async function startFresh({ now, clientDir, publicUrl, trustedProxy, goog
   // The keys stay in memory in tests; this folder only stands where KEYS_DIR would be.
   const keysDir = mkdtempSync(join(tmpdir(), 'almirah-keys-'))
   const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: rcloneForTests ?? join(dataDir, 'no-rclone'), timeoutMs: 20_000, now: time, log })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, backups, clientDir, publicUrl, trustedProxy, googleFetch, setupPassword: SETUP_PASSWORD, now: time, log })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, backups, clientDir, publicUrl, trustedProxy, googleFetch, outbound: market ?? null, setupPassword: SETUP_PASSWORD, now: time, log })
   return { app, db, secrets, visibility, jobs, models, backups, dataDir, keysDir, masterKey, clock, logs }
 }
 
 /**
  * For tests: a set-up server, and `signedIn(init)`, which adds the first Member's session to a request. Its time is `clock.now`, or `now` when given.
  * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test. `publicUrl` is PUBLIC_URL.
- * `googleFetch` stands in for Google: pass a `createFakeGoogle()`'s `fetch`.
+ * `googleFetch` stands in for Google: pass a `createFakeGoogle()`'s `fetch`; `market` for the market data feeds: a `createFakeMarket()`'s `get`.
  */
-export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch, providers?: Record<string, Provider>) {
-  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch, providers })
+export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch, providers?: Record<string, Provider>, market?: Outbound) {
+  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch, providers, market })
   const { app } = fresh
   const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
   const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
@@ -97,6 +98,9 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
 /** A one-page PDF with made-up text, locked when asked (CAP-31). */
 export { madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
 export { inflatingPdf, madeUpPdf, type Cipher } from './core/documents/made-up-pdf.ts'
+
+/** Every market data host, faked with made-up files in each feed's layout: pass its `get` to `startSignedIn` (HLD-11). */
+export { createFakeMarket, type FakeMarket } from './areas/finance/prices/fake-market.ts'
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
 export { createFakeGoogle }

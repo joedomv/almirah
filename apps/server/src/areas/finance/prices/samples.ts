@@ -4,22 +4,6 @@
 
 const crlf = (lines: string[]) => lines.join('\r\n') + '\r\n'
 
-/** AMFI's NAVAll.txt: category and fund-house lines between the rows, CRLF, `N.A.` where a scheme has no NAV. */
-export const amfiLatest = crlf([
-  'Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date',
-  ' ',
-  'Open Ended Schemes(Equity Scheme - Flexi Cap Fund)',
-  ' ',
-  'Made-up Mutual Fund',
-  ' ',
-  '990001;INF9MU201CD3;-;Made-up Flexi Cap Fund;Direct Plan;Growth Option;101.2345;09-Dec-2026',
-  '990002;INF9MU301EF2;-;Made-up Liquid Fund;Direct Plan;Growth Option;2010.5000;09-Dec-2026',
-  '990003;INF9MU999AA1;INF9MU999AB9;Made-up Other Fund;Regular Plan;IDCW Option;12.3400;09-Dec-2026',
-  '990004;-;-;Made-up Closed Fund;Direct Plan;Growth Option;N.A.;09-Dec-2026',
-  '990005;INF9MU401GH1;-;Made-up Broken Row;Direct Plan;Growth',
-  ' ',
-])
-
 /** AMFI's NAV history report for one day: other columns in another order, blank lines between groups. */
 export const amfiDay = crlf([
   'Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date',
@@ -34,7 +18,7 @@ export const amfiDay = crlf([
   '990006;Made-up Garbled Fund;Direct Plan;GROWTH;INF9MU501JK7;;12,34;01-Jun-2026',
 ])
 
-const udiffHeader =
+export const udiffHeader =
   'TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4'
 
 /** NSE's UDiFF bhavcopy (inside its zip): one row per ISIN and series, the close in ClsPric. LF, as the real one. */

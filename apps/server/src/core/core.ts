@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono'
-import type { ModelJobs, ModelRun } from './ai/model-job.ts'
+import type { AlmirahRun, ModelJobs, ModelRun } from './ai/model-job.ts'
 import type { AskRegistry, Asking } from './ask/ask.ts'
 import type { Job } from './ai/models.ts'
 import type { Db } from './db/open.ts'
@@ -57,6 +57,14 @@ export interface Core {
    */
   memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>): void
   /**
+   * A job about the Almirah's public data, not any Member's (the daily market prices, HLD-11): every `everyMs`, once (first at
+   * the first tick after start). `work` reads and writes only the lists every Member sees alike, asks the internet only through
+   * `run.get` (null when the operator turned it off), and may read an operator's key. Returning `more` runs it again at once.
+   */
+  almirahJob<DB>(name: string, everyMs: number, work: (run: AlmirahRun<DB>) => Promise<'more' | void>): void
+  /** The day of the newest price, which Manage → Status shows (OPS-35): the Area that keeps prices says, reading only shared lists. */
+  latestPrices<DB>(read: (shared: AlmirahRun<DB>['shared']) => Promise<string | null>): void
+  /**
    * The Area's read-only Ask tools and the records "Ask about this" starts from (ASK-2, ASK-5, `core/ask/ask.ts`). A tool
    * reads only through the `scoped` it is given, and returns nothing a model must not see: no ids, full numbers or raw text.
    */
@@ -65,11 +73,16 @@ export interface Core {
   gettingStarted<DB>(step: Step<DB>): void
 }
 
+/** Where an Area that keeps prices says how Status reads the newest day (OPS-35). */
+export interface LatestPrices {
+  read?: (shared: any) => Promise<string | null>
+}
+
 /** The Almirah's time zone when `.env` sets no `TZ` (OPS-6). */
 export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [] }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[] }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [], prices = {} }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[]; prices?: LatestPrices }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
   const clock = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
@@ -100,6 +113,13 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
       if (!modelJobs) throw new Error('This core was made without jobs.')
       modelJobs.each(name, everyMs, work)
     },
+    almirahJob: (name, everyMs, work) => {
+      if (!modelJobs) throw new Error('This core was made without jobs.')
+      modelJobs.almirah(name, everyMs, work)
+    },
+    latestPrices: (read) => {
+      prices.read = read
+    },
     ask: (tools) => {
       if (!asking) throw new Error('This core was made without Ask.')
       asking.add(tools)
@@ -128,7 +148,7 @@ export type { TextItem } from './documents/pdf.ts'
 export type { Placed } from './documents/made-up-pdf.ts'
 export { settled, type ReviewTables } from './review/review.ts'
 export { answerOf, holdsSecret, masked } from './sources/hourly.ts'
-export type { ModelRun } from './ai/model-job.ts'
+export type { AlmirahRun, ModelRun, OperatorKey } from './ai/model-job.ts'
 export type { Asking, Link, Tool, ToolResult, ToolRun, About, Reader, Used } from './ask/ask.ts'
 export type { Step } from './onboarding/onboarding.ts'
 export type { Outbound, OutboundInit, Reply } from './outbound.ts'

@@ -1,6 +1,7 @@
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import type { IdentifierType, Tables } from '../schema/tables.ts'
+import { valuer } from '../prices/valuation.ts'
 import { casReaders, readCas, type Cas, type CasHolding } from './cas.ts'
 import { STATEMENT_CONFLICT, STATEMENT_HOLDER, STATEMENT_PRIVATE, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
 
@@ -138,7 +139,7 @@ async function setOf(write: Writer<Tables>, accountId: string, plan: Planned, so
  * takes the statement's label only when it has it, else its ISIN (#56 review finding 2); each Holding keeps its own
  * statement's label. #57 names Instruments from public data.
  */
-const SECURITY_NAME = /^[A-Za-z0-9][A-Za-z0-9 .,&()'/+-]{0,119}$/
+export const SECURITY_NAME = /^[A-Za-z0-9][A-Za-z0-9 .,&()'/+%-]{0,119}$/
 
 /** HLD-1: the Instrument with the Holding's ISIN, added the first time any statement names it. */
 async function instrumentOf(write: Writer<Tables>, holding: CasHolding) {
@@ -153,14 +154,16 @@ async function instrumentOf(write: Writer<Tables>, holding: CasHolding) {
 const CLASSES = ['equity', 'mutual_fund', 'bond', 'other'] as const
 
 /**
- * HLD-2, HLD-4, spec API: each Account's newest set of Holdings, on or before `on` when given, by asset class, each with
- * its statement's label and the value it states (HLD-30; prices are #57's). `persons` counts only their Accounts (APP-8).
+ * HLD-2, HLD-4, spec API: each Account's newest set of Holdings, on or before `on` when given, by asset class. Each Holding is
+ * valued on that day (or today) at its feed's price and that day's rate, in the Home currency (HLD-16), tagged when its price
+ * is not current, when it is valued from its statement, or not at all (HLD-13, HLD-30); named as its feed names it, else
+ * by its statement's label. `persons` counts only their Accounts (APP-8).
  */
-export async function holdingsOf(scoped: Scoped<Tables>, { on, persons }: { on?: string | undefined; persons?: string[] | undefined }) {
+export async function holdingsOf(scoped: Scoped<Tables>, { on, persons }: { on?: string | undefined; persons?: string[] | undefined }, today: string, home: string) {
   const sets = await scoped
     .selectFrom('holding_set')
     .innerJoin('account', 'account.id', 'holding_set.account_id')
-    .select(['holding_set.id', 'holding_set.account_id'])
+    .select(['holding_set.id', 'holding_set.account_id', 'holding_set.on_date'])
     .where('account.proposed_for', 'is', null)
     .$if(on !== undefined, (q) => q.where('holding_set.on_date', '<=', on!))
     .$if(persons !== undefined, (q) => q.where('account.owner_id', 'in', persons!.length ? persons! : ['']))
@@ -168,23 +171,28 @@ export async function holdingsOf(scoped: Scoped<Tables>, { on, persons }: { on?:
     .orderBy('holding_set.id')
     .execute()
   // Each Account's newest set: the last of its, oldest first.
-  const newest = [...new Map(sets.map((set) => [set.account_id, set.id])).values()]
+  const newest = [...new Map(sets.map((set) => [set.account_id, set])).values()]
+  const day = on ?? today
+  const value = await valuer(scoped, newest.map((set) => set.account_id), day, today, home)
+  const values = new Map(newest.flatMap((set) => [...value.holdings(set.id, set.on_date, day)]))
   const rows = newest.length
     ? await scoped
         .selectFrom('holding')
         .innerJoin('holding_set', 'holding_set.id', 'holding.set_id')
         .innerJoin('account', 'account.id', 'holding_set.account_id')
         .innerJoin('instrument', 'instrument.id', 'holding.instrument_id')
-        .select(['holding.id', 'holding.label', 'instrument.isin', 'instrument.asset_class', 'instrument.currency', 'holding.units', 'holding.folio', 'account.name as account', 'holding_set.on_date', 'holding.value_minor', 'holding.invested_minor'])
-        .where('holding.set_id', 'in', newest)
+        .select(['holding.id', 'holding.label', 'instrument.name as public_name', 'instrument.named_from', 'instrument.isin', 'instrument.asset_class', 'instrument.currency', 'holding.units', 'holding.folio', 'account.name as account', 'holding_set.on_date', 'holding.value_minor', 'holding.invested_minor'])
+        .where('holding.set_id', 'in', newest.map((set) => set.id))
         .execute()
     : []
   const groups = CLASSES.map((assetClass) => {
     const holdings = rows
       .filter((row) => row.asset_class === assetClass)
-      .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }) || a.account.localeCompare(b.account) || (a.folio ?? '').localeCompare(b.folio ?? ''))
-      .map((row) => ({ id: row.id, name: row.label, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor: row.value_minor, investedMinor: row.invested_minor, currency: row.currency }))
+      .map((row) => ({ row, name: row.named_from ? row.public_name : row.label, ...values.get(row.id)! }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.row.account.localeCompare(b.row.account) || (a.row.folio ?? '').localeCompare(b.row.folio ?? ''))
+      .map(({ row, name, valueMinor, valuedOn, tag }) => ({ id: row.id, name, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor, valuedOn, tag, statementValueMinor: row.value_minor, investedMinor: row.invested_minor, currency: row.currency }))
     return { assetClass, valueMinor: holdings.reduce((sum, holding) => sum + (holding.valueMinor ?? 0), 0), holdings }
   }).filter((group) => group.holdings.length > 0)
-  return { onDate: on ?? null, groups, asVisibleToYou: await scoped.hidesAny('account') }
+  const tagged = (tag: string) => groups.reduce((sum, group) => sum + group.holdings.filter((holding) => holding.tag === tag).length, 0)
+  return { onDate: on ?? null, currency: home, groups, stale: tagged('no-current-price'), unvalued: tagged('not-valued'), asVisibleToYou: await scoped.hidesAny('account') }
 }

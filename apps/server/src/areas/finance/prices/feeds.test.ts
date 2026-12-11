@@ -1,15 +1,15 @@
-import { deflateRawSync } from 'node:zlib'
 import { expect, test } from 'vitest'
 import type { Outbound, OutboundInit } from '../../../core/core.ts'
 import { amfi } from './amfi.ts'
 import { bse } from './bse.ts'
 import { ecb } from './ecb.ts'
 import { fbil } from './fbil.ts'
+import { zipOf } from './fake-market.ts'
 import { FeedFailed } from './feeds.ts'
 import { nps } from './nps.ts'
 import { nse } from './nse.ts'
 import { rbi } from './rbi.ts'
-import { amfiDay, amfiLatest, bseDay, bseNoFile, ecbRates, fbilRates, npsLatest, nseDay, rbiForm, rbiRates, tiingoPrices } from './samples.ts'
+import { amfiDay, bseDay, bseNoFile, ecbRates, fbilRates, npsLatest, nseDay, rbiForm, rbiRates, tiingoPrices } from './samples.ts'
 import { tiingo } from './tiingo.ts'
 
 /** A made-up internet: what each URL answers, and every request asked. */
@@ -24,48 +24,6 @@ function internet(answers: Record<string, string | Buffer | number>) {
   }
   return { get, asked }
 }
-
-/** A zip holding one deflated file, as NSE sends its bhavcopy. */
-function zipOf(name: string, text: string) {
-  const data = Buffer.from(text)
-  const packed = deflateRawSync(data)
-  const file = Buffer.from(name)
-  const local = Buffer.alloc(30)
-  local.writeUInt32LE(0x04034b50, 0)
-  local.writeUInt16LE(20, 4)
-  local.writeUInt16LE(8, 8)
-  local.writeUInt32LE(packed.length, 18)
-  local.writeUInt32LE(data.length, 22)
-  local.writeUInt16LE(file.length, 26)
-  const central = Buffer.alloc(46)
-  central.writeUInt32LE(0x02014b50, 0)
-  central.writeUInt16LE(20, 6)
-  central.writeUInt16LE(8, 10)
-  central.writeUInt32LE(packed.length, 20)
-  central.writeUInt32LE(data.length, 24)
-  central.writeUInt16LE(file.length, 28)
-  const centralAt = local.length + file.length + packed.length
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(1, 8)
-  end.writeUInt16LE(1, 10)
-  end.writeUInt32LE(central.length + file.length, 12)
-  end.writeUInt32LE(centralAt, 16)
-  return Buffer.concat([local, file, packed, central, file, end])
-}
-
-test('AMFI: the latest NAV of every scheme by each of its ISINs, with its public name; a row without a NAV is skipped and counted (HLD-11)', async () => {
-  const web = internet({ 'https://portal.amfiindia.com/spages/NAVAll.txt': amfiLatest })
-  expect(await amfi.latest!(web.get)).toEqual({
-    rows: [
-      { key: 'INF9MU201CD3', day: '2026-12-09', price: '101.2345', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth Option' },
-      { key: 'INF9MU301EF2', day: '2026-12-09', price: '2010.5000', name: 'Made-up Liquid Fund - Direct Plan - Growth Option' },
-      { key: 'INF9MU999AA1', day: '2026-12-09', price: '12.3400', name: 'Made-up Other Fund - Regular Plan - IDCW Option' },
-      { key: 'INF9MU999AB9', day: '2026-12-09', price: '12.3400', name: 'Made-up Other Fund - Regular Plan - IDCW Option' },
-    ],
-    skipped: 2,
-  })
-})
 
 test('AMFI: one past day from the history report, whose columns are in another order; a day with no NAVs has no file (HLD-33)', async () => {
   const day = 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=01-Jun-2026&todt=01-Jun-2026'
@@ -200,9 +158,10 @@ test('ECB: INR per USD worked out exactly from the euro rates of the last 90 day
 })
 
 test('a feed that answers with an error or with something that is not its file fails, without a crash', async () => {
-  const web = internet({ 'https://portal.amfiindia.com/spages/NAVAll.txt': 503, 'https://npstrust.org.in/nav-report-excel': '<html>made-up portal page</html>' })
-  await expect(amfi.latest!(web.get)).rejects.toBeInstanceOf(FeedFailed)
+  const day = 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=01-Jun-2026&todt=01-Jun-2026'
+  const web = internet({ [day]: 503, 'https://npstrust.org.in/nav-report-excel': '<html>made-up portal page</html>' })
+  await expect(amfi.day!(web.get, '2026-06-01')).rejects.toBeInstanceOf(FeedFailed)
   await expect(nps.latest!(web.get)).rejects.toBeInstanceOf(FeedFailed)
-  const garbage = internet({ 'https://portal.amfiindia.com/spages/NAVAll.txt': amfiLatest.split('\r\n')[0] + '\r\n' + ';;;;;;;\r\n'.repeat(50_000) })
-  expect((await amfi.latest!(garbage.get)).skipped).toBe(50_000)
+  const garbage = internet({ [day]: amfiDay.split('\r\n')[0] + '\r\n' + ';;;;;;;\r\n'.repeat(50_000) + amfiDay.split('\r\n')[7] + '\r\n' })
+  expect((await amfi.day!(garbage.get, '2026-06-01'))?.skipped).toBe(50_000)
 })

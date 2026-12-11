@@ -1,6 +1,7 @@
 import type { Generated } from 'kysely'
 import type { DocumentTables, ReviewTables } from '../../../core/core.ts'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
+import type { FeedName } from '../prices/feeds.ts'
 import type { AssetClass } from '../statements/cas.ts'
 
 // TXN-2
@@ -102,7 +103,37 @@ export interface FinanceTables {
   /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `waiting`: for the Categorise job's model, `any` or a `local` one only. */
   payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; waiting: 'any' | 'local' | null }
   /** HLD-1: a stock, an ETF, a mutual fund scheme or a bond, by its ISIN (or ticker and exchange). Not family data. */
-  instrument: { id: string; isin: string | null; ticker: string | null; exchange: string | null; name: string; asset_class: AssetClass; currency: string }
+  instrument: {
+    id: string
+    isin: string | null
+    ticker: string | null
+    exchange: string | null
+    name: string
+    asset_class: AssetClass
+    currency: string
+    /** The feed that prices it, once one has listed it (HLD-11). */
+    feed: Generated<FeedName | null>
+    /** The earliest day any Holding of it is dated, which its prices are fetched back to (HLD-33); and how far back they go. */
+    wanted_from: Generated<string | null>
+    priced_from: Generated<string | null>
+    /** The feed whose public name it has; null while it has a statement's label (#56). */
+    named_from: Generated<FeedName | null>
+  }
+  /** HLD-12: a held Instrument's price on a day, an exact decimal, from the feed that prices it. Not family data. */
+  price: { id: string; instrument_id: string; on_date: string; price: string; source: FeedName }
+  /** HLD-11, HLD-15: INR for one unit of `currency` on a day, an exact decimal, and the feed it came from. */
+  fx_rate: { id: string; currency: string; on_date: string; rate: string; source: FeedName }
+  /** HLD-13: a day a feed published a file (`open` 1), or a weekday it has none (0, a holiday). */
+  price_day: { id: string; feed: FeedName; on_date: string; open: number }
+  /** HLD-31: a feed's fetches: the newest day it covers, the day it was last asked, since when it fails, the rows it skipped. */
+  price_feed: { id: string; feed: FeedName; newest_day: string | null; checked_on: string | null; failing_since: string | null; skipped: Generated<number> }
+  /**
+   * HLD-22: what an Account adds to net worth on a day, in the Home currency (a debt below zero), worked out from that day's
+   * facts, prices and rates; and how many of its Holdings had no current price, were valued from a statement, or not at all.
+   */
+  account_value: { id: string; account_id: string; on_date: string; value_minor: number; stale: number; from_statement: number; unvalued: number }
+  /** HLD-32: an Account whose stored values are worked out again from `from_date` on. Written by triggers (migration 0033). */
+  value_due: { id: string; account_id: string; from_date: string }
   /**
    * HLD-4: one statement's Holdings in one Account on one day, with the value it states; the Balance snapshot it wrote, the
    * Document it came from, the depository's statement id and the file's hash (#56 review findings 3, 7, 9).
@@ -217,6 +248,15 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // Seen exactly as the Account it is in (spec, Data).
   holding_set: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 18_517_500, content_hash: 'made-up content hash' } },
   holding: { inherits: 'holding_set', via: 'set_id', example: { label: 'MADE-UP INDUSTRIES LIMITED', units: '150.000', value_minor: 18_517_500 } },
+  // HLD-11, spec Data: prices, rates and the feeds' days are public market data, not family data: every Member reads them.
+  // Only the market job writes them. A price is shown only through the Holdings a Viewer sees.
+  price: { owner: null, everyMember: true, example: { on_date: '2026-01-01', price: '1234.50', source: 'nse' } },
+  fx_rate: { owner: null, everyMember: true, example: { currency: 'USD', on_date: '2026-01-01', rate: '88.1234', source: 'rbi' } },
+  price_day: { owner: null, everyMember: true, example: { feed: 'nse', on_date: '2026-01-01', open: 1 } },
+  price_feed: { owner: null, everyMember: true, example: { feed: 'nse', newest_day: '2026-01-01' } },
+  // HLD-22, HLD-34: derived from the Account, so seen exactly as it is: a Private Account's values reach nobody else.
+  account_value: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 987_654, stale: 0, from_statement: 0, unvalued: 0 } },
+  value_due: { inherits: 'account', via: 'account_id', example: { from_date: '2026-01-01' } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

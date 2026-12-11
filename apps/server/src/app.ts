@@ -2,7 +2,8 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { sql } from 'kysely'
 import * as finance from './areas/finance/register.ts'
-import { ALMIRAH_TIME_ZONE, createCore } from './core/core.ts'
+import { ALMIRAH_TIME_ZONE, createCore, type LatestPrices } from './core/core.ts'
+import type { Outbound } from './core/outbound.ts'
 import { createDocuments, documentsRoutes, documentTables } from './core/documents/documents.ts'
 import { migrations as coreMigrations } from './core/db/migrations/index.ts'
 import type { Db } from './core/db/open.ts'
@@ -65,9 +66,11 @@ export interface AppOptions {
   models?: Models
   /** Whether a newer release exists (OPS-30). Left out, checks are off and GitHub is never contacted. */
   release?: (version: string) => Promise<Release>
+  /** The server's requests for public market data (HLD-11), or null: `MARKET_DATA=off`. Left out, none are made. */
+  outbound?: Outbound | null
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, trustedProxy, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), release = releaseOff, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, trustedProxy, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, models = createModels({ db, secrets }), release = releaseOff, outbound = null, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const trusted = trustedProxies(trustedProxy)
   const auth = await createAuth(db, secrets, now, publicUrl)
@@ -76,12 +79,14 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   const capturing = createCapturing()
   // A Document's file that is missing or damaged is fetched back from a backup target (OPS-21).
   const documents = createDocuments({ dir: documentsDir, secrets, recover: backups.fetch })
-  const modelJobs = createModelJobs({ db, visibility, models, jobs, log, now })
+  const modelJobs = createModelJobs({ db, visibility, models, jobs, log, now, secrets, outbound })
   // The tools Areas give Ask (ASK-5).
   const asking = createAskRegistry()
   // The Areas' steps on the "Get started" card (APP-24).
   const steps: Step<any>[] = []
-  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs, asking, steps })
+  // The day of the newest price, as the Area that keeps prices reads it (OPS-35).
+  const prices: LatestPrices = {}
+  const core = createCore({ db, auth, visibility, now, capturing, documents, timeZone, modelJobs, asking, steps, prices })
   core.declare(peopleTables)
   core.declare(sourcesTables)
   core.declare(discoveryTables)
@@ -132,7 +137,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
     .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
-    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: noPricesYet, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
+    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: async () => (prices.read ? prices.read(visibility.scoped({ personId: '', role: 'limited', guardianOf: [] })) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 
@@ -143,9 +148,6 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   }
   return app
 }
-
-/** The day of the newest price (OPS-35). shortcut: prices are not built yet; #57 replaces this with Finance's own. */
-const noPricesYet = async (): Promise<string | null> => null
 
 /** The origin of PUBLIC_URL. Anything but an http or https address stops the start. */
 function originOf(publicUrl: string): string {

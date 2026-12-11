@@ -360,6 +360,115 @@ const m0030: Migration = {
   },
 }
 
+
+/**
+ * An upsert into `value_due` for a trigger: the Accounts `select` names (its columns: the Account twice, as id and Account, and
+ * the day) are due again from that day, or from an earlier one already noted (HLD-32). The select needs a WHERE, so
+ * SQLite reads the upsert as one.
+ */
+const due = (select: string) => `insert into value_due (id, account_id, from_date) ${select} on conflict (account_id) do update set from_date = min(from_date, excluded.from_date);`
+/** The Accounts holding, in any set, an Instrument `where` names, due from `day`. */
+const holding = (where: string, day: string) =>
+  due(`select distinct holding_set.account_id, holding_set.account_id, ${day} from holding_set join holding on holding.set_id = holding_set.id join instrument on instrument.id = holding.instrument_id where ${where}`)
+
+const m0033: Migration = {
+  // Prices, rates and what each Account is worth each day (HLD-11 to HLD-16, HLD-22, HLD-32 to HLD-34).
+  up: async (db: Kysely<unknown>) => {
+    // HLD-12: a held Instrument's price on a day, from the feed that prices it. Not family data.
+    await sql`create table price (
+      id text not null primary key,
+      instrument_id text not null references instrument (id),
+      on_date text not null,
+      price text not null,
+      source text not null,
+      unique (instrument_id, on_date)
+    )`.execute(db)
+    // HLD-11: INR for one unit of a currency on a day.
+    await sql`create table fx_rate (
+      id text not null primary key,
+      currency text not null,
+      on_date text not null,
+      rate text not null,
+      source text not null,
+      unique (currency, on_date)
+    )`.execute(db)
+    // HLD-13: the days each feed published a file (open), and the weekdays it has none (a holiday).
+    await sql`create table price_day (
+      id text not null primary key,
+      feed text not null,
+      on_date text not null,
+      open integer not null check (open in (0, 1)),
+      unique (feed, on_date)
+    )`.execute(db)
+    // HLD-31: each feed's fetches: the newest day it covers, the day it was last asked, and since when it fails.
+    await sql`create table price_feed (
+      id text not null primary key,
+      feed text not null unique,
+      newest_day text,
+      checked_on text,
+      failing_since text,
+      skipped integer not null default 0
+    )`.execute(db)
+    // Which feed prices it; the earliest day it is held (HLD-33) and the earliest its prices go back to; the feed naming it.
+    for (const column of ['feed', 'wanted_from', 'priced_from', 'named_from']) await sql.raw(`alter table instrument add column ${column} text`).execute(db)
+    // HLD-22: what an Account adds to net worth on a day, in the Home currency (a debt below zero), and how many of its
+    // Holdings that day had no current price, were valued from their statement, or could not be valued.
+    await sql`create table account_value (
+      id text not null primary key,
+      account_id text not null references account (id) on delete cascade,
+      on_date text not null,
+      value_minor integer not null,
+      stale integer not null default 0,
+      from_statement integer not null default 0,
+      unvalued integer not null default 0,
+      unique (account_id, on_date)
+    )`.execute(db)
+    // HLD-32: an Account whose stored values are to be worked out again from a day on; written by the triggers below.
+    await sql`create table value_due (
+      id text not null primary key,
+      account_id text not null unique references account (id) on delete cascade,
+      from_date text not null
+    )`.execute(db)
+
+    // "History follows the facts" (ADR 0003): anything dated that an Account's value is built from, added, changed or
+    // removed, by any route or job, makes the Account due from that day. Triggers, so no way of writing a fact misses one.
+    const set = (row: 'new' | 'old') => due(`select account_id, account_id, on_date from holding_set where id = ${row}.set_id`)
+    const own = (row: 'new' | 'old') => due(`select ${row}.account_id, ${row}.account_id, ${row}.on_date where true`)
+    const overdraft = (row: 'new' | 'old') => due(`select id, id, ${row}.on_date from account where id = ${row}.account_id and kind = 'overdraft_loan'`)
+    const triggers: [name: string, on: string, body: string][] = [
+      ['set_in', 'after insert on holding_set', own('new')],
+      ['set_out', 'after delete on holding_set', own('old')],
+      ['set_moved', 'after update of account_id, on_date on holding_set', own('old') + own('new')],
+      ['holding_in', 'after insert on holding', set('new')],
+      ['holding_out', 'after delete on holding', set('old')],
+      ['holding_changed', 'after update on holding', set('old') + set('new')],
+      ['snapshot_in', 'after insert on balance_snapshot', own('new')],
+      ['snapshot_out', 'after delete on balance_snapshot', own('old')],
+      ['snapshot_changed', 'after update of account_id, on_date, amount_minor on balance_snapshot', own('old') + own('new')],
+      // An Overdraft loan is valued from its Transactions (HLD-18).
+      ['transaction_in', 'after insert on "transaction"', overdraft('new')],
+      ['transaction_out', 'after delete on "transaction"', overdraft('old')],
+      ['transaction_changed', 'after update of account_id, on_date, amount_minor, direction on "transaction"', overdraft('old') + overdraft('new')],
+      ['account_changed', 'after update of kind, currency on account', due(`select new.id, new.id, '0000-01-01' where true`)],
+      // A price, a rate or a feed's day that arrives late changes the days from its own on (HLD-13, HLD-32).
+      ['price_in', 'after insert on price', holding('instrument.id = new.instrument_id', 'new.on_date')],
+      ['price_changed', 'after update of price on price', holding('instrument.id = new.instrument_id', 'new.on_date')],
+      ['feed_day_in', 'after insert on price_day', holding('instrument.feed = new.feed', 'new.on_date')],
+      ['rate_in', 'after insert on fx_rate', holding('instrument.currency = new.currency', 'new.on_date') + due('select id, id, new.on_date from account where currency = new.currency')],
+      ['rate_changed', 'after update of rate on fx_rate', holding('instrument.currency = new.currency', 'new.on_date') + due('select id, id, new.on_date from account where currency = new.currency')],
+    ]
+    for (const [name, on, body] of triggers) await sql.raw(`create trigger value_due_${name} ${on} begin ${body} end`).execute(db)
+    // HLD-33: the earliest day each Instrument is held, which its price history is fetched back to.
+    await sql`create trigger instrument_held_from after insert on holding begin
+      update instrument set wanted_from = min(coalesce(wanted_from, (select on_date from holding_set where id = new.set_id)), (select on_date from holding_set where id = new.set_id))
+      where id = new.instrument_id;
+    end`.execute(db)
+    // What was there before: every Account worked out from its first fact, every Instrument wanted from its first day held.
+    await sql`insert into value_due (id, account_id, from_date) select id, id, '0000-01-01' from account`.execute(db)
+    await sql`update instrument set wanted_from = (select min(holding_set.on_date) from holding join holding_set on holding_set.id = holding.set_id where holding.instrument_id = instrument.id)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -371,4 +480,5 @@ export const migrations: Record<string, Migration> = {
   '0024_finance_bills': m0024,
   '0030_finance_holdings': m0030,
   '0031_finance_statements': m0031,
+  '0033_finance_prices': m0033,
 }

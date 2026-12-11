@@ -612,7 +612,7 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const { on, persons } = c.req.valid('query')
-        return c.json(await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }), 200)
+        return c.json(await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }, core.today(), await core.homeCurrency()), 200)
       },
     )
     // HLD-10, #56 review findings 1, 3, 7, 11: the Owner's decision on a statement's Review item: place it anyway, or read it again.

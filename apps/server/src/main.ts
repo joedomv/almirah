@@ -11,6 +11,7 @@ import { loadMasterKey } from './core/secrets/master-key.ts'
 import { createSecrets } from './core/secrets/secrets.ts'
 import { createModels } from './core/ai/models.ts'
 import { releaseFrom } from './core/status/status.ts'
+import { outbound } from './core/outbound.ts'
 
 /** How long a stopping server waits for its work: under compose's `stop_grace_period` (30 s), after which Docker kills it. */
 const STOP_WAIT_MS = Number(process.env.STOP_WAIT_MS ?? 25_000)
@@ -66,7 +67,9 @@ try {
   const timeZone = process.env.TZ || undefined
   // rclone is in the image (ADR 0001); RCLONE names another binary.
   const backups = (running.backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log }))
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, release: releaseFrom(process.env.RELEASE_CHECK, { db, fetch, now: Date.now }), clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, trustedProxy: process.env.TRUSTED_PROXY || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
+  // MARKET_DATA=off: the daily market data requests (HLD-11) are never made; the README lists every host they go to.
+  const market = process.env.MARKET_DATA === 'off' ? null : outbound(fetch)
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), jobs, models, backups, outbound: market, release: releaseFrom(process.env.RELEASE_CHECK, { db, fetch, now: Date.now }), clientDir: process.env.CLIENT_DIR, publicUrl: process.env.PUBLIC_URL || undefined, trustedProxy: process.env.TRUSTED_PROXY || undefined, setupPassword: process.env.SETUP_PASSWORD || undefined, timeZone })
   running.server = serve({ fetch: app.fetch, port })
   jobs.start()
   console.log(`Almirah ${pkg.version} is listening on port ${port}`)
