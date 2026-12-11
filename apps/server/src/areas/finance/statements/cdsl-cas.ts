@@ -162,6 +162,8 @@ const DEMAT_TXN = { particulars: [215, 300] as [number, number], date: [300, 360
 /** Fund transactions (HLD-6): Date, Transaction Description, Amount, NAV, Price, Units, Stamp Duty, and two columns never seen used. */
 const FUND_TXN = { date: [0, 75] as [number, number], description: [75, 195] as [number, number], amount: [195, 260] as [number, number], price: [320, 380] as [number, number], units: [380, 440] as [number, number], stamp: [440, 500] as [number, number] }
 
+const ROW_UNREAD = 'A transaction row could not be read whole.'
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const periodDay = (day: string, month: string, year: string) => dayOf(`${day}-${String(MONTHS.indexOf(month) + 1).padStart(2, '0')}-${year}`)
 
@@ -184,6 +186,12 @@ function read(pages: TextItem[][]): Cas {
   let fund: { isin: string; balance?: bigint; transactions: CasTransaction[] } | undefined
   const funds: { isin: string; closing: bigint; transactions: CasTransaction[] }[] = []
 
+  /** A transaction's day, which must be in the statement's period (review finding 4). */
+  const inPeriod = (day: string | null) => {
+    if (day && (!period || day < period.from || day > period.to)) throw new Unread('A transaction is dated outside the statement\'s period.')
+    return day
+  }
+
   const dematRows = () => {
     const account = pending.at(-1)
     if (!account) throw new Unread('A demat account\'s transactions name no account.')
@@ -195,8 +203,10 @@ function read(pages: TextItem[][]): Cas {
       const date = line.items.find((item) => item.x >= DEMAT_TXN.date[0] && item.x < DEMAT_TXN.date[1] && DAY.test(item.text.trim()))
       const particulars = line.items.filter((item) => item.x >= DEMAT_TXN.particulars[0] && item.x < DEMAT_TXN.particulars[1]).map((item) => item.text.trim()).join(' ')
       if (particulars) words.push({ y: line.y, text: particulars })
+      // A line with movement figures and no day it can read is a row read wrongly, never one left out (review finding 4).
+      if (!date && line.items.some((item) => item.x >= DEMAT_TXN.opening[0] && FIGURE_OR_BRACKETED.test(item.text.trim()))) throw new Unread(ROW_UNREAD)
       if (!date) continue
-      const day = dayOf(date.text.trim())
+      const day = inPeriod(dayOf(date.text.trim()))
       const isin = line.items.find((item) => item.x < 95 && ISIN_START.test(item.text.trim()))?.text.trim() ?? state.last
       if (!day || !isin || !isinValid(isin)) throw new Unread('A demat transaction could not be read whole.')
       const opening = cell(line, DEMAT_TXN.opening)
@@ -248,8 +258,9 @@ function read(pages: TextItem[][]): Cas {
       const date = line.items.find((item) => item.x < FUND_TXN.date[1] && DAY.test(item.text.trim()))
       const description = line.items.filter((item) => item.x >= FUND_TXN.description[0] && item.x < FUND_TXN.description[1]).map((item) => item.text.trim()).join(' ')
       if (description) words.push({ y: line.y, text: description })
+      if (!date && line.items.some((item) => item.x >= FUND_TXN.amount[0] && item.x < FUND_TXN.stamp[1] && FIGURE_OR_BRACKETED.test(item.text.trim()))) throw new Unread(ROW_UNREAD)
       if (!date) continue
-      const day = dayOf(date.text.trim())
+      const day = inPeriod(dayOf(date.text.trim()))
       if (!day || !fund || fund.balance === undefined) throw new Unread('A fund transaction could not be read whole.')
       const unitsText = cell(line, FUND_TXN.units)
       const units = exactUnits(unitsText)

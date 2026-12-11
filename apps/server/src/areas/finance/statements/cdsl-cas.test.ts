@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
 import { paise, readCas } from './cas.ts'
 import { cdslCas } from './cdsl-cas.ts'
-import { cdslCasPages, cdslCasPagesWithExpenseRatios, cdslCasRead } from './cdsl-cas.fixture.ts'
+import { cdslCasPages, cdslCasPagesWithExpenseRatios, cdslCasRead, inMonth, liquidRedeemed, withoutTransactions } from './cdsl-cas.fixture.ts'
 
 /** The fixture with one piece of text changed. */
 const changed = (from: string, to: string): TextItem[][] => cdslCasPages.map((page) => page.map((item) => (item.text === from ? { ...item, text: to } : item)))
@@ -115,4 +115,25 @@ test('a redemption is read as units sold, whichever way the CAS marks it', () =>
 
 test('the folios table with expense ratios and commission, as CDSL printed it in some months, gives the same Holdings', () => {
   expect(cdslCas.read(cdslCasPagesWithExpenseRatios)).toEqual({ read: cdslCasRead })
+})
+
+test('a movement row without a day it can read is not left out: the CAS is not read (review finding 4)', () => {
+  expect(cdslCas.read(changed('21-10-2026', '21-1O-2026'))).toEqual({ unread: 'A transaction row could not be read whole.' })
+  expect(cdslCas.read(changed('05-10-2026', '5 Oct'))).toEqual({ unread: 'A transaction row could not be read whole.' })
+})
+
+test('a transaction dated outside the statement\'s period is not read (review finding 4)', () => {
+  expect(cdslCas.read(changed('14-10-2026', '14-09-2026'))).toEqual({ unread: 'A transaction is dated outside the statement\'s period.' })
+  expect(cdslCas.read(changed('05-10-2026', '05-11-2026'))).toEqual({ unread: 'A transaction is dated outside the statement\'s period.' })
+})
+
+test('a fund redeemed whole is read: its sale has no folio here, for placing to find from what was held before (review finding 6)', () => {
+  expect(cdslCas.read(liquidRedeemed(cdslCasPages))).toMatchObject({
+    read: { folios: { holdings: [{ isin: 'INF9MU201CD3' }], transactions: [{ isin: 'INF9MU301EF2', kind: 'sell', units: '12.345', amountMinor: 2_469_000 }] } },
+  })
+})
+
+test('the same CAS in another month, and with no transactions, are read too (fixtures for placing)', () => {
+  expect(cdslCas.read(inMonth(cdslCasPages, '11', '30', 'Nov', 'AB00000002'))).toMatchObject({ read: { from: '2026-11-01', to: '2026-11-30', casId: 'AB00000002' } })
+  expect(cdslCas.read(withoutTransactions(cdslCasPages))).toMatchObject({ read: { demat: [{ transactions: [] }, { transactions: [] }], folios: { transactions: [] } } })
 })

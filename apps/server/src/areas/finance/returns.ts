@@ -20,18 +20,22 @@ export interface Movement {
   minor: number | null
 }
 
+/** A figure, or why it is not shown, in words fit to show (HLD-17): never a number standing in for "not known". */
+export type Stated<T> = T | { not: string }
+
 export interface Returns {
-  /** What the units still held cost, as far as it is known; null when the Transactions cannot be squared with what is held. */
-  costMinor: number | null
-  /** Units still held whose cost is not known, as an exact decimal; null when none. */
-  unknownUnits: string | null
+  /** What the units still held cost, as far as it is known, and how many of them have no known cost (null: none). */
+  cost: Stated<{ minor: number; unknownUnits: string | null }>
   /** Value less cost, only when every unit's cost is known. */
-  gainMinor: number | null
-  /** The annual rate (0.1 is 10%), only when every flow is known and the solver finds one. */
-  xirr: number | null
+  gain: Stated<{ minor: number }>
+  /** The annual rate (0.1 is 10%), only when every flow is known and one rate alone fits. */
+  xirr: Stated<{ rate: number }>
+  /** The units held before the first Transaction, which a Member may give one cost for, and the day they must be dated before (null: no Transaction yet). */
+  opening: { units: string; before: string | null } | null
 }
 
-const SCALE = 8
+// Units as integers at this many places: more than any statement or email prints (review finding 12).
+const SCALE = 30
 
 /** An exact decimal as an integer at SCALE places; units finer than that are refused. */
 export function scaled(text: string): bigint {
@@ -58,33 +62,34 @@ const LOWEST = -0.9999
 const HIGHEST = 100
 
 /**
- * The XIRR of dated flows (365-day years), by bisection between fixed bounds, so it always ends; null ("cannot be computed")
- * for flows all on one day, flows of one sign, or no rate within the bounds.
+ * The XIRR of dated flows (365-day years). Flows on one day are one flow. One rate alone fits only when, in time order, the
+ * flows change sign once (Descartes' rule of signs, which holds for these sums of powers): otherwise none is said. Found by
+ * bisection between fixed bounds, so it always ends.
  */
-export function xirr(flows: readonly Flow[]): number | null {
-  if (!flows.length) return null
-  const first = flows.reduce((min, flow) => (flow.day < min ? flow.day : min), flows[0]!.day)
-  const timed = flows.map((flow) => ({ t: yearsBetween(first, flow.day), minor: flow.minor }))
-  if (timed.every((flow) => flow.t === 0)) return null
-  if (!timed.some((flow) => flow.minor < 0) || !timed.some((flow) => flow.minor > 0)) return null
-  const npv = (rate: number) => timed.reduce((sum, flow) => sum + flow.minor / (1 + rate) ** flow.t, 0)
+export function xirr(flows: readonly Flow[]): Stated<{ rate: number }> {
+  const byDay = new Map<string, number>()
+  for (const flow of flows) byDay.set(flow.day, (byDay.get(flow.day) ?? 0) + flow.minor)
+  const days = [...byDay].filter(([, minor]) => minor !== 0).sort(([a], [b]) => a.localeCompare(b))
+  if (days.length < 2) return { not: 'All its money moved on one day, so there is no rate to work out.' }
+  const signs = days.map(([, minor]) => Math.sign(minor))
+  const changes = signs.slice(1).filter((sign, i) => sign !== signs[i]).length
+  if (changes === 0) return { not: 'Money only went one way, so there is no rate to work out.' }
+  if (changes > 1) return { not: 'Money went in and out more than once, so more than one rate can fit; none is shown.' }
+  const timed = days.map(([day, minor]) => ({ t: yearsBetween(days[0]![0], day), minor }))
+  const npv = (r: number) => timed.reduce((sum, flow) => sum + flow.minor / (1 + r) ** flow.t, 0)
   let [low, high] = [LOWEST, HIGHEST]
-  let [atLow, atHigh] = [npv(low), npv(high)]
-  if (!Number.isFinite(atLow) || !Number.isFinite(atHigh) || Math.sign(atLow) === Math.sign(atHigh)) return null
+  let atLow = npv(low)
+  const atHigh = npv(high)
+  if (!Number.isFinite(atLow) || !Number.isFinite(atHigh) || Math.sign(atLow) === Math.sign(atHigh)) return { not: 'Its rate is past a total loss or a hundredfold gain a year, so it is not shown.' }
   for (let i = 0; i < 200 && high - low > 1e-12; i++) {
     const mid = (low + high) / 2
     const atMid = npv(mid)
     if (Math.sign(atMid) === Math.sign(atLow)) [low, atLow] = [mid, atMid]
-    else [high, atHigh] = [mid, atMid]
+    else high = mid
   }
-  return (low + high) / 2
+  return { rate: (low + high) / 2 }
 }
 
-/**
- * HLD-17: cost basis and return of `held` units worth `valueMinor` today, from the Instrument's Movements in one Account.
- * Units sold or moved out are taken oldest first. The units held before the first Movement (what is held, less what the
- * Movements add) have no known cost unless a Member's `opening` cost is for exactly that many.
- */
 /** Units held before the first Movement: what is held, less what the Movements add. Below zero, they cannot be squared. */
 const beforeOf = (movements: readonly Movement[], held: string) =>
   scaled(held) - movements.reduce((sum, m) => sum + (m.kind === 'buy' || m.kind === 'in' ? scaled(m.units) : m.kind === 'sell' || m.kind === 'out' ? -scaled(m.units) : 0n), 0n)
@@ -95,16 +100,28 @@ export function unexplained(movements: readonly Movement[], held: string): strin
   return before > 0n ? decimal(before) : null
 }
 
+const isSafe = (n: bigint) => n <= BigInt(Number.MAX_SAFE_INTEGER) && n >= -BigInt(Number.MAX_SAFE_INTEGER)
+
+/**
+ * HLD-17: cost basis and return of `held` units worth `valueMinor` today, from the Instrument's Movements in one Account.
+ * Units sold or moved out are taken oldest first. The units held before the first Movement (what is held, less what the
+ * Movements add) are one lot, with no known cost unless a Member's `opening` cost is for exactly that many.
+ */
 export function returnsOf(movements: readonly Movement[], held: string, valueMinor: number | null, today: string): Returns {
   const sorted = [...movements].sort((a, b) => a.day.localeCompare(b.day))
   const before = beforeOf(sorted, held)
-  if (before < 0n) return { costMinor: null, unknownUnits: held, gainMinor: null, xirr: null }
-  const opening = sorted.find((m) => m.kind === 'opening' && scaled(m.units) === before && m.minor !== null)
+  if (before < 0n) {
+    const not = { not: 'Its Transactions add up to more units than it holds, so nothing is worked out from them.' }
+    return { cost: not, gain: not, xirr: not, opening: null }
+  }
+  const first = sorted.find((m) => m.kind !== 'opening')?.day ?? null
+  const opening = before > 0n ? { units: decimal(before), before: first } : null
+  const given = sorted.find((m) => m.kind === 'opening' && scaled(m.units) === before && m.minor !== null)
 
   // Lots, oldest first: units and their cost (null: not known).
-  const lots: { units: bigint; cost: bigint | null }[] = before > 0n ? [{ units: before, cost: opening ? BigInt(opening.minor!) : null }] : []
-  const flows: Flow[] = opening && before > 0n ? [{ day: opening.day, minor: -opening.minor! }] : []
-  let complete = before === 0n || opening !== undefined
+  const lots: { units: bigint; cost: bigint | null }[] = before > 0n ? [{ units: before, cost: given ? BigInt(given.minor!) : null }] : []
+  const flows: Flow[] = given && before > 0n ? [{ day: given.day, minor: -given.minor! }] : []
+  let complete = before === 0n || given !== undefined
   for (const m of sorted) {
     if (m.kind === 'opening') continue
     if (m.kind === 'dividend') {
@@ -137,9 +154,29 @@ export function returnsOf(movements: readonly Movement[], held: string, valueMin
   }
 
   const unknown = lots.filter((lot) => lot.cost === null).reduce((sum, lot) => sum + lot.units, 0n)
-  const cost = Number(lots.reduce((sum, lot) => sum + (lot.cost ?? 0n), 0n))
-  if (unknown > 0n) return { costMinor: cost, unknownUnits: decimal(unknown), gainMinor: null, xirr: null }
-  if (valueMinor === null) return { costMinor: cost, unknownUnits: null, gainMinor: null, xirr: null }
-  return { costMinor: cost, unknownUnits: null, gainMinor: valueMinor - cost, xirr: complete ? xirr([...flows, { day: today, minor: valueMinor }]) : null }
+  const cost = lots.reduce((sum, lot) => sum + (lot.cost ?? 0n), 0n)
+  const paid = flows.reduce((sum, flow) => sum + BigInt(flow.minor < 0 ? -flow.minor : flow.minor), 0n)
+  if (!isSafe(cost) || !isSafe(paid)) {
+    const too = { not: 'Too large to work out exactly.' }
+    return { cost: too, gain: too, xirr: too, opening }
+  }
+  if (unknown > 0n) {
+    const units = decimal(unknown)
+    return { cost: { minor: Number(cost), unknownUnits: units }, gain: { not: `Cost not known for ${units} units, so no gain is shown.` }, xirr: { not: `Cost not known for ${units} units, so no return is shown.` }, opening }
+  }
+  if (valueMinor === null) {
+    const not = { not: 'It has no value to set its cost against.' }
+    return { cost: { minor: Number(cost), unknownUnits: null }, gain: not, xirr: not, opening }
+  }
+  const gain = BigInt(valueMinor) - cost
+  if (!isSafe(gain)) {
+    const too = { not: 'Too large to work out exactly.' }
+    return { cost: { minor: Number(cost), unknownUnits: null }, gain: too, xirr: too, opening }
+  }
+  return {
+    cost: { minor: Number(cost), unknownUnits: null },
+    gain: { minor: Number(gain) },
+    xirr: complete ? xirr([...flows, { day: today, minor: valueMinor }]) : { not: 'Some of the money that went in or out is not known, so no return is shown.' },
+    opening,
+  }
 }
-

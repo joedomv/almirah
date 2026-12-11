@@ -374,3 +374,44 @@ const expenseRatioTable = [
 export const cdslCasPagesWithExpenseRatios: TextItem[][] = cdslCasPages.map((page, n) =>
   n === cdslCasPages.length - 1 ? [...page.filter((item) => item.y <= 300 || item.y > 420), ...expenseRatioTable] : page,
 )
+
+/** The same CAS for another month of 2026 (`11` with last day `30`, as `Nov`), with its own CAS ID: every date moved. */
+export function inMonth(pages: TextItem[][], month: string, last: string, name: string, casId: string): TextItem[][] {
+  const moved = (text: string) =>
+    text
+      .replace(/31-10-2026/g, `${last}-${month}-2026`)
+      .replace(/(\d{2})-10-2026/g, `$1-${month}-2026`)
+      .replace('31-Oct-2026', `${last}-${name}-2026`)
+      .replace('01-Oct-2026', `01-${name}-2026`)
+      .replace('AB00000001', casId)
+  return pages.map((page) => page.map((item) => ({ ...item, text: moved(item.text) })))
+}
+
+/** The CAS with its transaction rows taken out: each demat account and the folios printed with no transaction that month. */
+export function withoutTransactions(pages: TextItem[][]): TextItem[][] {
+  return pages.map((page, n) => {
+    // The demat account's rows (page 3) sit between its transactions heading and its holding statement.
+    if (n === 2) return [...page.filter((item) => !(item.y > 100 && item.y < 190)), at(225, 170, 'No Transaction during the period')]
+    // The folios' transactions (page 6) sit between their heading and the units held.
+    if (n === 5) return page.filter((item) => !(item.y > 440 && item.y <= 610))
+    return page
+  })
+}
+
+/**
+ * The liquid fund redeemed whole that month: its transactions (opening 12.345, all sold for ₹24,690.00, closing nothing) in
+ * place of the flexi fund's, and no longer among the units held; every total without it.
+ */
+export function liquidRedeemed(pages: TextItem[][]): TextItem[][] {
+  const totals: Record<string, string> = { '76,389.13': '51,699.13', '66,666.00': '43,210.00', '4,77,558.63': '4,52,868.63', 'Total Portfolio Value 4,77,558.63': 'Total Portfolio Value 4,52,868.63', '4,77,558.63 as on 31-10-2026': '4,52,868.63 as on 31-10-2026', '2 Folios': '1 Folio' }
+  const swapped: Record<string, string> = { 'INF9MU201CD3': 'INF9MU301EF2', 'MU01 - Made-up Flexi Cap Fund - Direct Plan - Growth': 'MU02 - Made-up Liquid Fund - Direct Plan - Growth Option', '472.825': '12.345', 'SIP Purchase-BSE -': 'Redemption -', 'Instalment No - 7/120 Online': 'Online', '5000': '24690', '98.7500': '2000.0000', '50.631': '-12.345', '0.2': '0', '523.456': '0.000' }
+  return pages.map((page, n) => {
+    if (n !== 5) return page.map((item) => ({ ...item, text: totals[item.text] ?? item.text }))
+    return page.flatMap((item) => {
+      // The liquid fund's row of units held (y 316 to 334) goes.
+      if (item.y >= 316 && item.y <= 334) return []
+      const text = item.y > 440 ? (swapped[item.text] ?? item.text) : (totals[item.text] ?? item.text)
+      return [{ ...item, text }]
+    })
+  })
+}
