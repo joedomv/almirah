@@ -48,8 +48,10 @@ test('amounts are read exactly, and one past what a number holds exactly is not 
   expect(paise('1,85,175.00')).toBe(18_517_500)
   expect(paise('-690.05')).toBe(-69_005)
   expect(paise('9,00,71,99,25,47,40,993.00')).toBeNull()
-  expect(paise('90071992547409.91')).toBe(Number.MAX_SAFE_INTEGER)
-  expect(paise('90071992547409.92')).toBeNull()
+  // The largest amount held exactly, and the next paisa, written as a statement would print them.
+  const printed = (minor: bigint) => `${minor / 100n}.${String(minor % 100n).padStart(2, '0')}`
+  expect(paise(printed(BigInt(Number.MAX_SAFE_INTEGER)))).toBe(Number.MAX_SAFE_INTEGER)
+  expect(paise(printed(BigInt(Number.MAX_SAFE_INTEGER) + 1n))).toBeNull()
 })
 
 test('a row whose figures are not all there is not skipped: the CAS is not read, even when the totals leave it out (#56 review finding 5)', () => {
