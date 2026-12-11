@@ -92,11 +92,17 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 ### INDmoney Cross-check
 
 - **HLD-23** A Member can connect their own INDmoney account through its MCP server's OAuth flow. The Almirah requests the `portfolio:read` and `market:read` scopes only.
+  (Built as, #59, to the flow issue #21 recorded: the Almirah registers itself with INDmoney's authorization server once (dynamic client registration; the client is the Almirah's secret `indmoney-client`, registered again only if PUBLIC_URL moves), and each sign-in uses PKCE (S256), a `state` held in memory for 10 minutes and the `resource` of the MCP server; the redirect is PUBLIC_URL + `/api/sources/indmoney/callback`, https or localhost only. Back from INDmoney nothing is connected until the Member confirms in the app, on a step that says what is shared (Gmail's CAP-1 pattern). The refresh token is the Member's secret `indmoney-refresh-token`; a token answer granting more than the two scopes is refused. Only INDmoney's own https hosts (`indmoney.com` and its subdomains) are ever sent a code, the client secret or a token. Any Member may connect their own, a Limited one too (HH-30); a demo Almirah, or one with no backup choice yet, refuses (APP-26). Disconnecting deletes the token and is the one switch: nothing is asked of INDmoney for that Member after it.)
 - **HLD-24** Once a day, for each connected Member, the Almirah fetches INDmoney's holdings for each asset type and compares them, holding by holding, with its own.
+  (Built as, #59: the one read-only tool `networth_holdings` is called for the asset types the Cross-check uses: `IND_STOCK`, `MF`, `US_STOCK` (compared) and `EPF`, `NPS`, `PPF` (HLD-26); savings, deposits and the rest are not fetched. "Its own" is the Holdings on Accounts that Member owns, never another Member's or the Almirah's. Each reply is untrusted: at most 2 MB and 30 s, JSON-RPC as JSON or one server-sent event, the holdings checked whole against the recorded fields (`investment_code`, `investment`, `market_value`, and `total_units` for stocks and funds; a figure as a JSON number or a decimal string), unknown fields ignored. A shape that does not check out raises one standing Review item for the Member, "INDmoney's answer could not be read", and nothing is compared that day; it goes once a check reads cleanly. The findings, `GET /api/finance/cross-checks`, are held for the Member alone, as are its job's failures in Status. Units that agree exactly with a Holding worked out from emails, held in one Account, confirm it as of that day (#58's `confirmUnits`); agreement never changes a figure.)
 - **HLD-25** A difference in units, or a difference in value above 1% or ₹500, whichever is larger, raises a Review item for that Member showing both figures.
+  (Built as, #59: units are compared exactly, summed over the Member's Holdings of the Instrument; value only when the Home currency is INR and every such Holding has a value, the 1% being of the Almirah's value. One item per Instrument, raised again only when the status or either side's units change, so a dismissed difference stays dismissed while it stands; it is settled when the figures agree.)
 - **HLD-26** For EPF, NPS and PPF, INDmoney's value is stored as a Balance snapshot marked "from INDmoney". INDmoney never creates or changes a Transaction or a Holding.
+  (Built as, #59: on the Member's own retirement Account whose name or institution names the type ("EPF", "NPS", "PPF" as a word); none or several such Accounts is "could not be matched" (HLD-28). One snapshot a day, `source` `indmoney`, replaced by a later check that day; several INDmoney entries for one Account are summed.)
 - **HLD-27** When INDmoney rejects the token, the Almirah stops checking for that Member and raises "Reconnect INDmoney".
+  (Built as, #59: a 401 from the MCP server, or a 400 or 401 to a refresh, marks the connection refused and raises one Review item, `sources.indmoney-reconnect`, which connecting again settles. A 401 with an access token kept in memory is tried once more with a fresh one first. Other failures (a timeout, a 5xx) fail the job, which is retried and shown in Status to the Member alone.)
 - **HLD-28** INDmoney's holding codes are its own, not ISINs. A US stock is matched by its ticker. An Indian stock or a mutual fund is matched by name, after both names are normalised. A holding that matches nothing in the Almirah, or matches more than one, raises a Review item, and the Member's choice is remembered for that code.
+  (Built as, #59: names are normalised alike on both sides: lower case, `&` as "and", only letters and digits, and the words "plan", "option", "ltd", "limited" and "the" left out; a Holding matches on its statement label or its Instrument's name. The Member answers "could not be matched" with one of their own Holdings (or retirement Accounts), or "not in the Almirah", which leaves that code alone: `POST /api/finance/cross-checks/:id` `{ targetId }`.)
 
 ## Data
 
@@ -113,8 +119,8 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 | `price_day`, `price_feed` | each feed's trading days and holidays; when it last answered, since when it fails (built, #57) | not family data |
 | `account_value` | Account, date, value in the Home currency, and how many of its Holdings had no current price, were valued from a statement or not at all (built, #57) | inherits from `account` |
 | `value_due` | Account, the day its stored values are worked out again from (built, #57) | inherits from `account` |
-| `indmoney_connection` | Member, encrypted tokens, status | visible to that Member |
-| `cross_check` | Member, date, Instrument or Account, both figures, status | visible to that Member |
+| `indmoney_connection` | Member, status, when connected, last checked and refused (built, #59; the tokens are secrets, not columns) | visible to that Member alone, no Guardian |
+| `cross_check` | Member, INDmoney's code, asset type and name, date, Instrument or Account matched or chosen, both figures, status (`agrees`, `differs`, `unmatched`, `kept`, `not held`), the Capture of its waiting Review item (built, #59) | visible to that Member alone, no Guardian |
 
 ## API
 
@@ -130,8 +136,9 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 | `GET /api/finance/net-worth` | A total as of a date, or a series, for a scope. Built (#57): `on`, `from`, `persons`; answers `currency`, `totalMinor`, `stale`, `fromStatement`, `unvalued`, `trend` (stored days, then today), `asVisibleToYou`, `hasAccounts` |
 | `GET /api/finance/prices/feeds` | Built (#57), Full Members: the feeds failing on three distinct days, with since when and on how many days; Tiingo's only for a Member who sees a Holding it prices (HLD-31) |
 | `GET /api/finance/instruments/:id` | An Instrument and its price history. Not built (#57): no screen asks for it |
-| `POST /api/sources/indmoney/connect`, `DELETE /api/sources/indmoney` | Connect and disconnect INDmoney |
-| `GET /api/finance/cross-checks` | Differences found |
+| `POST /api/sources/indmoney/connect`, `DELETE /api/sources/indmoney` | Connect and disconnect INDmoney. Built (#59) with `GET /api/sources/indmoney` (the Member's own connection, whether a sign-in waits, and what is shared), `GET /api/sources/indmoney/callback` (INDmoney's redirect, no session), `POST /api/sources/indmoney/confirm` and `DELETE /api/sources/indmoney/pending` |
+| `GET /api/finance/cross-checks` | Differences found. Built (#59): the Viewer's own findings, each with both figures and its waiting item, and what a code may be matched to |
+| `POST /api/finance/cross-checks/:id` | Built (#59): the Member's match for a code, `{ targetId }` (one of their Holdings' Instruments or retirement Accounts, or null: not in the Almirah), remembered (HLD-28) |
 
 ## Screens
 
@@ -144,6 +151,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 - **Notifications:** Cross-check differences, unreadable statements, a failing price feed, "Reconnect INDmoney".
   (Built, #56: a statement waiting for its Owner says why in words, with its one choice: read it again; place a Private statement on the shared Accounts; "it is mine" for one naming someone else; use it for a day already read. Dismissing leaves it unread.)
 - **Manage → Sources:** INDmoney connection per Member, the Tiingo key.
+  (Built, #59: each Member sees and changes only their own INDmoney: its state in words, connect, the confirm step saying what is shared, disconnect, reconnect. Notifications says "Reconnect INDmoney" and an unreadable answer in words, shows a difference with both sides' figures, and asks for a match with a labelled choice. Status shows the Member's own INDmoney connection only.)
   (#57: the Tiingo key, for Full Members, with what Tiingo learns from it.)
 
 ## Acceptance
@@ -166,7 +174,7 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 ## Open questions
 
 1. **Matching INDmoney holdings.** A check on the owner's account on 2026-12-07 found that INDmoney's codes are not ISINs: mutual funds carry a numeric id, Indian stocks an INDmoney key, and US stocks a ticker. INDmoney's fund and stock detail tools may return an ISIN for a code, which would make HLD-28 exact. That has not been checked.
-2. **INDmoney session length.** A sign-in on the owner's account was still valid after 2.9 days of daily use, with no new OTP asked for. Where it ends has not been observed yet.
+2. **INDmoney session length.** A sign-in on the owner's account was still valid after 2.9 days of daily use, with no new OTP asked for. Where it ends has not been observed yet. (#59 was built and tested only against a fake shaped like issue #21's records; the JSON types of the figures, the `asset_type` argument's other values, and how INDmoney answers a refused token were not recorded and are assumed.)
 3. **One sign-in for the family.** INDmoney's tools accept a `family_member` argument. Should one Member's connection also check another Member's holdings, when that Member has agreed inside INDmoney? Proposal: no in v1; each Member connects their own, so consent is given inside the Almirah.
 4. **Which encryption real CAS PDFs use.** Checked on 2026-12-11 on one real CDSL CAS: AES-256 (revision 6), opened by the PAN in capitals. NSDL's is unchecked.
 5. **US broker statement format.** Resolved 2026-12-11 (#58): there is none; US stocks come from INDmoney's emails. Their buy, SIP and deposit wording was seen only as its labels: check the rules against whole real emails. A sell email has not been seen.

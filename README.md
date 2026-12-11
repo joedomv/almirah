@@ -127,6 +127,7 @@ Nothing about the family leaves the server unless a line below says so. Each is 
 
   Past days' files are fetched over a fixed window, from 1 January of last year, whatever is held and since when; a burst of them follows when a newly held Instrument is first priced, which says that something new is held, never what.
 - **`api.tiingo.com`**, only once a Full Member sets a Tiingo key in Manage → Sources: the one feed asked per Instrument, from 1 January of the year each was first held, so **Tiingo learns which US tickers the family holds, and those years**, with the key of the self-hoster's own free account. Without a key, US holdings are valued from their last statement.
+- **`mcp.indmoney.com`**, only for a Member who connects their own INDmoney in Manage → Sources (HLD-23): once a day, their holdings, with read-only access. INDmoney learns that this Almirah checks that account daily; it is sent nothing about the family. The Almirah registers itself with INDmoney once. Disconnecting is the switch: no request is made for that Member after it.
 - **`api.github.com`**, only with `RELEASE_CHECK=on`: once a day, whether a newer release exists (OPS-30).
 - **Google**, once a Member connects Gmail; **a model provider**, once one's key is set in Manage → AI models (what is sent is in the spec, *Ask and AI*); **your backup targets**, encrypted.
 
