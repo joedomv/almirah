@@ -643,3 +643,16 @@ test('an Overdraft loan with more parked in it than is owed expects no interest,
   expect((await s.app.request(`/api/finance/accounts/${overdraft}/snapshots`, s.signedIn(json('POST', { onDate: '2026-12-06', amountMinor: -1_234_567 })))).status).toBe(201)
   expect(await expected()).toBe(0)
 })
+
+test('a shared Cycle a visible payment paid stays paid when a Private leg pairs with that payment later: nobody sees it change (ADR 0014, #49 review finding 4)', async () => {
+  const s = await startWithAlerts()
+  const { billId } = await cardBill(s)
+  await identified(s, 'savings', '9917', { ownerId: s.ashaPerson, private: true })
+  // The card's own "payment received" comes first, and pays the Cycle for everyone.
+  await captured(s, { institution: 'ICICI Bank', identifier: { type: 'card', value: '5521' }, direction: 'credit', amountMinor: 2_875_040, date: '2026-12-19', description: null }, iciciCardPayment.kind)
+  const paid = await cycleOf(s, billId, s.asRavi)
+  expect(paid).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
+  // Then Asha's Private savings debit for it pairs with that credit.
+  await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor: 2_875_040, date: '2026-12-19', description: 'MADE-UP CARD PAYMENT' })
+  expect(await cycleOf(s, billId, s.asRavi)).toEqual(paid)
+})

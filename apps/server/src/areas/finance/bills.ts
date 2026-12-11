@@ -142,8 +142,10 @@ export async function paying(write: Writer<Tables>, transactionId: string): Prom
   if (!rows.length) return 'none'
   // CAT-29: what is owed may have changed, so an Overdraft loan's interest is estimated again.
   for (const leg of rows) await estimated(write, leg.account_id)
-  const marked = await write.selectFrom('cycle').select(['id', 'set_by']).where('transaction_id', 'in', legs).execute()
+  const marked = await write.selectFrom('cycle').select(['id', 'set_by', 'bill_id']).where('transaction_id', 'in', legs).execute()
   if (marked.some((cycle) => cycle.set_by === 'member')) return 'paid'
+  // A leg some who see the Bill cannot see now joins the payment: the Cycle stays as everyone saw it (#49 review finding 4).
+  for (const cycle of marked) if (!(await mayPay(write, cycle.bill_id, transactionId))) return 'paid'
   for (const cycle of marked) await write.update('cycle', cycle.id, { status: 'open', transaction_id: null })
   // A Member said it pays no Cycle (review finding 8).
   if (rows.some((leg) => { const set: string[] = JSON.parse(leg.member_set); return set.includes(PAYS_NONE) })) return 'none'
