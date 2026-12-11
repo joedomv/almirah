@@ -3,10 +3,24 @@ import { PDFDocument } from '@cantoo/pdf-lib'
 
 export type Cipher = 'RC4' | 'AES-128' | 'AES-256'
 
-/** For tests: a one-page PDF with made-up text, locked with `password` under `cipher` when given (CAP-31). */
-export async function madeUpPdf(text: string, lock?: { password: string; cipher: Cipher }): Promise<Uint8Array> {
+/** A piece of text where it stands on an A4 page, in points from the bottom left. */
+export interface Placed {
+  x: number
+  y: number
+  text: string
+}
+
+/**
+ * For tests: a PDF of made-up text, locked with `password` under `cipher` when given (CAP-31). A string is one page;
+ * pages of placed text lay a statement's table out where a real one has it (HLD-8).
+ */
+export async function madeUpPdf(text: string | Placed[][], lock?: { password: string; cipher: Cipher }): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
-  doc.addPage().drawText(text, { x: 50, y: 700 })
+  if (typeof text === 'string') doc.addPage().drawText(text, { x: 50, y: 700 })
+  else for (const items of text) {
+    const page = doc.addPage([595, 842])
+    for (const item of items) page.drawText(item.text, { x: item.x, y: item.y, size: 7 })
+  }
   if (lock) doc.encrypt({ userPassword: lock.password, ownerPassword: `${lock.password}-owner`, algorithm: lock.cipher === 'RC4' ? 'RC4-128' : lock.cipher, allowWeakCryptography: lock.cipher === 'RC4' })
   return doc.save()
 }

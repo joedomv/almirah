@@ -1,6 +1,8 @@
 import { fork } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import type { Answer, Ask } from './pdf-child.ts'
+import type { Answer, Ask, TextItem } from './pdf-child.ts'
+
+export type { TextItem } from './pdf-child.ts'
 
 /** How much memory one PDF may take, in megabytes, and how long, in milliseconds, before it is killed (CAP-30). */
 export const PDF_MEMORY_MB = 512
@@ -10,7 +12,7 @@ const AT_ONCE = 2
 /** How often the child's memory is looked at. */
 const WATCH_MS = 25
 
-export type Opened = { state: 'open'; password: string | undefined; text?: string } | { state: 'locked' } | { state: 'unreadable' }
+export type Opened = { state: 'open'; password: string | undefined; text?: string; pages?: TextItem[][] } | { state: 'locked' } | { state: 'unreadable' }
 
 /** The child's resident memory in bytes, from Linux's /proc; 0 where that cannot be read. */
 const residentBytes = (pid: number) => {
@@ -73,7 +75,7 @@ export function createPdfWork({ memoryMb = PDF_MEMORY_MB, timeMs = PDF_TIME_MS }
         const answer = await inChild({ bytes, passwords: [...passwords], text })
         if (answer.state !== 'open') return answer
         const opened: Opened = { state: 'open', password: answer.password < 0 ? undefined : passwords[answer.password] }
-        return answer.text === undefined ? opened : { ...opened, text: answer.text }
+        return { ...opened, ...(answer.text !== undefined && { text: answer.text }), ...(answer.pages && { pages: answer.pages }) }
       } finally {
         done()
       }
