@@ -138,13 +138,14 @@ const LARGEST = 5
 const averageOf = (sum: number, n: number) => Math.sign(sum) * Math.round(Math.abs(sum) / n)
 
 /**
- * The days a card's Cycle due on `dueOn` bills for: the period of the card's statement closing in the month before the due
- * date, when one was read; else that month itself.
+ * The days a card's Cycle due on `dueOn` bills for: the period of the card's statement closing in the calendar month before
+ * the due date's, when one was read; else that whole month (review finding 5).
  */
-function periodOf(dueOn: string, statements: readonly { from_date: string; to_date: string }[]) {
-  const monthBefore = `${monthAfter(dueOn.slice(0, 7), -1)}${dueOn.slice(7)}`
-  const statement = statements.filter((s) => s.to_date >= monthBefore && s.to_date <= dueOn).sort((a, b) => b.to_date.localeCompare(a.to_date))[0]
-  return statement ? { from: statement.from_date, to: statement.to_date, period: 'its statement' } : { from: monthBefore, to: addDays(dueOn, -1), period: 'the month before its due date' }
+export function periodOf(dueOn: string, statements: readonly { id?: string; from_date: string; to_date: string }[]) {
+  const month = monthAfter(dueOn.slice(0, 7), -1)
+  const [from, to] = [`${month}-01`, lastDay(month)]
+  const statement = statements.filter((s) => s.to_date >= from && s.to_date <= to).sort((a, b) => b.to_date.localeCompare(a.to_date))[0]
+  return statement ? { from: statement.from_date, to: statement.to_date, period: 'its statement', ...(statement.id && { statement: statement.id }) } : { from, to, period: 'the month before its due date' }
 }
 
 /** ASK-5: one card statement Cycle against that card's average Cycle, by Category, with its largest Transactions. */
@@ -171,7 +172,7 @@ export const explainCardCycle = (core: Core): FinanceTool => ({
     if (!cycle) return { error: dueOn === undefined ? 'That card has no Cycle that is due yet.' : `That card has no Cycle due on ${dueOn}.` }
     const earlier = cycles.filter((c) => c.dueOn < cycle.dueOn).slice(-AVERAGE_CYCLES)
 
-    const statements = await run.read.selectFrom('statement').select(['from_date', 'to_date']).where('account_id', '=', chosen.id).execute()
+    const statements = await run.read.selectFrom('statement').select(['id', 'from_date', 'to_date']).where('account_id', '=', chosen.id).execute()
     const period = periodOf(cycle.dueOn, statements)
     const periods = earlier.map((c) => periodOf(c.dueOn, statements))
     const home = await core.homeCurrency()
@@ -208,7 +209,7 @@ export const explainCardCycle = (core: Core): FinanceTool => ({
         { table: 'account', id: chosen.id, title: chosen.name, path: accountPath(chosen.id) },
         ...largest.map((row) => ({ table: 'transaction', id: row.id, title: transactionTitle(row), path: accountPath(chosen.id, row.id) })),
       ],
-      used: { bill: [bill.id], cycle: [cycle.id, ...earlier.map((c) => c.id)], account: [chosen.id], transaction: rows.map((row) => row.id) },
+      used: { bill: [bill.id], cycle: [cycle.id, ...earlier.map((c) => c.id)], account: [chosen.id], transaction: rows.map((row) => row.id), statement: [period, ...periods].flatMap((p) => (p.statement ? [p.statement] : [])) },
       asVisibleToYou: await run.read.hidesAny('account'),
     }
   },

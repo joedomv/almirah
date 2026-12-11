@@ -118,7 +118,7 @@ export const listTransactions: FinanceTool = {
         'payee.kind as payee_kind',
         'category.name as category_name',
         'grp.name as group_name',
-        eb.or([eb('transaction.id', 'in', eb.selectFrom('transfer').select('debit_id')), eb('transaction.id', 'in', eb.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))]).as('is_transfer'),
+        eb.selectFrom('transfer').select('transfer.id').where((t) => t.or([t('transfer.debit_id', '=', t.ref('transaction.id')), t('transfer.credit_id', '=', t.ref('transaction.id'))])).limit(1).as('transfer_id'),
       ])
       .where('account.proposed_for', 'is', null)
       .where('transaction.on_date', '>=', from)
@@ -150,13 +150,14 @@ export const listTransactions: FinanceTool = {
           ...(names.payee && { payee: names.payee }),
           category: names.category,
           ...(row.spender_id && { spender: run.person(row.spender_id) }),
-          ...(row.is_transfer && { transfer: true }),
+          ...(row.transfer_id && { transfer: true }),
         })),
         ...(matching.length > limit && { notListed: `and ${run.count(matching.length - limit)} more` }),
       },
       links: listed.map(({ row }) => ({ table: 'transaction', id: row.id, title: transactionTitle(row), path: accountPath(row.account_id, row.id) })),
       // Every Transaction that matched, and its Account: what "matched" counts.
-      used: { account: [...new Set(matching.map(({ row }) => row.account_id))], transaction: matching.map(({ row }) => row.id) },
+      // The Transfers behind each flag too: with one no longer seen, the answer says nothing of it (review finding 3).
+      used: { account: [...new Set(matching.map(({ row }) => row.account_id))], transaction: matching.map(({ row }) => row.id), transfer: matching.flatMap(({ row }) => (row.transfer_id ? [row.transfer_id] : [])) },
       asVisibleToYou: await run.read.hidesAny('account'),
     }
   },

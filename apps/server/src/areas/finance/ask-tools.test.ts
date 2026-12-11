@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
+import { GONE } from '../../core/ask/ask.ts'
 import { fakeAsker, jsonInit, startSynthetic, type AskTurn } from '../../test-support.ts'
-import { anomalous } from './ask-explain.ts'
+import { anomalous, periodOf } from './ask-explain.ts'
 
 // Finance's Ask tools after `spending_summary` (ASK-5, ASK-6, ASK-8 to ASK-11), each read on the synthetic Almirah
 // (`eval/almirah.json`, today 2026-12-10). Asha is Person A, Ravi Person B, to the model; "How I got this" shows their names.
@@ -180,4 +181,35 @@ test('explain_card_cycle sets the card\'s latest Cycle against its average Cycle
   expect((await called('explain_card_cycle', { scope: 'almirah', dueOn: '2026-11-08' })).result).toMatchObject({ cycle: { dueOn: '2026-11-08', status: 'paid', from: '2026-09-21', to: '2026-10-20' }, spent: '₹2,179.30', average: { cycles: 5 } })
   expect((await called('explain_card_cycle', { scope: 'almirah', card: 'Made-up other card' })).result).toEqual({ error: 'card must be one of: Made-up ICICI card.' })
   expect((await called('explain_card_cycle', { scope: 'almirah', dueOn: '2026-11-09' })).result).toEqual({ error: 'That card has no Cycle due on 2026-11-09.' })
+})
+
+test('a card Cycle bills for the calendar month before its due date: a statement closing in that month, else the whole month (review finding 5)', () => {
+  const december = { from_date: '2026-11-21', to_date: '2026-12-05' }
+  const november = { from_date: '2026-10-21', to_date: '2026-11-20' }
+  expect(periodOf('2026-12-08', [november, december])).toEqual({ from: '2026-10-21', to: '2026-11-20', period: 'its statement' })
+  // A statement closing in the due month itself is not this Cycle's.
+  expect(periodOf('2026-12-08', [december])).toEqual({ from: '2026-11-01', to: '2026-11-30', period: 'the month before its due date' })
+  expect(periodOf('2027-03-31', [])).toEqual({ from: '2027-02-01', to: '2027-02-28', period: 'the month before its due date' })
+})
+
+describe('an answer is kept only while its Member sees every record behind it, Transfers and statements too (review finding 3)', () => {
+  const kept = async (s: Awaited<ReturnType<typeof called>>['s']) => {
+    const listed: { conversations: { messages: { answer: string }[] }[] } = await (await s.app.request('/api/ask/conversations', s.as.ravi!())).json()
+    return listed.conversations[0]!.messages[0]!.answer
+  }
+
+  test('a Transfer flag: its other side made Private, the answer is gone', async () => {
+    const { s, result } = await called('list_transactions', { scope: 'almirah', from: '2026-11-01', to: '2026-11-30', account: 'Made-up HDFC savings' }, { who: 'ravi', answer: 'One was a Transfer.' })
+    expect(result.rows).toContainEqual(expect.objectContaining({ date: '2026-11-05', transfer: true }))
+    const { accounts }: { accounts: { id: string; name: string }[] } = await (await s.app.request('/api/finance/accounts', s.as.asha!())).json()
+    const card = accounts.find((account) => account.name === 'Made-up ICICI card')!
+    expect((await s.app.request(`/api/finance/accounts/${card.id}`, s.as.asha!(jsonInit('PATCH', { private: true })))).status).toBe(200)
+    expect(await kept(s)).toBe(GONE)
+  })
+
+  test('a statement period: the statement made Private, the answer is gone', async () => {
+    const { s } = await called('explain_card_cycle', { scope: 'almirah' }, { who: 'ravi', answer: 'It was a flight.' })
+    await s.db.updateTable('capture').set({ private: 1 }).where('kind', '=', 'document').execute()
+    expect(await kept(s)).toBe(GONE)
+  })
 })
