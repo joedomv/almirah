@@ -48,7 +48,7 @@ export function moneyOf(text: string): { minor: number; mark: 'CR' | 'DR' | unde
   if (!match) return undefined
   const minor = Number(match[1]!.replace(/,/g, '') + match[2]!)
   if (!Number.isSafeInteger(minor)) return undefined
-  const mark = match[3]?.toUpperCase() as 'CR' | 'DR' | undefined
+  const mark = match[3] === undefined ? undefined : match[3].toUpperCase() === 'CR' ? ('CR' as const) : ('DR' as const)
   return { minor, mark }
 }
 

@@ -34,7 +34,7 @@ async function layoutOf(pdf: PDFDocumentProxy): Promise<Word[][]> {
     const words: Word[] = []
     for (const item of items) {
       if (!('str' in item) || !item.str.trim()) continue
-      const [x, y] = [item.transform[4] as number, item.transform[5] as number]
+      const [x, y] = [Number(item.transform[4]), Number(item.transform[5])]
       words.push({ x: rounded(x), right: rounded(x + item.width), y: rounded(y), text: item.str.trim() })
     }
     pages.push(words)

@@ -24,7 +24,8 @@ async function start(options: Parameters<typeof startWithAlerts>[0] = {}) {
     expect(res.status).toBe(201)
     s.clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
-    return ((await res.json()) as { id: string }).id
+    const { id }: { id: string } = await res.json()
+    return id
   }
   /** Asha confirms her one proposed Account as an open one of hers. */
   const confirm = async () => {

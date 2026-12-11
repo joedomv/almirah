@@ -112,7 +112,7 @@ export const hdfcCard: StatementRule = {
     const moved = valuesUnder(lines, ['PAYMENTS/CREDITS', 'PURCHASES/DEBIT'])
     if (!identifier || !from || !to || !dues || !moved) return 'Its card, period or summary could not be read.'
     // The total due is rounded to the rupee; the balance carried forward is the exact sum of the summary's parts (seen 2026-12-11).
-    const [previous, charges, total] = dues as [number, number, number]
+    const [previous, charges, total] = [dues[0]!, dues[1]!, dues[2]!]
     const closing = previous - moved[0]! + moved[1]! + charges
     if (Math.abs(closing - total) >= 100) return 'Its summary does not add up to its total due.'
     const rows = []
