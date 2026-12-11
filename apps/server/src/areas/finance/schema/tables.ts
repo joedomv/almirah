@@ -139,8 +139,8 @@ export interface FinanceTables {
   fx_rate: { id: string; currency: string; on_date: string; rate: string; source: FeedName }
   /** HLD-13: a day a feed published a file (`open` 1), or a weekday it has none (0, a holiday). */
   price_day: { id: string; feed: FeedName; on_date: string; open: number }
-  /** HLD-31: a feed's fetches: the newest day it covers, the day it was last asked, since when it fails, the rows it skipped. */
-  price_feed: { id: string; feed: FeedName; newest_day: string | null; checked_on: string | null; failing_since: string | null; skipped: Generated<number> }
+  /** HLD-31: a feed's fetches: the newest day it covers, the day it was last tried and last failed, since when it fails and on how many days, the rows it skipped. */
+  price_feed: { id: string; feed: FeedName; newest_day: string | null; tried_on: string | null; failed_on: string | null; failing_since: string | null; failed_days: Generated<number>; skipped: Generated<number> }
   /**
    * HLD-22: what an Account adds to net worth on a day, in the Home currency (a debt below zero), worked out from that day's
    * facts, prices and rates; and how many of its Holdings had no current price, were valued from a statement, or not at all.

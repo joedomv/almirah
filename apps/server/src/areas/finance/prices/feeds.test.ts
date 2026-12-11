@@ -9,7 +9,7 @@ import { FeedFailed } from './feeds.ts'
 import { nps } from './nps.ts'
 import { nse } from './nse.ts'
 import { rbi } from './rbi.ts'
-import { amfiDay, bseDay, bseNoFile, ecbRates, fbilRates, npsLatest, nseDay, rbiForm, rbiRates, tiingoPrices } from './samples.ts'
+import { amfiDay, bseDay, bseNoFile, ecbHistory, fbilRates, npsLatest, nseDay, rbiForm, rbiRates, tiingoPrices } from './samples.ts'
 import { tiingo } from './tiingo.ts'
 
 /** A made-up internet: what each URL answers, and every request asked. */
@@ -27,7 +27,7 @@ function internet(answers: Record<string, string | Buffer | number>) {
 
 test('AMFI: one past day from the history report, whose columns are in another order; a day with no NAVs has no file (HLD-33)', async () => {
   const day = 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=01-Jun-2026&todt=01-Jun-2026'
-  const web = internet({ [day]: amfiDay, 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=07-Jun-2026&todt=07-Jun-2026': '\r\n' })
+  const web = internet({ [day]: amfiDay, 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=07-Jun-2026&todt=07-Jun-2026': amfiDay.split('\r\n')[0] + '\r\n' })
   expect(await amfi.day!(web.get, '2026-06-01')).toEqual({
     rows: [
       { key: 'INF9MU201CD3', day: '2026-06-01', price: '98.7600', name: 'Made-up Flexi Cap Fund - Direct Plan - GROWTH' },
@@ -145,12 +145,13 @@ test('FBIL: the USD rate of each day in a range; other pairs are not rows (HLD-1
   })
 })
 
-test('ECB: INR per USD worked out exactly from the euro rates of the last 90 days, within the range asked (HLD-15)', async () => {
-  const web = internet({ 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml': ecbRates })
-  expect(await ecb.between(web.get, '2026-12-01', '2026-12-09')).toEqual({
+test('ECB: INR per USD worked out exactly from the euro rates of its whole history, within the range asked (HLD-15, review finding 8)', async () => {
+  const web = internet({ 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip': zipOf('eurofxref-hist.csv', ecbHistory) })
+  expect(await ecb.between(web.get, '2025-01-01', '2026-12-09')).toEqual({
     rows: [
       { day: '2026-12-09', rate: '88.000000' },
       { day: '2026-12-08', rate: '88.000000' },
+      { day: '2025-06-02', rate: '84.000000' },
     ],
     skipped: 1,
   })
@@ -172,4 +173,13 @@ test('BSE: a reply whose headers Node refuses (seen 2026-12-11, with files and w
     throw new TypeError('fetch failed', { cause: malformed })
   }
   await expect(bse.day!(refusing, '2026-12-08')).rejects.toThrow('fetch failed')
+})
+
+test('AMFI: only its header with no rows is a day without NAVs; a page without its header, or rows none of which can be read, is a failure (review finding 10)', async () => {
+  const day = 'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=01-Jun-2026&todt=01-Jun-2026'
+  const header = amfiDay.split('\r\n')[0]!
+  expect(await amfi.day!(internet({ [day]: header + '\r\n' }).get, '2026-06-01')).toBeNull()
+  await expect(amfi.day!(internet({ [day]: '<html>Made-up maintenance page</html>' }).get, '2026-06-01')).rejects.toBeInstanceOf(FeedFailed)
+  await expect(amfi.day!(internet({ [day]: '' }).get, '2026-06-01')).rejects.toBeInstanceOf(FeedFailed)
+  await expect(amfi.day!(internet({ [day]: header + '\r\n990001;Made-up;Direct;GROWTH;INF9MU201CD3;;N.A.;01-Jun-2026\r\n' }).get, '2026-06-01')).rejects.toBeInstanceOf(FeedFailed)
 })

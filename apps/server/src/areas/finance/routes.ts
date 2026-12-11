@@ -799,5 +799,5 @@ export function routes(core: Core) {
       },
     )
     // HLD-31: a market data feed that has failed on three days in a row, for every Full Member to see in Notifications.
-    .get('/prices/feeds', core.signedIn<Tables>('full'), async (c) => c.json({ failing: await failingFeeds(c.var.scoped, core.today()) }, 200))
+    .get('/prices/feeds', core.signedIn<Tables>('full'), async (c) => c.json({ failing: await failingFeeds(c.var.scoped) }, 200))
 }

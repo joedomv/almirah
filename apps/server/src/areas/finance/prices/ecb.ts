@@ -1,25 +1,29 @@
 import { quotient } from './decimal.ts'
-import { dayOf, FeedFailed, fileOf, priceOf, type Rate, type RateFeed } from './feeds.ts'
+import { columns, dayOf, FeedFailed, fileOf, priceOf, type Rate, type RateFeed } from './feeds.ts'
+import { unzipped } from './nse.ts'
 
 // The ECB's euro reference rates (HLD-15), the last fallback: INR per USD is INR per euro over USD per euro, which differs
-// from FBIL's rate by up to about 0.3% (research/us-stocks-fx.md). Its file covers the last 90 days only.
-const LAST_90_DAYS = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml'
+// from FBIL's rate by up to about 0.3% (research/us-stocks-fx.md). Its whole history, one zipped CSV of about 650 KB (checked
+// 2026-12-11), so any range can be filled from one request; rows outside the range asked are not read.
+const HISTORY = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip'
 
 export const ecb: RateFeed = {
   name: 'ecb',
   between: async (get, from, to) => {
-    const xml = (await fileOf(get, 'ECB', LAST_90_DAYS))?.toString('utf8') ?? ''
-    if (!xml.includes('<gesmes:Envelope')) throw new FeedFailed('The ECB sent something that is not its rates.')
+    const zip = await fileOf(get, 'ECB', HISTORY)
+    if (!zip) throw new FeedFailed('The ECB has no history file.')
+    const lines = unzipped(zip, 'The ECB').toString('utf8').split(/\r?\n/)
+    const header = columns(lines[0] ?? '', ',', { day: 'Date', usd: 'USD', inr: 'INR' })
+    if (!header) throw new FeedFailed('The ECB sent a file without its header.')
     const rows: Rate[] = []
     let skipped = 0
-    // Each day: <Cube time='YYYY-MM-DD'> then one <Cube currency='…' rate='…'/> per currency, then </Cube>.
-    for (const [, time, cubes] of xml.matchAll(/<Cube time=['"]([^'"]{0,20})['"]>([\s\S]{0,4000}?)<\/Cube>/g)) {
-      const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(time!)
+    for (const line of lines.slice(1)) {
+      if (!line.trim()) continue
+      const cells = line.split(',')
+      const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cells[header.at.day!] ?? '')
       const day = date && dayOf(date[1]!, Number(date[2]), date[3]!)
       if (day && (day < from || day > to)) continue
-      const rateOf = (currency: string) => priceOf(new RegExp(`<Cube currency=['"]${currency}['"] rate=['"]([^'"]{0,20})['"]/>`).exec(cubes!)?.[1])
-      const usd = rateOf('USD')
-      const inr = rateOf('INR')
+      const [usd, inr] = [priceOf(cells[header.at.usd!]), priceOf(cells[header.at.inr!])]
       if (!day || !usd || !inr) {
         skipped++
         continue

@@ -19,6 +19,13 @@ const google = createFakeGoogle()
 let server: Awaited<ReturnType<typeof startSignedIn>>
 // The market data feeds (HLD-11), with made-up files: nothing is asked of the internet.
 const market = createFakeMarket()
+// From the server's start: every weekday of a fortnight back and a few days on has a close for MADE-UP INDUSTRIES; MADE-UP
+// FOODS stopped trading four days before. Set before the server starts, since its first daily fetch is at its first tick.
+const day = (offset: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(Date.now() + offset * 86_400_000)
+const isWeekday = (d: string) => ![0, 6].includes(new Date(d).getUTCDay())
+for (let offset = -14; offset <= 4; offset++) if (isWeekday(day(offset))) market.price('nse', day(offset), 'INE9MU101018', '1300.00', 'MADE-UP INDUSTRIES LIMITED')
+const foodsTraded = [...Array(11).keys()].map((n) => day(n - 14)).filter(isWeekday)
+for (const d of foodsTraded) market.price('nse', d, 'INE9MU201016', '50.00', 'MADE-UP FOODS LIMITED')
 // The model of the hourly job (CAP-21): asked to extract, it names no account, so its reading waits in Review.
 const model = fakeModel({ extraction: { amount: '100.00', last4: null, date: null, direction: 'debit', description: null } })
 // Ask's model (ASK-3): it sums November 2026 by Account, then says the total the tool gave, as it is.
@@ -730,11 +737,6 @@ test('Asha uploads her CDSL CAS in Documents; once it is read, Investments shows
 }, 120_000)
 
 test('the next day\'s prices value Asha\'s Holdings: Investments shows each at its price, and one with no current price says so, as Home\'s net worth does (HLD-11, HLD-13, HLD-16, HLD-29)', async () => {
-  // Every weekday of the last fortnight has a close for MADE-UP INDUSTRIES; MADE-UP FOODS stopped trading four days ago.
-  const day = (offset: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(server.clock.now + offset * 86_400_000)
-  for (let offset = -14; offset <= 1; offset++) if (![0, 6].includes(new Date(day(offset)).getUTCDay())) market.price('nse', day(offset), 'INE9MU101018', '1300.00', 'MADE-UP INDUSTRIES LIMITED')
-  const weekdays = [...Array(11).keys()].map((n) => day(n - 14)).filter((d) => ![0, 6].includes(new Date(d).getUTCDay()))
-  for (const d of weekdays) market.price('nse', d, 'INE9MU201016', '50.00', 'MADE-UP FOODS LIMITED')
   // The Holdings came from the CAS above; the next daily fetch prices them.
   server.clock.now += 86_400_000
   for (let i = 0; i < 4; i++) await server.jobs.tick()
@@ -746,7 +748,7 @@ test('the next day\'s prices value Asha\'s Holdings: Investments shows each at i
   await page.see('Includes 1 holding without a current price.')
   const shares = await page.list('Shares')
   expect(shares[1]).toMatch(/^MADE-UP INDUSTRIES LIMITED: 150\.000 units in EXAMPLE BROKING LIMITED demat\. INR 1,95,000\.00, at the price of \d{4}-\d{2}-\d{2}\.$/)
-  expect(shares[0]).toBe(`MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. No current price: INR 60,000.00 is its last known value, at the price of ${weekdays.at(-1)}, which is old.`)
+  expect(shares[0]).toBe(`MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. No current price: INR 60,000.00 is its last known value, at the price of ${foodsTraded.at(-1)}, which is old.`)
 
   const home = await asha.open('/')
   await home.see(/^Net worth: INR /)

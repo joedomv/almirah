@@ -2,6 +2,8 @@ import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from '../../core/db/id.ts'
 import { viewerOf } from '../../core/people/viewer.ts'
+import { MARKET_TABLES, marketRun, RUN_MS } from './prices/market.ts'
+import type { Tables } from './schema/tables.ts'
 import { createFakeMarket, startSignedIn } from '../../test-support.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
@@ -219,7 +221,7 @@ test('a Holding added with a date six months back raises net worth on every day 
   const s = await start()
   const savings = await s.account({ owner: s.asha, kind: 'savings', name: 'Made-up savings', balance: ['2026-05-01', 1_000_00] })
   // A price for every weekday from June on: 100 plus the day of the month.
-  for (let day = '2026-06-01'; day <= '2026-12-09'; day = new Date(Date.parse(day) + DAY).toISOString().slice(0, 10)) {
+  for (let day = '2026-06-01'; day <= '2026-12-11'; day = new Date(Date.parse(day) + DAY).toISOString().slice(0, 10)) {
     if (![0, 6].includes(new Date(day).getUTCDay())) s.market.price('nse', day, 'INE9MU101018', `${100 + Number(day.slice(8))}.00`)
   }
   await s.tick()
@@ -239,7 +241,7 @@ test('a Holding added with a date six months back raises net worth on every day 
   expect(after['2026-09-15']).toBe(1_000_00 + 115_00)
   expect(after['2026-09-19']).toBe(1_000_00 + 118_00)
   expect(after['2026-12-09']).toBe(1_000_00 + 109_00)
-  expect(after['2026-12-10']).toBe(1_000_00 + 109_00)
+  expect(after['2026-12-10']).toBe(1_000_00 + 110_00)
   expect(Object.keys(after).filter((day) => day >= '2026-06-10')).toHaveLength(184)
   // Only whole days' files were asked for the history, never the Instrument.
   expect(s.market.asked.filter((request) => request.url.includes('INE9MU'))).toEqual([])
@@ -308,7 +310,7 @@ test('a feed that has failed for three days is shown to every Full Member, and t
   await s.later(1)
   expect(await feeds(s.signedIn)).toEqual({ failing: [] })
   await s.later(1)
-  const failing = { failing: [{ feed: 'nse', words: 'NSE\'s daily prices', since: '2026-12-11' }] }
+  const failing = { failing: [{ feed: 'nse', words: 'NSE\'s daily prices', since: '2026-12-11', days: 3 }] }
   expect(await feeds(s.signedIn)).toEqual(failing)
   expect(await feeds(s.asRavi)).toEqual(failing)
   expect((await s.app.request('/api/finance/prices/feeds', asKavi())).status).toBe(403)
@@ -563,10 +565,165 @@ test('values are worked out exactly and rounded once: a USD Home currency conver
   expect((await s.netWorth(s.signedIn)).totalMinor).toBe(333_333_350)
 
   await s.finance.updateTable('almirah').set({ home_currency: 'INR' }).execute()
-  s.market.price('nse', '2026-12-09', 'INE9MU101018', '999999999.99')
+  s.market.price('nse', '2026-12-11', 'INE9MU101018', '999999999.99')
   const demat = await s.account({ owner: s.asha })
   await s.holds(demat, '2026-12-01', [{ isin: 'INE9MU101018', label: 'MADE-UP HUGE LIMITED', units: '99999999.999', valueMinor: 1_00 }])
   await s.later(1)
   expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ name: 'MADE-UP INE9MU101018', valueMinor: null, tag: 'too-large' }])
   expect(await s.netWorth(s.signedIn)).toMatchObject({ unvalued: 1 })
+})
+
+const hostsAsked = (s: Awaited<ReturnType<typeof start>>) => [...new Set(s.market.asked.map((request) => new URL(request.url).host))].sort()
+
+test('with nothing held, every public file is still fetched once a day, so no request says whether anything is held (review finding 3)', async () => {
+  const s = await start()
+  await s.tick()
+  // With no rate kept yet, the RBI gap is asked of FBIL and the ECB too: the same whatever is held.
+  expect(hostsAsked(s)).toEqual(['npstrust.org.in', 'nsearchives.nseindia.com', 'portal.amfiindia.com', 'www.bseindia.com', 'www.ecb.europa.eu', 'www.fbil.org.in', 'www.rbi.org.in'])
+  // Once a day: running again the same day asks nothing more.
+  const before = s.market.asked.length
+  await s.hour()
+  expect(s.market.asked.length).toBe(before)
+})
+
+test('price history is asked in fixed calendar ranges that do not depend on when anything was first held; Tiingo from 1 January of the year a ticker was first held (review finding 5)', async () => {
+  const askedFor = async (heldFrom: string) => {
+    const s = await start()
+    await s.secrets.set('tiingo-api-key', 'almirah', 'made-up-key')
+    await s.holds(await s.account({ owner: s.asha }), heldFrom, [{ isin: 'INE9MU101018', units: '1' }, { ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '1' }])
+    s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+    s.market.price('tiingo', '2026-12-09', 'MADE', '10.00')
+    for (let run = 0; run < 3; run++) await s.later(1)
+    return s.market.asked.filter((request) => !request.url.includes('api.tiingo.com')).map((request) => `${request.method} ${request.url} ${request.method === 'POST' ? '' : ''}`)
+  }
+  const early = await askedFor('2026-03-03')
+  const late = await askedFor('2026-11-30')
+  expect(early).toEqual(late)
+  // The rates and the exchanges' history go back to 1 January of last year, whatever is held.
+  expect(early.some((request) => request.includes('BhavCopy_NSE_CM_0_0_0_20250101_'))).toBe(true)
+  expect(early.some((request) => request.includes('BhavCopy_NSE_CM_0_0_0_20241231_'))).toBe(false)
+  const tiingo = async (heldFrom: string) => {
+    const s = await start()
+    await s.secrets.set('tiingo-api-key', 'almirah', 'made-up-key')
+    await s.holds(await s.account({ owner: s.asha }), heldFrom, [{ ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '1' }])
+    await s.tick()
+    return s.market.asked.filter((request) => request.url.includes('api.tiingo.com')).map((request) => new URL(request.url).searchParams.get('startDate'))
+  }
+  expect(await tiingo('2026-03-03')).toEqual(['2026-01-01'])
+})
+
+test('the RBI form is posted for a fixed range, from 1 January of last year, whatever is held (review finding 5)', async () => {
+  const s = await start()
+  await s.holds(await s.account({ owner: s.asha, currency: 'USD' }), '2026-11-03', [{ ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '1' }])
+  const bodies: string[] = []
+  s.market.hooks.during = () => undefined
+  await s.tick()
+  for (const request of s.market.asked.filter((asked) => asked.method === 'POST')) bodies.push(request.url)
+  expect(bodies).toEqual(['https://www.rbi.org.in/scripts/ReferenceRateArchive.aspx'])
+  const sent = s.market.sent.filter((body) => body.includes('txtFromDate'))
+  expect(sent.map((body) => new URLSearchParams(body).get('txtFromDate'))).toEqual(['01/01/2025'])
+})
+
+test('an Instrument held after another\'s history was fetched still gets its own past prices (review finding 6, HLD-33)', async () => {
+  const s = await start()
+  for (const day of ['2026-11-02', '2026-11-03', '2026-11-04']) {
+    s.market.price('nse', day, 'INE9MU101018', '100.00')
+    s.market.price('nse', day, 'INE9MU201016', '20.00')
+  }
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '101.00')
+  s.market.price('nse', '2026-12-09', 'INE9MU201016', '21.00')
+  // The next trading day's file lists both, as the exchange's does.
+  s.market.price('nse', '2026-12-11', 'INE9MU101018', '101.00')
+  s.market.price('nse', '2026-12-11', 'INE9MU201016', '21.00')
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-11-02', [{ isin: 'INE9MU101018', units: '1' }])
+  await s.tick()
+  // A later statement brings a second Instrument, held since the same day.
+  await s.holds(demat, '2026-11-02', [{ isin: 'INE9MU101018', units: '1' }, { isin: 'INE9MU201016', units: '2' }])
+  await s.later(1)
+  await s.hour()
+  expect(await s.holdingsOf(s.signedIn, '?on=2026-11-03')).toMatchObject([
+    { name: 'MADE-UP INE9MU101018', valueMinor: 100_00, valuedOn: '2026-11-03' },
+    { name: 'MADE-UP INE9MU201016', valueMinor: 40_00, valuedOn: '2026-11-03' },
+  ])
+})
+
+test('a USD rate RBI leaves out after its newest is asked of FBIL, then of the ECB\'s whole archive; one nobody has is asked again the next day (review finding 8, HLD-15)', async () => {
+  const s = await start()
+  s.market.rate('2026-12-07', '88.0000', 'rbi')
+  s.market.rate('2026-12-08', '88.1000', 'fbil')
+  s.market.rate('2026-12-09', '88.2000', 'ecb')
+  s.market.rate('2025-06-02', '80.0000', 'ecb')
+  await s.tick()
+  const kept = async () => (await s.finance.selectFrom('fx_rate').select(['on_date', 'source']).orderBy('on_date').execute()).map((rate) => `${rate.on_date} ${rate.source}`)
+  expect(await kept()).toEqual(['2025-06-02 ecb', '2026-12-07 rbi', '2026-12-08 fbil', '2026-12-09 ecb'])
+  // Thursday's rate comes from nobody today; RBI has it tomorrow.
+  s.market.rate('2026-12-10', '88.3000', 'rbi')
+  await s.later(1)
+  expect(await kept()).toContain('2026-12-10 rbi')
+})
+
+test('a file whose rows are dated another day than the one asked writes no price and opens no day (review finding 11)', async () => {
+  const s = await start()
+  await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1', valueMinor: 90_00 }])
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+  s.market.misdate('nse', '2026-12-09', '2026-12-11')
+  await s.tick()
+  expect(await s.finance.selectFrom('price').selectAll().execute()).toEqual([])
+  expect(await s.finance.selectFrom('price_day').select('on_date').where('on_date', '=', '2026-12-11').execute()).toEqual([])
+})
+
+test('a run stops within its time limit, below the job runner\'s lease, and the next carries on from where it stopped (review finding 13)', async () => {
+  const s = await start()
+  await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+  // Every request takes a minute.
+  s.market.hooks.during = () => {
+    s.clock.now += 60_000
+  }
+  // One run of the job, as the core runs it: only the tables it names, the faked internet, no Tiingo key.
+  const run = () => marketRun(() => '2026-12-10', () => s.clock.now)({ tables: s.visibility.limitedTo<Tables>(MARKET_TABLES), get: s.market.get, operatorKey: async () => undefined })
+  const started = s.clock.now
+  expect(await run()).toBe('more')
+  expect(s.clock.now - started).toBeLessThanOrEqual(RUN_MS + 60_000)
+  expect(s.clock.now - started).toBeLessThan(10 * 60_000)
+  let runs = 1
+  while ((await run()) === 'more' && runs < 400) runs++
+  expect(runs).toBeGreaterThan(50)
+  // Run after run, it reached 1 January of last year.
+  expect(s.market.asked.some((request) => request.url.includes('BhavCopy_NSE_CM_0_0_0_20250101_'))).toBe(true)
+})
+
+test('a failing feed is tried once a day, its failed days counted as days, and one standing notice shown from the third (review finding 14, HLD-31)', async () => {
+  const s = await start()
+  s.market.down('bse')
+  const bseAsked = () => s.market.asked.filter((request) => request.url.includes('bseindia')).length
+  const feeds = async () => {
+    const answer: { failing: { feed: string }[] } = await (await s.app.request('/api/finance/prices/feeds', s.signedIn())).json()
+    return answer.failing
+  }
+  await s.tick()
+  await s.hour()
+  await s.hour()
+  expect(bseAsked()).toBe(1)
+  // The server is off for three days: one failed day, not four.
+  await s.later(3)
+  expect(await feeds()).toEqual([])
+  expect(bseAsked()).toBe(2)
+  await s.later(1)
+  expect(await feeds()).toEqual([{ feed: 'bse', words: 'BSE\'s daily prices', since: '2026-12-10', days: 3 }])
+})
+
+test('a Tiingo failure is shown only to Members who see a Holding it prices (review finding 3)', async () => {
+  const s = await start()
+  await s.secrets.set('tiingo-api-key', 'almirah', 'made-up-key')
+  await s.holds(await s.account({ owner: s.asha, isPrivate: true, currency: 'USD' }), '2026-12-01', [{ ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '1' }])
+  s.market.down('tiingo')
+  for (let day = 0; day < 3; day++) await s.later(1)
+  const feeds = async (as: As) => {
+    const answer: { failing: { feed: string }[] } = await (await s.app.request('/api/finance/prices/feeds', as())).json()
+    return answer.failing.map((feed) => feed.feed)
+  }
+  expect(await feeds(s.signedIn)).toEqual(['tiingo'])
+  expect(await feeds(s.asRavi)).toEqual([])
 })

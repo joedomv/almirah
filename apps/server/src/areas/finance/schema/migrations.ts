@@ -420,13 +420,16 @@ const m0033: Migration = {
       open integer not null check (open in (0, 1)),
       unique (feed, on_date)
     )`.execute(db)
-    // HLD-31: each feed's fetches: the newest day it covers, the day it was last asked, and since when it fails.
+    // HLD-31: each feed's fetches: the newest day it covers, the day it was last tried (once a day), the last day it failed,
+    // since when it fails and on how many distinct days, and the rows its last file skipped.
     await sql`create table price_feed (
       id text not null primary key,
       feed text not null unique,
       newest_day text,
-      checked_on text,
+      tried_on text,
+      failed_on text,
       failing_since text,
+      failed_days integer not null default 0,
       skipped integer not null default 0
     )`.execute(db)
     // Which feed prices it; the earliest day it is held (HLD-33) and the earliest its prices go back to; the feed naming it.

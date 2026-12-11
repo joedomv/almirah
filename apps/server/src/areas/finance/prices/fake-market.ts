@@ -46,6 +46,11 @@ export function createFakeMarket() {
   const rates = { rbi: new Map<string, string>(), fbil: new Map<string, string>(), ecb: new Map<string, string>() }
   const down = new Set<FeedName>()
   const asked: { url: string; method: string; headers: Record<string, string> }[] = []
+  /** Days whose file prints another day in its rows: `feed day` → the day printed. */
+  const misdated = new Map<string, string>()
+  const hooks = { during: (_url: string) => {} }
+  /** The body of every POST. */
+  const sent: string[] = []
 
   const fileOf = (feed: string, day: string) => files.get(`${feed} ${day}`)
   const ok = (body: string | Buffer) => ({ status: 200, body: Buffer.from(body) })
@@ -55,6 +60,8 @@ export function createFakeMarket() {
 
   const get: Outbound = async (address, init = {}) => {
     asked.push({ url: address, method: init.method ?? 'GET', headers: init.headers ?? {} })
+    hooks.during(address)
+    if (init.body) sent.push(init.body)
     const url = new URL(address)
     const feed: FeedName | undefined = (
       {
@@ -74,14 +81,15 @@ export function createFakeMarket() {
       const day = /_(\d{4})(\d{2})(\d{2})_F_/.exec(url.pathname)!.slice(1).join('-')
       const quotes = fileOf(feed, day)
       if (!quotes) return feed === 'nse' ? missing : ok('<!DOCTYPE html><html><body>made-up page</body></html>')
-      const text = udiff(feed.toUpperCase(), day, quotes)
+      const text = udiff(feed.toUpperCase(), misdated.get(`${feed} ${day}`) ?? day, quotes)
       return ok(feed === 'nse' ? zipOf('bhavcopy.csv', text) : text)
     }
     if (feed === 'amfi') {
       const [d, mon, y] = url.searchParams.get('frmdt')!.split('-')
       const day = `${y}-${String(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(mon!) + 1).padStart(2, '0')}-${d}`
       const quotes = fileOf('amfi', day)
-      if (!quotes) return ok('\r\n')
+      // AMFI's answer for a day with no NAVs: its header and nothing else.
+      if (!quotes) return ok('Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r\n')
       const asked = `${d}-${monthName(Number(day.slice(5, 7)))}-${y}`
       const lines = [...quotes].map(([isin, { price, name }], i) => `${990000 + i};${name};Direct Plan;GROWTH;${isin};;${price};${asked}`)
       return ok(['Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date', '', 'Made-up Mutual Fund', '', ...lines].join('\r\n') + '\r\n')
@@ -116,13 +124,15 @@ export function createFakeMarket() {
       const rows = inRange(rates.fbil, url.searchParams.get('fromDate')!, url.searchParams.get('toDate')!).map(([day, rate]) => ({ processRunDate: `${day} 00:00:00`, subProdName: 'INR / 1 USD', displayTime: `${day} 13:00:00`, rate: Number(rate), comments: '' }))
       return ok(JSON.stringify(rows))
     }
-    const days = [...rates.ecb].map(([day, rate]) => `<Cube time="${day}"><Cube currency="USD" rate="1"/><Cube currency="INR" rate="${rate}"/></Cube>`)
-    return ok(`<?xml version="1.0" encoding="UTF-8"?><gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01"><Cube>${days.join('\n')}</Cube></gesmes:Envelope>`)
+    // The ECB's whole history, a zipped CSV of euro rates, newest first; a USD of 1 makes the INR column INR for a USD.
+    const lines = [...rates.ecb].sort(([a], [b]) => b.localeCompare(a)).map(([day, rate]) => `${day},1,170,N/A,${rate},`)
+    return ok(zipOf('eurofxref-hist.csv', ['Date,USD,JPY,BGN,INR,', ...lines].join('\n') + '\n'))
   }
 
   return {
     get,
     asked,
+    sent,
     /** A feed's price for one key (an ISIN, an NPS scheme id or a US ticker) on one day: that day then has a file. */
     price(feed: 'nse' | 'bse' | 'amfi' | 'nps' | 'tiingo', day: string, key: string, price: string, name = `MADE-UP ${key}`) {
       const file = files.get(`${feed} ${day}`) ?? new Map<string, Quoted>()
@@ -138,6 +148,10 @@ export function createFakeMarket() {
       rates[feed].set(day, rate)
     },
     down: (feed: FeedName) => void down.add(feed),
+    /** The file for `day` prints `printed` as its rows' day. */
+    misdate: (feed: 'nse' | 'bse', day: string, printed: string) => void misdated.set(`${feed} ${day}`, printed),
+    /** Runs on every request, before it is answered: a test moves the clock there. */
+    hooks,
     up: (feed: FeedName) => void down.delete(feed),
   }
 }

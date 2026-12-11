@@ -7,10 +7,12 @@ import { FeedFailed, fileOf, type Quote, type Read } from './feeds.ts'
 
 /** A US ticker as Tiingo takes it: letters, digits, a dot or a dash. */
 export const TICKER = /^[A-Z][A-Z0-9.-]{0,9}$/
+/** The US exchanges a ticker Tiingo prices may be listed on. */
+export const US_EXCHANGES = ['NYSE', 'NASDAQ', 'NYSEARCA', 'AMEX', 'BATS'] as const
 
 export const tiingo = {
   name: 'tiingo' as const,
-  keyOf: ({ ticker, exchange }: { ticker: string | null; exchange: string | null }) => (ticker && exchange && ['NYSE', 'NASDAQ', 'NYSEARCA', 'AMEX', 'BATS'].includes(exchange) && TICKER.test(ticker) ? ticker : null),
+  keyOf: ({ ticker, exchange }: { ticker: string | null; exchange: string | null }) => (ticker && exchange && (US_EXCHANGES as readonly string[]).includes(exchange) && TICKER.test(ticker) ? ticker : null),
   async between(get: Outbound, key: string, ticker: string, from: string, to: string): Promise<Read<Quote>> {
     if (!TICKER.test(ticker)) throw new FeedFailed('Not a ticker Tiingo knows.')
     const url = `https://api.tiingo.com/tiingo/daily/${ticker.toLowerCase()}/prices?startDate=${from}&endDate=${to}&format=json`

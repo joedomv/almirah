@@ -39,9 +39,12 @@ export const amfi: PriceFeed = {
     const [year, month, date] = day.split('-')
     const asked = `${date}-${monthName(Number(month))}-${year}`
     const body = await fileOf(get, 'AMFI', `${HISTORY}?frmdt=${asked}&todt=${asked}`)
-    // A day without NAVs (a holiday) gives back no rows at all, not even a header.
-    if (!body || !body.toString('latin1').includes(';')) return null
+    if (!body) throw new FeedFailed('AMFI has no report there.')
+    // Some schemes publish every day, holidays included (seen for 25 December 2025); a day with none is the header alone. A
+    // page without the header, or rows none of which can be read, is a failure, never a day without NAVs (review finding 10).
     const file = read(body.toString('latin1'))
-    return file.rows.length ? file : null
+    if (file.rows.length) return file
+    if (file.skipped) throw new FeedFailed('None of AMFI\'s rows for that day could be read.')
+    return null
   },
 }

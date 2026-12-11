@@ -87,10 +87,12 @@ export const fbilRates = JSON.stringify([
   { processRunDate: 'made-up', subProdName: 'INR / 1 USD', displayTime: 'made-up', rate: 1, comments: '' },
 ])
 
-/** The ECB's reference rates of the last 90 days: euro rates, double-quoted, one day to a line, so INR per USD is INR's over USD's. */
-export const ecbRates = [
-  '<?xml version="1.0" encoding="UTF-8"?><gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref"><gesmes:subject>Reference rates</gesmes:subject><gesmes:Sender><gesmes:name>European Central Bank</gesmes:name></gesmes:Sender><Cube><Cube time="2026-12-09"><Cube currency="USD" rate="1.1"/><Cube currency="JPY" rate="170"/><Cube currency="INR" rate="96.8"/></Cube>',
-  '<Cube time="2026-12-08"><Cube currency="USD" rate="1"/><Cube currency="INR" rate="88"/></Cube>',
-  '<Cube time="2026-12-05"><Cube currency="USD" rate="1.2"/></Cube>',
-  '<Cube time="2026-11-02"><Cube currency="USD" rate="1.2"/><Cube currency="INR" rate="100.8"/></Cube></Cube></gesmes:Envelope>',
-].join('\n')
+/** The ECB's whole history (inside its zip): one line a day, newest first, a column per currency, N/A where none. */
+export const ecbHistory = [
+  'Date,USD,JPY,BGN,CYP,INR,',
+  '2026-12-09,1.1,170,N/A,N/A,96.8,',
+  '2026-12-08,1,170,N/A,N/A,88,',
+  '2026-12-05,1.2,170,N/A,N/A,N/A,',
+  '2025-06-02,1.25,160,N/A,N/A,105,',
+  '2024-12-31,1.04,160,N/A,N/A,89,',
+].join('\n') + '\n'
