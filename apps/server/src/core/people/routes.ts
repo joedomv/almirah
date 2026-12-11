@@ -27,7 +27,7 @@ export const peopleTables: Record<string, Declaration> = {
 }
 
 /** Who is signed in on this device, and the Almirah they belong to. */
-export function meRoutes(core: Core, auth: Auth) {
+export function meRoutes(core: Core, auth: Auth, demo: () => Promise<boolean>) {
   return new Hono<SignedIn<PeopleTables>>().get('/', core.signedIn<PeopleTables>(), async (c) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers })
     // The Almirah's record is seen by Full Members only (HH-21, acceptance 11), so a Limited Member gets empty strings here.
@@ -43,6 +43,8 @@ export function meRoutes(core: Core, auth: Auth) {
       {
         member: { name, email, role, personId, totp: twoFactorEnabled === true, guardians: guardians.map((guardian) => guardian.name) },
         almirah: { name: almirah?.name ?? '', homeCurrency: almirah?.home_currency ?? '' },
+        // Every Member, Limited ones too, is told the Almirah is a demo (review finding 1).
+        demo: await demo(),
       },
       200,
     )

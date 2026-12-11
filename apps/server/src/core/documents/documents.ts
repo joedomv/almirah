@@ -1,3 +1,4 @@
+import { DEMO_REFUSED } from '../demo.ts'
 import { backupsFirst } from '../backups/first.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -252,7 +253,7 @@ export type Documents = ReturnType<typeof createDocuments>
  * Holds the database only to keep a password in the same transaction as the Documents it opens.
  */
 /** `backupsChosen`: whether a Full Member has chosen a backup target or "later"; until then nothing is uploaded (APP-26). */
-export function documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen }: { core: Core; db: Db; visibility: Visibility; documents: Documents; secrets: Secrets; backupsChosen: () => Promise<boolean> }) {
+export function documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen, demo }: { core: Core; db: Db; visibility: Visibility; documents: Documents; secrets: Secrets; backupsChosen: () => Promise<boolean>; demo: () => Promise<boolean> }) {
   const tooLarge = bodyLimit({ maxSize: MAX_FILE + 64 * 1024, onError: (c) => c.json({ error: 'The file is larger than 25 MB.' }, 413) })
   // A password is at most 200 characters: its request is refused before it is read when it could not be one.
   const shortBody = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: 'Type the password that opens the PDF.' }, 413) })
@@ -278,6 +279,8 @@ export function documentsRoutes({ core, db, visibility, documents, secrets, back
         core.signedIn<DocumentTables>(),
         // APP-26: an upload is a Source: refused before backups are chosen, before its body is read (#55 review finding 3).
         async (c, next) => (await backupsChosen()) ? next() : c.json(backupsFirst, 409),
+        // Review finding 1: a demo Almirah takes no real file.
+        async (c, next) => ((await demo()) ? c.json({ error: DEMO_REFUSED }, 409) : next()),
         tooLarge,
         validator('form', (form, c) => {
           const file = form.file
