@@ -235,6 +235,13 @@ test('a total that includes Holdings without a current price, or leaves some out
   expect(screen.getByText('1 holding or Account could not be valued and is left out.')).toBeTruthy()
 })
 
+test('a total that includes Holdings worked out from emails no one has checked says so in words (review finding 3)', async () => {
+  server({ accounts: [account], worth: worthOf(6_300_000, { unchecked: 2 }) })
+  show(<FinanceCard />)
+  await settled()
+  expect(screen.getByText('Includes 2 holdings worked out from emails; not checked.')).toBeTruthy()
+})
+
 test('a net worth that leaves out a hidden Account is labelled "As visible to you" (APP-10)', async () => {
   server({ accounts: [account], worth: worthOf(100), asVisibleToYou: true })
   show(<FinanceCard />)

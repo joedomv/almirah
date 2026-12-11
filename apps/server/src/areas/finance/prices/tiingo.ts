@@ -7,8 +7,8 @@ import { FeedFailed, fileOf, type Quote, type Read } from './feeds.ts'
 
 /** A US ticker as Tiingo takes it: letters, digits, a dot or a dash. */
 export const TICKER = /^[A-Z][A-Z0-9.-]{0,9}$/
-/** The US exchanges a ticker Tiingo prices may be listed on. */
-export const US_EXCHANGES = ['NYSE', 'NASDAQ', 'NYSEARCA', 'AMEX', 'BATS'] as const
+/** The US exchanges a ticker Tiingo prices may be listed on; `US` when the source names no exchange (INDmoney's emails, HLD-7). */
+export const US_EXCHANGES = ['NYSE', 'NASDAQ', 'NYSEARCA', 'AMEX', 'BATS', 'US'] as const
 
 export const tiingo = {
   name: 'tiingo' as const,

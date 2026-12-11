@@ -13,6 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { viewerOf } from './core/people/viewer.ts'
 import { hdfcSavings, madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
+import { indmoneyUsBuy } from './areas/finance/parsers/indmoney-us-buy.ts'
 import { cdslCasPages, createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
@@ -62,7 +63,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[]; trial: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string } }
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[]; trial: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; usAccount: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -79,6 +80,15 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // TXN-39: a value by hand for the open example Account, dated before today.
+  // HLD-17: a cost for the example Holding's units its example Transaction does not explain.
+  // HLD-7: Asha's buy email naming a company, on both servers, waits for her to say its ticker; an opening position on her
+  // Private US stocks Account it made.
+  'GET /api/finance/investments/review/:id': { path: (here: Here) => `/api/finance/investments/review/${here.usTicker}`, body: undefined },
+  'POST /api/finance/investments/review/:id': { path: (here: Here) => `/api/finance/investments/review/${here.usTicker}`, body: { ticker: 'MURB' } },
+  'POST /api/finance/holdings/opening': { body: (here: Here) => ({ accountId: here.usAccount, ticker: 'MUPX', units: '1.5', onDate: '2026-01-15' }), ignore: ['id'] },
+  // Review findings 3, 14: units of the example Holding, which is a statement's: refused (409), but the handler is reached.
+  'POST /api/finance/holdings/:id/confirm': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/confirm`, body: { units: '150.000', onDate: '2026-01-01' } },
+  'PUT /api/finance/holdings/:id/cost': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/cost`, body: { units: '146.858407', onDate: '2026-01-01', amountMinor: 1_234_567 } },
   'POST /api/finance/accounts/:id/snapshots': { body: { onDate: '2026-01-02', amountMinor: 12_345 }, ignore: ['id'] },
   // Review finding 13: the open example value, entered by hand, corrected to what it was; a spare one deleted.
   'PATCH /api/finance/accounts/:id/snapshots/:snapshotId': { path: (here: Here) => `/api/finance/accounts/${here.ids.account}/snapshots/${here.ids.balance_snapshot}`, body: { amountMinor: 987_654 } },
@@ -231,9 +241,13 @@ async function world(privateIds?: Record<string, string>) {
   // Asha's Gmail is connected on both servers, with HDFC Bank Tracked. On the second, an HDFC alert in her inbox proposes
   // an Account, with its Transaction and Capture, which only she may see until she confirms it (TXN-7, acceptance 8).
   await s.app.request('/api/sources/senders', s.signedIn(json({ address: 'hdfcbank.bank.in', area: 'finance' })))
+  await s.app.request('/api/sources/senders', s.signedIn(json({ address: 'transactions.indmoney.com', area: 'finance' })))
   await consentAs('asha@example.test')
   await s.app.request('/api/sources/gmail/confirm', s.signedIn({ method: 'POST' }))
   const alert = hdfcUpiDebit.fixtures[0]!
+  // On both servers, a US buy in Asha's inbox: her Private US stocks Account, and her question which ticker it is (HLD-7).
+  const buy = indmoneyUsBuy.fixtures[0]!
+  google.deliver('asha@example.test', { from: addressOf(buy.from), subject: buy.subject, text: buy.text, date: Date.parse('2026-03-04T09:59:00Z') })
   if (privateIds) {
     // Twice, as two emails: they make one Transaction with two Captures (TXN-11).
     for (let i = 0; i < 2; i++) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
@@ -365,7 +379,7 @@ async function world(privateIds?: Record<string, string>) {
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
       if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
       // A Holding is of an Instrument: the one example, which is not family data, so the Private Holding names it too (HLD-2).
-      if (table === 'holding' || table === 'price') {
+      if (table === 'holding' || table === 'price' || table === 'investment_transaction' || table === 'instrument_alias' || table === 'units_check') {
         await add('instrument')
         row.instrument_id = (await db.selectFrom('instrument').select('id').executeTakeFirstOrThrow()).id
       }
@@ -383,6 +397,8 @@ async function world(privateIds?: Record<string, string>) {
       // A say that statements go on an Account by themselves is held for its Person alone (TXN-25), as a pin is.
       if (table === 'statement_always') row.person_id = isPrivate ? asha.personId : ravi.personId
       if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
+      // A Member's ticker answers are theirs alone: the open one is Ravi's, Asha's Private one names another company (HLD-7).
+      if (table === 'instrument_alias') isPrivate ? (row.name = 'MADE-UP PRIVATE COMPANY INC') : (row.person_id = ravi.personId)
       // A conversation is held for its Member alone: the open one is Ravi's, so he has one to see (ASK-18).
       if (table === 'conversation' && !isPrivate) row.person_id = ravi.personId
       await db.insertInto(table).values(row).execute()
@@ -495,7 +511,9 @@ async function world(privateIds?: Record<string, string>) {
   const asked = items.find((item) => item.kind === 'finance.payee-question' && item.person_id === asha.personId)?.id
   const statement = items.find((item) => item.kind === 'finance.statement-private' && item.person_id === asha.personId)?.id
   const unread = items.find((item) => item.kind === 'finance.statement-unread' && item.person_id === asha.personId)?.id
-  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { always, asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread }, apart, clinic, bills, neighbour }
+  const usTicker = items.find((item) => item.kind === 'finance.us-ticker' && item.person_id === asha.personId)?.id
+  const usAccount = (await db.selectFrom('account').select('id').where('name', '=', 'INDmoney US stocks').executeTakeFirst())?.id
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { always, asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread, usTicker, usAccount }, apart, clinic, bills, neighbour }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -710,7 +728,7 @@ test('Status tells a Limited Member nothing, not even how many connections, targ
 })
 
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
-  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ onDate: '2026-03-04', currency: 'INR', totalMinor: 500, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-03-04', valueMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
+  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ onDate: '2026-03-04', currency: 'INR', totalMinor: 500, stale: 0, fromStatement: 0, unvalued: 0, unchecked: 0, trend: [{ day: '2026-03-04', valueMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
 })
 
@@ -762,7 +780,8 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
   const last = 'GET /api/finance/net-worth (again, after the changes)'
   // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
-  const total = (minor: number, stored: number) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
+  // How many of the example Holdings are still unchecked depends on whether a confirmation came first: counted elsewhere.
+  const total = (minor: number, stored: number) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued: 0, unchecked: expect.any(Number), trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
   expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual(total(2 * 18_517_500 + 100, 2 * 987_654))
   expect(netWorth(ravis.with[last]!)).toEqual(total(18_517_500 + 100, 987_654))
   expect(netWorth(ravis.without[last]!)).toEqual(total(18_517_500 + 100, 987_654))

@@ -138,13 +138,21 @@ const dematStart = [
   at(22, 141, 'INE9MU201016'),
   at(316, 141, '14-10-2026'),
   at(367, 141, '1000.000'),
-  at(415, 141, '200.000'),
+  at(415, 141, '250.000'),
   at(484, 141, '--'),
-  at(498, 141, '1200.000'),
+  at(498, 141, '1250.000'),
   at(573, 141, '0'),
   at(101, 132, 'EQUITY SHARES'),
   at(222, 132, 'SETT 2026101'),
-  at(201, 110, 'HOLDING STATEMENT AS ON 31-10-2026'),
+  // A second row for the same security prints no ISIN and no opening balance: it goes on from the row above.
+  at(222, 122, 'PAYIN-DR CM'),
+  at(316, 118, '21-10-2026'),
+  at(442, 118, '--'),
+  at(467, 118, '50.000'),
+  at(498, 118, '1200.000'),
+  at(573, 118, '0'),
+  at(222, 114, 'SETT 2026105'),
+  at(201, 100, 'HOLDING STATEMENT AS ON 31-10-2026'),
   at(500, 15, 'Page 3 of 6'),
 ]
 
@@ -212,7 +220,7 @@ const mutualFunds = [
   at(275, 498, '98.7500'),
   at(335, 498, '98.7500'),
   at(410, 498, '50.631'),
-  at(478, 498, '0'),
+  at(471, 498, '0.2'),
   at(523, 498, '0'),
   at(568, 498, '0'),
   at(77, 475, 'Closing Balance'),
@@ -260,7 +268,7 @@ export const cdslCasRead: Cas = {
   from: '2026-10-01',
   to: '2026-10-31',
   demat: [
-    { dp: 'MADE-UP SECURITIES LIMITED', boId: '1200000000000001', asOf: '2026-10-31', valueMinor: 0, holdings: [] },
+    { dp: 'MADE-UP SECURITIES LIMITED', boId: '1200000000000001', asOf: '2026-10-31', valueMinor: 0, holdings: [], transactions: [] },
     {
       dp: 'EXAMPLE BROKING LIMITED',
       boId: '1200000000000002',
@@ -272,6 +280,10 @@ export const cdslCasRead: Cas = {
         { isin: 'IN0020MU0015', name: 'GOVERNMENT OF INDIA SOVEREIGN GOLD BOND 2026 SERIES I', assetClass: 'bond', units: '10.000', valueMinor: 6_123_450 },
         { isin: 'INE9MU201016', name: 'MADE-UP FOODS LIMITED', assetClass: 'equity', units: '1200.000', valueMinor: 5_466_000 },
       ],
+      transactions: [
+        { isin: 'INE9MU201016', day: '2026-10-14', kind: 'in', units: '250.000', amountMinor: null, description: 'PAYOUT-CR CM SETT 2026101' },
+        { isin: 'INE9MU201016', day: '2026-10-21', kind: 'out', units: '50.000', amountMinor: null, description: 'PAYIN-DR CM SETT 2026105' },
+      ],
     },
   ],
   folios: {
@@ -281,5 +293,125 @@ export const cdslCasRead: Cas = {
       { isin: 'INF9MU201CD3', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', assetClass: 'mutual_fund', units: '523.456', valueMinor: 5_169_913, folio: '1234567/89', investedMinor: 4_321_000 },
       { isin: 'INF9MU301EF2', name: 'Made-up Liquid Fund - Direct Plan - Growth Option', assetClass: 'mutual_fund', units: '12.345', valueMinor: 2_469_000, folio: '9100000001', investedMinor: 2_345_600 },
     ],
+    transactions: [
+      { isin: 'INF9MU201CD3', day: '2026-10-05', kind: 'buy', units: '50.631', amountMinor: 500_000, folio: '1234567/89', description: 'SIP Purchase-BSE - Instalment No - 7/120 Online' },
+    ],
   },
+}
+
+/**
+ * The folios table as CDSL printed it in some months from 2026 (seen on a September statement): an ARN code column, then
+ * the expense ratios and the commission paid to distributors between the valuation and the profit or loss.
+ */
+const expenseRatioTable = [
+  at(403, 434, 'Average Total'),
+  at(476, 434, 'Gross'),
+  at(401, 427, 'Expense Ratio'),
+  at(465, 427, 'Commission'),
+  at(553, 427, 'Unreal'),
+  at(297, 423, 'Cumulative'),
+  at(225, 420, 'Closing'),
+  at(394, 420, '(TER) (In % Terms)'),
+  at(474, 420, 'Paid to'),
+  at(513, 420, 'Unrealised'),
+  at(558, 420, 'ised'),
+  at(304, 416, 'Amount'),
+  at(29, 413, 'Scheme Name'),
+  at(107, 413, 'ISIN'),
+  at(144, 413, 'Folio No.'),
+  at(181, 413, 'ARN Code'),
+  at(233, 413, 'Bal'),
+  at(262, 413, 'NAV (`)'),
+  at(345, 413, 'Valuation (`)'),
+  at(465, 413, 'Distributors'),
+  at(520, 413, 'Profit/'),
+  at(555, 413, 'Profit/'),
+  at(297, 409, 'Invested (in'),
+  at(226, 406, '(Units)'),
+  at(465, 406, '(in absolute'),
+  at(523, 406, 'Loss'),
+  at(558, 406, 'Loss'),
+  at(310, 402, 'INR)'),
+  at(397, 399, 'Regular'),
+  at(434, 399, 'Direct'),
+  at(469, 399, 'terms - in'),
+  at(559, 399, '(%)'),
+  at(478, 392, 'INR)'),
+  at(22, 380, 'MU01 - Made-up Flexi'),
+  at(22, 373, 'Cap Fund - Direct'),
+  at(190, 370, 'DIRECT'),
+  at(22, 367, 'Plan - Growth'),
+  at(91, 367, 'INF9MU201CD3'),
+  at(140, 367, '1234567/89'),
+  at(230, 367, '523.456'),
+  at(261, 367, '98.7650'),
+  at(309, 367, '43,210.00'),
+  at(353, 367, '51,699.13'),
+  at(421, 367, '0'),
+  at(450, 367, '.55'),
+  at(505, 367, '0'),
+  at(517, 367, '8,489.13'),
+  at(561, 367, '19.65'),
+  at(22, 340, 'MU02 - Made-up Liquid'),
+  at(141, 340, '91000000'),
+  at(22, 336, 'Fund - Direct Plan -'),
+  at(91, 336, 'INF9MU301EF2'),
+  at(180, 336, 'ARN-000001'),
+  at(230, 336, '12.345'),
+  at(265, 336, '2000.0000'),
+  at(309, 336, '23,456.00'),
+  at(359, 336, '24,690.00'),
+  at(411, 336, '0.21'),
+  at(455, 336, '0'),
+  at(497, 336, '35'),
+  at(517, 336, '1,234.00'),
+  at(557, 336, '5.26'),
+  at(152, 333, '01'),
+  at(22, 330, 'Growth Option'),
+]
+
+/** `cdslCasPages` with the folios table in the layout with expense ratios; it says the same. */
+export const cdslCasPagesWithExpenseRatios: TextItem[][] = cdslCasPages.map((page, n) =>
+  n === cdslCasPages.length - 1 ? [...page.filter((item) => item.y <= 300 || item.y > 420), ...expenseRatioTable] : page,
+)
+
+/** The same CAS for another month of 2026 (`11` with last day `30`, as `Nov`), with its own CAS ID: every date moved. */
+export function inMonth(pages: TextItem[][], month: string, last: string, name: string, casId: string): TextItem[][] {
+  const moved = (text: string) =>
+    text
+      .replace(/31-10-2026/g, `${last}-${month}-2026`)
+      .replace(/(\d{2})-10-2026/g, `$1-${month}-2026`)
+      .replace('31-Oct-2026', `${last}-${name}-2026`)
+      .replace('01-Oct-2026', `01-${name}-2026`)
+      .replace('AB00000001', casId)
+  return pages.map((page) => page.map((item) => ({ ...item, text: moved(item.text) })))
+}
+
+/** The CAS with its transaction rows taken out: each demat account and the folios printed with no transaction that month. */
+export function withoutTransactions(pages: TextItem[][], { funds = true }: { funds?: boolean } = {}): TextItem[][] {
+  return pages.map((page, n) => {
+    // The demat account's rows (page 3) sit between its transactions heading and its holding statement.
+    if (n === 2) return [...page.filter((item) => !(item.y > 100 && item.y < 190)), at(225, 170, 'No Transaction during the period')]
+    // The folios' transactions (page 6) sit between their heading and the units held.
+    if (n === 5 && funds) return page.filter((item) => !(item.y > 440 && item.y <= 610))
+    return page
+  })
+}
+
+/**
+ * The liquid fund redeemed whole that month: its transactions (opening 12.345, all sold for ₹24,690.00, closing nothing) in
+ * place of the flexi fund's, and no longer among the units held; every total without it.
+ */
+export function liquidRedeemed(pages: TextItem[][]): TextItem[][] {
+  const totals: Record<string, string> = { '76,389.13': '51,699.13', '66,666.00': '43,210.00', '4,77,558.63': '4,52,868.63', 'Total Portfolio Value 4,77,558.63': 'Total Portfolio Value 4,52,868.63', '4,77,558.63 as on 31-10-2026': '4,52,868.63 as on 31-10-2026', '2 Folios': '1 Folio' }
+  const swapped: Record<string, string> = { 'INF9MU201CD3': 'INF9MU301EF2', 'MU01 - Made-up Flexi Cap Fund - Direct Plan - Growth': 'MU02 - Made-up Liquid Fund - Direct Plan - Growth Option', '472.825': '12.345', 'SIP Purchase-BSE -': 'Redemption -', 'Instalment No - 7/120 Online': 'Online', '5000': '24690', '98.7500': '2000.0000', '50.631': '-12.345', '0.2': '0', '523.456': '0.000' }
+  return pages.map((page, n) => {
+    if (n !== 5) return page.map((item) => ({ ...item, text: totals[item.text] ?? item.text }))
+    return page.flatMap((item) => {
+      // The liquid fund's row of units held (y 316 to 334) goes.
+      if (item.y >= 316 && item.y <= 334) return []
+      const text = item.y > 440 ? (swapped[item.text] ?? item.text) : (totals[item.text] ?? item.text)
+      return [{ ...item, text }]
+    })
+  })
 }

@@ -5,6 +5,7 @@ import { categoriseRun } from './categorise-job.ts'
 import { capturing, confirmAccounts } from './proposed.ts'
 import { questioned } from './questions.ts'
 import { routes } from './routes.ts'
+import { investing } from './us-stocks.ts'
 import { casStatements } from './statements/holdings.ts'
 import { readStatements, registerStatementReader, STATEMENTS_EVERY_MS } from './statements/statements.ts'
 import { BALANCE_CHECKS_EVERY_MS, balanceChecks, bankStatementReaders } from './statements/reading.ts'
@@ -19,6 +20,8 @@ export function register(core: Core) {
   core.declare(tables)
   // CAT-13: what the inbox's Member is asked about the payments a batch of their mail made, worked out once for the batch.
   core.captures({ ...capturing, settled: (write) => questioned(write, core.today()) })
+  // HLD-7: INDmoney's US stock emails, as investment Transactions.
+  core.captures(investing)
   // CAT-2, CAT-7, CAT-8: the model step, hourly, with its own model setting (ASK-20).
   core.modelJob('categorise', categoriseRun(core.today))
   // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.

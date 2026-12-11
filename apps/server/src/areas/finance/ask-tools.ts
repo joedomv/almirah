@@ -1,4 +1,6 @@
 import type { Asking, Core, Link, ToolRun } from '../../core/core.ts'
+import { UNCHECKED, UNCHECKED_XIRR, type HoldingReturns } from './investments.ts'
+import type { Why } from './returns.ts'
 import type { Tables } from './schema/tables.ts'
 import { netWorthOf, TooLarge } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
@@ -84,6 +86,9 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
   },
 })
 
+/** Review finding 3: what a total with Holdings worked out from emails that no one has checked says, in the result and every answer. */
+const uncheckedNote = (unchecked: number, run: ToolRun<Tables>) => (unchecked ? [`It includes ${run.count(unchecked)} holding${unchecked === 1 ? '' : 's'} worked out from emails; not checked.`] : [])
+
 const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
   name: 'net_worth',
   description: 'Net worth on a day: what the Accounts in scope are worth, debts taken off, in the Home currency, as worked out by the app. When the result has a note, the answer must say it.',
@@ -97,9 +102,9 @@ const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
     })
     if (worth instanceof TooLarge) return { error: worth.message }
     const accounts = await run.read.selectFrom('account').select('id').where('proposed_for', 'is', null).where('in_totals', '=', 1).$if(asked.persons !== undefined, (q) => q.where('owner_id', 'in', asked.persons!.length ? asked.persons! : [''])).execute()
-    const notes = staleNote(worth.stale, run)
+    const notes = [...staleNote(worth.stale, run), ...uncheckedNote(worth.unchecked, run)]
     return {
-      result: { on: run.date(asked.on), total: run.amount(worth.totalMinor, worth.currency), ...(worth.unvalued > 0 && { notValued: run.count(worth.unvalued) }), ...(notes.length && { note: notes[0] }) },
+      result: { on: run.date(asked.on), total: run.amount(worth.totalMinor, worth.currency), ...(worth.unvalued > 0 && { notValued: run.count(worth.unvalued) }), ...(notes.length && { note: notes.join(' ') }) },
       links: [],
       used: { account: accounts.map((account) => account.id) },
       asVisibleToYou: worth.asVisibleToYou,
@@ -112,15 +117,43 @@ const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
 const TAGS = { 'no-current-price': 'no current price', 'from-statement': 'valued from statement', 'not-valued': 'not valued', 'too-large': 'too large to value exactly' } as const
 
 /**
- * HLD-17: a Holding's return, cost basis and XIRR, are worked out from its investment Transactions, which #58 reads. Until then
- * every return is "not known", in words, never a figure. shortcut: #58 supplies `returnsOf(read, holdingIds, on)` in
- * `prices/returns.ts` (by Holding: `{ xirrPercent, costMinor } | null`); put each through `run.percent` and `run.amount` here.
+ * HLD-17: why a figure of a Holding's return is not shown, in words with no figure in them, so an answer that repeats them
+ * is still verified (ASK-11). Each is a declared state from `returnsFor` (investments.ts), never guessed here.
  */
-const NOT_KNOWN = 'not known'
+const WHY: Record<Why, string> = {
+  unsquared: 'not known: its Transactions add up to more units than it holds',
+  'unknown-cost': 'not known: the cost of some units is not known',
+  'no-value': 'not known: it has no value to set its cost against',
+  incomplete: 'not known: some of the money that went in or out is not known',
+  'too-large': 'not known: too large to work out exactly',
+  'one-day': 'cannot be computed: all its money moved on one day',
+  'one-way': 'cannot be computed: money only went one way',
+  'several-rates': 'cannot be computed: money went in and out more than once, so more than one rate fits',
+  beyond: 'not shown: past a total loss or a hundredfold gain a year',
+  gap: 'not worked out: no statement was read for a month in between',
+  unchecked: UNCHECKED_XIRR.replace(/\.$/, '').toLowerCase(),
+}
+const UNITS: Record<HoldingReturns['units'], string> = { statement: 'from a statement', confirmed: 'confirmed by a Member', unchecked: UNCHECKED }
+
+/** HLD-17, review findings 3, 14: a Holding's return as the tool sends it: each figure declared through `run`, each state in words. */
+function returnFor(r: HoldingReturns, currency: string, run: ToolRun<Tables>) {
+  const units = UNITS[r.units]
+  if ('not' in r.cost) return { units, cost: WHY[r.cost.because], gain: WHY[r.cost.because], xirr: WHY[r.cost.because] }
+  const { unknownUnits, minor } = r.cost
+  const whole = unknownUnits !== null && /^\d+$/.test(unknownUnits) && Number.isSafeInteger(Number(unknownUnits))
+  const cost = unknownUnits === null ? run.amount(minor, currency) : `not known for ${whole ? `${run.count(Number(unknownUnits))} units` : 'some units'}: they were held before the oldest statement or email, and their cost was not given`
+  return {
+    units,
+    cost,
+    ...(unknownUnits !== null && minor > 0 && { costOfTheRest: run.amount(minor, currency) }),
+    ...('not' in r.gain ? { gain: WHY[r.gain.because] } : { gain: run.amount(r.gain.minor, currency), gainIs: r.units === 'unchecked' ? 'unrealised, from recorded trades' : 'unrealised' }),
+    ...('not' in r.xirr ? { xirr: WHY[r.xirr.because] } : { xirr: run.percent(r.xirr.rate * 100), ...(r.xirr.excluding && { xirrExcludes: r.xirr.excluding }) }),
+  }
+}
 
 const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
   name: 'holdings',
-  description: 'The Holdings in scope on a day, by asset class, each with its value in the Home currency, the day its price or statement is from, and its tag when it has no current price, is valued from a statement, or is not valued, and its return ("not known" where none can be worked out). At most 50. When the result has a note, the answer must say it.',
+  description: 'The Holdings in scope on a day, by asset class, each with its value in the Home currency, the day its price or statement is from, and its tag when it has no current price, is valued from a statement, or is not valued, and its return: where its units come from (a statement, confirmed by a Member, or worked out from emails and not checked), its cost, its unrealised gain and its XIRR, each a figure or why it is not shown, which the answer must say as given. At most 50. When the result has a note, the answer must say it.',
   inputSchema: { type: 'object', properties: valueInputs, required: ['scope'], additionalProperties: false },
   async run(input, run) {
     const asked = scopeAndDay(input, run)
@@ -133,7 +166,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
     const all = held.groups.flatMap((group) => group.holdings)
     const allowed = run.rows(Math.min(all.length, MAX_ROWS))
     let listed = 0
-    const notes = staleNote(held.stale, run)
+    const notes = [...staleNote(held.stale, run), ...uncheckedNote(held.unchecked, run)]
     return {
       result: {
         on: run.date(asked.on),
@@ -143,10 +176,10 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
           value: run.amount(group.valueMinor, held.currency),
           holdings: group.holdings
             .filter(() => listed++ < allowed)
-            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }), return: NOT_KNOWN })),
+            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }), return: returnFor(holding.returns, held.currency, run) })),
         })),
         ...(all.length > allowed && { notListed: `and ${run.count(all.length - allowed)} more` }),
-        ...(notes.length && { note: notes[0] }),
+        ...(notes.length && { note: notes.join(' ') }),
       },
       links: [],
       used: { holding: all.map((holding) => holding.id) },

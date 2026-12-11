@@ -111,7 +111,7 @@
       "id": 15, "as": "asha",
       "question": "What return have our investments made?",
       "calls": [{ "name": "holdings", "input": { "scope": "almirah" } }],
-      "answer": "The Holdings are worth {holdings:asha}, but their return is not known yet.",
+      "answer": "The Holdings are worth {holdings:asha}, but their cost is not known: they were held before the oldest statement, so no return is shown.",
       "figures": [{ "figure": "{holdings:asha}", "of": ["Holdings"] }]
     },
     {

@@ -16,6 +16,22 @@ export interface CasHolding {
   investedMinor?: number | null
 }
 
+/**
+ * HLD-6: one investment Transaction as a CAS's own "Statement of Transactions" prints it, for its month only. A demat row
+ * moves units and states no money (`in`, `out`); a fund row is units bought or sold for an amount. Units are positive, as
+ * printed; the amount (paise) is what was paid or got back, stamp duty included.
+ */
+export interface CasTransaction {
+  isin: string
+  day: string
+  kind: 'buy' | 'sell' | 'in' | 'out'
+  units: string
+  amountMinor: number | null
+  description: string
+  /** A fund's folio, found from what the folios hold; absent when nothing of the fund is held at the end of the period. */
+  folio?: string
+}
+
 /** A depository CAS, read whole (HLD-5): each demat account, and every mutual fund folio, as of the statement's dates. */
 export interface Cas {
   depository: 'CDSL' | 'NSDL'
@@ -25,9 +41,9 @@ export interface Cas {
   from: string
   to: string
   /** One per depository account (HLD-3), named by its BO ID; an account holding nothing is there with no Holdings. */
-  demat: { dp: string; boId: string; asOf: string; valueMinor: number; holdings: CasHolding[] }[]
+  demat: { dp: string; boId: string; asOf: string; valueMinor: number; holdings: CasHolding[]; transactions: CasTransaction[] }[]
   /** All of the Person's folios, which go in one investment Account (HLD-3); null when the CAS lists none. */
-  folios: { asOf: string; valueMinor: number; holdings: CasHolding[] } | null
+  folios: { asOf: string; valueMinor: number; holdings: CasHolding[]; transactions: CasTransaction[] } | null
 }
 
 /** A CAS read whole, or why it was not: in words that never quote the statement, so they can be logged. */

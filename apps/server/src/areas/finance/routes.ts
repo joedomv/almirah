@@ -6,6 +6,7 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { billRoutes } from './bill-routes.ts'
+import { investmentRoutes } from './investment-routes.ts'
 import { estimated, rechecked, repaid } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
@@ -341,6 +342,7 @@ export function routes(core: Core) {
     .use(core.signedIn<Tables>())
     .route('/', catalogueRoutes(core))
     .route('/', billRoutes(core))
+    .route('/', investmentRoutes(core))
     .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped, core.today()), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
     // TXN-25: the Viewer turns off their own "always for this Account"; anyone else's, or none, is answered alike.
     .delete('/accounts/:id/always/:alwaysId', async (c) => {

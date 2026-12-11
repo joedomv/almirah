@@ -728,12 +728,19 @@ test('Asha uploads her CDSL CAS in Documents; once it is read, Investments shows
   const page = await asha.open('/investments')
   await page.heading('Investments')
   await page.see('Shares: INR 2,39,835.00')
-  expect(await page.list('Shares')).toEqual([
-    'MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. INR 54,660.00, valued from the statement of 2026-10-31.',
-    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31.',
-  ])
+  const shares = await page.list('Shares')
+  // HLD-6, HLD-17: the CAS's own transactions explain some units; the cost of units held before it is not known.
+  expect(shares[0]).toMatch(/^MADE-UP FOODS LIMITED: 1200\.000 units in EXAMPLE BROKING LIMITED demat\. INR 54,660\.00, valued from the statement of 2026-10-31\. Cost not known for 1200 units, so no return is shown\./)
+  expect(shares[1]).toMatch(/^MADE-UP INDUSTRIES LIMITED: 150\.000 units in EXAMPLE BROKING LIMITED demat\. INR 1,85,175\.00, valued from the statement of 2026-10-31\. Cost not known for 150 units, so no return is shown\./)
   expect(await page.list('Funds and ETFs')).toHaveLength(3)
   await page.see('Government bonds: INR 61,234.50')
+  // She gives the cost of the fund units held before its October SIP instalment: its gain and XIRR are worked out (acceptance 2).
+  await page.see(/Cost not known for 472\.825 units \(INR 5,000\.00 for the rest\), so no return is shown\./)
+  await page.press('button', 'Give the cost of the 472.825 units of Made-up Flexi Cap Fund - Direct Plan - Growth held before 2026-10-05')
+  await page.type('Cost of the 472.825 units held before 2026-10-05, in INR', '42,000')
+  await page.type('Bought on, as YYYY-MM-DD, no later than 2026-10-05', '2026-10-05')
+  await page.press('button', 'Save the cost')
+  await page.see(/Cost: INR 47,000\.00\. Gain: INR 4,699\.13, unrealised\. XIRR: \d+\.\d\d% a year\./)
 }, 120_000)
 
 test('the next day\'s prices value Asha\'s Holdings: Investments shows each at its price, and one with no current price says so, as Home\'s net worth does (HLD-11, HLD-13, HLD-16, HLD-29)', async () => {
@@ -747,8 +754,8 @@ test('the next day\'s prices value Asha\'s Holdings: Investments shows each at i
   await page.heading('Investments')
   await page.see('Includes 1 holding without a current price.')
   const shares = await page.list('Shares')
-  expect(shares[1]).toMatch(/^MADE-UP INDUSTRIES LIMITED: 150\.000 units in EXAMPLE BROKING LIMITED demat\. INR 1,95,000\.00, at the price of \d{4}-\d{2}-\d{2}\.$/)
-  expect(shares[0]).toBe(`MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. No current price: INR 60,000.00 is its last known value, at the price of ${foodsTraded.at(-1)}, which is old.`)
+  expect(shares[1]).toMatch(/^MADE-UP INDUSTRIES LIMITED: 150\.000 units in EXAMPLE BROKING LIMITED demat\. INR 1,95,000\.00, at the price of \d{4}-\d{2}-\d{2}\. /)
+  expect(shares[0]?.startsWith(`MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. No current price: INR 60,000.00 is its last known value, at the price of ${foodsTraded.at(-1)}, which is old.`)).toBe(true)
 
   const home = await asha.open('/')
   await home.see(/^Net worth: INR /)

@@ -15,7 +15,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, isFrom, UNMATCHED, validSender, type Captures } from './capturing.ts'
+import { addressOf, authenticated, isFrom, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
 import { discovery } from './discovery.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
@@ -35,7 +35,7 @@ const WAIT = 10 * MINUTE
 /** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
 const NEEDS_RULE = 5
 
-type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen'>
+type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen' | 'review_item'>
 
 /** How Sources' records are seen (HH-24). `message_seen` is left undeclared: it is the fetch job's own bookkeeping. */
 export const sourcesTables: Record<string, Declaration> = {
@@ -242,16 +242,22 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const html = textOf(message.payload, 'text/html')
     // The Capture keeps the body as it came: the text part, else the HTML one.
     const body = text ?? html
+    // ADR 0013, review finding 8: a Tracked sender's email is read only when Gmail's own header says that sender sent it.
+    const from = addressOf(header(metadata.payload, 'From') ?? '')
+    const results = (metadata.payload?.headers ?? []).filter((h) => h.name.toLowerCase() === 'authentication-results').map((h) => h.value)
+    const verified = !tracked.some((sender) => isFrom(from, sender)) || authenticated(results, from)
+    // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database;
+    // and before any attachment is fetched, so a rule can say its email's attachments are never fetched (review finding 10).
+    const reading = body === undefined || !verified ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })
+    const keepsAttachments = verified && !(reading && reading !== 'ignored' && reading.rule.attachments === 'ignore')
     // CAP-30: each attachment becomes a Document of the inbox's Person. Downloaded first; then checked and recorded under
     // the Person's lock, so a password they give meanwhile is not missed (review finding 10).
     const attached: { bytes: Uint8Array; name: string; type: string }[] = []
-    for (const attachment of attachmentsOf(message.payload)) {
+    for (const attachment of keepsAttachments ? attachmentsOf(message.payload) : []) {
       if (attachment.size > MAX_FILE) continue
       const bytes = 'id' in attachment ? await box.attachment(id, attachment.id) : Buffer.from(attachment.data, 'base64url')
       attached.push({ bytes, name: attachment.name, type: attachment.type })
     }
-    // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database.
-    const reading = body === undefined ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })
     const outcome = await documents.exclusive(job.personId, async () => {
       const files: Checked[] = []
       for (const file of attached) {
@@ -279,7 +285,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
         await write.insert('capture', {
           id: captureId,
-          kind: reading?.rule.kind ?? UNMATCHED,
+          kind: verified ? (reading?.rule.kind ?? UNMATCHED) : UNVERIFIED,
           person_id: job.personId,
           private: 1,
           source: 'gmail',
@@ -288,7 +294,10 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           produced_by: reading ? `rule:${reading.rule.id}` : null,
           // The Include label overrides an "ignore" verdict in the hourly job (ADR 0013).
           included: periodic && (message.labelIds ?? []).includes(labels.include) ? 1 : 0,
+          ...(!verified && { status: 'review' as const }),
         })
+        // Review finding 8: who sent it could not be confirmed: its Member is told, once, and nothing reads it.
+        if (!verified) return void (await write.insert('review_item', { id: newId(), capture_id: captureId, person_id: job.personId, kind: UNVERIFIED }))
         if (!reading) return
         const names = (await write.selectFrom('person').select('name').execute()).map((p) => p.name)
         await ruleRead(trx, addressOf(header(message.payload, 'From') ?? ''), normalised(header(message.payload, 'Subject') ?? '', names), viewer)

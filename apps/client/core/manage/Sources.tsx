@@ -374,3 +374,11 @@ export const SenderReview: ReviewView = ({ item, onDecided }) => {
 }
 // Answered Track, Ignore or Ask later, never just dismissed: it would come straight back (review finding 11).
 SenderReview.answersOnly = true
+
+/**
+ * The Sources Area's Review items: a likely sender to Track (answered only), or an email from a Tracked sender whose sender
+ * Gmail could not confirm (ADR 0013, review finding 8), said in words and dismissed.
+ */
+export const SourcesReview: ReviewView = (props) =>
+  props.item.kind === 'sources.unverified' ? <Body>Almirah could not confirm who sent this email, so nothing was read from it. If it is genuine, check that the sender signs its mail, or enter what it says by hand.</Body> : <SenderReview {...props} />
+SourcesReview.answersOnly = ['sources.new-sender']

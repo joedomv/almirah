@@ -493,6 +493,57 @@ const m0033: Migration = {
   },
 }
 
+const m0034: Migration = {
+  // HLD-6, HLD-7, HLD-17: investment Transactions, from a CDSL eCAS's own transactions, INDmoney's US stock emails or a
+  // Member, and the company names a Member tied to a US ticker.
+  up: async (db: Kysely<unknown>) => {
+    // One movement of units, or money, for one Instrument in one Account. `amount_minor` is what was paid or got back, in
+    // `currency`, as stated (null: not stated); `note` says in words anything worked out rather than stated. A statement's
+    // rows go with the Holding set they came with; an email's carry its order id, so the same email is never two.
+    await sql`create table investment_transaction (
+      id text not null primary key,
+      account_id text not null references account (id),
+      instrument_id text references instrument (id),
+      on_date text not null,
+      kind text not null check (kind in ('buy', 'sell', 'in', 'out', 'dividend', 'opening')),
+      units text not null,
+      amount_minor integer,
+      currency text not null,
+      folio text,
+      description text not null default '',
+      note text,
+      source text not null check (source in ('statement', 'email', 'member')),
+      holding_set_id text references holding_set (id) on delete cascade,
+      capture_id text references capture (id) on delete set null,
+      reference text,
+      check (instrument_id is not null or kind = 'dividend'),
+      unique (account_id, reference)
+    )`.execute(db)
+    await sql`create index investment_transaction_holding_idx on investment_transaction (account_id, instrument_id, on_date)`.execute(db)
+    // A company's name as INDmoney's buy emails write it, tied to the US Instrument a Member said it is (never guessed). The
+    // Member's own: another Member's emails never use it (review finding 2). A name answered with two Instruments is ambiguous.
+    await sql`create table instrument_alias (
+      id text not null primary key,
+      person_id text not null references person (id),
+      private integer not null default 1 check (private in (0, 1)),
+      instrument_id text not null references instrument (id),
+      name text not null,
+      unique (person_id, name, instrument_id)
+    )`.execute(db)
+    // Review findings 3, 14: a Member's (or, with #59, the Cross-check's) word that an Account's units of an Instrument worked out
+    // from emails were right on a day.
+    await sql`create table units_check (
+      id text not null primary key,
+      account_id text not null references account (id) on delete cascade,
+      instrument_id text not null references instrument (id),
+      on_date text not null,
+      units text not null,
+      source text not null check (source in ('member', 'cross-check'))
+    )`.execute(db)
+    // Review finding 4: the first day of the statement period a set came from, so a month with no statement shows.
+    await sql`alter table holding_set add column from_date text`.execute(db)
+  },
+}
 
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
@@ -507,4 +558,5 @@ export const migrations: Record<string, Migration> = {
   '0031_finance_statements': m0031,
   '0032_finance_overdraft': m0032,
   '0033_finance_prices': m0033,
+  '0034_finance_investment_transactions': m0034,
 }
