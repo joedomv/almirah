@@ -243,3 +243,13 @@ test('a debit whose words only end a long number in the loan\'s four digits is n
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toContain('finance.transfer')
   expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 15_321_09 })
 })
+
+test('a withdrawal from an Overdraft loan that is no interest and has no other side yet waits in Transfer Review and is not spending until decided (TXN-34, review finding 7)', async () => {
+  const s = await start()
+  s.clock.now = Date.parse('2027-01-10T10:00:00Z')
+  await s.uploads(loan('02/12/2026', 512_345_67, []))
+  await s.confirm()
+  await s.uploads(loan('02/01/2027', 0, [{ date: '10-12-2026', remarks: 'INF/INFT/041100000079/Self', minor: 512_345_67, out: true }]))
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toContain('finance.transfer')
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: 0 })
+})

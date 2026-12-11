@@ -441,7 +441,7 @@ test('an EMI a Member says went into the loan pays its Cycle at once (review fin
   expect(await cycleOf(s, emi.id)).toMatchObject({ status: 'paid', transactionId: expect.any(String) })
 })
 
-test('an Overdraft withdrawal first taken for interest stops paying the interest Cycle once it is paired as a Transfer (review finding 5)', async () => {
+test('an Overdraft withdrawal is never taken for interest: it waits as a Transfer and pays no interest Cycle, before or after it is paired (#52 review finding 5, #49 review finding 7)', async () => {
   const s = await startWithAlerts()
   await shared(s)
   await identified(s, 'overdraft_loan', '7702', { balanceMinor: 100_000_000 })
@@ -449,7 +449,7 @@ test('an Overdraft withdrawal first taken for interest stops paying the interest
   const interest = (await suggestions(s)).find((b) => b.kind === 'interest')!
   await confirm(s, interest.id, { dueOn: '2026-12-12' })
   await captured(s, { identifier: { type: 'account', value: '7702' }, amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP TRANSFER TO 9914' })
-  expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'paid' })
+  expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'upcoming', transactionId: null })
   await captured(s, { direction: 'credit', amountMinor: 5_000_000, date: '2026-12-12', description: 'MADE-UP FROM OVERDRAFT' })
   expect(await cycleOf(s, interest.id)).toMatchObject({ status: 'upcoming', transactionId: null })
 })

@@ -167,6 +167,12 @@ async function names(write: Writer<Tables>, description: string | null, accountI
 
 export type Paired = 'paired' | 'none' | 'ambiguous'
 
+/** A debit out of a loan or an Overdraft loan that is not an interest charge (TXN-34, TXN-35). */
+async function drawnOut(write: Writer<Tables>, t: Side) {
+  if (t.direction !== 'debit' || /\bINT\.? ?COLL\b|\bINTEREST\b/.test(counterpartyOf(t.description) ?? '')) return false
+  return (await write.selectFrom('account').select('id').where('id', '=', t.account_id).where('kind', 'in', ['loan', 'overdraft_loan']).executeTakeFirst()) !== undefined
+}
+
 /**
  * TXN-18, TXN-19: pairs a Transaction in no Transfer, when the evidence settles it:
  * - a credit takes the one one-sided Transfer waiting in its Account for it;
@@ -189,7 +195,8 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   const candidates = await otherSides(write, t)
   if (candidates.length === 0) {
     const [into, ...others] = await intoAccounts(write, t)
-    if (!into) return 'none'
+    // TXN-34: money drawn out of a loan is a Transfer, never spending; with no other side seen yet, the Member is asked.
+    if (!into) return (await drawnOut(write, t)) ? 'ambiguous' : 'none'
     if (others.length > 0) return 'ambiguous'
     await linked(write, t, null, into.id, 'rule')
     return 'paired'
