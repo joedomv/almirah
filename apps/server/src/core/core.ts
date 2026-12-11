@@ -9,6 +9,7 @@ import type { Auth } from './people/auth.ts'
 import { declaresRole, FULL_MEMBERS_ONLY } from './people/roles.ts'
 import { viewerOf } from './people/viewer.ts'
 import { createCapturing, type Captures, type Capturing } from './sources/capturing.ts'
+import type { AggregatorHolding, CrossChecks } from './sources/indmoney.ts'
 import type { Declaration, Scoped, Viewer, Visibility, Writer } from './visibility/visibility.ts'
 
 /** What a route behind `core.signedIn()` finds on `c.var`. */
@@ -72,6 +73,12 @@ export interface Core {
   ask<DB>(asking: Asking<DB>): void
   /** A step of the Area's own on the "Get started" card (APP-24), shown after the core's Sources steps. */
   gettingStarted<DB>(step: Step<DB>): void
+  /**
+   * How the Area that keeps Holdings compares one Member's holdings as INDmoney states them, as that Member (HLD-24): run
+   * by the daily INDmoney check with that Member's `scoped`. The Aggregator writes no record (ADR 0005): it may raise
+   * Review items, keep EPF, NPS and PPF Balance snapshots (HLD-26) and confirm units that agree.
+   */
+  crossCheck<DB>(compare: (scoped: Scoped<DB>, holdings: AggregatorHolding[]) => Promise<void>): void
 }
 
 /** Where an Area that keeps prices says how Status reads the newest day (OPS-35). */
@@ -83,7 +90,7 @@ export interface LatestPrices {
 export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
-export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [], prices = {} }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[]; prices?: LatestPrices }): Core {
+export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [], prices = {}, crossChecks = {} }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[]; prices?: LatestPrices; crossChecks?: CrossChecks }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
   const clock = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
@@ -126,6 +133,9 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
       asking.add(tools)
     },
     gettingStarted: (step) => void steps.push(step),
+    crossCheck: (compare) => {
+      crossChecks.compare = compare
+    },
     declared: visibility.declared,
     now,
     // Set once at setup and never secret: a Limited Member, who cannot read the Almirah's record, gets totals in it too.
@@ -153,4 +163,5 @@ export type { AlmirahRun, ModelRun, OperatorKey } from './ai/model-job.ts'
 export type { Asking, Link, Tool, ToolResult, ToolRun, About, Reader, Used } from './ask/ask.ts'
 export type { Step } from './onboarding/onboarding.ts'
 export type { Outbound, OutboundInit, Reply } from './outbound.ts'
+export type { AggregatorHolding, AssetType } from './sources/indmoney.ts'
 export { SafeError } from './safe-error.ts'

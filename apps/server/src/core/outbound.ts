@@ -9,6 +9,8 @@ export class OutboundRefused extends SafeError {}
 export interface Reply {
   status: number
   body: Buffer
+  /** The reply's headers; a stand-in for a public file may leave them out. */
+  headers?: Headers
 }
 export interface OutboundInit {
   method?: 'GET' | 'POST'
@@ -41,7 +43,7 @@ export function outbound(fetch: Fetch, { maxBytes = OUTBOUND_BYTES, timeoutMs = 
         url = next
         continue
       }
-      return { status: res.status, body: await readUpTo(res, maxBytes, url.host, signal) }
+      return { status: res.status, headers: res.headers, body: await readUpTo(res, maxBytes, url.host, signal) }
     }
   }
 }

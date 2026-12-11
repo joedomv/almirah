@@ -17,7 +17,7 @@ function server(answers: Record<string, () => Response>) {
 test('a public file is read whole, asked for as the server and no one in particular', async () => {
   const s = server({ 'https://example.test/file.txt': () => new Response('made-up file') })
   const reply = await outbound(s.fetch)('https://example.test/file.txt')
-  expect(reply).toEqual({ status: 200, body: Buffer.from('made-up file') })
+  expect(reply).toMatchObject({ status: 200, body: Buffer.from('made-up file') })
   expect(new Headers(s.seen[0]!.init?.headers).get('user-agent')).toBe('almirah-server')
   expect(s.seen[0]!.init?.redirect).toBe('manual')
 })
