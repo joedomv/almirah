@@ -17,7 +17,7 @@ const heading = [
   at(209, 779, 'A Wing, 25th Floor, Marathon Futurex, Mafatlal Mills Compounds, N M Joshi Marg,'),
   at(86, 738, 'CONSOLIDATED ACCOUNT STATEMENT (CAS) FOR SECURITIES HELD IN DEMAT'),
   at(174, 724, 'FORM AND INVESTMENTS IN MUTUAL FUNDS'),
-  at(25, 674, 'Asha Verma'),
+  at(25, 674, 'Asha Example'),
 ]
 
 /** The demat holdings table's heading, its top at `y`. */
@@ -66,7 +66,7 @@ const cover = [
   at(40, 626, '(On the basis of PAN of first holder)'),
   at(40, 600, 'Name/Joint Name (s)'),
   at(200, 600, 'Portfolio Valuation (In `)'),
-  at(40, 586, 'Asha Verma'),
+  at(40, 586, 'Asha Example'),
   at(40, 572, 'CDSL Demat Accounts'),
   at(200, 572, '4,01,169.50'),
   at(40, 558, 'NSDL Demat Accounts*'),
@@ -82,7 +82,7 @@ const summary = [
   at(20, 640, 'CAS ID: AB00000001'),
   at(20, 560, 'Statement for the period from 01-Oct-2026 to 31-Oct-2026'),
   at(20, 520, 'In the single name of'),
-  at(20, 508, `ASHA VERMA ( PAN :${PAN} )`),
+  at(20, 508, `ASHA EXAMPLE ( PAN :${PAN} )`),
   at(20, 490, 'Account Type'),
   at(150, 490, 'Account Details'),
   at(380, 490, 'No. of ISINs/ Schemes'),
@@ -254,6 +254,8 @@ export const cdslCasPages: TextItem[][] = [cover, summary, dematStart, dematHold
 /** What `cdslCasPages` says, written out by hand. */
 export const cdslCasRead: Cas = {
   depository: 'CDSL',
+  casId: 'AB00000001',
+  holder: 'ASHA EXAMPLE',
   from: '2026-10-01',
   to: '2026-10-31',
   demat: [

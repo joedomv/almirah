@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
-import { readCas } from './cas.ts'
+import { paise, readCas } from './cas.ts'
 import { cdslCas } from './cdsl-cas.ts'
 import { cdslCasPages, cdslCasRead } from './cdsl-cas.fixture.ts'
 
@@ -32,4 +32,52 @@ test('a row that is not read whole is not read at all: a broken ISIN, units with
   expect(cdslCas.read(changed('1234.5000', '1,234.x'))).toMatchObject({ unread: expect.any(String) })
   expect(cdslCas.read(cdslCasPages.filter((_, i) => i !== 4))).toMatchObject({ unread: expect.any(String) })
   expect(cdslCas.read([])).toMatchObject({ unread: expect.any(String) })
+})
+
+/** The fixture with every piece for which `change` gives something else changed, and those it gives null dropped. */
+const edited = (change: (item: TextItem, page: number) => string | null | undefined): TextItem[][] =>
+  cdslCasPages.map((page, n) => page.flatMap((item) => {
+    const text = change(item, n)
+    return text === null ? [] : [{ ...item, text: text ?? item.text }]
+  }))
+/** The totals with one holding's value taken out of them, as a statement that left it out would print them. */
+const without = (item: TextItem) =>
+  ({ 'Portfolio Value ` 4,01,169.50 as on 31-10-2026': 'Portfolio Value ` 3,46,509.50 as on 31-10-2026', '4,77,558.63': '4,22,898.63' })[item.text]
+
+test('amounts are read exactly, and one past what a number holds exactly is not an amount (#56 review finding 6)', () => {
+  expect(paise('1,85,175.00')).toBe(18_517_500)
+  expect(paise('-690.05')).toBe(-69_005)
+  expect(paise('9,00,71,99,25,47,40,993.00')).toBeNull()
+  expect(paise('90071992547409.91')).toBe(Number.MAX_SAFE_INTEGER)
+  expect(paise('90071992547409.92')).toBeNull()
+})
+
+test('a row whose figures are not all there is not skipped: the CAS is not read, even when the totals leave it out (#56 review finding 5)', () => {
+  // The value cell of the foods row is gone, and every total is printed without it.
+  const missing = edited((item, page) => (page === 4 && item.text === '54,660.00' ? null : without(item)))
+  expect(cdslCas.read(missing)).toEqual({ unread: 'A row could not be read whole.' })
+})
+
+test('a row that holds no units must be worth nothing (#56 review finding 5)', () => {
+  const zero = edited((item, page) => (page === 4 && item.text === '1200.000' ? '--' : without(item)))
+  expect(cdslCas.read(zero)).toEqual({ unread: 'A row that holds nothing has a value.' })
+})
+
+test('one demat account printed twice, or sections valued on different days, are not read (#56 review finding 7)', () => {
+  const twice = edited((item) => (item.text === '1200000000000001' ? '1200000000000002' : undefined))
+  expect(cdslCas.read(twice)).toEqual({ unread: 'A demat account is printed twice.' })
+  const days = edited((item) => (item.text === 'MUTUAL FUND UNITS HELD AS ON 31-10-2026' ? 'MUTUAL FUND UNITS HELD AS ON 30-10-2026' : undefined))
+  expect(cdslCas.read(days)).toEqual({ unread: 'The statement\'s sections are valued on different days.' })
+})
+
+test('rows are matched to their lines in one pass: a page of 20,000 rows is read in well under a second (#56 review finding 4)', () => {
+  const rows = Array.from({ length: 20_000 }, (_, i) => [
+    { x: 102, y: 100_000 - i * 40 + 9, text: 'MADE-UP INDUSTRIES' },
+    { x: 22, y: 100_000 - i * 40, text: 'INE9MU101018' },
+    ...['1.000', '--', '--', '--', '1.000', '1.0000', '1.00'].map((text, n) => ({ x: 260 + n * 45, y: 100_000 - i * 40, text })),
+  ]).flat()
+  const page = [{ x: 201, y: 100_100, text: 'HOLDING STATEMENT AS ON 31-10-2026' }, ...rows]
+  const started = performance.now()
+  cdslCas.read([...cdslCasPages.slice(0, 3), page])
+  expect(performance.now() - started).toBeLessThan(1_000)
 })

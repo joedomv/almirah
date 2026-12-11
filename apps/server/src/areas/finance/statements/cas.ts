@@ -19,6 +19,9 @@ export interface CasHolding {
 /** A depository CAS, read whole (HLD-5): each demat account, and every mutual fund folio, as of the statement's dates. */
 export interface Cas {
   depository: 'CDSL' | 'NSDL'
+  /** The depository's id for the statement, where it prints one, and the holder it names (HLD-9): to tell one statement, and its Person, from another. */
+  casId: string | null
+  holder: string | null
   from: string
   to: string
   /** One per depository account (HLD-3), named by its BO ID; an account holding nothing is there with no Holdings. */
@@ -63,10 +66,14 @@ export function assetClassOf(isin: string): AssetClass {
   return isin.startsWith('IN0') ? 'bond' : 'other'
 }
 
-/** An amount as statements print it (`1,85,175.00`, `-690.00`), in paise; null for anything else. */
+/**
+ * An amount as statements print it (`1,85,175.00`, `-690.00`), in paise, worked out exactly from its digits; null for
+ * anything else, and for an amount too large for a number to hold exactly (#56 review finding 6).
+ */
 export function paise(text: string): number | null {
   if (!/^-?\d{1,3}(,\d{2,3})*\.\d{2}$|^-?\d+\.\d{2}$/.test(text)) return null
-  return Math.round(Number(text.replaceAll(',', '')) * 100)
+  const minor = BigInt(text.replace(/[,.]/g, ''))
+  return minor <= BigInt(Number.MAX_SAFE_INTEGER) && minor >= -BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null
 }
 
 /** A day printed as `31-10-2026`, as `2026-10-31`; null for one that does not exist. */

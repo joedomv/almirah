@@ -14,6 +14,11 @@ const SAME_LINE = 2
 const ROW_REACH = 22
 /** Left of this, a table's text is names, ISINs and folios; from it on, figures. */
 const FIGURES_FROM = 240
+/** Why a CAS is not read. Its words never quote the statement. */
+class Unread extends Error {}
+
+/** The start of an ISIN, whole or wrapped: a country, then at least eight more letters and digits. */
+const ISIN_START = /^[A-Z]{2}[A-Z0-9]{8,10}$/
 /** A figure as the tables print it, or `--` for none. */
 const FIGURE = /^(-?[\d,]*\d(\.\d+)?|--)$/
 
@@ -43,11 +48,16 @@ const joined = (parts: string[]) => parts.reduce((all, part) => (!all ? part : /
  */
 function rowsOf(lines: Line[], width: number, columns: { isin: [number, number]; name: [number, number]; folio?: [number, number] }) {
   const rows = lines.filter((line) => figuresOf(line).length === width).map((line) => ({ y: line.y, figures: figuresOf(line), isin: [] as string[], name: [] as string[], folio: [] as string[] }))
+  // One pass: lines and rows both run top to bottom, so the row nearest a line only ever moves down (#56 review finding 4).
+  let at = 0
   for (const line of lines) {
-    const row = rows.reduce<(typeof rows)[number] | undefined>((best, candidate) => (Math.abs(candidate.y - line.y) <= ROW_REACH && (!best || Math.abs(candidate.y - line.y) < Math.abs(best.y - line.y)) ? candidate : best), undefined)
-    if (!row) continue
+    while (at + 1 < rows.length && Math.abs(rows[at + 1]!.y - line.y) < Math.abs(rows[at]!.y - line.y)) at++
+    const row = rows[at] && Math.abs(rows[at]!.y - line.y) <= ROW_REACH ? rows[at] : undefined
     for (const item of line.items) {
       const within = ([from, to]: [number, number]) => item.x >= from && item.x < to
+      // An ISIN that belongs to no row is a row whose figures are not all there: never left out quietly (#56 review finding 5).
+      if (!row && within(columns.isin) && ISIN_START.test(item.text.trim())) throw new Unread('A row could not be read whole.')
+      if (!row) continue
       if (within(columns.isin)) row.isin.push(item.text.trim())
       else if (within(columns.name)) row.name.push(item.text.trim())
       else if (columns.folio && within(columns.folio)) row.folio.push(item.text.trim())
@@ -56,8 +66,7 @@ function rowsOf(lines: Line[], width: number, columns: { isin: [number, number];
   return rows
 }
 
-/** Why a CAS is not read. Its words never quote the statement. */
-class Unread extends Error {}
+
 
 const amount = (text: string | undefined) => {
   const minor = text === undefined ? null : paise(text)
@@ -78,9 +87,23 @@ function holdingOf(isinParts: string[], nameParts: string[], units: string, pric
   const isin = isinParts.join('')
   if (!isinValid(isin)) throw new Unread('A holding\'s ISIN does not check out.')
   const priced = Number(price?.replaceAll(',', ''))
-  if (!Number.isFinite(priced) || !/^[\d,]+(\.\d+)?$/.test(price ?? '')) throw new Unread('A holding\'s units, price or value could not be read.')
-  if (Math.abs(Number(units) * priced * 100 - valueMinor) > Math.max(100, valueMinor / 1000)) throw new Unread('A holding\'s value is not its units at its price.')
+  const worth = Number(units) * priced * 100
+  if (!Number.isFinite(worth) || !/^[\d,]+(\.\d+)?$/.test(price ?? '')) throw new Unread('A holding\'s units, price or value could not be read.')
+  if (Math.abs(worth - valueMinor) > Math.max(100, valueMinor / 1000)) throw new Unread('A holding\'s value is not its units at its price.')
   return { isin, name: nameOf(isin, joined(nameParts)), assetClass: assetClassOf(isin), units, valueMinor }
+}
+
+/** A row that holds no units is still checked: its ISIN, and that it is worth nothing (#56 review finding 5). */
+function nothing(isinParts: string[], value: string | undefined) {
+  if (!isinValid(isinParts.join(''))) throw new Unread('A holding\'s ISIN does not check out.')
+  if (value !== '--' && amount(value) !== 0) throw new Unread('A row that holds nothing has a value.')
+}
+
+/** A sum of amounts, refused once it is too large to hold exactly (#56 review finding 6). */
+function sumOf(values: number[]) {
+  const total = values.reduce((sum, value) => sum + value, 0)
+  if (!Number.isSafeInteger(total)) throw new Unread('A total is too large to read exactly.')
+  return total
 }
 
 /**
@@ -100,6 +123,9 @@ const periodDay = (day: string, month: string, year: string) => dayOf(`${day}-${
 /** Every line of a CAS in reading order, read as CDSL lays it out (HLD-5). */
 function read(pages: TextItem[][]): Cas {
   let period: { from: string; to: string } | undefined
+  let casId: string | null = null
+  let holder: string | null = null
+  let holderNext = false
   let grandTotal: number | undefined
   const demat: Cas['demat'] = []
   const pending: { dp: string; boId: string; asOf?: string; valueMinor?: number; holdings: CasHolding[] }[] = []
@@ -115,13 +141,17 @@ function read(pages: TextItem[][]): Cas {
         const [current, , , , , price, value] = row.figures
         const units = unitsOf(current)
         if (units) account.holdings.push(holdingOf(row.isin, row.name, units, price, amount(value)))
+        else nothing(row.isin, value)
       }
     }
     if (mode === 'folios') {
       for (const row of rowsOf(table, 6, { name: [0, 105], isin: [105, 168], folio: [168, FIGURES_FROM] })) {
         const [balance, nav, invested, valuation] = row.figures
         const units = unitsOf(balance)
-        if (!units) continue
+        if (!units) {
+          nothing(row.isin, valuation)
+          continue
+        }
         const folio = row.folio.join('')
         if (!folio) throw new Unread('A folio\'s number could not be read.')
         folios!.holdings.push({ ...holdingOf(row.isin, row.name, units, nav, amount(valuation)), folio, investedMinor: invested === '--' ? null : amount(invested) })
@@ -134,6 +164,13 @@ function read(pages: TextItem[][]): Cas {
     for (const line of linesOf(page)) {
       const said = (pattern: RegExp) => pattern.exec(line.text)
       let found: RegExpExecArray | null
+      // The holder is on the line after these words, before their PAN; the CAS ID, where it is printed, on a line of its own.
+      if (holderNext) {
+        holder = /^(.+?)\s*\(\s*PAN\s*:/.exec(line.text)?.[1]?.trim() ?? null
+        holderNext = false
+      }
+      if (/In the single name of/.test(line.text)) holderNext = true
+      if ((found = said(/CAS ID:\s*([A-Z0-9]{4,20})\b/))) casId = found[1]!
       if ((found = said(/Statement for the period from (\d{2})-([A-Z][a-z]{2})-(\d{4}) to (\d{2})-([A-Z][a-z]{2})-(\d{4})/))) {
         const [from, to] = [periodDay(found[1]!, found[2]!, found[3]!), periodDay(found[4]!, found[5]!, found[6]!)]
         if (from && to) period = { from, to }
@@ -144,6 +181,7 @@ function read(pages: TextItem[][]): Cas {
         const dp = line.items.find((item) => item.x > 40 && item.x < 400)?.text.trim()
         const boId = line.items.find((item) => /^\d{16}$/.test(item.text.trim()))?.text.trim()
         if (!dp || !boId) throw new Unread('A demat account\'s DP or BO ID could not be read.')
+        if (pending.some((account) => account.boId === boId)) throw new Unread('A demat account is printed twice.')
         pending.push({ dp, boId, holdings: [] })
       } else if ((found = said(/HOLDING STATEMENT AS ON (\d{2}-\d{2}-\d{4})/))) {
         flush()
@@ -185,21 +223,23 @@ function read(pages: TextItem[][]): Cas {
   if (!period) throw new Unread('The statement\'s period could not be read.')
   for (const account of pending) {
     if (account.valueMinor === undefined) throw new Unread('A demat account has no stated value.')
-    if (account.holdings.reduce((sum, holding) => sum + holding.valueMinor, 0) !== account.valueMinor) throw new Unread('A demat account\'s holdings do not add up to its stated value.')
+    if (sumOf(account.holdings.map((holding) => holding.valueMinor)) !== account.valueMinor) throw new Unread('A demat account\'s holdings do not add up to its stated value.')
     const asOf = account.holdings.length ? account.asOf : (account.asOf ?? period.to)
     if (!asOf) throw new Unread('A demat account\'s date could not be read.')
     demat.push({ dp: account.dp, boId: account.boId, asOf, valueMinor: account.valueMinor, holdings: account.holdings })
   }
   if (folios) {
     const { asOf, valueMinor, investedMinor, holdings } = folios
-    if (valueMinor === undefined || holdings.reduce((sum, holding) => sum + holding.valueMinor, 0) !== valueMinor || holdings.reduce((sum, holding) => sum + (holding.investedMinor ?? 0), 0) !== investedMinor) {
+    if (valueMinor === undefined || sumOf(holdings.map((holding) => holding.valueMinor)) !== valueMinor || sumOf(holdings.map((holding) => holding.investedMinor ?? 0)) !== investedMinor) {
       throw new Unread('The folios do not add up to their stated total.')
     }
     folios = { asOf, valueMinor, holdings }
   }
-  const total = demat.reduce((sum, account) => sum + account.valueMinor, 0) + (folios?.valueMinor ?? 0)
+  // Every section is valued on one day, the statement's last (#56 review finding 7).
+  if ([...demat.map((account) => account.asOf), ...(folios ? [folios.asOf] : [])].some((day) => day !== period!.to)) throw new Unread('The statement\'s sections are valued on different days.')
+  const total = sumOf([...demat.map((account) => account.valueMinor), folios?.valueMinor ?? 0])
   if (grandTotal === undefined || total !== grandTotal) throw new Unread('The accounts do not add up to the statement\'s grand total.')
-  return { depository: 'CDSL', ...period, demat, folios: folios ? { asOf: folios.asOf, valueMinor: folios.valueMinor!, holdings: folios.holdings } : null }
+  return { depository: 'CDSL', casId, holder, ...period, demat, folios: folios ? { asOf: folios.asOf, valueMinor: folios.valueMinor!, holdings: folios.holdings } : null }
 }
 
 /** CDSL's consolidated account statement (HLD-5), as CDSL lays it out. */

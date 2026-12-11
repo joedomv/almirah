@@ -15,6 +15,6 @@ test.skipIf(!path)('a real CDSL CAS is read whole and its totals add up', async 
   expect(cdslCas.recognises(pages)).toBe(true)
   const reading = cdslCas.read(pages)
   // The reason a CAS is not read never quotes it, so it is safe to show.
-  console.log('unread' in reading ? `not read: ${reading.unread}` : `read: ${pages.length} pages, ${reading.read.demat.length} demat accounts, ${reading.read.demat.reduce((n, a) => n + a.holdings.length, 0)} demat holdings, ${reading.read.folios?.holdings.length ?? 0} folios; every total adds up`)
+  console.log('unread' in reading ? `not read: ${reading.unread}` : `read: ${pages.length} pages, ${reading.read.demat.length} demat accounts, ${reading.read.demat.reduce((n, a) => n + a.holdings.length, 0)} demat holdings, ${reading.read.folios?.holdings.length ?? 0} folios; every total adds up; holder found: ${reading.read.holder ? "yes" : "no"}; CAS id found: ${reading.read.casId ? "yes" : "no"}`)
   expect('read' in reading).toBe(true)
 }, 60_000)
