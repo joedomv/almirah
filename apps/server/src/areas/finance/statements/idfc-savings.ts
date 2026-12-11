@@ -20,7 +20,7 @@ const top = (period: string): Placed[] => [
   { x: 280, y: 783, text: ': 1234567' },
   { x: 163, y: 769, text: 'STATEMENT PERIOD' },
   { x: 280, y: 769, text: `: ${period}` },
-  { x: 69, y: 32, text: 'REGISTERED OFFICE: IDFC FIRST BANK LIMITED, Made-up Towers, No. 1, Made-up Road, Made-up City,' },
+  { x: 69, y: 32, text: 'REGISTERED OFFICE: IDFC FIRST BANK LIMITED, Made-up House, No. 1, Made-up Street, Made-up City,' },
 ]
 const tableHeader = (y: number): Placed[] => [
   { x: 57, y, text: 'Date and Time' },

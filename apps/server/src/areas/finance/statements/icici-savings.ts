@@ -45,7 +45,7 @@ function made(account: string, period: string, opening: number, rows: Made[]): P
   })
   const end = 430 - rows.length * 30
   page.push({ x: 141, y: end, text: 'Total:' }, { right: 407, y: end, text: amount(paidIn) }, { right: 486, y: end, text: amount(paidOut) }, { right: 559, y: end, text: amount(balance) })
-  page.push({ x: 33, y: 43, text: 'Registered Office: ICICI Bank Tower, Made-up Road, Made-up City 100001.' })
+  page.push({ x: 33, y: 43, text: 'Registered Office: ICICI Bank Made-up House, Made-up Street, Made-up City 100001.' })
   return [page]
 }
 
