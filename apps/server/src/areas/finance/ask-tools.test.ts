@@ -41,3 +41,37 @@ test('accounts lists the Accounts in scope with kind, Owner and value today, deb
   const own = await called('accounts', { scope: ['Person B'] })
   expect((own.result.accounts as { name: string }[]).map((a) => a.name)).toEqual(['Made-up demat', 'Made-up IDFC savings'])
 })
+
+test('list_transactions lists the Transactions matching its filters, largest first when asked, up to its limit; a Private Account\'s are only for who sees it (ASK-5, ASK-9)', async () => {
+  const november = { scope: 'almirah', from: '2026-11-01', to: '2026-11-30' }
+  const { result, body } = await called('list_transactions', { ...november, category: 'Shopping › Online shopping', order: 'largest' }, { answer: 'The largest was ₹18,765.40 on 2026-11-18.' })
+  expect(result).toEqual({
+    from: '2026-11-01',
+    to: '2026-11-30',
+    matched: 3,
+    rows: [
+      { date: '2026-11-18', direction: 'debit', amount: '₹18,765.40', account: 'Made-up HDFC savings', payee: 'MADE-UP BAZAAR', category: 'Shopping › Online shopping', spender: 'Asha Example' },
+      { date: '2026-11-22', direction: 'debit', amount: '₹9,876.15', account: 'Made-up HDFC savings', payee: 'MADE-UP GADGETS', category: 'Shopping › Online shopping', spender: 'Asha Example' },
+      { date: '2026-11-15', direction: 'debit', amount: '₹2,015.35', account: 'Made-up HDFC savings', payee: 'MADE-UP BAZAAR', category: 'Shopping › Online shopping', spender: 'Asha Example' },
+    ],
+  })
+  expect(body).toMatchObject({ verified: true })
+  expect(body.links.filter((link) => link.table === 'transaction')).toHaveLength(3)
+
+  // A group names all its Categories; a person Payee is named by its stand-in; a limit cuts the list and says how many more.
+  const helper = await called('list_transactions', { ...november, scope: ['Person B'], payee: 'Payee A', category: 'Home & Family' })
+  expect(helper.result).toMatchObject({ matched: 1, rows: [{ date: '2026-11-01', amount: '₹6,000.75', payee: 'MADE-UP HELPER', category: 'Home & Family › Household help' }] })
+  const limited = await called('list_transactions', { ...november, limit: 2 })
+  expect(limited.result).toMatchObject({ rows: [{}, {}], notListed: 'and 11 more' })
+
+  // Asha sees her Private clinic visit; Ravi gets nothing of it, and his answer says "as visible to you".
+  const clinic = { ...november, payee: 'MADE-UP CLINIC' }
+  expect((await called('list_transactions', clinic)).result).toMatchObject({ matched: 1 })
+  const ravi = await called('list_transactions', clinic, { who: 'ravi', answer: 'There were none.' })
+  expect(ravi.result).toEqual({ from: '2026-11-01', to: '2026-11-30', matched: 0, rows: [] })
+  expect(ravi.body.answer).toBe('There were none. As visible to you.')
+
+  // ASK-8: a bad filter is an error the model can correct.
+  expect((await called('list_transactions', { ...november, order: 'random' })).result).toEqual({ error: 'order must be newest or largest.' })
+  expect((await called('list_transactions', { ...november, limit: 500 })).result).toEqual({ error: 'limit must be a whole number from 1 to 50.' })
+})

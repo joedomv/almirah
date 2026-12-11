@@ -1,5 +1,6 @@
 import type { Core } from '../../core/core.ts'
-import { accountPath, MAX_ROWS, scopeInput, staleNote, unknownInputs, type FinanceTool } from './ask-common.ts'
+import { accountPath, isDay, MAX_ROWS, payeeOf, scopeInput, staleNote, transactionTitle, unknownInputs, type FinanceTool } from './ask-common.ts'
+import { categoryName } from './catalogue.ts'
 import { valuer } from './prices/valuation.ts'
 
 // Finance's Ask tools that list records (ASK-5): Accounts, Transactions and Bills. Every figure goes out through `run`.
@@ -49,3 +50,110 @@ export const accountsTool = (core: Core): FinanceTool => ({
     }
   },
 })
+
+const ORDERS = ['newest', 'largest'] as const
+/** How many rows `list_transactions` gives when no limit is asked for. */
+const DEFAULT_LIMIT = 20
+
+/**
+ * ASK-5, ASK-9: Transactions matching filters, up to a limit. The scope is the Spender (ASK-6); a credit has none, so it is
+ * in the scope of its Account's Owner. Filters compare names as the model is sent them: a Category, or its group for all
+ * of the group's; a Payee by name or stand-in; an Account by name.
+ */
+export const listTransactions: FinanceTool = {
+  name: 'list_transactions',
+  description:
+    'Transactions between two days, inclusive, matching optional filters: direction, category (a Category such as "Food & Dining › Groceries", or a group such as "Food & Dining" for all of it), payee (a name or stand-in, as results give it) and account (its name as results give it). Newest first, or largest first; at most limit rows (default 20, at most 50), and how many matched. Transfers between the family\'s own Accounts are marked.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      scope: scopeInput,
+      from: { type: 'string', description: 'First day, YYYY-MM-DD.' },
+      to: { type: 'string', description: 'Last day, YYYY-MM-DD.' },
+      direction: { type: 'string', enum: ['debit', 'credit'] },
+      category: { type: 'string' },
+      payee: { type: 'string' },
+      account: { type: 'string' },
+      order: { type: 'string', enum: [...ORDERS] },
+      limit: { type: 'integer', minimum: 1, maximum: MAX_ROWS },
+    },
+    required: ['scope', 'from', 'to'],
+    additionalProperties: false,
+  },
+  async run(input, run) {
+    const { scope, from, to, direction, category, payee, account, order = 'newest', limit = DEFAULT_LIMIT, ...extra } = input
+    const unknown = unknownInputs(extra)
+    if (unknown) return { error: unknown }
+    if (!isDay(from) || !isDay(to)) return { error: 'from and to must be days, written YYYY-MM-DD.' }
+    if (from > to) return { error: 'from must not be after to.' }
+    if (direction !== undefined && direction !== 'debit' && direction !== 'credit') return { error: 'direction must be debit or credit.' }
+    for (const [key, value] of Object.entries({ category, payee, account })) if (value !== undefined && (typeof value !== 'string' || !value.trim())) return { error: `${key} must be a name.` }
+    if (!ORDERS.some((known) => known === order)) return { error: 'order must be newest or largest.' }
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_ROWS) return { error: `limit must be a whole number from 1 to ${MAX_ROWS}.` }
+    const persons = run.persons(scope)
+    if (typeof persons === 'string') return { error: persons }
+
+    const rows = await run.read
+      .selectFrom('transaction')
+      .innerJoin('account', 'account.id', 'transaction.account_id')
+      .leftJoin('payee', 'payee.id', 'transaction.payee_id')
+      .leftJoin('category', 'category.id', 'transaction.category_id')
+      .leftJoin('category as grp', 'grp.id', 'category.parent_id')
+      .select((eb) => [
+        'transaction.id',
+        'transaction.on_date',
+        'transaction.amount_minor',
+        'transaction.currency',
+        'transaction.direction',
+        'transaction.spender_id',
+        'account.id as account_id',
+        'account.name as account_name',
+        'account.owner_id',
+        'payee.id as payee_id',
+        'payee.name as payee_name',
+        'payee.kind as payee_kind',
+        'category.name as category_name',
+        'grp.name as group_name',
+        eb.or([eb('transaction.id', 'in', eb.selectFrom('transfer').select('debit_id')), eb('transaction.id', 'in', eb.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))]).as('is_transfer'),
+      ])
+      .where('account.proposed_for', 'is', null)
+      .where('transaction.on_date', '>=', from)
+      .where('transaction.on_date', '<=', to)
+      .$if(direction !== undefined, (q) => q.where('transaction.direction', '=', direction as 'debit' | 'credit'))
+      .execute()
+    const named = (row: (typeof rows)[number]) => ({
+      payee: payeeOf(row, run),
+      category: row.category_name ? run.label(categoryName(row.group_name, row.category_name)) : 'Uncategorised',
+      group: row.category_name ? run.label(row.group_name ?? row.category_name) : 'Uncategorised',
+      account: run.label(row.account_name),
+    })
+    const matching = rows
+      .filter((row) => persons === undefined || persons.includes(row.spender_id ?? (row.direction === 'credit' ? (row.owner_id ?? '') : '')))
+      .map((row) => ({ row, names: named(row) }))
+      .filter(({ names }) => (category === undefined || names.category === category || names.group === category) && (payee === undefined || names.payee === payee) && (account === undefined || names.account === account))
+      .sort((a, b) => (order === 'largest' ? b.row.amount_minor - a.row.amount_minor : 0) || b.row.on_date.localeCompare(a.row.on_date) || a.row.id.localeCompare(b.row.id))
+    const listed = matching.slice(0, limit)
+    return {
+      result: {
+        from: run.date(from),
+        to: run.date(to),
+        matched: run.count(matching.length),
+        rows: listed.map(({ row, names }) => ({
+          date: run.date(row.on_date),
+          direction: row.direction,
+          amount: run.amount(row.amount_minor, row.currency),
+          account: names.account,
+          ...(names.payee && { payee: names.payee }),
+          category: names.category,
+          ...(row.spender_id && { spender: run.person(row.spender_id) }),
+          ...(row.is_transfer && { transfer: true }),
+        })),
+        ...(matching.length > limit && { notListed: `and ${run.count(matching.length - limit)} more` }),
+      },
+      links: listed.map(({ row }) => ({ table: 'transaction', id: row.id, title: transactionTitle(row), path: accountPath(row.account_id, row.id) })),
+      // Every Transaction that matched, and its Account: what "matched" counts.
+      used: { account: [...new Set(matching.map(({ row }) => row.account_id))], transaction: matching.map(({ row }) => row.id) },
+      asVisibleToYou: await run.read.hidesAny('account'),
+    }
+  },
+}
