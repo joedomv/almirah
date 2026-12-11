@@ -40,7 +40,7 @@ test('a savings statement row naming an account number keeps only its last four 
   const s = await start()
   const account = '50100' + '00000' + '4321'
   const reference = '63310000' + '0909'
-  await s.uploads(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 123_456_78, [{ date: '02/11/2026', narration: [`NEFT-${account}-MADE-UP LOAN`, `Ref ${reference}`], minor: 1_234_56, out: true }], 10))
+  await s.uploads(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 123_456_78, [{ date: '02/11/2026', narration: [`NEFT-${account}-MADE-UP LOAN`, `Ref ${reference}`], minor: 1_357_91, out: true }], 10))
   const kept = await s.kept()
   expect(kept.join('\n')).toContain('XXXXXXXXXX4321')
   expect(kept.join('\n')).toContain('XXXXXXXX0909')

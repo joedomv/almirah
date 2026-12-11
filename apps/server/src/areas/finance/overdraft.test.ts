@@ -292,16 +292,16 @@ test('a fee charged on an Overdraft loan and reversed by the bank is a refund of
   s.clock.now = Date.parse('2027-01-10T10:00:00Z')
   await s.uploads(loan('02/11/2026', 0, []))
   await s.confirm()
-  await s.uploads(loan('02/12/2026', 0, [{ date: '10-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_234_56, out: true }]))
+  await s.uploads(loan('02/12/2026', 0, [{ date: '10-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_357_91, out: true }]))
   // A fee is no interest, so the Member is asked whether it is a Transfer, and says it is not.
   const [asked] = (await s.get<{ items: { id: string; kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.transfer')
   expect((await s.app.request(`/api/finance/review/${asked!.id}`, s.signedIn(jsonInit('POST', { transactionId: null })))).status).toBe(200)
-  expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 1_234_56 })
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 1_357_91 })
   await s.uploads(loan('02/01/2027', 0, [
-    { date: '10-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_234_56, out: true },
-    { date: '15-12-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_234_56, out: false },
+    { date: '10-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_357_91, out: true },
+    { date: '15-12-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_357_91, out: false },
   ]))
-  expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: -1_234_56 })
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: -1_357_91 })
 })
 
 test('a refund of a payment still waiting on "Is this a Transfer?" waits with it, out of spending (TXN-18, TXN-22)', async () => {
@@ -310,8 +310,8 @@ test('a refund of a payment still waiting on "Is this a Transfer?" waits with it
   await s.uploads(loan('02/11/2026', 0, []))
   await s.confirm()
   await s.uploads(loan('02/12/2026', 0, [
-    { date: '10-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_234_56, out: true },
-    { date: '15-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_234_56, out: false },
+    { date: '10-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_357_91, out: true },
+    { date: '15-11-2026', remarks: 'MADE-UP PROCESSING FEE', minor: 1_357_91, out: false },
   ]))
   expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 0 })
 })
