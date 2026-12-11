@@ -322,3 +322,30 @@ test('a limit a Member sets after a statement keeps the statement\'s rate, inter
   expect((await s.app.request(`/api/finance/accounts/${id}/snapshots`, s.signedIn(jsonInit('POST', { onDate: '2026-12-05', amountMinor: 1_911_111_11, limitMinor: 2_523_456_78 })))).status).toBe(201)
   expect(await s.account(id)).toMatchObject({ overdraft: { limitMinor: 2_523_456_78, limitOn: '2026-12-05', availableMinor: 612_345_67, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 } })
 })
+
+test('an Overdraft loan statement\'s proposal is never attached to an Account of another kind or currency, and nothing moves (TXN-8, review finding 9)', async () => {
+  const s = await start()
+  const add = async (kind: string, currency: string) => {
+    const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: `Made-up ${kind} ${currency}`, kind, ownerId: s.ashaPerson, currency })))).json()
+    return added.id
+  }
+  const [savings, dollars] = [await add('savings', 'INR'), await add('overdraft_loan', 'USD')]
+  await s.uploads(november!.pages)
+  const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+  for (const accountId of [savings, dollars]) {
+    expect((await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { accountId })))).status).toBe(400)
+    expect(await s.account(accountId)).toMatchObject({ balanceMinor: null, overdraft: null })
+  }
+})
+
+test('an Overdraft loan statement naming an Account of another kind is not placed on it but said to its Owner (TXN-27, review finding 9)', async () => {
+  const s = await start()
+  await s.uploads(november!.pages)
+  const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+  // Confirmed by mistake as a savings account: the next statement must not put a debt's balance on it.
+  expect((await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: false, kind: 'savings' })))).status).toBe(200)
+  s.clock.now = Date.parse('2027-01-10T10:00:00Z')
+  await s.uploads(december!.pages)
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toContain('finance.statement-unread')
+  expect(await s.account(proposed[0]!.id)).toMatchObject({ balanceOn: '2026-12-02' })
+})

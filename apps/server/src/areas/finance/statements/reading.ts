@@ -19,6 +19,7 @@ import { STATEMENT_PRIVATE, STATEMENT_UNREAD, type Outcome, type StatementReader
 
 /** The words a Member is shown when a statement that adds up still cannot be loaded (TXN-27). */
 const NOT_ADDING_UP = 'Its rows do not take its opening balance to its closing one, so none was loaded.'
+const ANOTHER_KIND = 'The Account it names is of another kind or currency, so nothing was put on it.'
 const TWO_ACCOUNTS = 'More than one of your Accounts has the account or card it names, so none was chosen.'
 
 /** A rule as a reader of the one statements job: it recognises its format, reads it whole or says why not, and records it. */
@@ -60,7 +61,13 @@ const always = async (write: Writer<StatementTables>, accountId: string, personI
 /** A read statement placed on its Account, as its Owner: or held for them when the Account is seen by others the Document is not. */
 async function recorded(write: Writer<StatementTables>, source: StatementSource, rule: StatementRule, statement: Statement, today: () => string): Promise<Outcome> {
   // TXN-8: the one Account of the Owner's own or the Almirah's that its institution and identifier name; none proposes one.
-  const matches = await named(write, source.ownerId, statement.institution, statement.identifier)
+  const found = await named(write, source.ownerId, statement.institution, statement.identifier)
+  // Only an Account whose balance means what the statement's does: its currency, and an asset or a debt alike (review finding 9).
+  const matches = found.filter((account) => account.currency === statement.currency && isDebt(account.kind) === isDebt(statement.accountKind))
+  if (matches.length === 0 && found.length > 0) {
+    await noted(write, source, { unread: ANOTHER_KIND })
+    return { review: STATEMENT_UNREAD }
+  }
   if (matches.length > 1) {
     await noted(write, source, { unread: TWO_ACCOUNTS })
     return { review: STATEMENT_UNREAD }

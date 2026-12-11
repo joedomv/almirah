@@ -15,6 +15,7 @@ import { dated } from './parsers/alert.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { overdraftOn, owedOn } from './overdraft.ts'
+import { isDebt } from './statements/statement.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
@@ -444,7 +445,7 @@ export function routes(core: Core) {
             // Only an Account an alert from this inbox could go to: the Member's own or the Almirah's (TXN-8).
             const target = await write
               .selectFrom('account')
-              .select(['id', 'owner_id', 'institution'])
+              .select(['id', 'owner_id', 'institution', 'kind', 'currency'])
               .where('id', '=', input.accountId)
               .where('proposed_for', 'is', null)
               .where((eb) => eb.or([eb('owner_id', '=', c.var.viewer.personId), eb('owner_id', 'is', null)]))
@@ -453,6 +454,10 @@ export function routes(core: Core) {
             // Later alerts find the Account by its institution and identifier together (TXN-6).
             if (target.institution && target.institution !== proposed.institution) {
               return { refused: 400 as const, error: `That Account is at ${target.institution}, and this one is at ${proposed.institution}.` }
+            }
+            // Its balances mean the same there only in the same currency, and as an asset or as a debt alike (review finding 9).
+            if (target.currency !== proposed.currency || isDebt(target.kind) !== isDebt(proposed.kind)) {
+              return { refused: 400 as const, error: 'That Account is of another kind or currency, so this one cannot be added to it.' }
             }
             if (!target.institution) await write.update('account', target.id, { institution: proposed.institution })
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
