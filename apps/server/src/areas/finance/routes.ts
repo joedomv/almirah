@@ -6,7 +6,7 @@ import type { Core, SignedIn } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import { Refused, type Scoped, type Viewer, type Writer } from '../../core/visibility/visibility.ts'
 import { billRoutes } from './bill-routes.ts'
-import { rechecked, repaid } from './bills.ts'
+import { estimated, rechecked, repaid } from './bills.ts'
 import { catalogueRoutes, categoryName } from './catalogue.ts'
 import { attach, classify, memberSet, split } from './merging.ts'
 import { corrected, refusal, resided, setByMember, type CategoryEdit } from './payees.ts'
@@ -99,18 +99,21 @@ export interface ValueInput {
   /** `YYYY-MM-DD`: the value counts from this day until a later one replaces it. */
   onDate: string
   amountMinor: number
+  /** TXN-36: an Overdraft loan's limit (the principal outstanding) on that day, beside what is owed. */
+  limitMinor?: number
 }
 
 /** Checks a value a Member sends. Returns what is wrong, as a string. */
 function checkedValue(body: unknown, today: string): string | ValueInput {
   const sent = fieldsOf(body)
   if (!sent) return 'Send the value as a JSON object.'
-  const { onDate, amountMinor } = sent
+  const { onDate, amountMinor, limitMinor } = sent
   const parts = typeof onDate === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(onDate) : null
   if (!parts || !dated(parts[3]!, parts[2]!, parts[1]!)) return 'The day must be a real date, as YYYY-MM-DD.'
   if (parts[0] > today) return 'The day cannot be after today.'
   if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor)) return 'The value must be whole minor units, such as paise.'
-  return { onDate: parts[0], amountMinor }
+  if (limitMinor !== undefined && (typeof limitMinor !== 'number' || !Number.isSafeInteger(limitMinor) || limitMinor < 0)) return 'The limit must be whole minor units, such as paise.'
+  return { onDate: parts[0], amountMinor, ...(limitMinor !== undefined && { limitMinor }) }
 }
 
 /** TXN-8: what a Member sends to confirm a proposed Account: a name, an Owner and a Private setting; or an Account it belongs to. */
@@ -382,13 +385,21 @@ export function routes(core: Core) {
         return typeof input === 'string' ? c.json({ error: input }, 400) : input
       }),
       async (c) => {
-        const { onDate, amountMinor } = c.req.valid('json')
+        const { onDate, amountMinor, limitMinor } = c.req.valid('json')
         const accountId = c.req.param('id')
-        const account = await c.var.scoped.selectFrom('account').select('id').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
+        const account = await c.var.scoped.selectFrom('account').select('kind').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
+        if (limitMinor !== undefined && account.kind !== 'overdraft_loan') return c.json({ error: 'Only an Overdraft loan has a limit.' }, 400)
         const id = newId()
         const result = await written(c.var.scoped, {}, () =>
-          c.var.scoped.transaction(thenQuestioned(core.today(), (write) => write.insert('balance_snapshot', { id, account_id: accountId, on_date: onDate, amount_minor: amountMinor, source: 'member' }))),
+          c.var.scoped.transaction(
+            thenQuestioned(core.today(), async (write) => {
+              await write.insert('balance_snapshot', { id, account_id: accountId, on_date: onDate, amount_minor: amountMinor, source: 'member' })
+              // TXN-36: what is owed and the limit, kept with the day, as a statement's are; the interest Bill follows what is owed.
+              if (limitMinor !== undefined) await write.insert('account_limit', { id: newId(), account_id: accountId, on_date: onDate, limit_minor: limitMinor, surplus_minor: limitMinor - amountMinor, rate_bp: null, interest_minor: null, interest_saved_minor: null, source: 'member' })
+              if (account.kind === 'overdraft_loan') await estimated(write, accountId)
+            }),
+          ),
         )
         return 'error' in result ? c.json({ error: result.error }, result.status) : c.json({ id }, 201)
       },
@@ -561,19 +572,22 @@ export function routes(core: Core) {
         return result.ok ? c.json({ ok: true }, 200) : c.json({ error: 'There is no Transaction with that id.' }, 404)
       },
     )
-    // TXN-20: a Member links a debit and a credit as a Transfer.
+    // TXN-20: a Member links a debit and a credit as a Transfer; or, TXN-37, a debit and the Account it went into, ahead of
+    // that Account's statement, whose row then becomes its credit (TXN-19).
     .post(
       '/transfers',
       validator('json', (body: unknown, c) => {
-        const { debitId, creditId } = fieldsOf(body) ?? {}
-        return typeof debitId === 'string' && typeof creditId === 'string' ? { debitId, creditId } : c.json({ error: 'Send debitId and creditId, the two Transactions.' }, 400)
+        const { debitId, creditId, accountId } = fieldsOf(body) ?? {}
+        if (typeof debitId === 'string' && typeof creditId === 'string' && accountId === undefined) return { debitId, other: { creditId } }
+        if (typeof debitId === 'string' && typeof accountId === 'string' && creditId === undefined) return { debitId, other: { accountId } }
+        return c.json({ error: 'Send debitId, and creditId (the other Transaction) or accountId (the Account it went into).' }, 400)
       }),
       async (c) => {
-        const { debitId, creditId } = c.req.valid('json')
+        const { debitId, other } = c.req.valid('json')
         const linker = await linkerOf(c.var.scoped, c.var.viewer)
         const result = await written(c.var.scoped, {}, () =>
           c.var.scoped.transaction(thenQuestioned(core.today(), async (write) => {
-            const linked = await linkByMember(write, linker, debitId, { creditId })
+            const linked = await linkByMember(write, linker, debitId, other)
             // What a pair the rule had made leaves is classified again (TXN-18).
             if (!('refused' in linked)) for (const id of linked.freed) await classify(write, id)
             return linked
