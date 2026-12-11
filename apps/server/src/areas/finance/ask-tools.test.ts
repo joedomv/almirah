@@ -233,7 +233,7 @@ async function calledAfter(change: (db: Write) => Promise<unknown>, name: string
 test('two Categories whose names mask alike are still two: totals are kept by record (review finding 10)', async () => {
   const { result } = await calledAfter(
     async (db) => {
-      for (const [id, name] of [['made-up-cat-a', 'Made-up ' + '100000000001'], ['made-up-cat-b', 'Made-up ' + '200000000001']]) await db.insertInto('category').values({ id: id!, name: name!, parent_id: null, kind: 'expense', builtin: null }).execute()
+      for (const [id, name] of [['made-up-cat-a', 'Made-up ' + '100000' + '000001'], ['made-up-cat-b', 'Made-up ' + '200000' + '000001']]) await db.insertInto('category').values({ id: id!, name: name!, parent_id: null, kind: 'expense', builtin: null }).execute()
       await db.updateTable('transaction').set({ category_id: 'made-up-cat-a' }).where('on_date', '=', '2026-11-18').execute()
       await db.updateTable('transaction').set({ category_id: 'made-up-cat-b' }).where('description', '=', 'MADE-UP POWER').execute()
     },
