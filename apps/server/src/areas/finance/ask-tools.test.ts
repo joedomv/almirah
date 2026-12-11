@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { GONE, QUESTION_BUDGET } from '../../core/ask/ask.ts'
+import { GONE, NOT_VERIFIED, QUESTION_BUDGET } from '../../core/ask/ask.ts'
+import { NOT_YET } from '../../core/ask/planning.ts'
 import { fakeAsker, jsonInit, startSynthetic, type AskTurn } from '../../test-support.ts'
 import { anomalous, periodOf } from './ask-explain.ts'
 import type { FinanceTables } from './schema/tables.ts'
@@ -334,5 +335,21 @@ describe('what one question may read and send is bounded (review finding 8)', ()
     } finally {
       QUESTION_BUDGET.bytes = bytes
     }
+  })
+})
+
+describe('planning questions are not answered yet, and an answer cannot turn a figure into a forecast (review finding 13)', () => {
+  test.each(['Can you forecast our net worth for next year?', 'Should I switch my fund for a better one?', 'How much will we have when we retire?', 'What is our FIRE number?'])('"%s" gets the fixed reply, and no model is asked', async (question) => {
+    const asker = fakeAsker(() => ({ text: 'Made-up forecast.' }))
+    const s = await startSynthetic(asker)
+    const body: Answer = await (await s.app.request('/api/ask', s.as.asha!(jsonInit('POST', { question })))).json()
+    expect(body).toMatchObject({ answer: NOT_YET, steps: [] })
+    expect(asker.requests).toEqual([])
+  })
+
+  test("today's net worth presented as next year's is not shown", async () => {
+    const { body } = await called('net_worth', { scope: 'almirah' }, { answer: 'Next year your net worth will be ₹2,16,127.36.' })
+    expect(body.steps[0]!.result).toMatchObject({ total: '₹2,16,127.36' })
+    expect(body).toMatchObject({ answer: NOT_VERIFIED, verified: false })
   })
 })

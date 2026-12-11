@@ -8,6 +8,7 @@ import type { Database } from '../db/open.ts'
 import { masked } from '../sources/hourly.ts'
 import type { Scoped, Viewer, Writer } from '../visibility/visibility.ts'
 import { createFigures, unshown } from './figures.ts'
+import { isPlanning, NOT_YET, projects } from './planning.ts'
 import { holdsSecret, standIns, type StandIn, type StandIns } from './sent.ts'
 
 // Ask (ADR 0006, ask.md): a Member's question, answered by a model that may only call read-only tools (ASK-3, ASK-4),
@@ -330,7 +331,8 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
     if (context) addUsed(context.used)
     let asVisibleToYou = false
     const notes: string[] = []
-    let said: string | undefined
+    // A planning question gets the fixed reply, before any model or tool is used (ASK-14, review finding 13).
+    let said: string | undefined = isPlanning(question) ? NOT_YET : undefined
     let late = false
     const until = core.now() + DEADLINE_MS
     const deadline = AbortSignal.timeout(DEADLINE_MS)
@@ -390,7 +392,8 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
 
     // ASK-11: shown only when every figure in it is one a result declared.
     const text = said?.trim() ?? ''
-    const verified = !late && text !== '' && unshown(text, figures, labels).length === 0
+    // And never a declared figure put at a time after the results' own day: no tool forecasts (review finding 13).
+    const verified = !late && text !== '' && unshown(text, figures, labels).length === 0 && !projects(text)
     // HLD-29: a note a result carries, such as Holdings without a current price, is in every answer based on it.
     const noted = [text, ...[...new Set(notes)].filter((note) => !text.toLowerCase().includes(note.toLowerCase()))].join('\n\n')
     const kept = late ? TOO_LONG : text === '' ? NO_ANSWER : verified ? noted : NOT_VERIFIED

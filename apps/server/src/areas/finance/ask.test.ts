@@ -293,7 +293,7 @@ test('an invalid tool call comes back to the model as an error it corrects (ASK-
 test('the model is offered only read-only tools and told it cannot recommend; with no model to answer, Ask says so (ASK-4, ASK-14)', async () => {
   const asker = fakeAsker(() => ({ text: 'I cannot recommend; the data shows nothing more.' }))
   const s = await startWithAlerts({ asker })
-  await ask(s, 'Should I buy a made-up thing?')
+  await ask(s, 'Is a made-up thing a good buy?')
   const [request] = asker.requests
   expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['accounts', 'spending_summary', 'list_transactions', 'net_worth', 'bills', 'holdings', 'spending_anomalies', 'explain_card_cycle'])
   expect(request).toContain('say that you cannot recommend')
