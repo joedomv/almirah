@@ -274,6 +274,48 @@ const m0024: Migration = {
   },
 }
 
+const m0030: Migration = {
+  // Instruments and Holdings (HLD-1, HLD-2), and the identifiers a depository CAS routes by: a demat account's BO ID and a
+  // mutual fund folio's number (HLD-3).
+  up: async (db: Kysely<unknown>) => {
+    // SQLite cannot change a check, so the identifiers' table is made again with the new kinds, as they are now (TXN-3).
+    await sql`create table account_identifier_new (
+      id text not null primary key,
+      account_id text not null references account (id),
+      type text not null check (type in ('account', 'card', 'upi', 'tag', 'demat', 'folio')),
+      value text not null,
+      holder_id text references person (id)
+    )`.execute(db)
+    await sql`insert into account_identifier_new (id, account_id, type, value, holder_id) select id, account_id, type, value, holder_id from account_identifier`.execute(db)
+    await sql`drop table account_identifier`.execute(db)
+    await sql`alter table account_identifier_new rename to account_identifier`.execute(db)
+    await sql`create index account_identifier_value_idx on account_identifier (type, value)`.execute(db)
+    // HLD-1: one per ISIN, or a ticker on an exchange where there is none.
+    await sql`create table instrument (
+      id text not null primary key,
+      isin text unique,
+      ticker text,
+      exchange text,
+      name text not null,
+      asset_class text not null check (asset_class in ('equity', 'mutual_fund', 'bond', 'other')),
+      currency text not null,
+      check (isin is not null or (ticker is not null and exchange is not null))
+    )`.execute(db)
+    // HLD-2: units exactly as the statement prints them; the value it states (HLD-30), and for a folio what it says was invested.
+    await sql`create table holding (
+      id text not null primary key,
+      account_id text not null references account (id),
+      instrument_id text not null references instrument (id),
+      on_date text not null,
+      units text not null,
+      folio text,
+      value_minor integer,
+      invested_minor integer
+    )`.execute(db)
+    await sql`create index holding_account_idx on holding (account_id, on_date)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -283,4 +325,5 @@ export const migrations: Record<string, Migration> = {
   '0018_finance_one_sided_transfers': m0018,
   '0021_finance_payees_and_categories': m0021,
   '0024_finance_bills': m0024,
+  '0030_finance_holdings': m0030,
 }

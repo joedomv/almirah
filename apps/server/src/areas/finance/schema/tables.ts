@@ -1,13 +1,14 @@
 import type { Generated } from 'kysely'
 import type { ReviewTables } from '../../../core/core.ts'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
+import type { AssetClass } from '../statements/cas.ts'
 
 // TXN-2
 export const accountKinds = ['savings', 'credit_card', 'deposit', 'loan', 'overdraft_loan', 'wallet', 'investment', 'retirement', 'cash', 'other_asset'] as const
 export type AccountKind = (typeof accountKinds)[number]
 
-// TXN-3: an account's or a card's last four digits, a UPI ID, or a tag number.
-export const identifierTypes = ['account', 'card', 'upi', 'tag'] as const
+// TXN-3: an account's or a card's last four digits, a UPI ID, or a tag number; a demat account's BO ID, a mutual fund folio's number (HLD-3).
+export const identifierTypes = ['account', 'card', 'upi', 'tag', 'demat', 'folio'] as const
 export type IdentifierType = (typeof identifierTypes)[number]
 
 export interface FinanceTables {
@@ -85,6 +86,13 @@ export interface FinanceTables {
   }
   /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `waiting`: for the Categorise job's model, `any` or a `local` one only. */
   payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; waiting: 'any' | 'local' | null }
+  /** HLD-1: a stock, an ETF, a mutual fund scheme or a bond, by its ISIN (or ticker and exchange). Not family data. */
+  instrument: { id: string; isin: string | null; ticker: string | null; exchange: string | null; name: string; asset_class: AssetClass; currency: string }
+  /**
+   * HLD-2: the units of one Instrument in one Account on one date, exactly as the statement prints them; a folio's number;
+   * the value the statement states (HLD-30), and for a folio what it says was invested.
+   */
+  holding: { id: string; account_id: string; instrument_id: string; on_date: string; units: string; folio: string | null; value_minor: number | null; invested_minor: number | null }
   /** CAT-16: an expected recurring payment, about one Account: the one it is paid from, or the card or loan it pays (CAT-20, CAT-29). */
   bill: {
     id: string
@@ -141,7 +149,7 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   balance_snapshot: {
     inherits: 'account',
     via: 'account_id',
-    example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
+    example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'statement' },
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
   // A Payee, and an alias, is seen through the Transactions the Viewer sees that it names (spec, Data). A Private Account's
@@ -179,6 +187,11 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // A Bill, its suggestion and its Cycles are seen exactly as the Account they are about (ADR 0003): a Private Account's
   // Bills reach nobody who cannot see it, nor does any count of them.
   bill: { inherits: 'account', via: 'account_id', example: { kind: 'payee', name: 'Made-up bill', every: 'month', expected_minor: 49_900, fixed: 1, status: 'confirmed' } },
+  // HLD-1, spec Data: not family data, so one list every Member reads, and adds to from their own statements. No route lists
+  // it: an Instrument is shown only through the Holdings a Viewer sees.
+  instrument: { owner: null, everyMember: true, example: { isin: 'INE9MU101018', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR' } },
+  // Seen exactly as the Account it is in (spec, Data).
+  holding: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', units: '150.000', value_minor: 18_517_500 } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

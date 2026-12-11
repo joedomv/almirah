@@ -648,8 +648,9 @@ test("a fetched message's attachments are kept as Documents, owned by the inbox'
     { name: 'locked.pdf', owner_id: asha, private: 1, state: 'locked', source: 'gmail' },
     { name: 'statement.pdf', owner_id: asha, private: 1, state: 'open', source: 'gmail' },
   ])
-  // The message itself is a Capture as before, beside one for each Document.
-  expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'new'], ['document', 'review'], ['unmatched', 'new']])
+  // The message itself is a Capture as before, beside one for each Document. Finance's statements job has read the open
+  // one, which is no statement it knows, so it waits in Review too (HLD-10).
+  expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'review'], ['document', 'review'], ['unmatched', 'new']])
 })
 
 test('an attachment Gmail delivers inline, in the part itself, is kept like one fetched by its id (review finding 11)', async () => {

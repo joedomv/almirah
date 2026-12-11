@@ -25,6 +25,7 @@ export const KEPT_READS: ReadonlySet<string> = new Set([
   '/api/finance/transactions',
   '/api/finance/spending',
   '/api/finance/net-worth',
+  '/api/finance/holdings',
   '/api/finance/bills',
   '/api/finance/categories',
   '/api/finance/payees',

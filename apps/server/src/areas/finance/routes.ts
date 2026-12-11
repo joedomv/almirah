@@ -12,6 +12,7 @@ import { corrected, refusal, resided, setByMember, type CategoryEdit } from './p
 import { proposal, settle } from './proposed.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
+import { holdingsOf } from './statements/holdings.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
@@ -581,6 +582,20 @@ export function routes(core: Core) {
         const { month = core.today().slice(0, 7), ...rest } = c.req.valid('query')
         const period = { ...rest, ...monthOf(month) }
         return c.json({ ...(await spendingOf(c.var.scoped, period, await core.homeCurrency())), month: period.month, from: period.from, to: period.to }, 200)
+      },
+    )
+    // HLD-2, HLD-4: Holdings by asset class, as of a day (`on`, YYYY-MM-DD) or their latest, for a scope of Persons (APP-8).
+    .get(
+      '/holdings',
+      validator('query', (query, c) => {
+        const { on, persons } = query
+        if (on !== undefined && (typeof on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(on))) return c.json({ error: 'Give on as a day, such as 2026-10-31.' }, 400)
+        if (persons !== undefined && typeof persons !== 'string') return c.json({ error: 'Give persons once, as Person ids joined by commas.' }, 400)
+        return { ...(on !== undefined && { on }), ...(persons !== undefined && { persons }) }
+      }),
+      async (c) => {
+        const { on, persons } = c.req.valid('query')
+        return c.json(await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }), 200)
       },
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.

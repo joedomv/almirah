@@ -276,6 +276,11 @@ async function world(privateIds?: Record<string, string>) {
       }
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
       if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
+      // A Holding is of an Instrument: the one example, which is not family data, so the Private Holding names it too (HLD-2).
+      if (table === 'holding') {
+        await add('instrument')
+        row.instrument_id = (await db.selectFrom('instrument').select('id').executeTakeFirstOrThrow()).id
+      }
       // Asha's own Gmail is really connected, and a Person has one connection.
       if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId
@@ -660,6 +665,9 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
   expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
   expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
+  // The example Holding is in each example Account's statement set: Asha has both, Ravi only the open one (HLD-2, HLD-4).
+  const holdings = (answer: { raw: string }): number => JSON.parse(answer.raw).groups.flatMap((group: { holdings: unknown[] }) => group.holdings).length
+  expect([holdings(ashas['GET /api/finance/holdings']!), holdings(ravis.with['GET /api/finance/holdings']!), holdings(ravis.without['GET /api/finance/holdings']!)]).toEqual([2, 1, 1])
 })
 
 test("a Private payment's Payee, alias and rule reach nobody else, by any route, list, search or count, though the shared side has a Payee of the same name; the two never merge (CAT-1, open question 3)", async () => {

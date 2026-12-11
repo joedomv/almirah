@@ -1,7 +1,7 @@
 // A child process for one untrusted PDF (CAP-30, CAP-31): started by `pdf.ts` with a memory and a time limit, and killed
 // past either. It gets the file and the passwords to try, answers once, and exits. It never logs: nothing it reads,
 // a password least of all, reaches the server's output.
-import { extractText, getDocumentProxy, type PDFDocumentProxy } from 'unpdf'
+import { extractText, getDocumentProxy } from 'unpdf'
 
 export interface Ask {
   bytes: Uint8Array
@@ -26,7 +26,7 @@ const MAX_ITEM = 1_000
 const needsPassword = (e: unknown) => e instanceof Error && e.name === 'PasswordException'
 
 /** Each page's text items where they stand (HLD-8), or undefined past MAX_ITEMS. */
-async function pagesOf(pdf: PDFDocumentProxy): Promise<TextItem[][] | undefined> {
+async function pagesOf(pdf: Awaited<ReturnType<typeof getDocumentProxy>>): Promise<TextItem[][] | undefined> {
   const pages: TextItem[][] = []
   let count = 0
   for (let n = 1; n <= pdf.numPages; n++) {
