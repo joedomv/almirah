@@ -172,13 +172,15 @@ export interface FinanceTables {
     capture_id: string | null
     reference: string | null
   }
-  /** A company's name as a US buy email writes it, tied by a Member to its Instrument (HLD-7). */
-  instrument_alias: { id: string; instrument_id: string; name: string }
+  /** A company's name as a US buy email writes it, tied by a Member to its Instrument, for that Member's emails (HLD-7). */
+  instrument_alias: { id: string; person_id: string; private: Generated<number>; instrument_id: string; name: string }
+  /** A Member's (or the Cross-check's) word that the units of an Instrument worked out from emails were right on a day. */
+  units_check: { id: string; account_id: string; instrument_id: string; on_date: string; units: string; source: 'member' | 'cross-check' }
   /**
    * HLD-4: one statement's Holdings in one Account on one day, with the value it states; the Balance snapshot it wrote, the
    * Document it came from, the depository's statement id and the file's hash (#56 review findings 3, 7, 9).
    */
-  holding_set: { id: string; account_id: string; on_date: string; value_minor: number; snapshot_id: string | null; document_id: string | null; statement_key: string | null; content_hash: string }
+  holding_set: { id: string; account_id: string; on_date: string; value_minor: number; snapshot_id: string | null; document_id: string | null; statement_key: string | null; content_hash: string; from_date: Generated<string | null> }
   /**
    * HLD-2: the units of one Instrument in a set, exactly as the statement prints them, and the statement's own label for it;
    * a folio's number; the value the statement states (HLD-30), and for a folio what it says was invested.
@@ -287,7 +289,8 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // it: an Instrument is shown only through the Holdings a Viewer sees.
   instrument: { owner: null, everyMember: true, example: { isin: 'INE9MU990012', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR' } },
   // Seen exactly as the Account it is in (spec, Data).
-  holding_set: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 18_517_500, content_hash: 'made-up content hash' } },
+  // Worked out from Transactions (`FROM_TRANSACTIONS`), so a Member's word on its units has a Holding to be said of.
+  holding_set: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 18_517_500, content_hash: 'from investment Transactions' } },
   holding: { inherits: 'holding_set', via: 'set_id', example: { label: 'MADE-UP INDUSTRIES LIMITED', units: '150.000', value_minor: 18_517_500 } },
   // HLD-11, spec Data: prices, rates and the feeds' days are public market data, not family data: every Member reads them.
   // Only the market job writes them. A price is shown only through the Holdings a Viewer sees.
@@ -300,8 +303,10 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   value_due: { inherits: 'account', via: 'account_id', example: { from_date: '2026-01-01' } },
   // Seen exactly as its Account (spec, Data): a Private Account's Transactions, costs and returns reach nobody else.
   investment_transaction: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', kind: 'buy', units: '3.141593', amount_minor: 271_829, currency: 'USD', description: 'Made-up purchase', source: 'member' } },
-  // Like the Instruments it names: not family data, no route lists it.
-  instrument_alias: { owner: null, everyMember: true, example: { name: 'Made-up Company Inc' } },
+  // A Member's own answer, for their own emails: no one else sees or uses it (review finding 2).
+  instrument_alias: { owner: 'person_id', private: 'private', heldFor: 'person_id', goesWithOwner: true, example: { name: 'MADE-UP COMPANY INC' } },
+  // Seen exactly as its Account.
+  units_check: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', units: '3.141593', source: 'member' } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

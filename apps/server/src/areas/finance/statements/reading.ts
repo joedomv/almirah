@@ -42,7 +42,7 @@ const readerOf = (today: () => string) => (rule: StatementRule): StatementReader
 export const bankStatementReaders = (today: () => string): readonly StatementReader[] => statementRules.map(readerOf(today))
 
 /** A statement held back says why on its Capture, so its Review item can show it. Kept beside what the Owner has allowed. */
-async function noted(write: Writer<StatementTables>, source: StatementSource, note: Record<string, string>) {
+export async function noted(write: Writer<StatementTables>, source: StatementSource, note: Record<string, string>) {
   const capture = await write.selectFrom('capture').select('fields').where('id', '=', source.captureId).executeTakeFirst()
   const saved: Record<string, unknown> = capture?.fields ? JSON.parse(capture.fields) : {}
   await write.update('capture', source.captureId, { fields: JSON.stringify({ ...saved, ...note }) })

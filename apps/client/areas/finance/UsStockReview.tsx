@@ -12,6 +12,8 @@ const says: Record<string, string> = {
 }
 
 interface Asked {
+  /** The Account others see that a waiting trade would go on (review finding 1). */
+  account: { id: string; name: string } | null
   company: string
   units: string
   amountMinor: number | null
@@ -24,7 +26,7 @@ export const UsStockReview: ReviewView = ({ item, onDecided }) => {
   const [ticker, setTicker] = useState('')
   const { busy, problem, submit } = useSubmit()
   const newest = useNewest()
-  const question = item.kind === 'finance.us-ticker'
+  const question = item.kind === 'finance.us-ticker' || item.kind === 'finance.us-shared'
   useEffect(() => {
     if (!question) return
     const answer = api()
@@ -37,19 +39,29 @@ export const UsStockReview: ReviewView = ({ item, onDecided }) => {
   }, [item.id, question, newest])
   if (!question) return <Body>{says[item.kind] ?? 'A US stock email could not be used.'}</Body>
   if (!asked) return <Body>Loading what the email says…</Body>
-  const save = () =>
+  const answer = (json: { ticker: string } | { place: true }) =>
     submit(async () => {
-      const res = await api().api.finance.investments.review[':id'].$post({ param: { id: item.id }, json: { ticker: ticker.trim().toUpperCase() } })
+      const res = await api().api.finance.investments.review[':id'].$post({ param: { id: item.id }, json })
       if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
       onDecided()
       return null
     })
+  if (item.kind === 'finance.us-shared' && asked.account) {
+    const { name } = asked.account
+    return (
+      <>
+        <Body>{`A US stock email of yours would go on ${name}, which others see, so nothing was placed. Placing it there shows it to everyone who sees that Account.`}</Body>
+        <Button label={`Place it on ${name}`} onPress={() => answer({ place: true })} disabled={busy} />
+        <Problem>{problem}</Problem>
+      </>
+    )
+  }
   const paid = asked.amountMinor === null ? '' : ` for ${money(asked.amountMinor, asked.currency)}`
   return (
     <>
       <Body>{`A US stock buy names ${asked.company}: ${asked.units} shares${paid}. Which ticker is it? Your answer is kept for that name, so its later buys go by themselves; a ticker is never guessed from a name.`}</Body>
       <Field label={`Ticker of ${asked.company}`} value={ticker} onChangeText={setTicker} autoCapitalize="characters" />
-      <Button label="Save the ticker" onPress={save} disabled={busy} />
+      <Button label="Save the ticker" onPress={() => answer({ ticker: ticker.trim().toUpperCase() })} disabled={busy} />
       <Problem>{problem}</Problem>
     </>
   )

@@ -84,7 +84,9 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'GET /api/finance/investments/review/:id': { path: (here: Here) => `/api/finance/investments/review/${here.usTicker}`, body: undefined },
   'POST /api/finance/investments/review/:id': { path: (here: Here) => `/api/finance/investments/review/${here.usTicker}`, body: { ticker: 'MURB' } },
   'POST /api/finance/holdings/opening': { body: (here: Here) => ({ accountId: here.usAccount, ticker: 'MUPX', units: '1.5', onDate: '2026-01-15' }), ignore: ['id'] },
-  'PUT /api/finance/holdings/:id/cost': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/cost`, body: { onDate: '2026-01-01', amountMinor: 1_234_567 } },
+  // Review findings 3, 14: units of the example Holding, which is a statement's: refused (409), but the handler is reached.
+  'POST /api/finance/holdings/:id/confirm': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/confirm`, body: { units: '150.000', onDate: '2026-01-01' } },
+  'PUT /api/finance/holdings/:id/cost': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/cost`, body: { units: '146.858407', onDate: '2026-01-01', amountMinor: 1_234_567 } },
   'POST /api/finance/accounts/:id/snapshots': { body: { onDate: '2026-01-02', amountMinor: 12_345 }, ignore: ['id'] },
   // Review finding 13: the open example value, entered by hand, corrected to what it was; a spare one deleted.
   'PATCH /api/finance/accounts/:id/snapshots/:snapshotId': { path: (here: Here) => `/api/finance/accounts/${here.ids.account}/snapshots/${here.ids.balance_snapshot}`, body: { amountMinor: 987_654 } },
@@ -358,7 +360,7 @@ async function world(privateIds?: Record<string, string>) {
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
       if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
       // A Holding is of an Instrument: the one example, which is not family data, so the Private Holding names it too (HLD-2).
-      if (table === 'holding' || table === 'price' || table === 'investment_transaction' || table === 'instrument_alias') {
+      if (table === 'holding' || table === 'price' || table === 'investment_transaction' || table === 'instrument_alias' || table === 'units_check') {
         await add('instrument')
         row.instrument_id = (await db.selectFrom('instrument').select('id').executeTakeFirstOrThrow()).id
       }
@@ -376,6 +378,8 @@ async function world(privateIds?: Record<string, string>) {
       // A say that statements go on an Account by themselves is held for its Person alone (TXN-25), as a pin is.
       if (table === 'statement_always') row.person_id = isPrivate ? asha.personId : ravi.personId
       if (table === 'dismissed_sender' && isPrivate) row.address = 'later@made-up-shop.example'
+      // A Member's ticker answers are theirs alone: the open one is Ravi's, Asha's Private one names another company (HLD-7).
+      if (table === 'instrument_alias') isPrivate ? (row.name = 'MADE-UP PRIVATE COMPANY INC') : (row.person_id = ravi.personId)
       // A conversation is held for its Member alone: the open one is Ravi's, so he has one to see (ASK-18).
       if (table === 'conversation' && !isPrivate) row.person_id = ravi.personId
       await db.insertInto(table).values(row).execute()
@@ -703,7 +707,7 @@ test('Status tells a Limited Member nothing, not even how many connections, targ
 })
 
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
-  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ onDate: '2026-03-04', currency: 'INR', totalMinor: 500, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-03-04', valueMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
+  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ onDate: '2026-03-04', currency: 'INR', totalMinor: 500, stale: 0, fromStatement: 0, unvalued: 0, unchecked: 0, trend: [{ day: '2026-03-04', valueMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
 })
 
@@ -755,7 +759,8 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
   const last = 'GET /api/finance/net-worth (again, after the changes)'
   // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
-  const total = (minor: number, stored: number) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
+  // How many of the example Holdings are still unchecked depends on whether a confirmation came first: counted elsewhere.
+  const total = (minor: number, stored: number) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued: 0, unchecked: expect.any(Number), trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
   expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual(total(2 * 18_517_500 + 100, 2 * 987_654))
   expect(netWorth(ravis.with[last]!)).toEqual(total(18_517_500 + 100, 987_654))
   expect(netWorth(ravis.without[last]!)).toEqual(total(18_517_500 + 100, 987_654))

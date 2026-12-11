@@ -4,7 +4,7 @@ import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
 import { inflatingPdf, madeUpPdf, startSignedIn, type Cipher } from '../../../test-support.ts'
-import { cdslCasPages } from './cdsl-cas.fixture.ts'
+import { cdslCasPages, withoutTransactions } from './cdsl-cas.fixture.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
 interface Holdings {
@@ -16,7 +16,8 @@ interface Holdings {
 /** The fixture with every piece of text that `from` matches changed. */
 const changed = (from: RegExp, to: string): TextItem[][] => cdslCasPages.map((page) => page.map((item) => ({ ...item, text: item.text.replace(from, to) })))
 /** The same CAS a month later. */
-const november = changed(/31-10-2026/g, '30-11-2026').map((page) => page.map((item) => ({ ...item, text: item.text.replace('to 31-Oct-2026', 'to 30-Nov-2026').replace('01-Oct-2026', '01-Nov-2026') })))
+// Its own month's transactions only: none (October's, printed again, would be outside its period).
+const november = withoutTransactions(changed(/31-10-2026/g, '30-11-2026').map((page) => page.map((item) => ({ ...item, text: item.text.replace('to 31-Oct-2026', 'to 30-Nov-2026').replace('01-Oct-2026', '01-Nov-2026') }))))
 
 async function start() {
   const s = await startSignedIn()
@@ -68,8 +69,8 @@ const printed = [
     holdings: [{ id: expect.any(String), name: 'GOVERNMENT OF INDIA SOVEREIGN GOLD BOND 2026 SERIES I', isin: 'IN0020MU0015', units: '10.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 6_123_450, investedMinor: null, currency: 'INR' }],
   },
 ]
-const october = printed.map((group) => ({ ...group, holdings: group.holdings.map((holding) => ({ ...holding, valuedOn: holding.onDate, tag: 'from-statement', statementValueMinor: holding.valueMinor, returns: expect.objectContaining({ gainMinor: null, xirr: null }) as unknown })) }))
-const listed = { currency: 'INR', stale: 0, unvalued: 0 }
+const october = printed.map((group) => ({ ...group, holdings: group.holdings.map((holding) => ({ ...holding, valuedOn: holding.onDate, tag: 'from-statement', statementValueMinor: holding.valueMinor, returns: expect.objectContaining({ units: 'statement' }) as unknown })) }))
+const listed = { currency: 'INR', stale: 0, unvalued: 0, unchecked: 0 }
 
 test('a depository CAS gives the expected Holdings on the statement\'s date, by asset class: one Account per demat account, one for all the mutual funds (acceptance 1; HLD-1 to HLD-3, HLD-5)', async () => {
   const s = await start()
@@ -161,7 +162,8 @@ test('a hostile PDF fails cleanly into Review: one too large to open, and one dr
 /** The CAS with its holder's name or its CAS ID changed, or its mutual funds taken out. */
 const named = (holder: string) => changed(/ASHA EXAMPLE/, holder)
 const reissued = changed(/AB00000001/, 'AB00000002')
-const noFunds = cdslCasPages.slice(0, 5).map((page) => page.map((item) => (item.text === '4,77,558.63' ? { ...item, text: '4,01,169.50' } : item)))
+// With no transactions, so the months it is moved to follow from each other (review finding 4).
+const noFunds = withoutTransactions(cdslCasPages).slice(0, 5).map((page) => page.map((item) => (item.text === '4,77,558.63' ? { ...item, text: '4,01,169.50' } : item)))
 const novemberNoFunds = noFunds.map((page) => page.map((item) => ({ ...item, text: item.text.replace(/31-10-2026/g, '30-11-2026').replace('to 31-Oct-2026', 'to 30-Nov-2026').replace('01-Oct-2026', '01-Nov-2026') })))
 const onDates = (holdings: Holdings) => holdings.groups.flatMap((group) => group.holdings.map((holding) => holding.onDate))
 
@@ -233,7 +235,7 @@ test('a CAS with no folios makes no mutual fund Account; a later one with none l
   await s.upload(s.signedIn, await madeUpPdf(noFunds))
   await s.read()
   expect((await s.accounts(s.signedIn)).accounts.map((account) => account.name)).toEqual(['EXAMPLE BROKING LIMITED demat'])
-  await s.upload(s.signedIn, await madeUpPdf(reissued.map((page) => page.map((item) => ({ ...item, text: item.text.replace(/31-10-2026/g, '30-09-2026').replace('to 31-Oct-2026', 'to 30-Sep-2026').replace('01-Oct-2026', '01-Sep-2026') })))))
+  await s.upload(s.signedIn, await madeUpPdf(withoutTransactions(reissued).map((page) => page.map((item) => ({ ...item, text: item.text.replace(/31-10-2026/g, '30-09-2026').replace('to 31-Oct-2026', 'to 30-Sep-2026').replace('01-Oct-2026', '01-Sep-2026') })))))
   await s.upload(s.signedIn, await madeUpPdf(novemberNoFunds))
   await s.read()
   const funds = (await s.accounts(s.signedIn)).accounts.find((account) => account.name === 'Mutual funds')!

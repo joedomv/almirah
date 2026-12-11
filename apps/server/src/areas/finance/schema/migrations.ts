@@ -520,12 +520,28 @@ const m0034: Migration = {
       unique (account_id, reference)
     )`.execute(db)
     await sql`create index investment_transaction_holding_idx on investment_transaction (account_id, instrument_id, on_date)`.execute(db)
-    // A company's name as INDmoney's buy emails write it, tied to the US Instrument a Member said it is (never guessed).
+    // A company's name as INDmoney's buy emails write it, tied to the US Instrument a Member said it is (never guessed). The
+    // Member's own: another Member's emails never use it (review finding 2). A name answered with two Instruments is ambiguous.
     await sql`create table instrument_alias (
       id text not null primary key,
+      person_id text not null references person (id),
+      private integer not null default 1 check (private in (0, 1)),
       instrument_id text not null references instrument (id),
-      name text not null unique
+      name text not null,
+      unique (person_id, name, instrument_id)
     )`.execute(db)
+    // Review findings 3, 14: a Member's (or, with #59, the Cross-check's) word that an Account's units of an Instrument worked out
+    // from emails were right on a day.
+    await sql`create table units_check (
+      id text not null primary key,
+      account_id text not null references account (id) on delete cascade,
+      instrument_id text not null references instrument (id),
+      on_date text not null,
+      units text not null,
+      source text not null check (source in ('member', 'cross-check'))
+    )`.execute(db)
+    // Review finding 4: the first day of the statement period a set came from, so a month with no statement shows.
+    await sql`alter table holding_set add column from_date text`.execute(db)
   },
 }
 

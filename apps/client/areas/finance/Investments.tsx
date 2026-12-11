@@ -18,12 +18,21 @@ interface Holding {
   tag: 'no-current-price' | 'from-statement' | 'not-valued' | 'too-large' | null
   investedMinor: number | null
   currency: string
-  /** HLD-17: worked out from its Transactions; units of no known cost counted, and no gain or XIRR while there are any. */
-  returns: { costMinor: number | null; unknownUnits: string | null; gainMinor: number | null; xirr: number | null; derived: boolean }
+  /** HLD-17: worked out from its Transactions; each figure, or why it is not shown, in words. */
+  returns: {
+    units: 'statement' | 'confirmed' | 'unchecked'
+    cost: { minor: number; unknownUnits: string | null } | { not: string }
+    gain: { minor: number } | { not: string }
+    xirr: { rate: number; excluding: string | null } | { not: string }
+    opening: { units: string; before: string | null } | null
+    derived: boolean
+  }
 }
 interface Loaded {
   currency: string
   stale: number
+  /** Review finding 3: Holdings worked out from emails no one has checked. */
+  unchecked: number
   groups: { assetClass: string; valueMinor: number; holdings: Holding[] }[]
   asVisibleToYou: boolean
 }
@@ -44,12 +53,15 @@ function valueOf(holding: Holding, currency: string) {
 
 /** HLD-17: its cost and return in words; never a return from part of its history. */
 function returnOf({ returns }: Holding, currency: string) {
-  if (returns.costMinor === null) return 'Its Transactions add up to more units than it holds, so its cost is not known.'
-  const cost = money(returns.costMinor, currency)
-  if (returns.unknownUnits !== null) return `Cost not known for ${returns.unknownUnits} units${returns.costMinor > 0 ? ` (${cost} for the rest)` : ''}, so no return is shown.`
-  if (returns.gainMinor === null) return `Cost: ${cost}.`
-  const xirr = returns.xirr === null ? 'XIRR cannot be worked out.' : `XIRR: ${(returns.xirr * 100).toFixed(2)}% a year.`
-  return `Cost: ${cost}. Gain: ${money(returns.gainMinor, currency)}. ${xirr}`
+  // Review finding 3: units worked out from emails are said to be so, before any figure built on them.
+  const unchecked = returns.units === 'unchecked' ? ['Worked out from emails; not checked.'] : []
+  if ('not' in returns.cost) return [...unchecked, returns.cost.not].join(' ')
+  const cost = money(returns.cost.minor, currency)
+  if (returns.cost.unknownUnits !== null) return [...unchecked, `Cost not known for ${returns.cost.unknownUnits} units${returns.cost.minor > 0 ? ` (${cost} for the rest)` : ''}, so no return is shown.`].join(' ')
+  if ('not' in returns.gain) return [...unchecked, `Cost: ${cost}.`].join(' ')
+  const gain = `Gain: ${money(returns.gain.minor, currency)}, unrealised${returns.units === 'unchecked' ? ', from recorded trades' : ''}.`
+  const xirr = 'not' in returns.xirr ? `XIRR: ${returns.xirr.not}` : `XIRR${returns.xirr.excluding ? `, excluding ${returns.xirr.excluding}` : ''}: ${(returns.xirr.rate * 100).toFixed(2)}% a year.`
+  return [...unchecked, `Cost: ${cost}.`, gain, xirr].join(' ')
 }
 
 /** One Holding in words: its units, where, its folio, its value and what it is from, what its statement says was invested, its return. */
@@ -62,8 +74,29 @@ const said = (holding: Holding, currency: string) =>
     ...(holding.returns.derived ? ["Its dollar cost is worked out from the rupees paid, at each day's rate."] : []),
   ].join(' ')
 
+/** Review finding 5: the lot a Member can give a cost for: the units held before the first Transaction, while its cost is not known. */
+const lotOf = (holding: Holding) => (holding.returns.opening && 'minor' in holding.returns.cost && holding.returns.cost.unknownUnits !== null ? holding.returns.opening : null)
+
+/** Review findings 3, 14: one plain control, with the units shown, to say emails worked them out right as of the Holding's day. */
+function Confirm({ holding, onSaved }: { holding: Holding; onSaved: () => void }) {
+  const { busy, problem, submit } = useSubmit()
+  const confirm = () =>
+    submit(async () => {
+      const res = await api().api.finance.holdings[':id'].confirm.$post({ param: { id: holding.id }, json: { units: holding.units, onDate: holding.onDate } })
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      onSaved()
+      return null
+    })
+  return (
+    <>
+      <Button label={`These ${holding.units} units of ${holding.name} are right as of ${holding.onDate}`} onPress={confirm} disabled={busy} />
+      <Problem>{problem}</Problem>
+    </>
+  )
+}
+
 /** HLD-17: a Member's cost for the units held before the oldest Transaction, in the Holding's own currency, on a day. */
-function CostForm({ holding, onSaved }: { holding: Holding; onSaved: () => void }) {
+function CostForm({ holding, lot, onSaved }: { holding: Holding; lot: { units: string; before: string | null }; onSaved: () => void }) {
   const [amount, setAmount] = useState('')
   const [day, setDay] = useState('')
   const { busy, problem, submit } = useSubmit()
@@ -71,15 +104,15 @@ function CostForm({ holding, onSaved }: { holding: Holding; onSaved: () => void 
     submit(async () => {
       const amountMinor = toMinor(amount)
       if (amountMinor === null || amountMinor <= 0) return 'Give the cost as an amount, such as 42,000.00.'
-      const res = await api().api.finance.holdings[':id'].cost.$put({ param: { id: holding.id }, json: { onDate: day.trim(), amountMinor } })
+      const res = await api().api.finance.holdings[':id'].cost.$put({ param: { id: holding.id }, json: { units: lot.units, onDate: day.trim(), amountMinor } })
       if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
       onSaved()
       return null
     })
   return (
     <View style={{ gap: 4 }}>
-      <Field label={`Cost of the ${holding.returns.unknownUnits} units, in ${holding.currency}`} value={amount} onChangeText={setAmount} />
-      <Field label="Bought on, as YYYY-MM-DD" value={day} onChangeText={setDay} />
+      <Field label={`Cost of the ${lot.units} units held before${lot.before ? ` ${lot.before}` : ''}, in ${holding.currency}`} value={amount} onChangeText={setAmount} />
+      <Field label={`Bought on, as YYYY-MM-DD${lot.before ? `, no later than ${lot.before}` : ''}`} value={day} onChangeText={setDay} />
       <Button label="Save the cost" onPress={save} disabled={busy} />
       <Problem>{problem}</Problem>
     </View>
@@ -112,6 +145,7 @@ export function Investments() {
     <Screen title="Investments">
       {!loaded && !problem && <Body>Loading Holdings…</Body>}
       {loaded && loaded.groups.length === 0 && <Body>No Holdings yet. They come from a depository CAS: upload one in Manage → Documents, or let Gmail bring it.</Body>}
+      {loaded && loaded.unchecked > 0 && <Body>{`Includes ${loaded.unchecked} holding${loaded.unchecked === 1 ? '' : 's'} worked out from emails; not checked.`}</Body>}
       {loaded && loaded.stale > 0 && <Body>{`Includes ${loaded.stale} holding${loaded.stale === 1 ? '' : 's'} without a current price.`}</Body>}
       {loaded?.groups.map((group) => {
         const name = classNames[group.assetClass] ?? group.assetClass
@@ -124,12 +158,14 @@ export function Investments() {
               {group.holdings.map((holding) => (
                 <View role="listitem" key={holding.id} style={{ gap: 4 }}>
                   <Body>{said(holding, loaded.currency)}</Body>
-                  {holding.returns.unknownUnits !== null && costing !== holding.id && (
-                    <Button label={`Give the cost of the ${holding.returns.unknownUnits} units of ${holding.name} held before`} onPress={() => setCosting(holding.id)} />
+                  {holding.returns.units === 'unchecked' && <Confirm holding={holding} onSaved={load} />}
+                  {lotOf(holding) && costing !== holding.id && (
+                    <Button label={`Give the cost of the ${lotOf(holding)!.units} units of ${holding.name} held before${lotOf(holding)!.before ? ` ${lotOf(holding)!.before}` : ''}`} onPress={() => setCosting(holding.id)} />
                   )}
-                  {costing === holding.id && (
+                  {costing === holding.id && lotOf(holding) && (
                     <CostForm
                       holding={holding}
+                      lot={lotOf(holding)!}
                       onSaved={() => {
                         setCosting(null)
                         load()

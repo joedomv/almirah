@@ -558,11 +558,11 @@ test("a Limited Member's tool call is checked like anyone's, and an unknown reco
 
 describe('net worth and Holdings (HLD-29)', () => {
   /** Asha's demat Account, ten units priced on 2 November only: on Sunday 6 December that price is not current. */
-  async function stalePrice(s: World) {
+  async function stalePrice(s: World, from = 'made-up') {
     const db: import('kysely').Kysely<any> = s.db // Finance's tables are not in the core's type
     const id = (name: string) => `made-up-${name}`
     await db.insertInto('account').values({ id: id('demat'), name: 'Made-up demat', kind: 'investment', institution: null, currency: 'INR', owner_id: s.ashaPerson, private: 0, in_totals: 1, proposed_for: null }).execute()
-    await db.insertInto('holding_set').values({ id: id('set'), account_id: id('demat'), on_date: '2026-10-31', value_minor: 0, content_hash: 'made-up' }).execute()
+    await db.insertInto('holding_set').values({ id: id('set'), account_id: id('demat'), on_date: '2026-10-31', value_minor: 0, content_hash: from }).execute()
     await db.insertInto('instrument').values({ id: id('instrument'), isin: 'INE9MU101018', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR', feed: 'nse', named_from: 'nse' }).execute()
     await db.insertInto('holding').values({ id: id('holding'), set_id: id('set'), instrument_id: id('instrument'), label: 'MADE-UP IND', units: '10', value_minor: 900_00 }).execute()
     await db.insertInto('price').values({ id: id('price'), instrument_id: id('instrument'), on_date: '2026-11-02', price: '100.00', source: 'nse' }).execute()
@@ -590,5 +590,16 @@ describe('net worth and Holdings (HLD-29)', () => {
       note,
     })
     expect(body.answer).toBe(`You hold one share, worth ₹1,000.00. ${note}`)
+  })
+
+  test('Holdings worked out from emails that no one has checked are said so in the tools\' results and notes, and every answer carries it (review finding 3)', async () => {
+    const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'net_worth', input: { scope: 'almirah' } }, { name: 'holdings', input: { scope: 'almirah' } }] } : { text: 'Your net worth is ₹1,000.00.' }))
+    const s = await startWithAlerts({ asker })
+    await stalePrice(s, 'from investment Transactions')
+    const unchecked = 'It includes 1 holding worked out from emails; not checked.'
+    const { body } = await ask(s, 'What are we worth?')
+    expect(body.steps[0]!.result).toEqual({ on: '2026-12-06', total: '₹1,000.00', note: `${note} ${unchecked}` })
+    expect(body.steps[1]!.result).toMatchObject({ groups: [{ holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', units: 'Worked out from emails; not checked' }] }], note: `${note} ${unchecked}` })
+    expect(body.answer).toContain(unchecked)
   })
 })

@@ -1,4 +1,5 @@
 import { SafeError } from '../../../core/core.ts'
+import { FROM_TRANSACTIONS, unitsFrom } from '../investments.ts'
 import type { Scoped } from '../../../core/visibility/visibility.ts'
 import type { Tables } from '../schema/tables.ts'
 import { addDays } from './days.ts'
@@ -16,6 +17,20 @@ export const exact = (sum: bigint) => {
 
 /** How far back the trend goes when no `from` is given. */
 export const TREND_DAYS = 365
+
+/** Review finding 3: how many Holdings of these Accounts' newest sets on or before `day` are worked out from emails and unchecked. */
+export async function uncheckedIn(scoped: Pick<Scoped<Tables>, 'selectFrom'>, accountIds: readonly string[], day: string) {
+  if (!accountIds.length) return 0
+  const sets = await scoped.selectFrom('holding_set').select(['id', 'account_id', 'content_hash']).where('account_id', 'in', [...accountIds]).where('on_date', '<=', day).orderBy('on_date').orderBy('id').execute()
+  const newest = [...new Map(sets.map((set) => [set.account_id, set])).values()].filter((set) => set.content_hash === FROM_TRANSACTIONS)
+  let count = 0
+  for (const set of newest) {
+    for (const holding of await scoped.selectFrom('holding').select(['instrument_id', 'units']).where('set_id', '=', set.id).execute()) {
+      if ((await unitsFrom(scoped, { ...holding, account_id: set.account_id, content_hash: set.content_hash }, day)) === 'unchecked') count++
+    }
+  }
+  return count
+}
 
 /**
  * HLD-19 to HLD-21, HLD-29, HLD-34: net worth as the Viewer sees it, in the Home currency: the Accounts they see that count in
@@ -61,6 +76,8 @@ export async function netWorthOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
     onDate: day,
     currency: home,
     ...total,
+    // Review finding 3: Holdings in this total worked out from emails that no one has checked, said beside it.
+    unchecked: await uncheckedIn(scoped, counted, day),
     trend: day >= today ? [...trend, { day: today, valueMinor: total.totalMinor }] : trend,
     // HLD-21: only a hidden Account that would be in this very total, of this scope and counted in totals, is said.
     asVisibleToYou: await scoped.hidesAny('account', { in_totals: [1], ...(persons && { owner_id: persons }) }),

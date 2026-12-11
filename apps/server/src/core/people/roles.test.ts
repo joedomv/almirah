@@ -29,6 +29,7 @@ const ownThings: Record<string, string> = {
   'PATCH /api/finance/accounts/:id': 'their own Accounts; the visibility rule refuses any other (HH-23a)',
   'POST /api/finance/holdings/opening': 'an opening position on their own Accounts; the visibility rule refuses any other (HLD-7)',
   'POST /api/finance/investments/review/:id': 'their own Review items: which ticker a company in their own email is (HLD-7)',
+  'POST /api/finance/holdings/:id/confirm': 'their word on Holdings in their own Accounts; the visibility rule refuses any other (review finding 3)',
   'PUT /api/finance/holdings/:id/cost': 'a cost for Holdings in their own Accounts; the visibility rule refuses any other (HLD-17)',
   'POST /api/finance/accounts/:id/snapshots': 'a value for their own Accounts; the visibility rule refuses any other (TXN-39)',
   'PATCH /api/finance/accounts/:id/snapshots/:snapshotId': 'a value they entered on their own Accounts (review finding 13)',

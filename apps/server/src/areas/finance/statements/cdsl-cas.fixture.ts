@@ -388,12 +388,12 @@ export function inMonth(pages: TextItem[][], month: string, last: string, name: 
 }
 
 /** The CAS with its transaction rows taken out: each demat account and the folios printed with no transaction that month. */
-export function withoutTransactions(pages: TextItem[][]): TextItem[][] {
+export function withoutTransactions(pages: TextItem[][], { funds = true }: { funds?: boolean } = {}): TextItem[][] {
   return pages.map((page, n) => {
     // The demat account's rows (page 3) sit between its transactions heading and its holding statement.
     if (n === 2) return [...page.filter((item) => !(item.y > 100 && item.y < 190)), at(225, 170, 'No Transaction during the period')]
     // The folios' transactions (page 6) sit between their heading and the units held.
-    if (n === 5) return page.filter((item) => !(item.y > 440 && item.y <= 610))
+    if (n === 5 && funds) return page.filter((item) => !(item.y > 440 && item.y <= 610))
     return page
   })
 }

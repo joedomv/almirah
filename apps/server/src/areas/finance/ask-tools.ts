@@ -1,4 +1,5 @@
 import type { Asking, Core, Link, ToolRun } from '../../core/core.ts'
+import { UNCHECKED } from './investments.ts'
 import type { Tables } from './schema/tables.ts'
 import { netWorthOf, TooLarge } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
@@ -101,6 +102,8 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
 
 /** HLD-29: what a total that includes Holdings without a current price says, in the result and in every answer. */
 const staleNote = (stale: number, run: ToolRun<Tables>) => (stale ? [`It includes ${run.count(stale)} holding${stale === 1 ? '' : 's'} without a current price.`] : [])
+/** Review finding 3: and one with Holdings worked out from emails that no one has checked. */
+const uncheckedNote = (unchecked: number, run: ToolRun<Tables>) => (unchecked ? [`It includes ${run.count(unchecked)} holding${unchecked === 1 ? '' : 's'} worked out from emails; not checked.`] : [])
 
 /** The scope and day every value tool takes. */
 const valueInputs = {
@@ -132,9 +135,9 @@ const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
     })
     if (worth instanceof TooLarge) return { error: worth.message }
     const accounts = await run.read.selectFrom('account').select('id').where('proposed_for', 'is', null).where('in_totals', '=', 1).$if(asked.persons !== undefined, (q) => q.where('owner_id', 'in', asked.persons!.length ? asked.persons! : [''])).execute()
-    const notes = staleNote(worth.stale, run)
+    const notes = [...staleNote(worth.stale, run), ...uncheckedNote(worth.unchecked, run)]
     return {
-      result: { on: run.date(asked.on), total: run.amount(worth.totalMinor, worth.currency), ...(worth.unvalued > 0 && { notValued: run.count(worth.unvalued) }), ...(notes.length && { note: notes[0] }) },
+      result: { on: run.date(asked.on), total: run.amount(worth.totalMinor, worth.currency), ...(worth.unvalued > 0 && { notValued: run.count(worth.unvalued) }), ...(notes.length && { note: notes.join(' ') }) },
       links: [],
       used: { account: accounts.map((account) => account.id) },
       asVisibleToYou: worth.asVisibleToYou,
@@ -160,7 +163,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
     if (held instanceof TooLarge) return { error: held.message }
     const all = held.groups.flatMap((group) => group.holdings)
     let listed = 0
-    const notes = staleNote(held.stale, run)
+    const notes = [...staleNote(held.stale, run), ...uncheckedNote(held.unchecked, run)]
     return {
       result: {
         on: run.date(asked.on),
@@ -170,10 +173,10 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
           value: run.amount(group.valueMinor, held.currency),
           holdings: group.holdings
             .filter(() => listed++ < MAX_ROWS)
-            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }) })),
+            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }), ...(holding.returns.units === 'unchecked' && { units: UNCHECKED }) })),
         })),
         ...(all.length > MAX_ROWS && { notListed: `and ${run.count(all.length - MAX_ROWS)} more` }),
-        ...(notes.length && { note: notes[0] }),
+        ...(notes.length && { note: notes.join(' ') }),
       },
       links: [],
       used: { holding: all.map((holding) => holding.id) },

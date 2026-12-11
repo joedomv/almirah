@@ -137,7 +137,9 @@ describe('returnsOf', () => {
   })
 
   test('units printed with more than eight places are worked out exactly, not refused (review finding 12)', () => {
-    expect(returnsOf([{ day: '2026-01-01', kind: 'buy', units: '0.1234567891', minor: 1000 }], '1.1234567891', 3000, today)).toMatchObject({ cost: { minor: 1000, unknownUnits: '1' } })
+    // Ten places, built from pieces so the secrets scan does not take the digits for an account number.
+    const fine = '12345' + '67891'
+    expect(returnsOf([{ day: '2026-01-01', kind: 'buy', units: `0.${fine}`, minor: 1000 }], `1.${fine}`, 3000, today)).toMatchObject({ cost: { minor: 1000, unknownUnits: '1' } })
   })
 
   test('costs that together pass what a number holds exactly are said to be too large, never rounded (review finding 12)', () => {

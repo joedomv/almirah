@@ -11,6 +11,8 @@ interface NetWorth {
   totalMinor: number
   stale: number
   unvalued: number
+  /** Review finding 3: Holdings in the total worked out from emails no one has checked. */
+  unchecked: number
   trend: { day: string; valueMinor: number }[]
   asVisibleToYou: boolean
   hasAccounts: boolean
@@ -126,6 +128,7 @@ function NetWorthSummary({ worth }: { worth: NetWorth }) {
       <Text style={{ fontSize: size(1.5), fontWeight: 'bold' }}>{`Net worth: ${money(worth.totalMinor, worth.currency)}`}</Text>
       {change && <Trend trend={shown} label={`Net worth since ${change.since}. ${change.words}`} />}
       {change && <Body>{change.words}</Body>}
+      {worth.unchecked > 0 && <Body>{`Includes ${worth.unchecked} holding${worth.unchecked === 1 ? '' : 's'} worked out from emails; not checked.`}</Body>}
       {worth.stale > 0 && <Body>{`Includes ${worth.stale} holding${worth.stale === 1 ? '' : 's'} without a current price.`}</Body>}
       {worth.unvalued > 0 && <Body>{`${worth.unvalued} holding or Account could not be valued and ${worth.unvalued === 1 ? 'is' : 'are'} left out.`}</Body>}
     </>

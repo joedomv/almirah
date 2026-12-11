@@ -5,7 +5,10 @@ import { exact } from '../prices/net-worth.ts'
 import { valuer } from '../prices/valuation.ts'
 import { assetClassOf, casReaders, readCas, type Cas, type CasHolding, type CasTransaction } from './cas.ts'
 import { returnsFor } from '../investments.ts'
-import { STATEMENT_CONFLICT, STATEMENT_HOLDER, STATEMENT_PRIVATE, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
+import { shifted } from '../parsers/alert.ts'
+import { scaled } from '../returns.ts'
+import { noted } from './reading.ts'
+import { STATEMENT_CONFLICT, STATEMENT_HOLDER, STATEMENT_PRIVATE, STATEMENT_UNREAD, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
 import { masked } from './statement.ts'
 
 /** The Account all of a Person's mutual fund folios sit in (HLD-3). */
@@ -21,6 +24,8 @@ interface Planned {
   valueMinor: number
   holdings: CasHolding[]
   transactions: CasTransaction[]
+  /** The statement's period's first day (review finding 4). */
+  from: string
 }
 
 /** A depository CAS, as one kind of statement (HLD-5, HLD-8). */
@@ -62,7 +67,7 @@ async function recorded(write: Writer<StatementTables>, cas: Cas, source: Statem
   for (const account of cas.demat) {
     const accountId = await ownAccount(write, source.ownerId, 'demat', [account.boId])
     if (!accountId && !account.holdings.length && !account.transactions.length) continue
-    planned.push({ accountId, name: `${account.dp} demat`, institution: account.dp, identifiers: ['demat', [account.boId]], onDate: account.asOf, valueMinor: account.valueMinor, holdings: account.holdings, transactions: account.transactions })
+    planned.push({ accountId, name: `${account.dp} demat`, institution: account.dp, identifiers: ['demat', [account.boId]], onDate: account.asOf, valueMinor: account.valueMinor, holdings: account.holdings, transactions: account.transactions, from: cas.from })
   }
   const folios = [...new Set(cas.folios?.holdings.map((holding) => holding.folio!) ?? [])]
   // The Person's one mutual fund Account: the one with any of these folios, else the one with any folio at all.
@@ -70,11 +75,30 @@ async function recorded(write: Writer<StatementTables>, cas: Cas, source: Statem
   // A CAS lists every folio of its holder: one with none says that Account holds nothing that day (#56 review finding 8).
   // An Account is made only to hold something.
   if (funds || folios.length) {
-    planned.push({ accountId: funds, name: MUTUAL_FUNDS, institution: null, identifiers: ['folio', folios], onDate: cas.folios?.asOf ?? cas.to, valueMinor: cas.folios?.valueMinor ?? 0, holdings: cas.folios?.holdings ?? [], transactions: cas.folios?.transactions ?? [] })
+    planned.push({ accountId: funds, name: MUTUAL_FUNDS, institution: null, identifiers: ['folio', folios], onDate: cas.folios?.asOf ?? cas.to, valueMinor: cas.folios?.valueMinor ?? 0, holdings: cas.folios?.holdings ?? [], transactions: cas.folios?.transactions ?? [], from: cas.from })
   }
 
   for (const { accountId } of planned) {
     if (accountId && !source.allowed.includes('private') && !(await write.alsoSeen('account', accountId, [{ table: 'document', id: source.documentId }]))) return { review: STATEMENT_PRIVATE }
+  }
+  // Review finding 6: a fund sold in full has no folio in this statement: the one folio that held it before, or its Owner is asked.
+  for (const plan of planned) {
+    for (const [i, transaction] of plan.transactions.entries()) {
+      if (transaction.folio !== undefined || !transaction.isin.startsWith('INF') || plan.identifiers[0] !== 'folio') continue
+      const before = plan.accountId ? await foliosHolding(write, plan.accountId, transaction.isin, plan.onDate) : []
+      if (before.length !== 1) {
+        await noted(write, source, { unread: 'A fund sold in full cannot be tied to one folio.' })
+        return { review: STATEMENT_UNREAD }
+      }
+      plan.transactions[i] = { ...transaction, folio: before[0]! }
+    }
+  }
+  // Review finding 4: each month's units follow from the month before and its own transactions, and the month after from it.
+  for (const plan of planned) {
+    if (plan.accountId && !(await follows(write, plan.accountId, plan))) {
+      await noted(write, source, { unread: 'A holding\'s units do not follow from the month before and this month\'s transactions.' })
+      return { review: STATEMENT_UNREAD }
+    }
   }
   const replaced: { id: string; snapshot_id: string | null }[] = []
   for (const { accountId, onDate } of planned) {
@@ -90,6 +114,58 @@ async function recorded(write: Writer<StatementTables>, cas: Cas, source: Statem
     await setOf(write, accountId, plan, source, key)
   }
   return 'merged'
+}
+
+/** The folios that held a fund in an Account before a day. */
+async function foliosHolding(write: Writer<Tables>, accountId: string, isin: string, before: string) {
+  const rows = await write
+    .selectFrom('holding')
+    .innerJoin('holding_set', 'holding_set.id', 'holding.set_id')
+    .innerJoin('instrument', 'instrument.id', 'holding.instrument_id')
+    .select('holding.folio')
+    .distinct()
+    .where('holding_set.account_id', '=', accountId)
+    .where('holding_set.on_date', '<', before)
+    .where('instrument.isin', '=', isin)
+    .execute()
+  return rows.flatMap((row) => (row.folio ? [row.folio] : []))
+}
+
+/** Units by ISIN, exactly. */
+const unitsByIsin = (rows: readonly { isin: string | null; units: string }[]) => {
+  const units = new Map<string, bigint>()
+  for (const row of rows) if (row.isin) units.set(row.isin, (units.get(row.isin) ?? 0n) + scaled(row.units))
+  return units
+}
+
+/** What a month's transactions add to each ISIN. */
+const netByIsin = (rows: readonly { isin: string | null; kind: string; units: string }[]) => {
+  const net = new Map<string, bigint>()
+  for (const row of rows) if (row.isin) net.set(row.isin, (net.get(row.isin) ?? 0n) + (row.kind === 'buy' || row.kind === 'in' ? 1n : row.kind === 'sell' || row.kind === 'out' ? -1n : 0n) * scaled(row.units))
+  return net
+}
+
+/** Whether `after` holds exactly `before` plus what `moved` adds, for every ISIN in any of them. */
+const agree = (before: Map<string, bigint>, moved: Map<string, bigint>, after: Map<string, bigint>) =>
+  [...new Set([...before.keys(), ...moved.keys(), ...after.keys()])].every((isin) => (before.get(isin) ?? 0n) + (moved.get(isin) ?? 0n) === (after.get(isin) ?? 0n))
+
+/** A stored set's Holdings and transactions by ISIN. */
+async function setOn(write: Writer<Tables>, accountId: string, where: { on_date?: string; from_date?: string }) {
+  const set = await write.selectFrom('holding_set').select('id').where('account_id', '=', accountId).$if(where.on_date !== undefined, (q) => q.where('on_date', '=', where.on_date!)).$if(where.from_date !== undefined, (q) => q.where('from_date', '=', where.from_date!)).executeTakeFirst()
+  if (!set) return undefined
+  const holdings = await write.selectFrom('holding').innerJoin('instrument', 'instrument.id', 'holding.instrument_id').select(['instrument.isin', 'holding.units']).where('holding.set_id', '=', set.id).execute()
+  const moved = await write.selectFrom('investment_transaction').innerJoin('instrument', 'instrument.id', 'investment_transaction.instrument_id').select(['instrument.isin', 'investment_transaction.kind', 'investment_transaction.units']).where('investment_transaction.holding_set_id', '=', set.id).execute()
+  return { units: unitsByIsin(holdings), moved: netByIsin(moved) }
+}
+
+/** Review finding 4: a statement agrees with the month before it, and with the month after, wherever either was read. */
+async function follows(write: Writer<Tables>, accountId: string, plan: Planned) {
+  const units = unitsByIsin(plan.holdings)
+  const moved = netByIsin(plan.transactions)
+  const before = await setOn(write, accountId, { on_date: shifted(plan.from, -1) })
+  if (before && !agree(before.units, moved, units)) return false
+  const after = await setOn(write, accountId, { from_date: shifted(plan.onDate, 1) })
+  return !after || agree(units, after.moved, after.units)
 }
 
 /** The Owner's own confirmed Account with an identifier of `type`: one of `values`, or any when none are given. */
@@ -132,7 +208,7 @@ async function setOf(write: Writer<Tables>, accountId: string, plan: Planned, so
   const snapshotId = newId()
   await write.insert('balance_snapshot', { id: snapshotId, account_id: accountId, on_date: plan.onDate, amount_minor: plan.valueMinor, source: 'statement' })
   const setId = newId()
-  await write.insert('holding_set', { id: setId, account_id: accountId, on_date: plan.onDate, value_minor: plan.valueMinor, snapshot_id: snapshotId, document_id: source.documentId, statement_key: key, content_hash: source.hash })
+  await write.insert('holding_set', { id: setId, account_id: accountId, on_date: plan.onDate, value_minor: plan.valueMinor, snapshot_id: snapshotId, document_id: source.documentId, statement_key: key, content_hash: source.hash, from_date: plan.from })
   for (const holding of plan.holdings) {
     await write.insert('holding', { id: newId(), set_id: setId, instrument_id: await instrumentOf(write, holding), label: masked(holding.name), units: holding.units, folio: holding.folio ?? null, value_minor: holding.valueMinor, invested_minor: holding.investedMinor ?? null })
   }
@@ -206,7 +282,7 @@ export async function holdingsOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
         .innerJoin('holding_set', 'holding_set.id', 'holding.set_id')
         .innerJoin('account', 'account.id', 'holding_set.account_id')
         .innerJoin('instrument', 'instrument.id', 'holding.instrument_id')
-        .select(['holding.id', 'holding_set.account_id', 'holding.instrument_id', 'holding.label', 'instrument.name as public_name', 'instrument.named_from', 'instrument.isin', 'instrument.asset_class', 'instrument.currency', 'holding.units', 'holding.folio', 'account.name as account', 'holding_set.on_date', 'holding.value_minor', 'holding.invested_minor'])
+        .select(['holding.id', 'holding_set.account_id', 'holding_set.content_hash', 'holding.instrument_id', 'holding.label', 'instrument.name as public_name', 'instrument.named_from', 'instrument.isin', 'instrument.asset_class', 'instrument.currency', 'holding.units', 'holding.folio', 'account.name as account', 'holding_set.on_date', 'holding.value_minor', 'holding.invested_minor'])
         .where('holding.set_id', 'in', newest.map((set) => set.id))
         .execute()
     : []
@@ -220,5 +296,7 @@ export async function holdingsOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
     return { assetClass, valueMinor: exact(holdings.reduce((sum, holding) => sum + BigInt(holding.valueMinor ?? 0), 0n)), holdings }
   }).filter((group) => group.holdings.length > 0)
   const tagged = (tag: string) => groups.reduce((sum, group) => sum + group.holdings.filter((holding) => holding.tag === tag).length, 0)
-  return { onDate: on ?? null, currency: home, groups, stale: tagged('no-current-price'), unvalued: tagged('not-valued'), asVisibleToYou: await scoped.hidesAny('account') }
+  // Review finding 3: how many of these are worked out from emails no one has checked, said beside every total.
+  const unchecked = groups.reduce((sum, group) => sum + group.holdings.filter((holding) => holding.returns.units === 'unchecked').length, 0)
+  return { onDate: on ?? null, currency: home, groups, stale: tagged('no-current-price'), unvalued: tagged('not-valued'), unchecked, asVisibleToYou: await scoped.hidesAny('account') }
 }

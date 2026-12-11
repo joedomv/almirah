@@ -7,7 +7,7 @@ import { Investments } from './Investments'
 // Finance → Investments: Holdings by asset class (HLD-2, HLD-4, HLD-30, APP-10, APP-23).
 
 // HLD-17: a cost with no value to set it against (returns.test.tsx has the rest).
-const returns = { costMinor: 100_000, unknownUnits: null, gainMinor: null, xirr: null, derived: false }
+const returns = { units: 'statement', cost: { minor: 100_000, unknownUnits: null }, gain: { not: 'It has no value to set its cost against.' }, xirr: { not: 'It has no value to set its cost against.' }, opening: null, derived: false }
 const holding = { id: 'h1', name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 18_517_500, investedMinor: null, currency: 'INR', returns }
 const fund = { id: 'h2', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR', returns }
 

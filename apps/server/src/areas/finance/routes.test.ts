@@ -101,7 +101,7 @@ test('net worth counts only what the Viewer can see, in the Home currency, with 
   await asha.add({ ...savings, name: 'Made-up left out', ownerId: null, inTotals: false, balanceMinor: 7_00 })
   await asha.add({ ...savings, name: 'Made-up private', ownerId: asha.personId, private: true, balanceMinor: 5_000_00 })
 
-  const today = { onDate: '2026-03-04', currency: 'INR', stale: 0, fromStatement: 0, unvalued: 1, hasAccounts: true }
+  const today = { onDate: '2026-03-04', currency: 'INR', stale: 0, fromStatement: 0, unvalued: 1, unchecked: 0, hasAccounts: true }
   expect((await asha.call('/api/finance/net-worth')).body).toEqual({ ...today, totalMinor: 63_000_00, trend: [{ day: '2026-03-04', valueMinor: 63_000_00 }], asVisibleToYou: false })
   expect((await ravi.call('/api/finance/net-worth')).body).toEqual({ ...today, totalMinor: 58_000_00, trend: [{ day: '2026-03-04', valueMinor: 58_000_00 }], asVisibleToYou: true })
 })
