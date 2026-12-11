@@ -1,6 +1,8 @@
 import { fork } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import type { Answer, Ask } from './pdf-child.ts'
+import type { Answer, Ask, Word } from './pdf-child.ts'
+
+export type { Word }
 
 /** How much memory one PDF may take, in megabytes, and how long, in milliseconds, before it is killed (CAP-30). */
 export const PDF_MEMORY_MB = 512
@@ -10,7 +12,7 @@ const AT_ONCE = 2
 /** How often the child's memory is looked at. */
 const WATCH_MS = 25
 
-export type Opened = { state: 'open'; password: string | undefined; text?: string } | { state: 'locked' } | { state: 'unreadable' }
+export type Opened = { state: 'open'; password: string | undefined; text?: string; pages?: Word[][] } | { state: 'locked' } | { state: 'unreadable' }
 
 /** The child's resident memory in bytes, from Linux's /proc; 0 where that cannot be read. */
 const residentBytes = (pid: number) => {
@@ -64,16 +66,16 @@ export function createPdfWork({ memoryMb = PDF_MEMORY_MB, timeMs = PDF_TIME_MS }
 
   return {
     /**
-     * Opens a PDF, trying no password, then each of `passwords` (CAP-31). With `text`, also reads its text; without, it
-     * only loads the document. Never throws: a file that cannot be read, or that is killed, is 'unreadable'.
+     * Opens a PDF, trying no password, then each of `passwords` (CAP-31). With `text`, also reads its text, and with `layout` each
+     * page's words and where they sit (TXN-26); without, it only loads the document. Never throws: a file that cannot be read, or that is killed, is 'unreadable'.
      */
-    async open(bytes: Uint8Array, passwords: readonly string[], { text = false } = {}): Promise<Opened> {
+    async open(bytes: Uint8Array, passwords: readonly string[], { text = false, layout = false } = {}): Promise<Opened> {
       await turn()
       try {
-        const answer = await inChild({ bytes, passwords: [...passwords], text })
+        const answer = await inChild({ bytes, passwords: [...passwords], text, layout })
         if (answer.state !== 'open') return answer
         const opened: Opened = { state: 'open', password: answer.password < 0 ? undefined : passwords[answer.password] }
-        return answer.text === undefined ? opened : { ...opened, text: answer.text }
+        return { ...opened, ...(answer.text !== undefined && { text: answer.text }), ...(answer.pages && { pages: answer.pages }) }
       } finally {
         done()
       }

@@ -38,3 +38,22 @@ test('a PDF that inflates past the memory limit is killed and is unreadable; thi
 test('a PDF still being read at the time limit is killed and is unreadable (CAP-30)', async () => {
   expect(await createPdfWork({ memoryMb: 512, timeMs: 1 }).open(await madeUpPdf('Made-up slow statement'), [])).toEqual({ state: 'unreadable' })
 })
+
+test('asked for its layout, a PDF gives each page\'s words with where they sit, a right-aligned one by its right edge (TXN-26)', async () => {
+  const pdf = await madeUpPdf([
+    [
+      { x: 50, y: 700, text: 'Withdrawals' },
+      { right: 400, y: 680, text: '1,234.50' },
+    ],
+    [{ x: 60, y: 650, text: 'Page two' }],
+  ])
+  const opened = await pdfs.open(pdf, [], { text: true, layout: true })
+  if (opened.state !== 'open') throw new Error('not opened')
+  expect(opened.pages).toEqual([
+    [
+      { x: 50, right: expect.closeTo(93.6, 0), y: 700, text: 'Withdrawals' },
+      { x: expect.closeTo(368.9, 0), right: 400, y: 680, text: '1,234.50' },
+    ],
+    [{ x: 60, right: expect.closeTo(93.4, 0), y: 650, text: 'Page two' }],
+  ])
+})
