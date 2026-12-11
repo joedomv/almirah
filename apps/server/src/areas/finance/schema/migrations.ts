@@ -470,12 +470,13 @@ const m0033: Migration = {
       ['transaction_out', 'after delete on "transaction"', overdraft('old')],
       ['transaction_changed', 'after update of account_id, on_date, amount_minor, direction on "transaction"', overdraft('old') + overdraft('new')],
       ['account_changed', 'after update of kind, currency on account', due(`select new.id, new.id, '0000-01-01' where true`)],
-      // A price, a rate or a feed's day that arrives late changes the days from its own on (HLD-13, HLD-32).
+      // A price, a rate or a feed's day that arrives late changes the days from its own on (HLD-13, HLD-32). A rate for the Home
+      // currency converts every other currency into it, so it makes every Account due (review finding 9).
       ['price_in', 'after insert on price', holding('instrument.id = new.instrument_id', 'new.on_date')],
       ['price_changed', 'after update of price on price', holding('instrument.id = new.instrument_id', 'new.on_date')],
       ['feed_day_in', 'after insert on price_day', holding('instrument.feed = new.feed', 'new.on_date')],
-      ['rate_in', 'after insert on fx_rate', holding('instrument.currency = new.currency', 'new.on_date') + due('select id, id, new.on_date from account where currency = new.currency')],
-      ['rate_changed', 'after update of rate on fx_rate', holding('instrument.currency = new.currency', 'new.on_date') + due('select id, id, new.on_date from account where currency = new.currency')],
+      ['rate_in', 'after insert on fx_rate', holding('instrument.currency = new.currency', 'new.on_date') + due('select id, id, new.on_date from account where currency = new.currency or new.currency = (select home_currency from almirah)')],
+      ['rate_changed', 'after update of rate on fx_rate', holding('instrument.currency = new.currency', 'new.on_date') + due('select id, id, new.on_date from account where currency = new.currency or new.currency = (select home_currency from almirah)')],
     ]
     for (const [name, on, body] of triggers) await sql.raw(`create trigger value_due_${name} ${on} begin ${body} end`).execute(db)
     // HLD-33: the earliest day each Instrument is held, which its price history is fetched back to.

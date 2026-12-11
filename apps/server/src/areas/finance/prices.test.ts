@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { newId } from '../../core/db/id.ts'
+import { viewerOf } from '../../core/people/viewer.ts'
 import { createFakeMarket, startSignedIn } from '../../test-support.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
@@ -504,4 +505,49 @@ test('"As visible to you" is said only when an Account that would be in this ver
   expect((await s.netWorth(s.asRavi, `?persons=${s.asha}`)).asVisibleToYou).toBe(true)
   expect((await s.netWorth(s.signedIn)).asVisibleToYou).toBe(false)
   expect((await s.netWorth(asKavi)).asVisibleToYou).toBe(true)
+})
+
+test('deleting an Account\'s only value takes it out of every stored day, not just today\'s total (HLD-32, review finding 7)', async () => {
+  const s = await start()
+  const member = asMember(s)
+  const gold = await member.add({ name: 'Made-up gold', kind: 'other_asset', currency: 'INR' })
+  const only = await member.value(gold, { onDate: '2026-12-01', amountMinor: 1_000_00 })
+  await s.hour()
+  expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')['2026-12-05']).toBe(1_000_00)
+  await member.remove(gold, only)
+  await s.hour()
+  expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')).toEqual({})
+  expect(await s.netWorth(s.signedIn, '?on=2026-12-05')).toMatchObject({ totalMinor: 0 })
+})
+
+test('with USD as the Home currency, a late USD rate re-values an INR Account\'s past days too (HLD-32, review finding 9)', async () => {
+  const s = await start()
+  await s.finance.updateTable('almirah').set({ home_currency: 'USD' }).execute()
+  await s.account({ owner: s.asha, kind: 'savings', name: 'Made-up rupees', balance: ['2026-12-01', 88_000_00] })
+  s.market.rate('2026-12-01', '88.0000')
+  await s.tick()
+  expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')['2026-12-05']).toBe(1_000_00)
+  // A rate for 4 December arrives late: from that day on, a rupee is worth less.
+  s.market.rate('2026-12-04', '110.0000')
+  await s.later(1)
+  const after = byDay(await s.netWorth(s.signedIn), '2026-12-11')
+  expect([after['2026-12-03'], after['2026-12-04'], after['2026-12-09']]).toEqual([1_000_00, 800_00, 800_00])
+})
+
+test('A Private Account\'s job-created daily value is visible only to its Owner and Guardians (HLD-22, review finding 15)', async () => {
+  const s = await start()
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  const me: { member: { personId: string } } = await (await s.app.request('/api/me', asKavi())).json()
+  const kavi = me.member.personId
+  // Asha is Kavi's Guardian.
+  await s.finance.insertInto('guardian').values({ id: newId(), person_id: kavi, guardian_id: s.asha }).execute()
+  const pocket = await s.account({ owner: kavi, kind: 'cash', name: 'Made-up pocket money', isPrivate: true, balance: ['2026-12-01', 500_00] })
+  await s.tick()
+  // The job stored its days: read straight from the table, as no route does.
+  expect((await s.finance.selectFrom('account_value').select('id').where('account_id', '=', pocket).execute()).length).toBeGreaterThan(5)
+  const storedFor = async (personId: string, role: 'full' | 'limited') =>
+    (await s.visibility.scoped<{ account_value: { id: string; account_id: string } }>(await viewerOf(s.db, { personId, role })).selectFrom('account_value').select('id').where('account_id', '=', pocket).execute()).length
+  expect(await storedFor(kavi, 'limited')).toBeGreaterThan(5)
+  expect(await storedFor(s.asha, 'full')).toBeGreaterThan(5)
+  expect(await storedFor(s.ravi, 'full')).toBe(0)
 })

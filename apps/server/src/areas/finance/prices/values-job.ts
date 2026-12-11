@@ -34,6 +34,8 @@ async function revalued(write: Writer<Tables>, accountId: string, today: string,
   const first = facts.flatMap((fact) => (fact ? [fact.on_date] : [])).sort()[0]
   const wanted = [due?.from_date, newest].filter((d): d is string => d !== undefined).sort()[0] ?? first
   if (!first || !wanted) {
+    // Nothing dated tells its value any more (its last value deleted): no day has one (review finding 7).
+    for (const row of await write.selectFrom('account_value').select('id').where('account_id', '=', accountId).execute()) await write.delete('account_value', row.id)
     if (due) await write.delete('value_due', due.id)
     return
   }
