@@ -103,7 +103,7 @@ export { iciciOverdraft } from './areas/finance/statements/icici-overdraft.ts'
 export { inflatingPdf, madeUpPdf, type Cipher } from './core/documents/made-up-pdf.ts'
 
 /** INDmoney's MCP and OAuth servers, faked as issue #21 recorded them: pass its `fetch` to `startSignedIn` (HLD-23). */
-export { createFakeIndmoney, type FakeIndmoney } from './core/sources/fake-indmoney.ts'
+export { createFakeIndmoney, type FakeHolding, type FakeIndmoney } from './core/sources/fake-indmoney.ts'
 
 /** A Member connects INDmoney as `account` on the fake: starts, signs in on INDmoney, comes back, and confirms (HLD-23). */
 export async function connectIndmoney(app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, indmoney: FakeIndmoney, as: (init?: RequestInit) => RequestInit, account: string) {
