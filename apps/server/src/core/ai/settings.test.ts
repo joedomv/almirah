@@ -357,3 +357,17 @@ test('a Limited Member is told only that Ask is not available, never why; a Full
   expect(later.status).toBe(429)
   expect(await errorOf(later)).toMatch(/^This month's spending cap for cloud models is reached/)
 })
+
+test("spend is shown to a Full Member in whole dollars as of the end of yesterday, so today's questions cannot be told from it; the cap itself is held on exact figures (review finding 10)", async () => {
+  const s = await start()
+  s.asker.usage = { input: 150_000, output: 0 }
+  // Yesterday, in IST: $1.50 of Ask.
+  await s.ask()
+  s.clock.now += 24 * 60 * 60_000
+  // Today: another $1.50, not shown yet.
+  await s.ask()
+  const usage: { asOf: string | null; totalDollars: number; byJob: Record<string, number>; reached: boolean } = await (await s.app.request('/api/settings/usage', s.signedIn())).json()
+  expect(usage).toMatchObject({ totalDollars: 2, byJob: { ask: 2 }, reached: false })
+  expect(JSON.stringify(usage)).not.toMatch(/spentMicros|1500000|3000000/)
+  expect((await s.models.spend()).spentMicros).toBe(3_000_000)
+})
