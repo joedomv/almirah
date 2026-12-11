@@ -127,7 +127,8 @@ export function settingsRoutes({ db, core, models, secrets, jobs, now, evaluate 
     }
     return undefined
   }
-  const runOf = (c: { req: { query(name: string): string | undefined } }) => c.req.query('run') ?? ''
+  /** The run a confirm or cancel names: the trial the Member was shown (review finding 7). */
+  const byRun = validator('query', (query: Record<string, string | string[]>, c) => (typeof query.run === 'string' ? { run: query.run } : c.json({ error: 'Name the trial: ?run=…' }, 400)))
 
   return new Hono<SignedIn<object>>()
     .use(core.signedIn<object>('full'))
@@ -197,11 +198,11 @@ export function settingsRoutes({ db, core, models, secrets, jobs, now, evaluate 
       },
     )
     // The Member confirms the scored trial they were shown, by its run: only then does it take effect (review finding 7).
-    .post('/models/:job/trial', async (c) => {
+    .post('/models/:job/trial', byRun, async (c) => {
       const job = c.req.param('job')
       if (!isJob(job)) return c.json({ error: 'No such job.' }, 404)
       const trial = await trialOf(job)
-      if (!trial || trial.run !== runOf(c) || trial.state !== 'scored' || (await expired(job, trial))) return c.json({ error: 'That trial is no longer waiting to be confirmed. Look again.' }, 409)
+      if (!trial || trial.run !== c.req.valid('query').run || trial.state !== 'scored' || (await expired(job, trial))) return c.json({ error: 'That trial is no longer waiting to be confirmed. Look again.' }, 409)
       const setting = { model: trial.model, localOnly: trial.local_only === 1, fallback: trial.fallback }
       const taken = await db.transaction().execute(async (trx) => {
         const gone = await trx.deleteFrom('model_trial').where('id', '=', job).where('run', '=', trial.run).where('state', '=', 'scored').executeTakeFirst()
@@ -212,10 +213,10 @@ export function settingsRoutes({ db, core, models, secrets, jobs, now, evaluate 
       return taken ? c.json({ setting }, 200) : c.json({ error: 'That trial is no longer waiting to be confirmed. Look again.' }, 409)
     })
     // Cancelled or dismissed, by its run: the old model stays, and a running eval stops before its next question.
-    .delete('/models/:job/trial', async (c) => {
+    .delete('/models/:job/trial', byRun, async (c) => {
       const job = c.req.param('job')
       if (!isJob(job)) return c.json({ error: 'No such job.' }, 404)
-      const gone = await db.deleteFrom('model_trial').where('id', '=', job).where('run', '=', runOf(c)).executeTakeFirst()
+      const gone = await db.deleteFrom('model_trial').where('id', '=', job).where('run', '=', c.req.valid('query').run).executeTakeFirst()
       return gone.numDeletedRows === 1n ? c.body(null, 204) : c.json({ error: 'That trial is no longer there. Look again.' }, 409)
     })
     // A Full Member says to count a model that is not in the price table at the dearest rate (review finding 5).

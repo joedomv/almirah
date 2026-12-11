@@ -1,6 +1,6 @@
 import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import { AppState, ScrollView, Text, View } from 'react-native'
 import type { ModelCalls, ModelSettings, Usage } from '../api'
 import { Body, Button, Field, Problem, Screen, Toggle, useNewest, useSubmit } from '../ui'
 import { ProviderKeys } from './ProviderKeys'
@@ -10,10 +10,15 @@ import { ProviderKeys } from './ProviderKeys'
 
 const JOB_NAMES: Record<string, string> = { ask: 'Ask', categorise: 'Categorise', discovery: 'Discovery', 'parse-fallback': 'Parse fallback', eval: 'Eval runs' }
 const nameOf = (job: string) => JOB_NAMES[job] ?? job
-/** Spend is counted in millionths of a US dollar. */
+/** The cap and a trial's cost are counted in millionths of a US dollar. */
 const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`
 
 type Row = ModelSettings['jobs'][number]
+type Prices = ModelSettings['prices']
+
+// Anything on this screen that may move spend or the cap tells the standing notice to look again (review finding 15).
+const watchers = new Set<() => void>()
+const spendChanged = () => watchers.forEach((watch) => watch())
 
 export function AiModels({ calls }: { calls: ModelCalls }) {
   const [settings, setSettings] = useState<ModelSettings>()
@@ -27,6 +32,7 @@ export function AiModels({ calls }: { calls: ModelCalls }) {
         setSettings(loaded)
         setUsage(spent)
         setFailed(false)
+        spendChanged()
       },
       () => setFailed(true),
     )
@@ -42,7 +48,7 @@ export function AiModels({ calls }: { calls: ModelCalls }) {
         {settings && <Body>{`Providers: ${settings.providers.map((p) => `${p.name} (${p.local ? 'local, at the address the server was started with' : `cloud, key ${p.keySet ? 'set' : 'not set'}`})`).join(', ')}.`}</Body>}
         {settings?.jobs.map((row) => (
           // A new key when the setting changes, so the fields show what is now saved.
-          <JobRow key={`${row.job} ${row.model} ${row.fallback} ${row.localOnly}`} row={row} calls={calls} onChanged={reload} />
+          <JobRow key={`${row.job} ${row.model} ${row.fallback} ${row.localOnly}`} row={row} prices={settings.prices} providers={settings.providers} trialLimitMicros={settings.trialLimitMicros} calls={calls} onChanged={reload} />
         ))}
         <ProviderKeys />
       </Screen>
@@ -50,7 +56,7 @@ export function AiModels({ calls }: { calls: ModelCalls }) {
   )
 }
 
-/** This month's spend against the cap, per job, and the cap itself (ASK-24). */
+/** This month's spend against the cap, per job, as of the end of yesterday in whole dollars, and the cap itself (ASK-24). */
 function Spend({ usage, calls, onSaved }: { usage: Usage; calls: ModelCalls; onSaved: () => void }) {
   const [cap, setCap] = useState(String(usage.capMicros / 1_000_000))
   const { busy, problem, submit } = useSubmit()
@@ -64,12 +70,15 @@ function Spend({ usage, calls, onSaved }: { usage: Usage; calls: ModelCalls; onS
     })
   return (
     <View role="group" aria-label="Spending" style={{ gap: 8 }}>
-      <Body>{`This month (${usage.month}): ${dollars(usage.spentMicros)} of the ${dollars(usage.capMicros)} cap.`}</Body>
-      {Object.entries(usage.byJob).map(([job, micros]) => (
-        <Body key={job}>{`${nameOf(job)}: ${dollars(micros)}`}</Body>
+      {usage.problem && <Text accessibilityRole="alert">{usage.problem}</Text>}
+      <Body>{usage.asOf ? `This month (${usage.month}), to the end of ${usage.asOf}: about $${usage.totalDollars} of the ${dollars(usage.capMicros)} cap.` : `This month (${usage.month}) has just begun: what it spends is shown from tomorrow. The cap is ${dollars(usage.capMicros)}.`}</Body>
+      {Object.entries(usage.byJob).map(([job, whole]) => (
+        <Body key={job}>{`${nameOf(job)}: about $${whole}`}</Body>
       ))}
-      <Body>{`These are estimates, worked out from what each provider says a call used and a price table last updated on ${usage.pricesUpdated}. Your provider’s bill is the true figure.`}</Body>
-      <Body>At 80% of the cap every Full Member is told. At the cap no cloud model is asked until next month or a higher cap: Ask is refused, other jobs wait, and local models keep working.</Body>
+      <Body>Spend is shown in whole dollars, up to the end of yesterday, so no one’s questions today can be told from it. The cap itself counts every call as it is made.</Body>
+      {usage.pricesUpdated && <Body>{`These are estimates, worked out from what each provider says a call used and a price table last updated on ${usage.pricesUpdated}. Your provider’s bill is the true figure.`}</Body>}
+      {usage.reached && <Body>This month’s cap is reached: no cloud model is asked until next month or a higher cap.</Body>}
+      <Body>At 80% of the cap every Full Member is told. At the cap no cloud model is asked until next month or a higher cap: whatever is set to a cloud model waits, and local models keep working.</Body>
       <Field label="Monthly cap, in US dollars" value={cap} onChangeText={setCap} keyboardType="decimal-pad" />
       <Button label="Save the cap" onPress={save} disabled={busy} />
       <Problem>{problem}</Problem>
@@ -78,7 +87,7 @@ function Spend({ usage, calls, onSaved }: { usage: Usage; calls: ModelCalls; onS
 }
 
 /** One job's model, local-only switch and fallback, and a model waiting on its eval (ASK-20 to ASK-23). */
-function JobRow({ row, calls, onChanged }: { row: Row; calls: ModelCalls; onChanged: () => void }) {
+function JobRow({ row, prices, providers, trialLimitMicros, calls, onChanged }: { row: Row; prices: Prices; providers: ModelSettings['providers']; trialLimitMicros: number; calls: ModelCalls; onChanged: () => void }) {
   const name = nameOf(row.job)
   const [model, setModel] = useState(row.model)
   const [fallback, setFallback] = useState(row.fallback ?? '')
@@ -90,56 +99,85 @@ function JobRow({ row, calls, onChanged }: { row: Row; calls: ModelCalls; onChan
       if (!refused) onChanged()
       return refused
     })
+  // A cloud model the price table does not list, and no Full Member has said to count at the dearest rate (review finding 5).
+  const unpriced = [model.trim(), fallback.trim()].filter((name) => {
+    const provider = providers.find((p) => p.name === name.split(':')[0])
+    return name.includes(':') && provider && !provider.local && !prices.listed.includes(name) && !prices.dearest.includes(name)
+  })
   const trial = row.trial
   return (
     <View role="group" aria-label={`${name} model`} style={{ gap: 8, borderTopWidth: 1, paddingTop: 12 }}>
       <Text accessibilityRole="header">{name}</Text>
       {row.localOrNothing && <Body>{`${name} reads personal mail, so it only ever uses a local model: with a cloud model chosen, it asks none.`}</Body>}
-      {row.evaluated && <Body>A new model is first tried on a made-up family’s questions, and used only once you have seen its score and confirmed it.</Body>}
+      {row.evaluated && <Body>{`A new model is first tried on a made-up family’s questions, alone, and used only once you have seen its score and confirmed it. A try may spend up to ${dollars(trialLimitMicros)}, and never more than is left under the cap. While ${name} is local-only no cloud model is tried: turn local-only off first, on its own.`}</Body>}
       <Field label={`${name}: model, written provider:model`} value={model} onChangeText={setModel} autoCapitalize="none" autoCorrect={false} />
       <Toggle label={`${name}: local models only`} value={localOnly} onChange={setLocalOnly} />
       <Field label={`${name}: fallback model, empty for none`} value={fallback} onChangeText={setFallback} autoCapitalize="none" autoCorrect={false} />
+      {unpriced.map((model) => (
+        <View key={model} style={{ gap: 8 }}>
+          <Body>{`${model} is not in the price table, so its cost cannot be known. It can be used only if it is counted at the dearest rate${prices.unlisted ? `, $${prices.unlisted.input} a million tokens in and $${prices.unlisted.output} out` : ''}, which may count more than it costs.`}</Body>
+          <Button label={`Count ${model} at the dearest rate`} onPress={() => act(() => calls.priceAtDearest(model))} disabled={busy} />
+        </View>
+      ))}
       <Button label={`Save ${name}`} onPress={() => act(() => calls.save(row.job, { model: model.trim(), localOnly, fallback: fallback.trim() || null }))} disabled={busy} />
       <Problem>{problem}</Problem>
-      {trial?.state === 'running' && (
-        <>
-          <Body>{`Trying ${trial.model} on the made-up family’s questions before it is used. ${name} keeps ${row.model} until you confirm.`}</Body>
-          <Button label="Check again" onPress={onChanged} />
-          <Button label="Cancel the eval" onPress={() => act(() => calls.cancel(row.job))} disabled={busy} />
-        </>
-      )}
-      {trial?.state === 'scored' && (
-        <>
-          <Body>{`${trial.model} answered ${trial.passed} of ${trial.total} eval questions right. The eval cost about ${dollars(trial.costMicros)}.`}</Body>
-          <Button label={`Use ${trial.model} for ${name}`} onPress={() => act(() => calls.confirm(row.job))} disabled={busy} />
-          <Button label={`Keep ${row.model}`} onPress={() => act(() => calls.cancel(row.job))} disabled={busy} />
-        </>
-      )}
-      {trial?.state === 'failed' && (
-        <>
-          <Text accessibilityRole="alert">{trial.message}</Text>
-          <Button label="Dismiss" onPress={() => act(() => calls.cancel(row.job))} disabled={busy} />
-        </>
+      {trial && (
+        <View role="group" aria-label={`${name}: models being tried`} style={{ gap: 8 }}>
+          {trial.results.map((tried) => (
+            <Body key={tried.model}>{tried.failed ? `${tried.model}: not scored. ${tried.failed} Cost about ${dollars(tried.costMicros)}.` : `${tried.model}: answered ${tried.passed} of ${tried.total} eval questions right. Cost about ${dollars(tried.costMicros)}.`}</Body>
+          ))}
+          {trial.state === 'running' && (
+            <>
+              <Body>{`Trying ${[trial.model, trial.fallback].filter((m) => m !== null && m !== row.model && m !== row.fallback).join(' and ')} on the made-up family’s questions before it is used, spending up to ${dollars(trial.allowanceMicros)}. ${name} keeps ${row.model} until you confirm.`}</Body>
+              <Button label="Check again" onPress={onChanged} />
+              <Button label="Cancel the eval" onPress={() => act(() => calls.cancel(row.job, trial.run))} disabled={busy} />
+            </>
+          )}
+          {trial.state === 'scored' && (
+            <>
+              <Button label={`Use ${trial.model}${trial.fallback ? ` with ${trial.fallback} as fallback` : ''} for ${name}`} onPress={() => act(() => calls.confirm(row.job, trial.run))} disabled={busy} />
+              <Button label={`Keep ${row.model}`} onPress={() => act(() => calls.cancel(row.job, trial.run))} disabled={busy} />
+            </>
+          )}
+          {(trial.state === 'failed' || trial.state === 'expired') && (
+            <>
+              <Text accessibilityRole="alert">{trial.message}</Text>
+              <Button label="Dismiss" onPress={() => act(() => calls.cancel(row.job, trial.run))} disabled={busy} />
+            </>
+          )}
+        </View>
       )}
     </View>
   )
 }
 
-/** Home's and Notifications' word on AI spending, for a Full Member: at 80% of the cap, and once it is reached (ASK-24). */
+/**
+ * Home's and Notifications' word on AI spending, for a Full Member: at 80% of the cap, and once it is reached (ASK-24). It
+ * looks again when the app comes back to the front and when this screen changes anything (review finding 15).
+ */
 export function SpendNotice({ load }: { load: () => Promise<Usage> }) {
   const [usage, setUsage] = useState<Usage>()
   useEffect(() => {
-    load().then(setUsage, () => setUsage(undefined))
+    const look = () => {
+      load().then(setUsage, () => setUsage(undefined))
+    }
+    look()
+    watchers.add(look)
+    const front = AppState.addEventListener('change', (state) => {
+      if (state === 'active') look()
+    })
+    return () => {
+      watchers.delete(look)
+      front.remove()
+    }
   }, [load])
-  if (!usage) return null
-  const reached = usage.spentMicros >= usage.capMicros
-  if (!reached && usage.spentMicros < usage.capMicros * 0.8) return null
+  if (!usage || (!usage.reached && !usage.nearCap)) return null
   return (
     <View role="group" aria-label="AI spending" style={{ gap: 8 }}>
       <Body>
-        {reached
-          ? `This month’s AI spending cap of ${dollars(usage.capMicros)} is reached. Cloud models are not asked until next month or a higher cap; Ask is refused, and local models keep working.`
-          : `AI spending this month is at ${Math.floor((usage.spentMicros / usage.capMicros) * 100)}% of the ${dollars(usage.capMicros)} cap.`}
+        {usage.reached
+          ? `This month’s AI spending cap of ${dollars(usage.capMicros)} is reached. No cloud model is asked until next month or a higher cap: whatever is set to a cloud model waits, and local models keep working.`
+          : `AI spending this month is at 80% or more of the ${dollars(usage.capMicros)} cap.`}
       </Body>
       <Link href="/manage/ai-models" accessibilityLabel="Open AI models">
         <Body>Open AI models</Body>

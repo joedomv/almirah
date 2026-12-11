@@ -98,6 +98,9 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
   return { ...fresh, signedIn, join: join_, listen }
 }
 
+/** Every AI job the server defines (ASK-20): a client test checks each has its row on Manage → AI models. */
+export { JOBS } from './core/ai/models.ts'
+
 /** A one-page PDF with made-up text, locked when asked (CAP-31). */
 export { madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
 export { iciciOverdraft } from './areas/finance/statements/icici-overdraft.ts'
