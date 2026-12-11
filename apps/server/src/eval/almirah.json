@@ -3,8 +3,8 @@
   "today": "2026-12-10",
   "almirah": { "name": "The Example Family", "homeCurrency": "INR" },
   "people": [
-    { "key": "asha", "name": "Asha Example", "email": "asha@example.test", "password": "made-up horse battery", "role": "full" },
-    { "key": "ravi", "name": "Ravi Example", "email": "ravi@example.test", "password": "made-up correct staple", "role": "full" }
+    { "key": "asha", "name": "Asha Example", "email": "asha@example.test", "role": "full" },
+    { "key": "ravi", "name": "Ravi Example", "email": "ravi@example.test", "role": "full" }
   ],
   "accounts": [
     { "key": "savings", "name": "Made-up HDFC savings", "kind": "savings", "owner": "asha", "balance": ["2026-12-01", "2,45,678.91"] },

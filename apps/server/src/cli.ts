@@ -1,17 +1,16 @@
-import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import pkg from '../package.json' with { type: 'json' }
-import { createApp, migrations } from './app.ts'
+import { migrations } from './app.ts'
 import { restore } from './core/backups/restore.ts'
 import { holdDataLock } from './core/db/lock.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createResetLink } from './core/people/reset-link.ts'
 import { safeMessage } from './core/safe-error.ts'
 import { loadMasterKey } from './core/secrets/master-key.ts'
-import { createSecrets } from './core/secrets/secrets.ts'
-import { loadSynthetic, seed, type Seed } from './eval/synthetic.ts'
+import { loadDemo } from './eval/demo.ts'
+import { seed, type Seed } from './eval/synthetic.ts'
 
 // The operator's commands, run on the server itself: `almirah <command>` in the container.
 const fail = (message: string): never => {
@@ -69,26 +68,17 @@ if (command === 'reset-password') {
     fail(safeMessage(e))
   }
 } else if (command === 'demo') {
-  // ASK-26: the synthetic Almirah (`eval/almirah.json`, or a file of the same shape), loaded into a fresh server, to show
-  // the app with no real data. Run with the server stopped: `docker compose run --rm keys almirah demo`. Refused once
-  // the Almirah has a Member.
-  const keysDir = process.env.KEYS_DIR ?? 'keys'
-  mkdirSync(dataDir, { recursive: true })
-  const lock = holdDataLock(dataDir, 'demo')
+  // ASK-26, review findings 1 and 4: the Synthetic Almirah (`eval/almirah.json`, or a file of the same shape), to show the
+  // app with no real data. Run with the server stopped: `docker compose run --rm keys almirah demo`. Refused once the
+  // Almirah has a Member. `loadDemo` has released the data folder's lock before anything here ends the process.
   try {
-    const masterKey = loadMasterKey({ keysDir, dataDir })
-    const db = await openDatabase({ dataDir, version: pkg.version, migrations })
-    const setupPassword = randomBytes(16).toString('hex')
-    const app = await createApp({ db, secrets: createSecrets({ db, masterKey }), documentsDir: join(dataDir, 'documents'), setupPassword, log: () => {} })
     const data: Seed = rest[0] ? JSON.parse(readFileSync(rest[0], 'utf8')) : seed
-    await loadSynthetic(app, db, setupPassword, data)
-    await db.destroy()
-    console.log(`Loaded "${data.almirah.name}", made up from start to end. Start the server and sign in as:`)
-    for (const person of data.people) console.log(`  ${person.email}  ${person.password}`)
+    const { passwords, people } = await loadDemo({ dataDir, keysDir: process.env.KEYS_DIR ?? 'keys', data })
+    console.log(`Loaded "${data.almirah.name}", a made-up family, as a demo: every screen says so, and no real Source can be connected.`)
+    console.log('Each Member\'s password, made for this load and shown only now:')
+    for (const person of people) console.log(`  ${person.email}  ${passwords[person.key]}`)
   } catch (e) {
-    fail(safeMessage(e))
-  } finally {
-    lock.release()
+    fail(`${safeMessage(e).replace(/\.$/, '')}. The demo was not loaded, and nothing was changed.`)
   }
 } else {
   fail(USAGE)

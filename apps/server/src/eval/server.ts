@@ -8,6 +8,7 @@ import { createModels, type Provider } from '../core/ai/models.ts'
 import type { Fetch } from '../core/ai/transport.ts'
 import { openDatabase } from '../core/db/open.ts'
 import { createSecrets } from '../core/secrets/secrets.ts'
+import { createVisibility } from '../core/visibility/visibility.ts'
 import { loadSynthetic, seed } from './synthetic.ts'
 
 /**
@@ -23,8 +24,9 @@ export async function evalServer({ providers, fetch, ollamaUrl }: { providers?: 
   const models = createModels({ db, secrets, providers, fetch, ollamaUrl })
   const setupPassword = randomBytes(16).toString('hex')
   const now = () => Date.parse(`${seed.today}T04:30:00Z`)
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), models, setupPassword, now, timeZone: 'Asia/Kolkata', log: () => {} })
-  const { sessions } = await loadSynthetic(app, db, setupPassword)
+  const visibility = createVisibility(db)
+  const app = await createApp({ db, secrets, visibility, documentsDir: join(dataDir, 'documents'), models, setupPassword, now, timeZone: 'Asia/Kolkata', log: () => {} })
+  const { sessions } = await loadSynthetic({ app, db, visibility }, setupPassword)
   return {
     app,
     secrets,

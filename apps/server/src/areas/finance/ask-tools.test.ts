@@ -319,7 +319,7 @@ describe('what one question may read and send is bounded (review finding 8)', ()
     const asker = fakeAsker(({ step }): AskTurn => (step === 1 ? { calls } : { text: 'Made-up answer.' }))
     const s = await startSynthetic(asker)
     const body: Answer = await (await s.app.request('/api/ask', s.as.asha!(jsonInit('POST', { question: 'A made-up question?' })))).json()
-    expect(body.steps.slice(0, -1).map((step) => (step.result.rows as unknown[]).length)).toEqual([50, 50, 50, 50])
+    expect(body.steps.slice(0, -1).map((step) => step.result)).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ rows: Array.from({ length: 50 }, () => expect.anything()) })))
     expect(body.steps.at(-1)!.result).toMatchObject({ cyclesNotListed: 'and 11 more' })
   })
 

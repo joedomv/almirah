@@ -243,7 +243,7 @@ export async function startWithAlerts({ model, asker, local }: { model?: ReturnT
 export async function startSynthetic(asker: ReturnType<typeof fakeAsker>) {
   const s = await startFresh({ now: () => Date.parse(`${syntheticSeed.today}T04:30:00Z`), providers: { asker: asker.provider } })
   await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
-  const { sessions, persons } = await loadSynthetic(s.app, s.db, SETUP_PASSWORD)
+  const { sessions, persons } = await loadSynthetic(s, SETUP_PASSWORD)
   return { ...s, as: sessions, persons }
 }
 

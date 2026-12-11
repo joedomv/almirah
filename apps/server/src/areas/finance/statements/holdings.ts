@@ -125,8 +125,8 @@ async function dropped(write: Writer<Tables>, set: { id: string; snapshot_id: st
   if (set.snapshot_id) await write.delete('balance_snapshot', set.snapshot_id)
 }
 
-/** HLD-4: an Account's Holdings on a day, with the statement's value as a Balance snapshot of its own (TXN-23), and where they came from. */
-async function setOf(write: Writer<Tables>, accountId: string, plan: Planned, source: StatementSource, key: string | null) {
+/** HLD-4: an Account's Holdings on a day, with the statement's value as a Balance snapshot of its own (TXN-23), and where they came from (the Synthetic Almirah's have no Document). */
+export async function setOf(write: Writer<Tables>, accountId: string, plan: Pick<Planned, 'onDate' | 'valueMinor' | 'holdings'>, source: { documentId: string | null; hash: string }, key: string | null) {
   const snapshotId = newId()
   await write.insert('balance_snapshot', { id: snapshotId, account_id: accountId, on_date: plan.onDate, amount_minor: plan.valueMinor, source: 'statement' })
   const setId = newId()
