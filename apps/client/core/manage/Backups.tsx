@@ -91,7 +91,7 @@ export function Backups({ calls }: { calls: BackupCalls }) {
       {status.state === 'none' && <Button label="Set up backups later" disabled={action.busy} onPress={() => change(calls.later)} />}
       <Problem>{action.problem}</Problem>
 
-      <Body>To restore onto a new server: stop the Almirah, put your rclone config file in data/, then run `docker compose run --rm almirah almirah restore --from remote:folder --config /data/rclone.conf`, and type the backup password when asked.</Body>
+      <Body>To restore onto a new server: stop the Almirah, put your rclone config file in data/, then run `docker compose run --rm keys almirah restore --from remote:folder --config /data/rclone.conf`, and type the backup password when asked.</Body>
       <Body>{WHO_CAN_RESTORE}</Body>
     </Screen>
   )
