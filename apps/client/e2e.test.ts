@@ -1,4 +1,4 @@
-import { cdslCasPages, createFakeGoogle, createFakeMarket, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, iciciOverdraft, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
+import { cdslCasPages, createFakeGoogle, createFakeIndmoney, createFakeMarket, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, iciciOverdraft, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -16,6 +16,8 @@ let origin = ''
 let close = () => {}
 // Google, as far as Gmail goes: the server reaches it, and the test plays the person on its consent screen.
 const google = createFakeGoogle()
+// INDmoney's MCP and OAuth servers (HLD-23), shaped as issue #21 recorded them.
+const indmoney = createFakeIndmoney()
 let server: Awaited<ReturnType<typeof startSignedIn>>
 // The market data feeds (HLD-11), with made-up files: nothing is asked of the internet.
 const market = createFakeMarket()
@@ -40,7 +42,7 @@ beforeAll(async () => {
   // Backups go through a real rclone, to a local folder.
   await testRclone()
   // Set up already, with the first Member: Asha Example, asha@example.test, "made-up horse battery".
-  server = await startSignedIn(undefined, clientDir, undefined, google.fetch, { fake: model.provider, asker: asker.provider }, market.get)
+  server = await startSignedIn(undefined, clientDir, undefined, google.fetch, { fake: model.provider, asker: asker.provider }, market.get, indmoney.fetch)
   await server.models.set('parse-fallback', { model: 'fake:model', localOnly: false, fallback: null })
   await server.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   ;({ origin, close } = await server.listen())
@@ -798,4 +800,25 @@ test('Asha uploads her Overdraft loan statement; once confirmed, its Account say
   await gold.type('On the day, as YYYY-MM-DD', day)
   await gold.press('button', 'Save the value')
   await gold.see(`Value INR 2,34,567.89, as on ${day}`)
+}, 120_000)
+
+test('Asha connects her INDmoney on Sources, confirms what it shares, and the next check finds her CAS Holding\'s units differ: Notifications shows both figures (HLD-23 to HLD-25, acceptance 9)', async () => {
+  // Her INDmoney states 140 shares of a Holding her CAS (above) says is 150.
+  indmoney.hold('asha', 'IND_STOCK', [{ investment_code: 'MADEUPIND', investment: 'Made-up Industries Ltd', asset_type: 'IND_STOCK', total_units: 140, market_value: 182_000 }])
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const sources = await asha.open('/manage/sources')
+  await sources.see(/Your INDmoney is not connected/)
+  await sources.press('button', 'Connect my INDmoney')
+  await expect.poll(() => asha.opened.find((url) => url.startsWith('https://mcp.indmoney.com/')), { timeout: 20_000 }).toBeTruthy()
+  const consent = asha.opened.find((url) => url.startsWith('https://mcp.indmoney.com/'))!
+  expect(new URL(consent).searchParams.get('scope')).toBe('portfolio:read market:read')
+  const back = await asha.open(`/api/sources/indmoney/callback?${new URLSearchParams(indmoney.consent('asha', consent))}`)
+  await back.see(/Once a day the Almirah reads your INDmoney holdings/)
+  await back.press('button', 'Connect this INDmoney account')
+  await back.see('INDmoney: connected. Not checked yet.')
+
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  const notifications = await asha.open('/notifications')
+  await notifications.see(/INDmoney and the Almirah differ on Made-up Industries Ltd\. INDmoney: 140 units, worth INR 1,82,000\.00\. The Almirah: 150\.000 units/)
 }, 120_000)
