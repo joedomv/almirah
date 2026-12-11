@@ -565,7 +565,7 @@ test('values are worked out exactly and rounded once: a USD Home currency conver
   expect((await s.netWorth(s.signedIn)).totalMinor).toBe(333_333_350)
 
   await s.finance.updateTable('almirah').set({ home_currency: 'INR' }).execute()
-  s.market.price('nse', '2026-12-11', 'INE9MU101018', '999999999.99')
+  s.market.price('nse', '2026-12-11', 'INE9MU101018', '9'.repeat(9) + '.99')
   const demat = await s.account({ owner: s.asha })
   await s.holds(demat, '2026-12-01', [{ isin: 'INE9MU101018', label: 'MADE-UP HUGE LIMITED', units: '99999999.999', valueMinor: 1_00 }])
   await s.later(1)
