@@ -110,6 +110,8 @@ export { changesServer }
 export interface Me {
   member: { name: string; email: string; role: string; personId: string; totp: boolean; /** Names of this Member's Guardians (HH-19). */ guardians: string[] }
   almirah: { name: string; homeCurrency: string }
+  /** A demo Almirah, of a made-up family (review finding 1); absent from an offline copy kept before servers said. */
+  demo?: boolean
 }
 
 /** Who is signed in on this device, or null. Throws when the server cannot be reached. */
@@ -405,6 +407,12 @@ export async function setUp(token: string, fields: SetupFields): Promise<string 
 async function signInAfterJoining(email: string, password: string): Promise<null> {
   await signIn(email, password).catch(() => null)
   return null
+}
+
+/** Whether the server holds a demo Almirah (review finding 1); asked before sign-in too. */
+export async function serverDemo(): Promise<boolean> {
+  const res = await api().api.version.$get()
+  return (await res.json()).demo
 }
 
 export async function serverVersion(): Promise<string> {

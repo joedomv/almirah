@@ -32,6 +32,7 @@ export function Status({ load }: { load: () => Promise<StatusAnswer> }) {
     // A large text size makes it longer than the screen (APP-23).
     <ScrollView>
       <Screen title="Status">
+        {status.demo && <Body>{status.demo}. Its people and money are made up; for real data, start a fresh Almirah.</Body>}
         {!status.jobsRunning && <Body>Background jobs are not running: nothing has moved for over ten minutes. Restart the Almirah; if it happens again, look at its log.</Body>}
         <Body>Free disk space: {space(status.freeBytes)}</Body>
 
