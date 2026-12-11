@@ -314,3 +314,11 @@ test('an other asset\'s value below zero is refused, and so is an Overdraft loan
   expect((await values(await add('other_asset'), { onDate: '2026-12-01', amountMinor: -1 })).status).toBe(400)
   expect((await values(await add('overdraft_loan'), { onDate: '2026-12-01', amountMinor: -1, limitMinor: Number.MAX_SAFE_INTEGER })).status).toBe(400)
 })
+
+test('a limit a Member sets after a statement keeps the statement\'s rate, interest and interest saved on show (TXN-36, TXN-38, review finding 14)', async () => {
+  const s = await start()
+  await s.uploads(november!.pages)
+  const id = await s.confirm()
+  expect((await s.app.request(`/api/finance/accounts/${id}/snapshots`, s.signedIn(jsonInit('POST', { onDate: '2026-12-05', amountMinor: 1_911_111_11, limitMinor: 2_523_456_78 })))).status).toBe(201)
+  expect(await s.account(id)).toMatchObject({ overdraft: { limitMinor: 2_523_456_78, limitOn: '2026-12-05', availableMinor: 612_345_67, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 } })
+})

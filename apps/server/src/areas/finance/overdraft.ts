@@ -28,11 +28,11 @@ export async function owedOn(read: Read, accountId: string, on?: string) {
   return since.reduce((sum, t) => sum + (t.direction === 'debit' ? t.amount_minor : -t.amount_minor), snapshot?.amount_minor ?? 0)
 }
 
-/** The newest limit of an Overdraft loan on or before a day, with what its statement said beside it. */
+/** The newest limit of an Overdraft loan on or before a day, from a statement or a Member. */
 export const limitOn = (read: Read, accountId: string, on: string) =>
   read
     .selectFrom('account_limit')
-    .select(['on_date', 'limit_minor', 'rate_bp', 'interest_minor', 'interest_saved_minor'])
+    .select(['on_date', 'limit_minor'])
     .where('account_id', '=', accountId)
     .where('on_date', '<=', on)
     .orderBy('on_date', 'desc')
@@ -48,13 +48,23 @@ export async function overdraftOn(read: Read, accountId: string, on: string) {
   const limit = await limitOn(read, accountId, on)
   if (!limit) return null
   const owedMinor = await owedOn(read, accountId, on)
+  // A limit a Member set carries no rate or interest: the newest statement's stay on show (review finding 14).
+  const stated = await read
+    .selectFrom('account_limit')
+    .select(['rate_bp', 'interest_minor', 'interest_saved_minor'])
+    .where('account_id', '=', accountId)
+    .where('on_date', '<=', on)
+    .where('source', '=', 'statement')
+    .orderBy('on_date', 'desc')
+    .orderBy('id', 'desc')
+    .executeTakeFirst()
   return {
     limitMinor: limit.limit_minor,
     limitOn: limit.on_date,
     owedMinor,
     availableMinor: limit.limit_minor - owedMinor,
-    rateBp: limit.rate_bp,
-    interestMinor: limit.interest_minor,
-    interestSavedMinor: limit.interest_saved_minor,
+    rateBp: stated?.rate_bp ?? null,
+    interestMinor: stated?.interest_minor ?? null,
+    interestSavedMinor: stated?.interest_saved_minor ?? null,
   }
 }
