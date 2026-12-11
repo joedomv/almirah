@@ -14,6 +14,7 @@ Finance data arrives from several overlapping Sources: alert emails, statements,
   - Unmatched, low-confidence or suspected-duplicate Captures go to Review: the Account's Owner reviews, or any Full Member for Almirah-owned Accounts.
 - **Accounts:**
   - **Visibility lives on the Account only.** Owner (a Person or the Almirah) and Private are set on the Account, and Transactions inherit them. There is no per-Transaction privacy: it would leak through balances and statements anyway.
+  - **A statement follows its Account too** (added 2026-12-11, #56 review). What a statement gives (Holdings, Balance snapshots, identifiers) is placed on an existing Account automatically only when everyone who sees the Account also sees the statement's Document. Otherwise nothing is written, and the Document's Owner is asked whether to place it there anyway; their decision is recorded. A new Account made from a Private Document is Private to its Owner. Making a Document Private later does not hide what it already put on an Account others see.
   - **Spender is separate from Owner**, so add-on cards and joint accounts still answer "who spent what".
   - **Routing:** Accounts carry identifiers (account last-4, card last-4s, UPI IDs) that route Captures to them.
   - **Balances:** Balance snapshots give the value of balance-only Accounts (EPF, PPF, FD, NPS, plain loans) and are used to check running balances. An "other asset" Account (crypto, gold, property) is valued only by Balance snapshots a Member enters.

@@ -173,8 +173,12 @@ The units of one Instrument in an investment Account on a given date.
 _Avoid_: Position, investment, lot
 
 **Asset class**:
-What kind of thing an Instrument is, for grouping Holdings: equity, mutual funds, bonds or other.
-_Avoid_: Category (that is a Transaction's), type, segment
+What an Instrument invests in, for exposure: equity, debt, gold, and so on. v1 groups Holdings by what the Instrument is (shares, funds and ETFs, government bonds, other securities), from its ISIN, until public classifications arrive.
+_Avoid_: Category (that is a Transaction's), segment
+
+**Holding set**:
+One statement's Holdings in one investment Account on one day, with the value it states and the Document it came from. A newer set is the Account's Holdings from its day on; earlier ones are history.
+_Avoid_: Snapshot (that is a balance), import, batch
 
 **Home currency**:
 The single currency the Almirah reports totals in. Other currencies are converted at each day's rate.
