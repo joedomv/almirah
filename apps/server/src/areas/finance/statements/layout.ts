@@ -1,0 +1,163 @@
+import type { Word } from '../../../core/core.ts'
+
+// Reading a statement's pages by where each word sits (TXN-26): lines, columns, and a table's rows. Every function here is
+// linear or close to it in the words of a page, and none trusts the PDF: anything it cannot place is left out, and a rule
+// that then finds less than it needs says the statement cannot be read.
+
+/** Words on one baseline, left to right, and their text joined by single spaces. */
+export interface Line {
+  y: number
+  words: Word[]
+  text: string
+}
+
+/** Words whose baselines are this close are one line: banks set a row's cells a point or so apart. */
+const SAME_LINE = 1.5
+
+/** A page's words as lines, top to bottom. */
+export function linesOf(page: readonly Word[]): Line[] {
+  const lines: Line[] = []
+  for (const word of [...page].sort((a, b) => b.y - a.y || a.x - b.x)) {
+    const last = lines.at(-1)
+    if (last && last.y - word.y <= SAME_LINE) last.words.push(word)
+    else lines.push({ y: word.y, words: [word], text: '' })
+  }
+  for (const line of lines) {
+    line.words.sort((a, b) => a.x - b.x)
+    line.text = line.words.map((word) => word.text).join(' ')
+  }
+  return lines
+}
+
+/** Every page's lines as one text, a line to a row of text: what a rule recognises its format by. */
+export const textOf = (pages: readonly Word[][]) =>
+  pages
+    .map((page) => linesOf(page).map((line) => line.text).join('\n'))
+    .join('\n')
+
+/** The middle of a word, across. */
+export const centre = (word: Word) => (word.x + word.right) / 2
+
+// An amount as statements print it: grouped the Indian or Western way, two decimals; perhaps after a rupee mark (some
+// banks' fonts give it as ` or C) and perhaps followed by CR or DR.
+const MONEY = /^(?:[`₹]\s?)?(\d{1,3}(?:,\d{2,3})*|\d+)\.(\d{2})(?:\s?(CR|DR|Cr|Dr))?$/
+
+/** An amount in whole minor units, and the CR or DR it was marked with; undefined for a word that is no amount. */
+export function moneyOf(text: string): { minor: number; mark: 'CR' | 'DR' | undefined } | undefined {
+  const match = MONEY.exec(text)
+  if (!match) return undefined
+  const minor = Number(match[1]!.replace(/,/g, '') + match[2]!)
+  if (!Number.isSafeInteger(minor)) return undefined
+  const mark = match[3]?.toUpperCase() as 'CR' | 'DR' | undefined
+  return { minor, mark }
+}
+
+/** The line that holds every one of `titles` as a word of its own, if any. */
+export const lineWith = (lines: readonly Line[], titles: readonly string[]) =>
+  lines.find((line) => titles.every((title) => line.words.some((word) => word.text === title)))
+
+/** The word in `line` that is exactly `title`. */
+export const wordIn = (line: Line, title: string) => line.words.find((word) => word.text === title)
+
+/**
+ * Amounts printed under titles in a summary box: the line with every title, then for each title the amount on the next
+ * few lines below it whose middle is nearest the title's. Undefined unless every title has one.
+ */
+export function valuesUnder(lines: readonly Line[], titles: readonly string[]): number[] | undefined {
+  const at = lines.findIndex((line) => titles.every((title) => line.words.some((word) => word.text === title)))
+  if (at < 0) return undefined
+  const header = lines[at]!
+  const below = lines.slice(at + 1).filter((line) => header.y - line.y <= 30)
+  const values: number[] = []
+  for (const title of titles) {
+    const over = centre(wordIn(header, title)!)
+    let best: { distance: number; minor: number } | undefined
+    for (const line of below)
+      for (const word of line.words) {
+        const money = moneyOf(word.text)
+        const distance = Math.abs(centre(word) - over)
+        if (money && distance < 40 && (!best || distance < best.distance)) best = { distance, minor: money.mark === 'DR' ? -money.minor : money.minor }
+      }
+    if (!best) return undefined
+    values.push(best.minor)
+  }
+  return values
+}
+
+/** One row of a statement's table: its first line with an amount, and every line that belongs to it, top to bottom. */
+export interface Row {
+  anchor: Line
+  lines: Line[]
+  /** The amounts on its first line, each under the money column whose title is nearest. */
+  amounts: { column: string; minor: number; mark: 'CR' | 'DR' | undefined; word: Word }[]
+}
+
+export interface Table {
+  /** The column titles, each a word of its own on the header line; the header is the first line holding all of them. */
+  header: readonly string[]
+  /** Which of those titles head columns of amounts. */
+  money: readonly string[]
+  /** A row starts on a line with an amount and a word this matches (its date). */
+  date: RegExp
+  /** Where a row's other lines sit: below its first line (`top`), or around it (`middle`, by the nearest first line). */
+  align: 'top' | 'middle'
+  /** How far above its first line a `top` row begins, for a bank that sets the date a little above the amounts. */
+  lead?: number
+  /** The table ends at a line this matches, on any page. */
+  end?: RegExp
+  /** Lines inside the table that belong to no row, such as an opening balance's. */
+  skip?: RegExp
+}
+
+/** How far a line may sit from its row's first line and still belong to it. */
+const REACH = 60
+
+/** The rows of a statement's table, page after page: each page that repeats the header continues it. */
+export function rowsOf(pages: readonly Word[][], table: Table): Row[] {
+  const rows: Row[] = []
+  for (const page of pages) {
+    const lines = linesOf(page)
+    const at = lines.findIndex((line) => table.header.every((title) => line.words.some((word) => word.text === title)))
+    if (at < 0) continue
+    const header = lines[at]!
+    const columns = table.money.map((title) => ({ title, at: centre(wordIn(header, title)!) }))
+    const body: Line[] = []
+    for (const line of lines.slice(at + 1)) {
+      if (table.end?.test(line.text)) break
+      if (!table.skip?.test(line.text)) body.push(line)
+    }
+    const amountsOf = (line: Line) =>
+      line.words.flatMap((word) => {
+        const money = moneyOf(word.text)
+        if (!money) return []
+        const nearest = columns.reduce((a, b) => (Math.abs(b.at - centre(word)) < Math.abs(a.at - centre(word)) ? b : a))
+        return [{ column: nearest.title, ...money, word }]
+      })
+    const anchors = body.filter((line) => line.words.some((word) => table.date.test(word.text)) && amountsOf(line).length > 0)
+    const found = anchors.map((anchor) => ({ anchor, lines: [] as Line[], amounts: amountsOf(anchor) }))
+    for (const line of body) {
+      const owner =
+        table.align === 'middle'
+          ? found.reduce<(typeof found)[number] | undefined>((a, b) => (!a || Math.abs(b.anchor.y - line.y) < Math.abs(a.anchor.y - line.y) ? b : a), undefined)
+          : found.findLast((row) => row.anchor.y + (table.lead ?? 0) >= line.y - SAME_LINE)
+      if (owner && Math.abs(owner.anchor.y - line.y) <= REACH) owner.lines.push(line)
+    }
+    rows.push(...found)
+  }
+  return rows
+}
+
+/** The words of a row that sit in a column band, from `from` to `to` across, in reading order, as one text. */
+export const textIn = (row: Row, from: number, to: number) =>
+  row.lines
+    .flatMap((line) => line.words.filter((word) => word.x >= from - 1 && word.x < to))
+    .map((word) => word.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/** The UPI, IMPS or NEFT reference a narration carries: a run of exactly twelve digits. */
+export const twelveDigits = (text: string) => /(?<!\d)\d{12}(?!\d)/.exec(text)?.[0] ?? null
+
+/** The last four digits of a masked account or card number, such as `XXXXXXXX1234` or `4111XXXXXXXX1234`. */
+export const lastFour = (text: string) => /(\d{4})\D*$/.exec(text)?.[1]

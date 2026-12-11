@@ -126,6 +126,7 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
 export type { Capturing, Extraction, NewCapture, Rule } from './sources/capturing.ts'
 export type { DocumentFile, DocumentTables } from './documents/documents.ts'
 export type { Word } from './documents/pdf.ts'
+export type { Placed } from './documents/made-up-pdf.ts'
 export { settled, type ReviewTables } from './review/review.ts'
 export { answerOf, holdsSecret, masked } from './sources/hourly.ts'
 export type { ModelRun } from './ai/model-job.ts'
