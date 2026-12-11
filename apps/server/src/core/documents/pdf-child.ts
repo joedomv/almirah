@@ -1,7 +1,9 @@
 // A child process for one untrusted PDF (CAP-30, CAP-31): started by `pdf.ts` with a memory and a time limit, and killed
 // past either. It gets the file and the passwords to try, answers once, and exits. It never logs: nothing it reads,
 // a password least of all, reaches the server's output.
-import { extractText, getDocumentProxy, type PDFDocumentProxy } from 'unpdf'
+import { extractText, getDocumentProxy } from 'unpdf'
+
+type PDFDocumentProxy = Awaited<ReturnType<typeof getDocumentProxy>>
 
 export interface Ask {
   bytes: Uint8Array
