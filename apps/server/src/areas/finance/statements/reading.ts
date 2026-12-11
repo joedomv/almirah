@@ -1,7 +1,7 @@
 import type { Core, DocumentFile, DocumentTables } from '../../../core/core.ts'
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
-import { candidates, classify, join, link, made, raise, type Placed, type Readable } from '../merging.ts'
+import { candidates, classify, join, link, made, raise, sameReference, type Placed, type Readable } from '../merging.ts'
 import { shifted } from '../parsers/alert.ts'
 import { named, propose } from '../proposed.ts'
 import { questioned } from '../questions.ts'
@@ -154,25 +154,52 @@ export async function placeHeld(write: Writer<Tables>, captureId: string, place:
   return now?.status === 'review' && (await write.selectFrom('review_item').select('id').where('capture_id', '=', captureId).where('kind', '=', 'finance.balance-gap').executeTakeFirst()) ? ('review' as const) : ('merged' as const)
 }
 
+/** Days between two `YYYY-MM-DD` days, either way round. */
+const daysApart = (one: string, other: string) => Math.abs(Date.parse(one) - Date.parse(other)) / 86_400_000
+
+/** TXN-10, TXN-13: the Transactions on the Account that carry a row's reference, in its direction, within three days, whatever their amounts. */
+async function referenced(write: Writer<Tables>, accountId: string, { reference, direction, date }: Readable['fields'], except: readonly string[]) {
+  const ours = sameReference(reference)
+  if (ours === null) return []
+  return write
+    .selectFrom('transaction')
+    .select('id')
+    .where('account_id', '=', accountId)
+    .where('direction', '=', direction)
+    .where('reference', '=', ours)
+    .where('on_date', '>=', shifted(date, -3))
+    .where('on_date', '<=', shifted(date, 3))
+    .$if(except.length > 0, (query) => query.where('id', 'not in', except))
+    .execute()
+}
+
 /**
- * TXN-10 to TXN-13, TXN-28: a statement's rows on its Account. A row joins the one Transaction with its reference; or, with
- * no reference to settle it, the one provisional Transaction it can be, when no other row of the statement could be that one
- * too; any other match waits in Review as a suspected duplicate; no match is a confirmed Transaction of its own. What a row
- * joins or makes is no candidate for the rows after it, so two equal payments in one statement are two Transactions.
+ * TXN-10 to TXN-13, TXN-28: a statement's rows on its Account. A row joins the one Transaction with its reference, whatever
+ * the amounts: the statement's amount and date win. Without a reference to settle it, a row joins a provisional Transaction
+ * only when they agree on amount and direction, are at most a day apart, and nothing else in the three-day window could be
+ * either: no other Transaction the row, no other row of the statement the Transaction. Anything else that could match waits
+ * in Review as a suspected duplicate; no match is a confirmed Transaction of its own. What a row joins or makes is no
+ * candidate for the rows after it, so two equal payments in one statement are two Transactions.
  */
 async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly Readable[]) {
   const claims = new Map<string, number>()
   for (const row of rows) for (const t of (await candidates(write, account.id, row.fields)).all) claims.set(t.id, (claims.get(t.id) ?? 0) + 1)
   const taken: string[] = []
   const statuses: ('merged' | 'review')[] = []
+  const joined = async (row: Readable, id: string) => {
+    taken.push(id)
+    statuses.push(await join(write, row, account, id))
+  }
   for (const row of rows) {
-    const { all, strong } = await candidates(write, account.id, row.fields, taken)
-    const only = all.length === 1 && all[0]!.status === 'provisional' && claims.get(all[0]!.id) === 1 ? all[0] : undefined
-    const into = strong.length === 1 ? strong[0] : only
-    if (into) {
-      taken.push(into.id)
-      statuses.push(await join(write, row, account, into.id))
-    } else if (all.length > 0) statuses.push(await raise(write, row, 'finance.duplicate', account))
+    const byReference = await referenced(write, account.id, row.fields, taken)
+    if (byReference.length === 1) {
+      await joined(row, byReference[0]!.id)
+      continue
+    }
+    const { all } = await candidates(write, account.id, row.fields, taken)
+    const [only] = all
+    if (byReference.length === 0 && only && all.length === 1 && only.status === 'provisional' && claims.get(only.id) === 1 && daysApart(only.on_date, row.fields.date) <= 1) await joined(row, only.id)
+    else if (byReference.length > 0 || all.length > 0) statuses.push(await raise(write, row, 'finance.duplicate', account))
     else {
       const id = await made(write, row, account)
       taken.push(id)

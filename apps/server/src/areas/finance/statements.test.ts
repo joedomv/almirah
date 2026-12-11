@@ -209,3 +209,35 @@ test('its Owner may place a Private statement on the shared Account anyway, and 
   const seen = (await s.get<{ transactions: { amountMinor: number; status: string }[] }>(`/api/finance/transactions?accountId=${accountId}`, s.asRavi)).transactions
   expect(seen).toContainEqual(expect.objectContaining({ amountMinor: 77_700, status: 'confirmed' }))
 })
+
+test('a statement row with the alert\'s reference confirms it whatever the amounts, and the statement\'s amount wins (TXN-10, TXN-13, review finding 4)', async () => {
+  const s = await start()
+  // The alert: ₹200.00 on 5 December, reference 100000000001; the bank settled ₹205.00 the next day.
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm()
+  await s.uploads(await hdfc(10_000_00, [{ date: '06/12/2026', narration: ['UPI-RAVI EXAMPLE-ravi@madeup-MADE0000000-', 'Value Dt 06/12/2026 Ref 100000000001'], minor: 205_00, out: true }]))
+  const after = await s.transactions(accountId)
+  expect(after).toHaveLength(1)
+  expect(after[0]).toMatchObject({ date: '2026-12-06', amountMinor: 20_500, status: 'confirmed' })
+  expect(after[0]!.captures).toHaveLength(2)
+})
+
+test('a statement row with no reference confirms an alert of the same amount and direction within a day, when nothing else could be either (TXN-10, TXN-13, review finding 3)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm()
+  await s.uploads(await hdfc(10_000_00, [{ date: '06/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true }]))
+  const after = await s.transactions(accountId)
+  expect(after).toHaveLength(1)
+  expect(after[0]).toMatchObject({ date: '2026-12-06', status: 'confirmed' })
+  expect(await s.review()).toEqual([])
+})
+
+test('a statement row with no reference two days from the alert is not merged by itself: it waits in Review (TXN-12, review finding 3)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm()
+  await s.uploads(await hdfc(10_000_00, [{ date: '07/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true }]))
+  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.duplicate'])
+  expect((await s.transactions(accountId)).map((t) => t.status)).toEqual(['provisional'])
+})
