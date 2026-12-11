@@ -222,6 +222,10 @@ _Avoid_: Type, template, format
 One anchored pattern for one sender and one email type, with made-up fixtures in the real wording, that turns a message into a Capture of one kind as it arrives.
 _Avoid_: Template, regex, filter
 
+**Statement**:
+A bank's or card issuer's list of one Account's rows over a period, with its opening and closing balances. It arrives as a Document and is read by its statement rule, one per bank and file format, which tells a withdrawal from a deposit by where the amount sits on the page. Each row becomes a Capture; the closing balance becomes a Balance snapshot.
+_Avoid_: E-statement, passbook, bank export
+
 **Document**:
 A file kept in the Almirah, such as a statement, a CAS or a lab report, with its own Owner and Private flag, and the Captures read from it.
 _Avoid_: Attachment, file, upload

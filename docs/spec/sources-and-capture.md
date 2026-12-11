@@ -140,5 +140,5 @@ PDF passwords have no table: each is a secret owned by its Person (ADR 0007). Hi
 1. **Backfill depth (CAP-8):** is 24 months the right default?
 2. **Fetch interval (CAP-9):** is 5 minutes right, or should Gmail push notifications replace polling later? Each regular fetch searches from a day before the last one; handled mail is left out by its label.
 3. **Kotak:** the owner's inbox had no Kotak transaction alerts, so its rules can only be written once alerts arrive.
-4. **Statements and CAS PDFs:** their parsing is not specified here. It needs its own spec, or a section in *Accounts and Transactions* and *Holdings and net worth*.
+4. **Statements and CAS PDFs:** their parsing is not specified here. It needs its own spec, or a section in *Accounts and Transactions* and *Holdings and net worth*. (Bank and card statements: TXN-25 to TXN-28, built in #48.)
 5. **Gmail search syntax:** the label form `label:almirah-skip` for `Almirah/Skip`, and `from:` matching a whole domain, are how Gmail's web search behaves; Google's API pages do not state either. Check both with a real account.
