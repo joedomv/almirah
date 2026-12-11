@@ -77,6 +77,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/finance/accounts': { body: { name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: null, balanceMinor: 100 } },
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // TXN-39: a value by hand for the open example Account, dated before today.
+  // HLD-17: a cost for the example Holding's units its example Transaction does not explain.
+  'PUT /api/finance/holdings/:id/cost': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/cost`, body: { onDate: '2026-01-01', amountMinor: 1_234_567 } },
   'POST /api/finance/accounts/:id/snapshots': { body: { onDate: '2026-01-02', amountMinor: 12_345 }, ignore: ['id'] },
   // Review finding 13: the open example value, entered by hand, corrected to what it was; a spare one deleted.
   'PATCH /api/finance/accounts/:id/snapshots/:snapshotId': { path: (here: Here) => `/api/finance/accounts/${here.ids.account}/snapshots/${here.ids.balance_snapshot}`, body: { amountMinor: 987_654 } },
@@ -346,7 +348,7 @@ async function world(privateIds?: Record<string, string>) {
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
       if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
       // A Holding is of an Instrument: the one example, which is not family data, so the Private Holding names it too (HLD-2).
-      if (table === 'holding' || table === 'price') {
+      if (table === 'holding' || table === 'price' || table === 'investment_transaction' || table === 'instrument_alias') {
         await add('instrument')
         row.instrument_id = (await db.selectFrom('instrument').select('id').executeTakeFirstOrThrow()).id
       }

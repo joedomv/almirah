@@ -68,7 +68,7 @@ const printed = [
     holdings: [{ id: expect.any(String), name: 'GOVERNMENT OF INDIA SOVEREIGN GOLD BOND 2026 SERIES I', isin: 'IN0020MU0015', units: '10.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 6_123_450, investedMinor: null, currency: 'INR' }],
   },
 ]
-const october = printed.map((group) => ({ ...group, holdings: group.holdings.map((holding) => ({ ...holding, valuedOn: holding.onDate, tag: 'from-statement', statementValueMinor: holding.valueMinor })) }))
+const october = printed.map((group) => ({ ...group, holdings: group.holdings.map((holding) => ({ ...holding, valuedOn: holding.onDate, tag: 'from-statement', statementValueMinor: holding.valueMinor, returns: expect.objectContaining({ gainMinor: null, xirr: null }) as unknown })) }))
 const listed = { currency: 'INR', stale: 0, unvalued: 0 }
 
 test('a depository CAS gives the expected Holdings on the statement\'s date, by asset class: one Account per demat account, one for all the mutual funds (acceptance 1; HLD-1 to HLD-3, HLD-5)', async () => {

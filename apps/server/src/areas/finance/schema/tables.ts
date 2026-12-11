@@ -12,6 +12,9 @@ export type AccountKind = (typeof accountKinds)[number]
 export const identifierTypes = ['account', 'card', 'upi', 'tag', 'demat', 'folio'] as const
 export type IdentifierType = (typeof identifierTypes)[number]
 
+/** HLD-6: units bought or sold for money, moved with none stated, a dividend, or a Member's cost for units held before (HLD-17). */
+export type InvestmentKind = 'buy' | 'sell' | 'in' | 'out' | 'dividend' | 'opening'
+
 export interface FinanceTables {
   // shortcut: the loan fields (TXN-4) are not here yet; they arrive with the ticket that tracks loans.
   account: {
@@ -149,6 +152,29 @@ export interface FinanceTables {
   /** HLD-32: an Account whose stored values are worked out again from `from_date` on. Written by triggers (migration 0033). */
   value_due: { id: string; account_id: string; from_date: string }
   /**
+   * HLD-6, HLD-7: one movement of units, or money, for one Instrument (none for a dividend INDmoney states only as a month's
+   * total) in one Account; the amount as stated, in its currency (null: not stated); a note on anything worked out (HLD-17).
+   */
+  investment_transaction: {
+    id: string
+    account_id: string
+    instrument_id: string | null
+    on_date: string
+    kind: InvestmentKind
+    units: string
+    amount_minor: number | null
+    currency: string
+    folio: string | null
+    description: string
+    note: string | null
+    source: 'statement' | 'email' | 'member'
+    holding_set_id: string | null
+    capture_id: string | null
+    reference: string | null
+  }
+  /** A company's name as a US buy email writes it, tied by a Member to its Instrument (HLD-7). */
+  instrument_alias: { id: string; instrument_id: string; name: string }
+  /**
    * HLD-4: one statement's Holdings in one Account on one day, with the value it states; the Balance snapshot it wrote, the
    * Document it came from, the depository's statement id and the file's hash (#56 review findings 3, 7, 9).
    */
@@ -272,6 +298,10 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // HLD-22, HLD-34: derived from the Account, so seen exactly as it is: a Private Account's values reach nobody else.
   account_value: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 987_654, stale: 0, from_statement: 0, unvalued: 0 } },
   value_due: { inherits: 'account', via: 'account_id', example: { from_date: '2026-01-01' } },
+  // Seen exactly as its Account (spec, Data): a Private Account's Transactions, costs and returns reach nobody else.
+  investment_transaction: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', kind: 'buy', units: '3.141593', amount_minor: 271_829, currency: 'USD', description: 'Made-up purchase', source: 'member' } },
+  // Like the Instruments it names: not family data, no route lists it.
+  instrument_alias: { owner: null, everyMember: true, example: { name: 'Made-up Company Inc' } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

@@ -85,10 +85,19 @@ export function xirr(flows: readonly Flow[]): number | null {
  * Units sold or moved out are taken oldest first. The units held before the first Movement (what is held, less what the
  * Movements add) have no known cost unless a Member's `opening` cost is for exactly that many.
  */
+/** Units held before the first Movement: what is held, less what the Movements add. Below zero, they cannot be squared. */
+const beforeOf = (movements: readonly Movement[], held: string) =>
+  scaled(held) - movements.reduce((sum, m) => sum + (m.kind === 'buy' || m.kind === 'in' ? scaled(m.units) : m.kind === 'sell' || m.kind === 'out' ? -scaled(m.units) : 0n), 0n)
+
+/** The units no Movement explains, as an exact decimal, that a Member may give a cost for; null when there are none. */
+export function unexplained(movements: readonly Movement[], held: string): string | null {
+  const before = beforeOf(movements, held)
+  return before > 0n ? decimal(before) : null
+}
+
 export function returnsOf(movements: readonly Movement[], held: string, valueMinor: number | null, today: string): Returns {
   const sorted = [...movements].sort((a, b) => a.day.localeCompare(b.day))
-  const net = sorted.reduce((sum, m) => sum + (m.kind === 'buy' || m.kind === 'in' ? scaled(m.units) : m.kind === 'sell' || m.kind === 'out' ? -scaled(m.units) : 0n), 0n)
-  const before = scaled(held) - net
+  const before = beforeOf(sorted, held)
   if (before < 0n) return { costMinor: null, unknownUnits: held, gainMinor: null, xirr: null }
   const opening = sorted.find((m) => m.kind === 'opening' && scaled(m.units) === before && m.minor !== null)
 

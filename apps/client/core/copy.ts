@@ -53,6 +53,7 @@ export const NEVER_KEPT: Readonly<Record<string, string>> = {
   '/api/backups/targets': 'Backups: target folders',
   '/api/status': 'Full Members only',
   '/api/finance/prices/feeds': 'Full Members only',
+  '/api/finance/holdings/:id/transactions': "a Holding's Transactions, read when a Member opens them",
   '/api/ask/ai': 'Ask',
   '/api/ask/conversations': 'Ask: conversations stay on the server',
   '/api/finance/accounts/proposed': 'Review: Proposed Accounts are decided online',

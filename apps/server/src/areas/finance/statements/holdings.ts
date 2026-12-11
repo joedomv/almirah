@@ -3,7 +3,8 @@ import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import type { IdentifierType, Tables } from '../schema/tables.ts'
 import { exact } from '../prices/net-worth.ts'
 import { valuer } from '../prices/valuation.ts'
-import { casReaders, readCas, type Cas, type CasHolding } from './cas.ts'
+import { assetClassOf, casReaders, readCas, type Cas, type CasHolding, type CasTransaction } from './cas.ts'
+import { returnsFor } from '../investments.ts'
 import { STATEMENT_CONFLICT, STATEMENT_HOLDER, STATEMENT_PRIVATE, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
 import { masked } from './statement.ts'
 
@@ -19,6 +20,7 @@ interface Planned {
   onDate: string
   valueMinor: number
   holdings: CasHolding[]
+  transactions: CasTransaction[]
 }
 
 /** A depository CAS, as one kind of statement (HLD-5, HLD-8). */
@@ -59,8 +61,8 @@ async function recorded(write: Writer<StatementTables>, cas: Cas, source: Statem
   const planned: Planned[] = []
   for (const account of cas.demat) {
     const accountId = await ownAccount(write, source.ownerId, 'demat', [account.boId])
-    if (!accountId && !account.holdings.length) continue
-    planned.push({ accountId, name: `${account.dp} demat`, institution: account.dp, identifiers: ['demat', [account.boId]], onDate: account.asOf, valueMinor: account.valueMinor, holdings: account.holdings })
+    if (!accountId && !account.holdings.length && !account.transactions.length) continue
+    planned.push({ accountId, name: `${account.dp} demat`, institution: account.dp, identifiers: ['demat', [account.boId]], onDate: account.asOf, valueMinor: account.valueMinor, holdings: account.holdings, transactions: account.transactions })
   }
   const folios = [...new Set(cas.folios?.holdings.map((holding) => holding.folio!) ?? [])]
   // The Person's one mutual fund Account: the one with any of these folios, else the one with any folio at all.
@@ -68,7 +70,7 @@ async function recorded(write: Writer<StatementTables>, cas: Cas, source: Statem
   // A CAS lists every folio of its holder: one with none says that Account holds nothing that day (#56 review finding 8).
   // An Account is made only to hold something.
   if (funds || folios.length) {
-    planned.push({ accountId: funds, name: MUTUAL_FUNDS, institution: null, identifiers: ['folio', folios], onDate: cas.folios?.asOf ?? cas.to, valueMinor: cas.folios?.valueMinor ?? 0, holdings: cas.folios?.holdings ?? [] })
+    planned.push({ accountId: funds, name: MUTUAL_FUNDS, institution: null, identifiers: ['folio', folios], onDate: cas.folios?.asOf ?? cas.to, valueMinor: cas.folios?.valueMinor ?? 0, holdings: cas.folios?.holdings ?? [], transactions: cas.folios?.transactions ?? [] })
   }
 
   for (const { accountId } of planned) {
@@ -134,6 +136,27 @@ async function setOf(write: Writer<Tables>, accountId: string, plan: Planned, so
   for (const holding of plan.holdings) {
     await write.insert('holding', { id: newId(), set_id: setId, instrument_id: await instrumentOf(write, holding), label: masked(holding.name), units: holding.units, folio: holding.folio ?? null, value_minor: holding.valueMinor, invested_minor: holding.investedMinor ?? null })
   }
+  // HLD-6: the statement's own transactions go with its set, and with it if another statement for its day replaces it.
+  for (const transaction of plan.transactions) {
+    const named = plan.holdings.find((holding) => holding.isin === transaction.isin) ?? { isin: transaction.isin, name: transaction.isin, assetClass: assetClassOf(transaction.isin), units: '0', valueMinor: 0 }
+    await write.insert('investment_transaction', {
+      id: newId(),
+      account_id: accountId,
+      instrument_id: await instrumentOf(write, named),
+      on_date: transaction.day,
+      kind: transaction.kind,
+      units: transaction.units,
+      amount_minor: transaction.amountMinor,
+      currency: 'INR',
+      folio: transaction.folio ?? null,
+      description: masked(transaction.description),
+      note: null,
+      source: 'statement',
+      holding_set_id: setId,
+      capture_id: null,
+      reference: null,
+    })
+  }
 }
 
 /**
@@ -183,16 +206,17 @@ export async function holdingsOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
         .innerJoin('holding_set', 'holding_set.id', 'holding.set_id')
         .innerJoin('account', 'account.id', 'holding_set.account_id')
         .innerJoin('instrument', 'instrument.id', 'holding.instrument_id')
-        .select(['holding.id', 'holding.label', 'instrument.name as public_name', 'instrument.named_from', 'instrument.isin', 'instrument.asset_class', 'instrument.currency', 'holding.units', 'holding.folio', 'account.name as account', 'holding_set.on_date', 'holding.value_minor', 'holding.invested_minor'])
+        .select(['holding.id', 'holding_set.account_id', 'holding.instrument_id', 'holding.label', 'instrument.name as public_name', 'instrument.named_from', 'instrument.isin', 'instrument.asset_class', 'instrument.currency', 'holding.units', 'holding.folio', 'account.name as account', 'holding_set.on_date', 'holding.value_minor', 'holding.invested_minor'])
         .where('holding.set_id', 'in', newest.map((set) => set.id))
         .execute()
     : []
+  const returns = await returnsFor(scoped, rows, values, day, home)
   const groups = CLASSES.map((assetClass) => {
     const holdings = rows
       .filter((row) => row.asset_class === assetClass)
       .map((row) => ({ row, name: row.named_from ? row.public_name : row.label, ...values.get(row.id)! }))
       .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.row.account.localeCompare(b.row.account) || (a.row.folio ?? '').localeCompare(b.row.folio ?? ''))
-      .map(({ row, name, valueMinor, valuedOn, tag }) => ({ id: row.id, name, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor, valuedOn, tag, statementValueMinor: row.value_minor, investedMinor: row.invested_minor, currency: row.currency }))
+      .map(({ row, name, valueMinor, valuedOn, tag }) => ({ id: row.id, name, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor, valuedOn, tag, statementValueMinor: row.value_minor, investedMinor: row.invested_minor, currency: row.currency, returns: returns.get(row.id)! }))
     return { assetClass, valueMinor: exact(holdings.reduce((sum, holding) => sum + BigInt(holding.valueMinor ?? 0), 0n)), holdings }
   }).filter((group) => group.holdings.length > 0)
   const tagged = (tag: string) => groups.reduce((sum, group) => sum + group.holdings.filter((holding) => holding.tag === tag).length, 0)
