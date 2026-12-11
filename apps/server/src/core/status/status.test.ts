@@ -21,6 +21,7 @@ type Status = {
   freeBytes: number
   targets: { name: string; lastSnapshotAt: number | null; lastCopyAt: number | null }[]
   connections: { name: string; address: string; status: string }[]
+  indmoney: { status: string; checkedAt: number | null } | null
   failedJobs: { job: string; reason: string; tries: number }[]
   latestPrices: string | null
 }
@@ -252,4 +253,20 @@ test('Status gives each target and connection its id and the target its folder, 
   }
   const backups: { timeZone: string } = await (await s.app.request('/api/backups/targets', s.signedIn())).json()
   expect(backups.timeZone).toBe('Asia/Kolkata')
+})
+
+test("a Member's INDmoney check failing, and their INDmoney connection, show to that Member alone: not to a Guardian or anyone else (HLD-23, OPS-35)", async () => {
+  const s = await startSignedIn()
+  const ravi = await s.join()
+  const kavi = await personOf(s, (await s.join('Kavi Example', 'kavi@example.test', 'full'))())
+  const asha = await personOf(s)
+  await s.db.insertInto('guardian').values({ id: newId(), person_id: asha, guardian_id: await personOf(s, ravi()) }).execute()
+  await s.db.insertInto('job').values([failedJob('indmoney-check', { personId: asha }), failedJob('indmoney-check', { personId: kavi })]).execute()
+  await s.db.insertInto('indmoney_connection').values({ id: newId(), person_id: asha, status: 'connected', connected_at: 0, checked_at: null, rejected_at: null }).execute()
+  const mine = await statusOf(s)
+  expect(mine.failedJobs).toEqual([{ job: 'Checking your holdings against INDmoney', reason: 'It failed on each of its 5 tries.', tries: 5 }])
+  expect(mine.indmoney).toMatchObject({ status: 'connected' })
+  const ravis = await statusOf(s, ravi())
+  expect(ravis.failedJobs).toEqual([])
+  expect(ravis.indmoney).toBeNull()
 })

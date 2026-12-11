@@ -8,14 +8,15 @@ import type { Jobs } from '../jobs/jobs.ts'
 import type { Backups } from '../backups/backups.ts'
 import type { Scoped } from '../visibility/visibility.ts'
 
-type StatusTables = Pick<Database, 'gmail_connection' | 'person' | 'backup_target'>
+type StatusTables = Pick<Database, 'gmail_connection' | 'person' | 'backup_target' | 'indmoney_connection'>
 
 /**
  * Each job by what it does, in words a Member reads (OPS-35), and whose work it is: the Almirah's, shown to every Full Member,
  * or one Member's (its payload's `personId`), shown only to those who see that Member's Private records. A job not listed
  * here is never shown; a test fails for any defined job missing from it.
  */
-const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' }>([
+// `self`: shown only to the Member it ran for, not their Guardians: work on a record held for them alone (INDmoney, spec Data).
+const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' | 'self' }>([
   ['gmail-fetch-all', { words: 'Checking every Gmail inbox for new mail', of: 'almirah' }],
   ['gmail-fetch', { words: 'Fetching mail from Gmail', of: 'member' }],
   ['hourly-mail', { words: 'Reading mail no rule read', of: 'almirah' }],
@@ -31,8 +32,10 @@ const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' }>([
   ['statements', { words: 'Reading statements from Documents', of: 'almirah' }],
   ['account-values', { words: 'Working out what each Account was worth each day', of: 'almirah' }],
   ['market-prices', { words: 'Fetching the day\'s prices and exchange rates', of: 'almirah' }],
+  ['indmoney-check-all', { words: 'Starting the daily INDmoney checks', of: 'almirah' }],
+  ['indmoney-check', { words: 'Checking your holdings against INDmoney', of: 'self' }],
 ])
-const named = (of: 'almirah' | 'member') => [...JOBS].filter(([, job]) => job.of === of).map(([name]) => name)
+const named = (of: 'almirah' | 'member' | 'self') => [...JOBS].filter(([, job]) => job.of === of).map(([name]) => name)
 
 const DAY = 24 * 60 * 60_000
 /** Where OPS-30 looks for a newer release: the repo's latest published one. */
@@ -144,7 +147,7 @@ export function statusRoutes({
 }) {
   return new Hono<SignedIn<StatusTables>>().get('/', core.signedIn<StatusTables>('full'), async (c) => {
     const { viewer } = c.var
-    const failures = await jobs.recentFailures({ almirah: named('almirah'), member: named('member'), personIds: [viewer.personId, ...viewer.guardianOf] })
+    const failures = await jobs.recentFailures({ almirah: named('almirah'), member: named('member'), personIds: [viewer.personId, ...viewer.guardianOf], self: { names: named('self'), personId: viewer.personId } })
     const failedJobs = failures.map((job) => ({
       job: JOBS.get(job.name)!.words,
       reason: job.stopped ? 'The server stopped during its last try.' : `It failed on each of its ${job.attempts} tries.`,
@@ -169,7 +172,10 @@ export function statusRoutes({
       .select(['gmail_connection.id', 'person.name', 'gmail_connection.address', 'gmail_connection.status'])
       .orderBy('person.name')
       .execute()
+    // The Viewer's own INDmoney connection only: held for them, so no other Member's is ever read (HLD-23).
+    const own = await c.var.scoped.selectFrom('indmoney_connection').select(['id', 'status', 'checked_at']).where('person_id', '=', viewer.personId).executeTakeFirst()
+    const indmoney = own ? { id: own.id, status: own.status, checkedAt: own.checked_at } : null
     const disk = await statfs(dataDir)
-    return c.json({ version, demo: (await demo()) ? DEMO_LINE : null, ...(await release(version)), freeBytes: disk.bavail * disk.bsize, timeZone, jobsRunning: jobs.alive(), targets, connections, failedJobs, latestPrices: await latestPrices(c.var.scoped) }, 200)
+    return c.json({ version, demo: (await demo()) ? DEMO_LINE : null, ...(await release(version)), freeBytes: disk.bavail * disk.bsize, timeZone, jobsRunning: jobs.alive(), targets, connections, indmoney, failedJobs, latestPrices: await latestPrices(c.var.scoped) }, 200)
   })
 }

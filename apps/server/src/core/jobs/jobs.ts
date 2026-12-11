@@ -32,7 +32,7 @@ export interface Jobs {
    * For Status (OPS-32, OPS-35): the newest `limit` failures of the jobs named in `almirah`, and of those in `member` whose
    * payload's `personId` is one of `personIds`. Never the kept error: only whether the server stopped during the last try.
    */
-  recentFailures(shown: { almirah: string[]; member: string[]; personIds: readonly string[] }, limit?: number): Promise<{ name: string; attempts: number; stopped: boolean }[]>
+  recentFailures(shown: { almirah: string[]; member: string[]; personIds: readonly string[]; self?: { names: string[]; personId: string } }, limit?: number): Promise<{ name: string; attempts: number; stopped: boolean }[]>
   /** The payloads of one Person's jobs of `name` still waiting or running, such as their history still loading (APP-30). No other Person's is read. */
   queuedFor(name: string, personId: string): Promise<unknown[]>
   /** The names of the jobs defined so far. */
@@ -195,12 +195,18 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
     },
     tick,
     failed: () => db.selectFrom('job').select(['name', 'attempts', 'error']).where('status', '=', 'failed').orderBy('id').execute(),
-    async recentFailures({ almirah, member, personIds }, limit = 20) {
+    async recentFailures({ almirah, member, personIds, self = { names: [], personId: '' } }, limit = 20) {
       const rows = await db
         .selectFrom('job')
         .select(['name', 'attempts', sql<number>`error is ${STOPPED}`.as('stopped')])
         .where('status', '=', 'failed')
-        .where((eb) => eb.or([eb('name', 'in', almirah), eb.and([eb('name', 'in', member), eb(sql<string>`json_extract(payload, '$.personId')`, 'in', personIds)])]))
+        .where((eb) =>
+          eb.or([
+            eb('name', 'in', almirah),
+            eb.and([eb('name', 'in', member), eb(sql<string>`json_extract(payload, '$.personId')`, 'in', personIds)]),
+            eb.and([eb('name', 'in', self.names), eb(sql<string>`json_extract(payload, '$.personId')`, '=', self.personId)]),
+          ]),
+        )
         .orderBy('id', 'desc')
         .limit(limit)
         .execute()

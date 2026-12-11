@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { viewerOf } from './core/people/viewer.ts'
 import { hdfcSavings, madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
 import { indmoneyUsBuy } from './areas/finance/parsers/indmoney-us-buy.ts'
-import { cdslCasPages, createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
+import { cdslCasPages, connectIndmoney, createFakeGoogle, createFakeIndmoney, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
 // one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
@@ -61,7 +61,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; usAccount: string | undefined }
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; usAccount: string | undefined; crossCheck: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -120,6 +120,13 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'POST /api/sources/gmail/confirm': { body: {} },
   'DELETE /api/sources/gmail/pending': { body: {} },
   'DELETE /api/sources/gmail': { body: {} },
+  // HLD-23: each Member's own INDmoney; Asha has an account waiting for her confirm, as with Gmail.
+  'POST /api/sources/indmoney/connect': { body: {}, ignore: ['url'] },
+  'POST /api/sources/indmoney/confirm': { body: {} },
+  'DELETE /api/sources/indmoney/pending': { body: {} },
+  'DELETE /api/sources/indmoney': { body: {} },
+  // HLD-28: Asha's own finding, a fund INDmoney lists that she holds nowhere in the Almirah.
+  'POST /api/finance/cross-checks/:id': { path: (here: Here) => `/api/finance/cross-checks/${here.crossCheck}`, body: { targetId: null } },
   'POST /api/sources/senders': { body: { address: 'made-up-shop.example', area: 'finance' } },
   // The one disclosure decided on (CAP-23, review finding 4): how many of a Tracked sender's subjects other Full Members'
   // inboxes had, as a count. The subjects themselves are compared: Ravi is shown only his own inbox's.
@@ -190,6 +197,7 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 /** One server, set up with Asha and Ravi and a public example record in every table that has one. */
 async function world(privateIds?: Record<string, string>) {
   const google = createFakeGoogle()
+  const indmoney = createFakeIndmoney()
   // Ask's model, the same on both servers: it sums the year by Account, listing the rows, asks net worth on a stored day and
   // today, and the Holdings; then each other tool (ASK-5); then answers with no number (HLD-29).
   const asker = fakeAsker(({ step }) =>
@@ -214,7 +222,7 @@ async function world(privateIds?: Record<string, string>) {
           }
         : { text: 'Made-up answer: the results show it.' },
   )
-  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'), undefined, undefined, google.fetch, { asker: asker.provider })
+  const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'), undefined, undefined, google.fetch, { asker: asker.provider }, undefined, indmoney.fetch)
   await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   const asRavi = await s.join()
   await s.join('Meera Example', 'meera@example.test')
@@ -235,6 +243,13 @@ async function world(privateIds?: Record<string, string>) {
   await s.app.request('/api/sources/senders', s.signedIn(json({ address: 'transactions.indmoney.com', area: 'finance' })))
   await consentAs('asha@example.test')
   await s.app.request('/api/sources/gmail/confirm', s.signedIn({ method: 'POST' }))
+  // Asha's INDmoney, on both servers, lists a fund she holds nowhere in the Almirah: a finding and a Review item held for her
+  // alone. On the second, a second one: a count, badge or Status line that reached anyone else would differ (HLD-24, HLD-28).
+  indmoney.hold('asha', 'MF', [
+    { investment_code: 4101, investment: 'Made-up Unheld Fund', asset_type: 'MF', total_units: 12.5, market_value: 1_234.5 },
+    ...(privateIds ? [{ investment_code: 4102, investment: 'Made-up Private Fund', asset_type: 'MF', total_units: 3, market_value: 345.67 }] : []),
+  ])
+  await connectIndmoney(s.app, indmoney, s.signedIn, 'asha')
   const alert = hdfcUpiDebit.fixtures[0]!
   // On both servers, a US buy in Asha's inbox: her Private US stocks Account, and her question which ticker it is (HLD-7).
   const buy = indmoneyUsBuy.fixtures[0]!
@@ -339,6 +354,10 @@ async function world(privateIds?: Record<string, string>) {
   }
   // And another account Asha agreed to on Google, waiting for her to confirm it (CAP-1).
   await consentAs('asha-other@example.test')
+  // And an INDmoney sign-in of hers waiting for her confirm (HLD-23).
+  const started: { url: string } = await (await s.app.request('/api/sources/indmoney/connect', s.signedIn({ method: 'POST' }))).json()
+  const signedIn = indmoney.consent('asha', started.url)
+  await s.app.request(`/api/sources/indmoney/callback?${new URLSearchParams(signedIn)}`)
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId
@@ -383,6 +402,8 @@ async function world(privateIds?: Record<string, string>) {
       if (table === 'member_ai' && !isPrivate) row.person_id = meera
       // A card is held for its Member alone, like a conversation: the open one is Ravi's (APP-25).
       if (table === 'onboarding' && !isPrivate) row.person_id = ravi.personId
+      // An INDmoney connection and its findings are held for their Member alone: the open ones are Ravi's (spec, Data).
+      if ((table === 'indmoney_connection' || table === 'cross_check') && !isPrivate) row.person_id = ravi.personId
       // A pin is held for its Member alone: Ravi's on the open Document, Asha's on her Private one (APP-21).
       if (table === 'pinned_document') row.person_id = isPrivate ? asha.personId : ravi.personId
       // A say that statements go on an Account by themselves is held for its Person alone (TXN-25), as a pin is.
@@ -502,7 +523,8 @@ async function world(privateIds?: Record<string, string>) {
   const unread = items.find((item) => item.kind === 'finance.statement-unread' && item.person_id === asha.personId)?.id
   const usTicker = items.find((item) => item.kind === 'finance.us-ticker' && item.person_id === asha.personId)?.id
   const usAccount = (await db.selectFrom('account').select('id').where('name', '=', 'INDmoney US stocks').executeTakeFirst())?.id
-  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { always, asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread, usTicker, usAccount }, apart, clinic, bills, neighbour }
+  const crossCheck = (await db.selectFrom('cross_check').select('id').where('person_id', '=', asha.personId).where('code', '=', '4101').executeTakeFirst())?.id
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { always, asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread, usTicker, usAccount, crossCheck }, apart, clinic, bills, neighbour }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
