@@ -1,3 +1,4 @@
+import { normalised } from '../../core/sources/hourly.ts'
 import { expect, test } from 'vitest'
 import type { Placed } from '../../core/core.ts'
 import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
@@ -346,4 +347,24 @@ test('a gap across days no statement covers says so, and clears when the stateme
   expect(await s.get(`/api/finance/review/${gap!.id}`)).toMatchObject({ kind: 'finance.balance-gap', statement: { gapMinor: 50_000, uncovered: { from: '2026-10-01', to: '2026-10-31' } } })
   await s.uploads(await hdfc(9_000_00, [{ date: '15/10/2026', narration: ['MADE-UP REFUND'], minor: 500_00, out: false }], '01/10/2026', '31/10/2026'), s.signedIn, 'october.pdf')
   expect(await s.review()).toEqual([])
+})
+
+test('a statement email is set aside by rule even when a model had said to read its subject before; a Member\'s own say still wins (CAP-21, review finding 13)', async () => {
+  const model = fakeModel({ verdict: 'read', extraction: {} })
+  const s = await start({ model })
+  const subject = 'ICICI Bank Statement from October 01, 2026 to October 31, 2026 for XXXXXXXX4321'
+  await (s.db as any).insertInto('subject_verdict').values({ id: 'made-up-verdict', sender: 'estatement@icici.bank.in', subject: normalised(subject, []), verdict: 'read', decided_by: 'model' }).execute()
+  s.google.deliver('asha@example.test', { from: 'estatement@icici.bank.in', subject, text: 'Dear Customer, your account statement is attached. Made-up covering note.', date: s.clock.now - 60_000 })
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  await s.hourly()
+  expect(model.prompts).toEqual([])
+  expect(await s.db.selectFrom('capture').select('status').where('kind', '=', 'unmatched').execute()).toEqual([{ status: 'ignored' }])
+  // Had a Member said "read", it would be read: the rule never overrides them.
+  await (s.db as any).updateTable('subject_verdict').set({ verdict: 'read', decided_by: 'member' }).where('id', '=', 'made-up-verdict').execute()
+  s.google.deliver('asha@example.test', { from: 'estatement@icici.bank.in', subject, text: 'Dear Customer, another made-up covering note.', date: s.clock.now - 60_000 })
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  await s.hourly()
+  expect(model.prompts.length).toBeGreaterThan(0)
 })

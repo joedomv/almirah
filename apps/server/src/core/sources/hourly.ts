@@ -167,7 +167,7 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
    */
   const circleOf = (member: { personId: string; role: string }) => (member.role === 'full' ? '' : member.personId)
   const verdictIn = (sender: string, subject: string, circle: string) =>
-    internal.selectFrom('subject_verdict').select(['id', 'verdict', 'limited_to']).where('sender', '=', sender).where('subject', '=', subject).where('limited_to', '=', circle).executeTakeFirst()
+    internal.selectFrom('subject_verdict').select(['id', 'verdict', 'limited_to', 'decided_by']).where('sender', '=', sender).where('subject', '=', subject).where('limited_to', '=', circle).executeTakeFirst()
   const verdictOf = async (sender: string, subject: string, member: { personId: string; role: string }) =>
     (await verdictIn(sender, subject, '')) ?? (member.role === 'full' ? undefined : await verdictIn(sender, subject, member.personId))
   const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'rule' | 'keyword' | 'model', member: { personId: string; role: string }) => {
@@ -208,8 +208,12 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     const included = capture.included === 1
     if (run.unclear.has(`${sender}\n${subject}`)) return
     let verdict = await verdictOf(sender, subject, member)
-    // Mail an Area says holds nothing to read, such as a statement's covering note, is set aside by rule.
-    if (!verdict && setAside().some((known) => known.from === sender && known.subject === subject)) verdict = await remember(sender, subject, 'ignore', 'rule', member)
+    // Mail an Area says holds nothing to read, such as a statement's covering note, is set aside by rule, ahead of what the
+    // keyword check or a model said before; only a Member's say, and the Include label, stand above it (review of #48 finding 13).
+    if (setAside().some((known) => known.from === sender && known.subject === subject) && (!verdict || verdict.decided_by === 'keyword' || verdict.decided_by === 'model')) {
+      if (verdict) await db.updateTable('subject_verdict').set({ verdict: 'ignore', decided_by: 'rule' }).where('id', '=', verdict.id).execute()
+      verdict = verdict ? { ...verdict, verdict: 'ignore', decided_by: 'rule' } : await remember(sender, subject, 'ignore', 'rule', member)
+    }
     if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword', member)
     if (!verdict) {
       // Step 3: From and Subject only, the subject as the table keys it (masked, no digits or names).
