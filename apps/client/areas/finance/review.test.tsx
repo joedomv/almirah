@@ -220,10 +220,9 @@ test('a credit that may be a refund: the Member picks the purchase it refunds, o
   expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":null}'])
 })
 
-test('a statement whose balance does not add up says which Account, what the statement and the Transactions make it, and the gap; one that could not be loaded says why (TXN-24, TXN-27)', async () => {
+test('a statement whose balance does not add up says which Account, what the statement and the Transactions make it, and the gap; only dismissed (TXN-24)', async () => {
   const statementViews: Record<string, object> = {
     g1: { id: 'g1', kind: 'finance.balance-gap', fields: null, document: { name: 'december.pdf' }, reason: null, statement: { accountId: 'a1', accountName: 'Made-up savings', from: '2026-12-01', to: '2026-12-31', closingMinor: 875_000, expectedMinor: 850_000, gapMinor: 25_000, currency: 'INR' }, accounts: [], cycles: [], candidates: [] },
-    u1: { id: 'u1', kind: 'finance.statement-unreadable', fields: null, document: { name: 'unknown-bank.pdf' }, reason: "No rule reads this statement's format yet.", statement: null, accounts: [], cycles: [], candidates: [] },
   }
   fakeFetch(async (input: RequestInfo | URL) => Response.json(statementViews[String(input instanceof Request ? input.url : input).split('/').pop() ?? '']))
   show(<FinanceReview item={{ id: 'g1', kind: 'finance.balance-gap' }} onDecided={() => {}} />)
@@ -231,31 +230,6 @@ test('a statement whose balance does not add up says which Account, what the sta
   expect(screen.getByText("Made-up savings: the balance doesn't add up. Its statement to 2026-12-31 closes at INR 8,750.00; the last statement and the Transactions since make it INR 8,500.00, a gap of INR 250.00.")).toBeTruthy()
   // Only dismissed: nothing to choose.
   expect(screen.queryByRole('radiogroup')).toBeNull()
-  cleanup()
-  show(<FinanceReview item={{ id: 'u1', kind: 'finance.statement-unreadable' }} onDecided={() => {}} />)
-  await settled()
-  expect(screen.getByText("unknown-bank.pdf could not be loaded as a statement: No rule reads this statement's format yet. It is kept in Documents.")).toBeTruthy()
-})
-
-test('a Private statement held for its Owner says the Account is shared and offers to place it there or leave it unread (TXN-25)', async () => {
-  const sent: string[] = []
-  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
-    if (request.method === 'POST') {
-      sent.push(await request.text())
-      return Response.json({ status: 'merged' })
-    }
-    return Response.json({ id: 's1', kind: 'finance.statement-shared', fields: null, document: { name: 'december.pdf' }, reason: null, statement: { accountId: 'a1', accountName: 'Made-up family savings', from: '2026-12-01', to: '2026-12-31' }, accounts: [], cycles: [], candidates: [] })
-  })
-  const decided = vi.fn()
-  show(<FinanceReview item={{ id: 's1', kind: 'finance.statement-shared' }} onDecided={decided} />)
-  await settled()
-  expect(screen.getByText('december.pdf is Private, and Made-up family savings, the Account it is for (2026-12-01 to 2026-12-31), is seen by others. Placing it there shows its rows to everyone who sees that Account.')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Leave it unread' }))
-  await settled()
-  expect(sent).toEqual(['{"place":false}'])
-  expect(decided).toHaveBeenCalled()
-  expect(screen.getByRole('button', { name: 'Place it on Made-up family savings' })).toBeTruthy()
 })
 
 test('a balance gap across days no statement covers says the gap may lie there (TXN-24)', async () => {
@@ -263,4 +237,59 @@ test('a balance gap across days no statement covers says the gap may lie there (
   show(<FinanceReview item={{ id: 'g2', kind: 'finance.balance-gap' }} onDecided={() => {}} />)
   await settled()
   expect(screen.getByText(/No statement covers 2026-10-01 to 2026-10-31, so the gap may lie there\.$/)).toBeTruthy()
+})
+
+test('a statement no reader could read says so in words, with the reader’s own words naming the page and the check, and points to Documents (HLD-10, #48 review finding 10)', async () => {
+  const asked: string[] = []
+  fakeFetch(async (input: RequestInfo | URL) => {
+    asked.push(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test').pathname)
+    return Response.json({ id: 'r9', kind: 'finance.statement-unread', fields: null, document: { name: 'december.pdf' }, reason: 'Page 2: the printed debit total does not match the rows read.', account: null, accounts: [], cycles: [], candidates: [] })
+  })
+  render(<FinanceReview item={{ id: 'r9', kind: 'finance.statement-unread' }} onDecided={() => {}} />)
+  await settled()
+  expect(screen.getByText('A statement of yours could not be read, so nothing was taken from it. It is kept in Documents.')).toBeTruthy()
+  expect(screen.getByText('Page 2: the printed debit total does not match the rows read.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Open Documents' }).getAttribute('href')).toBe('/manage/documents')
+  expect(asked).toEqual(['/api/finance/review/r9'])
+})
+
+test('a Private statement for a shared Account names it and offers to place just this statement, or always for that Account, saying what always means (TXN-25)', async () => {
+  const sent: string[] = []
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    if (request.method === 'GET') return Response.json({ id: 'p1', kind: 'finance.statement-private', fields: null, document: { name: 'december.pdf' }, reason: null, account: { id: 'a1', name: 'Made-up family savings' }, always: 'Your Private HDFC Bank savings statements for this Account go on it by themselves, and everyone who sees it sees their rows.', accounts: [], cycles: [], candidates: [] })
+    sent.push(await request.text())
+    return Response.json({ outcome: 'merged' })
+  })
+  const decided = vi.fn()
+  render(<FinanceReview item={{ id: 'p1', kind: 'finance.statement-private' }} onDecided={decided} />)
+  await settled()
+  expect(screen.getByText('It is for Made-up family savings. Always: Your Private HDFC Bank savings statements for this Account go on it by themselves, and everyone who sees it sees their rows. You can turn this off on the Account.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Always for Made-up family savings' }))
+  await settled()
+  expect(sent).toEqual(['{"choice":"place","always":true}'])
+  expect(decided).toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Just this statement' })).toBeTruthy()
+})
+
+test.each([
+  ['finance.statement-unread', 'Read it again', 'retry'],
+  ['finance.statement-private', 'Place it on the shared Accounts', 'place'],
+  ['finance.statement-holder', 'It is mine: read it', 'place'],
+  ['finance.statement-conflict', 'Use this statement for that day', 'place'],
+])('a statement waiting as %s says why in words and offers one choice, sent as it is (#56 review findings 1, 3, 7, 11)', async (kind, label, choice) => {
+  const sent: string[] = []
+  fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
+    if (request.method === 'GET') return Response.json({ error: 'made-up' }, { status: 500 })
+    sent.push(`${request.method} ${new URL(request.url).pathname} ${await request.text()}`)
+    return Response.json({ outcome: 'merged' })
+  })
+  const decided = vi.fn()
+  render(<FinanceReview item={{ id: 'r9', kind }} onDecided={decided} />)
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  await settled()
+  expect(sent).toEqual([`POST /api/finance/statements/review/r9 {"choice":"${choice}","always":false}`])
+  expect(decided).toHaveBeenCalled()
 })

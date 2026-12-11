@@ -43,6 +43,7 @@ test('a Member adds an Account by hand, with a kind, an Owner and a balance (TXN
       // APP-32: added by hand, it has no alert email and no warning.
       lastAlertOn: null,
       alertsMissing: false,
+      statementsAlways: [],
     },
   ])
   expect(body.asVisibleToYou).toBe(false)

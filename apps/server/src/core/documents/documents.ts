@@ -12,7 +12,7 @@ import { newId } from '../db/id.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Scoped, Viewer, Visibility, Writer } from '../visibility/visibility.ts'
-import { createPdfWork, type PdfWork, type Word } from './pdf.ts'
+import { createPdfWork, type PdfWork, type TextItem } from './pdf.ts'
 
 /** The largest file kept, uploaded or attached (CAP-29). */
 export const MAX_FILE = 25 * 1024 * 1024
@@ -66,8 +66,8 @@ export interface DocumentFile {
   bytes: Buffer
   state: State
   text?: string
-  /** An open PDF's words with where they sit on each page, when asked for (TXN-26). */
-  pages?: Word[][]
+  /** An open PDF's text page by page, each piece where it stands, for readers of statements' tables (HLD-8); absent past the child's limit. */
+  pages?: TextItem[][]
 }
 
 /** A file that is not kept, and why, in words fit to show, with the status to answer. */
@@ -167,12 +167,12 @@ export function createDocuments({ dir, secrets, pdfs = createPdfWork(), recover 
      * reader the visibility layer issued, so undefined for one its Viewer cannot see. A PDF's text is read in a child
      * process, opened with its Owner's stored passwords, which stay in this module.
      */
-    async read(read: Pick<Writer<DocumentTables>, 'selectFrom'>, id: string, { layout = false } = {}): Promise<DocumentFile | undefined> {
+    async read(read: Pick<Writer<DocumentTables>, 'selectFrom'>, id: string): Promise<DocumentFile | undefined> {
       const document = await read.selectFrom('document').select(['hash', 'type', 'owner_id']).where('id', '=', id).executeTakeFirst()
       if (!document) return undefined
       const bytes = await fileOf(document.hash)
       if (document.type !== 'application/pdf') return { type: document.type, bytes, state: 'open' }
-      const opened = await pdfs.open(bytes, document.owner_id ? await passwordsOf(document.owner_id) : [], { text: true, layout })
+      const opened = await pdfs.open(bytes, document.owner_id ? await passwordsOf(document.owner_id) : [], { text: true })
       return opened.state === 'open' ? { type: document.type, bytes, state: 'open', text: opened.text ?? '', ...(opened.pages && { pages: opened.pages }) } : { type: document.type, bytes, state: opened.state }
     },
 

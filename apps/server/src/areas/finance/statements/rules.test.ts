@@ -3,16 +3,16 @@ import { createPdfWork } from '../../../core/documents/pdf.ts'
 import { madeUpPdf } from '../../../core/documents/made-up-pdf.ts'
 import type { Placed } from '../../../core/core.ts'
 import { statementRules } from './index.ts'
-import { textOf } from './layout.ts'
+import { rowsOf, textOf, wordsOf, type Word } from './layout.ts'
 import { addsUp, ruleFor } from './statement.ts'
 
 const pdfs = createPdfWork()
 
 /** A made-up statement as the server reads it: drawn into a PDF, then read back in the PDF child with its layout. */
 async function pagesOf(pages: Placed[][]) {
-  const opened = await pdfs.open(await madeUpPdf(pages), [], { text: true, layout: true })
+  const opened = await pdfs.open(await madeUpPdf(pages), [], { text: true })
   if (opened.state !== 'open' || !opened.pages) throw new Error('The made-up statement did not open.')
-  return opened.pages
+  return wordsOf(opened.pages)
 }
 
 test('every statement rule has a made-up fixture and a finance.statement kind (TXN-26)', () => {
@@ -61,4 +61,19 @@ test('a dated line on a page the rule did not read as a table refuses the statem
   // A third page with no header, holding a row-shaped line: an equal debit and credit there would leave the balances adding up.
   const stray: Placed[] = [{ x: 52, y: 515, text: '29/11/2026' }, { x: 111, y: 515, text: 'MADE-UP LOST ROW' }, { right: 358, y: 515, text: '10.00' }, { right: 443, y: 515, text: '0.00' }, { right: 561, y: 515, text: '1.00' }]
   expect(rule.read(await pagesOf([...pages, stray]))).toBe('Page 3: a dated line was not read as a row.')
+})
+
+test('a statement of 20,000 rows is laid out in one pass, well within a second (review finding 11)', () => {
+  const page: Word[] = [
+    { x: 55, right: 89, y: 100_000, text: 'Txn Date' },
+    { x: 296, right: 343, y: 100_000, text: 'Withdrawals' },
+    { x: 386, right: 420, y: 100_000, text: 'Deposits' },
+  ]
+  for (let i = 1; i <= 20_000; i++) {
+    const y = 100_000 - i * 4
+    page.push({ x: 52, right: 92, y, text: '05/12/2026' }, { x: 333, right: 358, y, text: '1.00' }, { x: 111, right: 200, y: y - 2, text: 'MADE-UP' })
+  }
+  const started = performance.now()
+  for (const align of ['top', 'middle'] as const) expect(rowsOf([page], { header: ['Txn Date', 'Withdrawals', 'Deposits'], money: ['Withdrawals', 'Deposits'], date: /^\d{2}\/\d{2}\/\d{4}$/, align }).rows).toHaveLength(20_000)
+  expect(performance.now() - started).toBeLessThan(1_000)
 })

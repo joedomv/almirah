@@ -648,7 +648,8 @@ test("a fetched message's attachments are kept as Documents, owned by the inbox'
     { name: 'locked.pdf', owner_id: asha, private: 1, state: 'locked', source: 'gmail' },
     { name: 'statement.pdf', owner_id: asha, private: 1, state: 'open', source: 'gmail' },
   ])
-  // The message itself is a Capture as before, beside one for each Document.
+  // The message itself is a Capture as before, beside one for each Document. No statement reader knows the open one, so it
+  // is left as it was, for a reader added later (HLD-10).
   expect((await s.captures()).map((c) => [c.kind, c.status]).sort()).toEqual([['document', 'new'], ['document', 'review'], ['unmatched', 'new']])
 })
 

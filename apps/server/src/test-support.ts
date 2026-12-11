@@ -95,14 +95,17 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
 }
 
 /** A one-page PDF with made-up text, locked when asked (CAP-31). */
-export { madeUpPdf } from './core/documents/made-up-pdf.ts'
 export { madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
+export { inflatingPdf, madeUpPdf, type Cipher } from './core/documents/made-up-pdf.ts'
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
 export { createFakeGoogle }
 
 /** A parsing rule with its made-up fixtures, for tests that deliver a real wording as mail (CAP-20). */
 export { hdfcUpiDebit, iciciCardPayment }
+
+/** A made-up CDSL CAS, page by page, for `madeUpPdf` (HLD-8). */
+export { cdslCasPages } from './areas/finance/statements/cdsl-cas.fixture.ts'
 
 /** A JSON request's init, for `app.request`. */
 export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

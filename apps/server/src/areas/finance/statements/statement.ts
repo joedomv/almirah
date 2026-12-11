@@ -1,7 +1,7 @@
-import type { Placed, Word } from '../../../core/core.ts'
+import type { Placed } from '../../../core/core.ts'
 import type { Identifier } from '../parsers/alert.ts'
 import type { AccountKind } from '../schema/tables.ts'
-import { textOf } from './layout.ts'
+import { textOf, type Word } from './layout.ts'
 
 /** A row of a statement as a rule reads it: what becomes one Capture (TXN-25). */
 export interface StatementRow {
@@ -50,13 +50,6 @@ export const ruleFor = (rules: readonly StatementRule[], pages: Word[][]) => {
   const text = textOf(pages)
   return rules.find((rule) => rule.recognise.every((pattern) => pattern.test(text)))
 }
-
-/**
- * Whether a Document no rule recognised still reads like a bank or card statement, so that it is said to be unreadable
- * (TXN-27) rather than passed over as some other kind of Document.
- * shortcut: words only; once Areas read other Documents (CAS, #56), ask each Area whether it claims one instead.
- */
-export const looksLikeStatement = (text: string) => /\bstatement\b/i.test(text) && /\b(savings account|current account|credit card|account statement|statement of account)\b/i.test(text) && !/consolidated account statement/i.test(text)
 
 /** A statement's rows take it from its opening balance to its closing one. Debts grow with debits; everything else with credits. */
 export function addsUp(statement: Statement) {

@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { alwaysSays } from './statements/reading.ts'
 import { sql, type ExpressionBuilder } from 'kysely'
 import { validator } from 'hono/validator'
 import type { Core, SignedIn } from '../../core/core.ts'
@@ -12,6 +13,8 @@ import { corrected, refusal, resided, setByMember, type CategoryEdit } from './p
 import { proposal, settle } from './proposed.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
+import { holdingsOf } from './statements/holdings.ts'
+import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
@@ -117,8 +120,6 @@ function checkedDecision(body: unknown): string | Decision {
     if (!Array.isArray(paymentIds) || !paymentIds.length || paymentIds.length > 500 || !paymentIds.every((id) => typeof id === 'string')) return 'paymentIds must be the payments you were shown.'
     return { payeeId, paymentIds: paymentIds.filter((id): id is string => typeof id === 'string'), categoryId: sent.categoryId, ...always }
   }
-  // TXN-25: whether a held Private statement goes on the Account others see.
-  if (typeof sent?.place === 'boolean') return { place: sent.place }
   if (sent && 'cycleId' in sent) return sent.cycleId === null || typeof sent.cycleId === 'string' ? { cycleId: sent.cycleId } : 'cycleId must be a Cycle, or null.'
   const { transactionId } = sent ?? {}
   if (transactionId === null || typeof transactionId === 'string') return { transactionId }
@@ -238,6 +239,8 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     .orderBy('account.id')
     .execute()
   const identifiers = await identifiersOf(scoped, rows.map((row) => row.id))
+  // TXN-25: the Viewer's own say that their statements go on an Account by themselves; no one else's is ever seen.
+  const always = rows.length ? await scoped.selectFrom('statement_always').select(['id', 'account_id', 'reader']).where('account_id', 'in', rows.map((row) => row.id)).orderBy('id').execute() : []
   // The day ALERTS_MISSING_DAYS before today: an alert on it or before is that many days old or more.
   const quietSince = new Date(Date.parse(today) - ALERTS_MISSING_DAYS * 86_400_000).toISOString().slice(0, 10)
   return rows.map((row) => ({
@@ -252,6 +255,7 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     balanceMinor: row.balance_minor,
     balanceOn: row.balance_on,
     identifiers: identifiers(row.id),
+    statementsAlways: always.filter((said) => said.account_id === row.id).map((said) => ({ id: said.id, says: alwaysSays(said.reader) })),
     lastAlertOn: row.last_alert_on ?? null,
     alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') <= quietSince,
   }))
@@ -285,6 +289,15 @@ export function routes(core: Core) {
     .route('/', catalogueRoutes(core))
     .route('/', billRoutes(core))
     .get('/accounts', async (c) => c.json({ accounts: await accounts(c.var.scoped, core.today()), asVisibleToYou: await c.var.scoped.hidesAny('account') }, 200))
+    // TXN-25: the Viewer turns off their own "always for this Account"; anyone else's, or none, is answered alike.
+    .delete('/accounts/:id/always/:alwaysId', async (c) => {
+      const gone = await c.var.scoped.transaction(async (write) => {
+        const said = await write.selectFrom('statement_always').select('id').where('id', '=', c.req.param('alwaysId')).where('account_id', '=', c.req.param('id')).where('person_id', '=', c.var.viewer.personId).executeTakeFirst()
+        if (said) await write.delete('statement_always', said.id)
+        return said !== undefined
+      })
+      return gone ? c.body(null, 204) : c.json({ error: 'There is no such say of yours on that Account.' }, 404)
+    })
     // TXN-5: an Account added by hand, with its balance today if given.
     .post(
       '/accounts',
@@ -586,6 +599,41 @@ export function routes(core: Core) {
         const { month = core.today().slice(0, 7), ...rest } = c.req.valid('query')
         const period = { ...rest, ...monthOf(month) }
         return c.json({ ...(await spendingOf(c.var.scoped, period, await core.homeCurrency())), month: period.month, from: period.from, to: period.to }, 200)
+      },
+    )
+    // HLD-2, HLD-4: Holdings by asset class, as of a day (`on`, YYYY-MM-DD) or their latest, for a scope of Persons (APP-8).
+    .get(
+      '/holdings',
+      validator('query', (query, c) => {
+        const { on, persons } = query
+        if (on !== undefined && (typeof on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(on))) return c.json({ error: 'Give on as a day, such as 2026-10-31.' }, 400)
+        if (persons !== undefined && typeof persons !== 'string') return c.json({ error: 'Give persons once, as Person ids joined by commas.' }, 400)
+        return { ...(on !== undefined && { on }), ...(persons !== undefined && { persons }) }
+      }),
+      async (c) => {
+        const { on, persons } = c.req.valid('query')
+        return c.json(await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }), 200)
+      },
+    )
+    // HLD-10, #56 review findings 1, 3, 7, 11: the Owner's decision on a statement's Review item: place it anyway, or read it again.
+    .post(
+      '/statements/review/:id',
+      validator('json', (body: unknown, c) => {
+        const sent = typeof body === 'object' && body !== null ? { ...body } : {}
+        const choice = 'choice' in sent ? sent.choice : undefined
+        // TXN-25: a Private statement placed on a shared Account may be placed there always, for that Account.
+        if ('always' in sent && sent.always !== undefined && typeof sent.always !== 'boolean') return c.json({ error: 'always must be true or false.' }, 400)
+        const always = 'always' in sent && sent.always === true
+        if (choice === 'place') return { choice: 'place' as const, always }
+        if (choice === 'retry') return { choice: 'retry' as const, always: false }
+        return c.json({ error: 'Say place or retry, as { choice }.' }, 400)
+      }),
+      async (c) => {
+        const { choice, always } = c.req.valid('json')
+        const outcome = await decided(core, c.var.scoped, c.req.param('id'), choice, always)
+        if (outcome === undefined) return c.json({ error: 'There is no statement of yours waiting with that id.' }, 404)
+        if (outcome === 'refused') return c.json({ error: 'That is not how this item is answered.' }, 400)
+        return c.json({ outcome }, 200)
       },
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.

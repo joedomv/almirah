@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { api, refusal } from '../../core/api'
 import type { ReviewView } from '../../core/review/Review'
@@ -50,8 +51,86 @@ const questions: Record<string, string> = {
   'finance.unreadable': 'Its amount or date could not be read, so it cannot become a Transaction.',
 }
 
-/** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs. */
-export const FinanceReview: ReviewView = ({ item, onDecided }) => {
+/** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs; or a statement waiting for its Owner. */
+export const FinanceReview: ReviewView = (props) => (props.item.kind in statements ? <StatementReview {...props} /> : <AlertReview {...props} />)
+
+/**
+ * HLD-10, #56 review findings 1, 3, 7, 11: why a statement of theirs was not read, and the one thing its Owner can do about
+ * it here. Dismissing leaves it unread; its Document is kept either way.
+ */
+const statements: Record<string, { says: string; label: string; choice: 'place' | 'retry' }> = {
+  'finance.statement-unread': { says: 'A statement of yours could not be read, so nothing was taken from it. It is kept in Documents.', label: 'Read it again', choice: 'retry' },
+  'finance.statement-private': {
+    says: 'A Private statement of yours is for Accounts that others see, so nothing was taken from it. Placing it there shows what it holds to everyone who sees those Accounts.',
+    label: 'Place it on the shared Accounts',
+    choice: 'place',
+  },
+  'finance.statement-holder': { says: 'A statement you uploaded names someone else as its holder, so nothing was taken from it. Read it only if it is yours.', label: 'It is mine: read it', choice: 'place' },
+  'finance.statement-conflict': {
+    says: 'Another statement already gave these Accounts their Holdings for that day, so nothing was taken from this one. Using it replaces that day\'s Holdings.',
+    label: 'Use this statement for that day',
+    choice: 'place',
+  },
+}
+
+/** What the server adds to a statement item: its reader's words for why it was not read, and the Account a held one is for. */
+interface StatementView {
+  reason: string | null
+  account: { id: string; name: string } | null
+  always?: string | null
+}
+
+const StatementReview: ReviewView = ({ item, onDecided }) => {
+  const { busy, problem, submit } = useSubmit()
+  const [view, setView] = useState<StatementView>()
+  const newest = useNewest()
+  const { says, label, choice } = statements[item.kind]!
+  useEffect(() => {
+    const answer = api()
+      .api.finance.review[':id'].$get({ param: { id: item.id } })
+      .then(async (res) => {
+        if (!res.ok) throw new Error()
+        const got: unknown = await res.json()
+        const field = (key: string): unknown => (typeof got === 'object' && got !== null ? Reflect.get(got, key) : null)
+        const account = field('account')
+        const named = typeof account === 'object' && account !== null && 'id' in account && 'name' in account && typeof account.id === 'string' && typeof account.name === 'string' ? { id: account.id, name: account.name } : null
+        const text = (key: string) => (typeof field(key) === 'string' ? String(field(key)) : null)
+        return { reason: text('reason'), account: named, always: text('always') }
+      })
+    // Without them, the item still says what it is and offers its choice.
+    newest(answer, setView, () => setView(undefined))
+  }, [item.id, newest])
+  const decide = (always: boolean) =>
+    submit(async () => {
+      const res = await api().api.finance.statements.review[':id'].$post({ param: { id: item.id }, json: { choice, always } })
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      onDecided()
+      return null
+    })
+  // TXN-25: a Private statement for an Account others see: just this one, or always for that Account, said in words.
+  const held = item.kind === 'finance.statement-private' && view?.account ? view.account : undefined
+  return (
+    <>
+      <Body>{says}</Body>
+      {view?.reason && <Body>{view.reason}</Body>}
+      {held ? (
+        <>
+          <Body>{`It is for ${held.name}.${view?.always ? ` Always: ${view.always} You can turn this off on the Account.` : ''}`}</Body>
+          <Button label="Just this statement" onPress={() => decide(false)} disabled={busy} />
+          {view?.always && <Button label={`Always for ${held.name}`} onPress={() => decide(true)} disabled={busy} />}
+        </>
+      ) : (
+        <Button label={label} onPress={() => decide(false)} disabled={busy} />
+      )}
+      <Problem>{problem}</Problem>
+      <Link href="/manage/documents" accessibilityLabel="Open Documents">
+        <Body>Open Documents</Body>
+      </Link>
+    </>
+  )
+}
+
+const AlertReview: ReviewView = ({ item, onDecided }) => {
   const [loaded, setLoaded] = useState<Loaded>()
   const [choice, setChoice] = useState<string>()
   const [problem, setProblem] = useState<string | null>(null)
@@ -72,31 +151,11 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
   if (!loaded) return <Problem>{problem}</Problem>
   const { fields, kind } = loaded
   // TXN-24, TXN-27: about a whole statement; only read, then dismissed.
-  // TXN-25: a Private statement for an Account others see waits for its Owner to place it there, or leave it unread.
-  if (kind === 'finance.statement-shared' && loaded.statement) {
-    const { accountName, from, to } = loaded.statement
-    const place = (yes: boolean) =>
-      submit(async () => {
-        const res = await api().api.finance.review[':id'].$post({ param: { id: item.id }, json: { place: yes } })
-        if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
-        onDecided()
-        return null
-      })
-    return (
-      <>
-        <Body>{`${loaded.document?.name ?? 'A statement'} is Private, and ${accountName ?? 'the Account'}, the Account it is for (${from} to ${to}), is seen by others. Placing it there shows its rows to everyone who sees that Account.`}</Body>
-        <Problem>{refused}</Problem>
-        <Button label={`Place it on ${accountName ?? 'the Account'}`} onPress={() => place(true)} disabled={busy} />
-        <Button label="Leave it unread" onPress={() => place(false)} disabled={busy} />
-      </>
-    )
-  }
   if (kind === 'finance.balance-gap' && loaded.statement?.gapMinor !== undefined) {
     const { accountName, to, closingMinor = 0, expectedMinor = 0, gapMinor, currency, uncovered } = loaded.statement
     const inIts = (minor: number) => money(minor, currency ?? 'INR')
     return <Body>{`${accountName ?? 'An Account'}: the balance doesn't add up. Its statement to ${to} closes at ${inIts(closingMinor)}; the last statement and the Transactions since make it ${inIts(expectedMinor)}, a gap of ${inIts(Math.abs(gapMinor))}.${uncovered ? ` No statement covers ${uncovered.from} to ${uncovered.to}, so the gap may lie there.` : ''}`}</Body>
   }
-  if (kind === 'finance.statement-unreadable') return <Body>{`${loaded.document?.name ?? 'A Document'} could not be loaded as a statement: ${loaded.reason ?? ''} It is kept in Documents.`}</Body>
   if (!fields) return <Problem>This item could not be shown.</Problem>
   if (kind === 'finance.payee-question' && loaded.date !== undefined) {
     // One person answered, the others still asked: the item stays, with what it still asks (CAT-15).

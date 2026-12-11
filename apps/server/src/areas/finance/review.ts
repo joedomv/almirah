@@ -9,7 +9,8 @@ import { rememberPartial } from './proposed.ts'
 import { askedAbout, dayOf, questionsOf, summaryOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
-import { placeHeld, rowDecided, siblingsTaken, uncovered } from './statements/reading.ts'
+import { alwaysSays, rowDecided, siblingsTaken, uncovered } from './statements/reading.ts'
+import { STATEMENT_PRIVATE, STATEMENT_UNREAD } from './statements/statements.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
@@ -63,7 +64,7 @@ const accountOf = (write: Writer<Tables>, id: string | null) => write.selectFrom
  * a suspected duplicate, the Transactions on its Account it may be (TXN-12).
  */
 export async function reviewView(write: Writer<Tables>, id: string, today: string) {
-  const about = await statementOf(write, id)
+  const about = (await gapOf(write, id)) ?? (await heldOf(write, id))
   if (about) return about
   const item = await itemOf(write, id)
   if (!item) return undefined
@@ -99,32 +100,48 @@ export async function reviewView(write: Writer<Tables>, id: string, today: strin
   }
 }
 
-/** The kinds about a statement as a whole: read and dismissed (TXN-24, TXN-27), or, for a held Private one, placed or left (TXN-25). */
-const STATEMENT_KINDS = ['finance.statement-unreadable', 'finance.balance-gap', 'finance.statement-shared'] as const
-
 /**
- * A statement item as its Member sees it: the Document, as far as they may see it, and why it could not be loaded (TXN-27);
- * or the Account whose balance does not add up, the statement's closing balance, what the Transactions make it, and the gap (TXN-24).
+ * TXN-24: an Account whose balance does not add up: the statement's closing balance, what the Transactions make it, the gap,
+ * and the days no statement covers. Only read, then dismissed.
  */
-async function statementOf(write: Writer<Tables>, id: string) {
+async function gapOf(write: Writer<Tables>, id: string) {
   const item = await write
     .selectFrom('review_item')
     .innerJoin('statement', 'statement.capture_id', 'review_item.capture_id')
     .innerJoin('capture', 'capture.id', 'review_item.capture_id')
     .leftJoin('document', 'document.id', 'capture.document_id')
-    .leftJoin('account', 'account.id', 'statement.account_id')
-    .select(['review_item.id', 'review_item.kind', 'document.name as document_name', 'statement.reason', 'statement.from_date', 'statement.to_date', 'statement.closing_minor', 'statement.gap_minor', 'account.id as account_id', 'account.name as account_name', 'account.currency'])
+    .innerJoin('account', 'account.id', 'statement.account_id')
+    .select(['review_item.id', 'review_item.kind', 'document.name as document_name', 'statement.from_date', 'statement.to_date', 'statement.closing_minor', 'statement.gap_minor', 'account.id as account_id', 'account.name as account_name', 'account.currency'])
     .where('review_item.id', '=', id)
-    .where('review_item.kind', 'in', STATEMENT_KINDS)
+    .where('review_item.kind', '=', 'finance.balance-gap')
+    .executeTakeFirst()
+  if (!item || item.gap_minor === null) return undefined
+  const statement = { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date, closingMinor: item.closing_minor, expectedMinor: item.closing_minor - item.gap_minor, gapMinor: item.gap_minor, currency: item.currency, uncovered: await uncovered(write, item.account_id, item.from_date, item.to_date) }
+  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: null, statement, accounts: [], cycles: [], candidates: [] }
+}
+
+/**
+ * The words the statements job's items show its Owner (#56's kinds): why a statement could not be read, in its reader's words
+ * naming the page and the check (review finding 10); and for a Private one held back, the Account it is for, which they see,
+ * so they may place it there always (TXN-25).
+ */
+async function heldOf(write: Writer<Tables>, id: string) {
+  const item = await write
+    .selectFrom('review_item')
+    .innerJoin('capture', 'capture.id', 'review_item.capture_id')
+    .leftJoin('document', 'document.id', 'capture.document_id')
+    .select(['review_item.id', 'review_item.kind', 'capture.fields', 'document.name as document_name'])
+    .where('review_item.id', '=', id)
+    .where('review_item.kind', 'in', [STATEMENT_UNREAD, STATEMENT_PRIVATE])
     .executeTakeFirst()
   if (!item) return undefined
-  // TXN-25: a held statement names the Account it would go on, which its Owner sees, and its period.
-  const held = item.kind === 'finance.statement-shared' && item.account_id ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date } : null
-  const gap =
-    item.kind === 'finance.balance-gap' && item.account_id && item.closing_minor !== null && item.gap_minor !== null
-      ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date, closingMinor: item.closing_minor, expectedMinor: item.closing_minor - item.gap_minor, gapMinor: item.gap_minor, currency: item.currency, uncovered: await uncovered(write, item.account_id, item.from_date ?? '', item.to_date ?? '') }
-      : null
-  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: item.reason, statement: gap ?? held, accounts: [], cycles: [], candidates: [] }
+  const saved: unknown = item.fields ? JSON.parse(item.fields) : null
+  const note = (key: string) => {
+    const value: unknown = typeof saved === 'object' && saved !== null ? Reflect.get(saved, key) : null
+    return typeof value === 'string' ? value : null
+  }
+  const account = note('account') ? await write.selectFrom('account').select(['id', 'name']).where('id', '=', note('account')!).executeTakeFirst() : undefined
+  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: note('unread'), account: account ?? null, always: note('reader') ? alwaysSays(note('reader')!) : null, accounts: [], cycles: [], candidates: [] }
 }
 
 /** CAT-13: an opened question item: each person paid that date, their payments and the likeliest Categories; and the list. */
@@ -139,23 +156,13 @@ export async function questionsView(write: Writer<Tables>, id: string, today: st
  * null for a payment of its own (TXN-12); or the Category a large Transaction is, perhaps always for its Payee (CAT-10, CAT-9);
  * or the Cycle a payment paid, null for none (CAT-24); or what the payments to a person it was shown were for, perhaps always (CAT-14).
  */
-export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: undefined } | { payeeId: string; paymentIds: string[]; categoryId: string; always?: boolean } | { cycleId: string | null } | { place: boolean }
+export type Decision = { accountId: string } | { transactionId: string | null } | { categoryId: string; always?: boolean; payeeId?: undefined } | { payeeId: string; paymentIds: string[]; categoryId: string; always?: boolean } | { cycleId: string | null }
 
 type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged' | 'review' }
 
 /** Carries out a Member's decision on a Finance Review item. Choosing an Account may raise a new item, for a suspected duplicate there. */
 export async function decide(write: Writer<Tables>, id: string, decision: Decision, linker: Linker, today: string): Promise<Outcome> {
-  const about = await statementOf(write, id)
-  if (about?.kind === 'finance.statement-shared') {
-    if (!('place' in decision)) return { refused: 400, error: 'Say whether to place the statement on the Account, as place: true or false.' }
-    const item = await write.selectFrom('review_item').select(['id', 'capture_id']).where('id', '=', id).executeTakeFirstOrThrow()
-    const status = await placeHeld(write, item.capture_id, decision.place)
-    if (!status) return { refused: 409, error: 'That Account is no longer one this statement can go on.' }
-    await settled(write, item, status)
-    return { ok: status === 'ignored' ? 'merged' : status }
-  }
-  if (about) return { refused: 400, error: 'This item only tells you something: dismiss it once you have looked.' }
-  if ('place' in decision) return { refused: 400, error: 'Only a held statement is decided with place.' }
+  if (await gapOf(write, id)) return { refused: 400, error: 'This item only tells you something: dismiss it once you have looked.' }
   const item = await itemOf(write, id)
   if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const { readable } = item
@@ -215,7 +222,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
 async function decideTransfer(write: Writer<Tables>, item: { id: string; capture_id: string; behind: string | null }, decision: Decision, linker: Linker): Promise<Outcome> {
   const side = item.behind ? await sideOf(write, item.behind) : undefined
   if (!side) return { refused: 404, error: 'There is no Review item of yours with that id.' }
-  if ('categoryId' in decision || 'cycleId' in decision || 'place' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
+  if ('categoryId' in decision || 'cycleId' in decision) return { refused: 400, error: 'Say which Transaction is its other side, or which Account it went into.' }
   let freed: string[]
   if ('accountId' in decision) {
     if (!(await intoAccounts(write, side)).some((account) => account.id === decision.accountId)) return { refused: 400, error: 'That is not an Account this payment could have gone into.' }

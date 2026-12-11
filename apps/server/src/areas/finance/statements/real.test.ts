@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { createPdfWork } from '../../../core/documents/pdf.ts'
 import { statementRules } from './index.ts'
 import { addsUp, ruleFor } from './statement.ts'
+import { wordsOf } from './layout.ts'
 
 // Local only: the owner's real statements, never in the repo. `ALMIRAH_REAL_STATEMENTS` lists them as
 // `<path>:<name of the variable holding its password>` joined by `;`. Prints counts and pass or fail, never content,
@@ -22,13 +23,14 @@ async function summary(entries: readonly string[]) {
       results.push(`statement ${n + 1}: the file could not be read`)
       continue
     }
-    const opened = await pdfs.open(bytes, [process.env[variable] ?? ''], { text: true, layout: true })
+    const opened = await pdfs.open(bytes, [process.env[variable] ?? ''], { text: true })
     if (opened.state !== 'open' || !opened.pages) {
       results.push(`statement ${n + 1}: ${opened.state}`)
       continue
     }
-    const rule = ruleFor(statementRules, opened.pages)
-    const read = rule?.read(opened.pages)
+    const pages = wordsOf(opened.pages)
+    const rule = ruleFor(statementRules, pages)
+    const read = rule?.read(pages)
     results.push(`statement ${n + 1}: ${rule?.id ?? 'no rule'}, ${typeof read === 'object' ? `${read.rows.length} rows, adds up: ${addsUp(read)}` : `not read (${read ?? 'none'})`}`)
   }
   return results

@@ -1,3 +1,5 @@
+import type { Core } from '../../core/core.ts'
+import { readOne, type StatementTables } from './statements/statements.ts'
 import { normalised } from '../../core/sources/hourly.ts'
 import { expect, test } from 'vitest'
 import type { Placed } from '../../core/core.ts'
@@ -127,16 +129,13 @@ test('a statement that follows on from the last one raises nothing (TXN-24)', as
   expect(await s.review()).toEqual([])
 })
 
-test('a statement no rule can read is kept as a Document and raises a Review item saying so; a PDF that is no statement raises nothing (TXN-27)', async () => {
+test('a PDF no reader recognises is kept as a Document and left as it is, for a reader added later (TXN-27, #56)', async () => {
   const s = await start()
   await s.uploads(await madeUpPdf('Made-up Bank savings account statement for November 2026'), s.signedIn, 'unknown-bank.pdf')
   await s.uploads(await madeUpPdf('Made-up lab report: haemoglobin 13.5'), s.signedIn, 'lab.pdf')
-  const items = await s.review()
-  expect(items.map((item) => item.kind)).toEqual(['finance.statement-unreadable'])
-  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ kind: 'finance.statement-unreadable', document: { name: 'unknown-bank.pdf' } })
+  expect(await s.review()).toEqual([])
   expect((await s.get<{ documents: unknown[] }>('/api/documents')).documents).toHaveLength(2)
-  // Ravi sees neither the Document nor the item.
-  expect(await s.review(s.asRavi)).toEqual([])
+  expect((await s.db.selectFrom('capture').select('status').where('kind', '=', 'document').execute()).map((c) => c.status)).toEqual(['new', 'new'])
 })
 
 test('a statement its rule recognises but whose rows do not add up is not loaded, and waits in Review as unreadable (TXN-26, TXN-27)', async () => {
@@ -145,7 +144,7 @@ test('a statement its rule recognises but whose rows do not add up is not loaded
   // A closing balance that the row does not lead to, as a misread row would leave.
   const tampered = pages.map((page) => page.map((word) => (word.text === '9,000.00' && word.y === 308 ? { ...word, text: '9,100.00' } : word)))
   await s.uploads(await madeUpPdf(tampered))
-  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.statement-unreadable'])
+  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.statement-unread'])
   expect((await s.get<{ proposed: unknown[] }>('/api/finance/accounts/proposed')).proposed).toEqual([])
 })
 
@@ -192,10 +191,10 @@ test('a Private statement for an Account others see is not placed: nothing is wr
   expect(accounts.find((a) => a.id === accountId)?.balanceMinor).toBeNull()
   expect(await s.review(s.asRavi)).toEqual([])
   const items = await s.review()
-  expect(items.map((item) => item.kind)).toEqual(['finance.statement-shared'])
-  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ kind: 'finance.statement-shared', document: { name: 'private.pdf' }, statement: { accountName: 'Made-up savings', to: '2026-12-31' } })
+  expect(items.map((item) => item.kind)).toEqual(['finance.statement-private'])
+  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ kind: 'finance.statement-private', document: { name: 'private.pdf' }, account: { id: accountId, name: 'Made-up savings' } })
   // She leaves it unread: nothing is written.
-  expect((await s.app.request(`/api/finance/review/${items[0]!.id}`, s.signedIn(jsonInit('POST', { place: false })))).status).toBe(200)
+  expect((await s.app.request(`/api/review/${items[0]!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   expect(await s.review()).toEqual([])
   expect(await s.transactions(accountId)).toEqual(before)
 })
@@ -206,7 +205,7 @@ test('its Owner may place a Private statement on the shared Account anyway, and 
   const accountId = await s.confirm(null)
   await s.uploads(await hdfc(10_000_00, [{ date: '09/12/2026', narration: ['MADE-UP PRIVATE SHOP'], minor: 777_00, out: true }]), s.signedIn, 'private.pdf', true)
   const [item] = await s.review()
-  expect((await s.app.request(`/api/finance/review/${item!.id}`, s.signedIn(jsonInit('POST', { place: true })))).status).toBe(200)
+  expect((await s.app.request(`/api/finance/statements/review/${item!.id}`, s.signedIn(jsonInit('POST', { choice: 'place' })))).status).toBe(200)
   const seen = (await s.get<{ transactions: { amountMinor: number; status: string }[] }>(`/api/finance/transactions?accountId=${accountId}`, s.asRavi)).transactions
   expect(seen).toContainEqual(expect.objectContaining({ amountMinor: 77_700, status: 'confirmed' }))
 })
@@ -376,6 +375,50 @@ test('a statement that fails a check its rule makes is not loaded, and its Revie
   const misprinted = pages.map((page) => page.map((word) => (word.text === '1,000.00' && word.y === 308 ? { ...word, text: '1,000.50' } : word)))
   await s.uploads(await madeUpPdf(misprinted))
   const [item] = await s.review()
-  expect(await s.get(`/api/finance/review/${item!.id}`)).toMatchObject({ kind: 'finance.statement-unreadable', reason: 'Page 1: the printed debit total does not match the rows read.' })
+  expect(await s.get(`/api/finance/review/${item!.id}`)).toMatchObject({ kind: 'finance.statement-unread', reason: 'Page 1: the printed debit total does not match the rows read.' })
   expect((await s.get<{ proposed: unknown[] }>('/api/finance/accounts/proposed')).proposed).toEqual([])
+})
+
+test('"Always for this Account": the Owner\'s later Private statements of that kind go on the shared Account by themselves; another Member\'s never do; turned off on the Account, they wait again (TXN-25)', async () => {
+  const s = await start()
+  // Each month opens where the last closed.
+  const month = (from: string, to: string, day: string, minor: number, opening: number) => hdfc(opening, [{ date: day, narration: ['MADE-UP SHOP'], minor, out: true }], from, to)
+  // November, open, proposes the Account, which Asha makes the Almirah's.
+  await s.uploads(await month('01/11/2026', '30/11/2026', '09/11/2026', 100_00, 10_000_00), s.signedIn, 'november.pdf')
+  const accountId = await s.confirm(null)
+  await s.uploads(await month('01/12/2026', '31/12/2026', '09/12/2026', 101_00, 9_900_00), s.signedIn, 'december.pdf', true)
+  const [held] = await s.review()
+  expect((await s.app.request(`/api/finance/statements/review/${held!.id}`, s.signedIn(jsonInit('POST', { choice: 'place', always: true })))).status).toBe(200)
+  // January, Private again: placed by itself.
+  await s.uploads(await month('01/01/2027', '31/01/2027', '09/01/2027', 102_00, 9_799_00), s.signedIn, 'january.pdf', true)
+  expect(await s.review()).toEqual([])
+  expect((await s.transactions(accountId)).map((t) => t.amountMinor)).toEqual(expect.arrayContaining([10_100, 10_200]))
+  // The Account says so, to Asha alone.
+  const sees = async (as: As) => (await s.get<{ accounts: { id: string; statementsAlways: { id: string; says: string }[] }[] }>('/api/finance/accounts', as)).accounts.find((a) => a.id === accountId)!.statementsAlways
+  const [said] = await sees(s.signedIn)
+  expect(said!.says).toBe('Your Private HDFC Bank savings statements for this Account go on it by themselves, and everyone who sees it sees their rows.')
+  expect(await sees(s.asRavi)).toEqual([])
+  // Ravi's own Private statement for it still waits for him.
+  await s.uploads(await month('01/02/2027', '28/02/2027', '09/02/2027', 103_00, 9_697_00), s.asRavi, 'ravi-february.pdf', true)
+  expect((await s.review(s.asRavi)).map((item) => item.kind)).toEqual(['finance.statement-private'])
+  // Turned off, Asha's next waits again.
+  expect((await s.app.request(`/api/finance/accounts/${accountId}/always/${said!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await sees(s.signedIn)).toEqual([])
+  await s.uploads(await month('01/03/2027', '31/03/2027', '09/03/2027', 104_00, 9_594_00), s.signedIn, 'march.pdf', true)
+  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.statement-private'])
+})
+
+test('a PDF whose text could not be taken within the child\'s limits is said to its Owner, who may have it read again (review finding 11)', async () => {
+  const s = await start()
+  const form = new FormData()
+  form.set('file', new File([new Uint8Array(await madeUpPdf('Made-up dense statement'))], 'dense.pdf', { type: 'application/pdf' }))
+  form.set('private', 'false')
+  expect((await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))).status).toBe(201)
+  const { id } = await s.db.selectFrom('capture').select('id').where('kind', '=', 'document').executeTakeFirstOrThrow()
+  // As the child answers past its reply budget: open, with no text.
+  const overBudget: Pick<Core, 'document'> = { document: async () => ({ type: 'application/pdf', bytes: Buffer.alloc(0), state: 'open' }) }
+  const scoped = s.visibility.scoped<StatementTables>({ personId: s.ashaPerson, role: 'full', guardianOf: [] })
+  expect(await readOne(overBudget, scoped, id)).toBe('review')
+  const [item] = await s.review()
+  expect(await s.get(`/api/finance/review/${item!.id}`)).toMatchObject({ kind: 'finance.statement-unread', reason: 'Its text could not be read within the limits a PDF is given, so nothing was taken from it.' })
 })

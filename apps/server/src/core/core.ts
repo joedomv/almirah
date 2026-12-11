@@ -42,10 +42,9 @@ export interface Core {
   /**
    * A Document's file, its state, and for an open PDF its text (CAP-31, #48, #56). `read` must be a reader the visibility
    * layer issued (`c.var.scoped`, a `Writer` from `scoped(viewer)` or `writerIn`): anything else, the database included,
-   * throws. Undefined for a Document that Viewer cannot see. No password is ever returned. With `layout`, an open PDF also
-   * gives each page's words and where they sit (TXN-26).
+   * throws. Undefined for a Document that Viewer cannot see. No password is ever returned.
    */
-  document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string, options?: { layout?: boolean }): Promise<DocumentFile | undefined>
+  document(read: { selectFrom: Writer<DocumentTables>['selectFrom'] }, id: string): Promise<DocumentFile | undefined>
   /**
    * An hourly AI job of the Area's own, with its own model setting (ASK-20): `work` runs once a run for each Member, as them,
    * and asks the job's model under the run's limits (`core/ai/model-job.ts`). Mask what is sent (`masked`) and check every
@@ -87,10 +86,10 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
       return wall - offset(wall - offset(wall))
     },
     captures: capturing.add,
-    document: async (read, id, options) => {
+    document: async (read, id) => {
       if (!visibility.issued(read)) throw new Error('core.document reads only through a reader from scoped(viewer), so a Document is seen only as its Viewer may see it (HH-23).')
       if (!documents) throw new Error('This core was made without Documents.')
-      return documents.read(read, id, options)
+      return documents.read(read, id)
     },
     declare: visibility.declare,
     modelJob: (job, work) => {
@@ -125,7 +124,7 @@ export function createCore({ db, auth, visibility, now, capturing = createCaptur
 
 export type { Capturing, Extraction, NewCapture, Rule } from './sources/capturing.ts'
 export type { DocumentFile, DocumentTables } from './documents/documents.ts'
-export type { Word } from './documents/pdf.ts'
+export type { TextItem } from './documents/pdf.ts'
 export type { Placed } from './documents/made-up-pdf.ts'
 export { settled, type ReviewTables } from './review/review.ts'
 export { answerOf, holdsSecret, masked } from './sources/hourly.ts'

@@ -8,7 +8,7 @@ import { money } from './money'
 import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
-  account: { name: string; private: boolean; currency: string; balanceMinor: number | null; identifiers: { type: string; value: string }[] } | undefined
+  account: { name: string; private: boolean; currency: string; balanceMinor: number | null; identifiers: { type: string; value: string }[]; statementsAlways?: { id: string; says: string }[] } | undefined
   people: { id: string; name: string }[]
   transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[]; transfer: { id: string; otherId: string | null; toAccountId: string } | null; refundOf: string | null; payee: { name: string } | null; category: { id: string; name: string; suggested: boolean } | null }[]
   categories: Category[]
@@ -60,6 +60,15 @@ export function Account({ id, transaction }: { id: string; transaction?: string 
       return null
     })
 
+  // TXN-25: the Member turns off their own "always for this Account"; their next such statement waits for them again.
+  const turnOff = (alwaysId: string) =>
+    submit(async () => {
+      const res = await api().api.finance.accounts[':id'].always[':alwaysId'].$delete({ param: { id, alwaysId } })
+      if (!res.ok) return (await refusal(res)) ?? 'It could not be turned off. Try again.'
+      setVersion((was) => was + 1)
+      return null
+    })
+
   // CAT-9: a Member's Category, perhaps always for its Payee.
   const categorise = async (transactionId: string, categoryId: string, always: boolean) => {
     const res = await api().api.finance.transactions[':id'].$patch({ param: { id: transactionId }, json: { categoryId, always } })
@@ -78,6 +87,12 @@ export function Account({ id, transaction }: { id: string; transaction?: string 
         </Body>
       )}
       {account?.identifiers.map((identifier) => <Body key={`${identifier.type} ${identifier.value}`}>{capitalised(identifierText(identifier))}</Body>)}
+      {account?.statementsAlways?.map((said) => (
+        <View key={said.id}>
+          <Body>{said.says}</Body>
+          <Button label="Turn this off" onPress={() => turnOff(said.id)} disabled={busy} />
+        </View>
+      ))}
       {account && (
         <Link href={{ pathname: '/ask', params: { table: 'account', id } }} accessibilityLabel={`Ask about ${account.name}`}>
           <Body>Ask about this Account</Body>

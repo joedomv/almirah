@@ -172,6 +172,14 @@ _Avoid_: Security, asset, scheme, ticker
 The units of one Instrument in an investment Account on a given date.
 _Avoid_: Position, investment, lot
 
+**Asset class**:
+What an Instrument invests in, for exposure: equity, debt, gold, and so on. v1 groups Holdings by what the Instrument is (shares, funds and ETFs, government bonds, other securities), from its ISIN, until public classifications arrive.
+_Avoid_: Category (that is a Transaction's), segment
+
+**Holding set**:
+One statement's Holdings in one investment Account on one day, with the value it states and the Document it came from. A newer set is the Account's Holdings from its day on; earlier ones are history.
+_Avoid_: Snapshot (that is a balance), import, batch
+
 **Home currency**:
 The single currency the Almirah reports totals in. Other currencies are converted at each day's rate.
 _Avoid_: Base currency, reporting currency, default currency
@@ -223,7 +231,7 @@ One anchored pattern for one sender and one email type, with made-up fixtures in
 _Avoid_: Template, regex, filter
 
 **Statement**:
-A bank's or card issuer's list of one Account's rows over a period, with its opening and closing balances. It arrives as a Document and is read by its statement rule, one per bank and file format, which tells a withdrawal from a deposit by where the amount sits on the page. Each row becomes a Capture; the closing balance becomes a Balance snapshot.
+A bank's or card issuer's list of one Account's rows over a period, with its opening and closing balances. It arrives as a Document and is read by its reader in the one statements job, one per bank and file format, which tells a withdrawal from a deposit by where the amount sits on the page. Each row becomes a Capture; the closing balance becomes a Balance snapshot.
 _Avoid_: E-statement, passbook, bank export
 
 **Document**:

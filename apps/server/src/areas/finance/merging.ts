@@ -17,7 +17,7 @@ import { pair, reopened, transferOf } from './transfers.ts'
  * or date could not be read, a statement that could not be loaded (TXN-27), an Account whose balance does not add up (TXN-24), or whether a Private
  * statement may go on an Account others see (TXN-25).
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.payee-question', 'finance.unreadable', 'finance.statement-unreadable', 'finance.balance-gap', 'finance.statement-shared'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.payee-question', 'finance.unreadable', 'finance.balance-gap'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */

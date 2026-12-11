@@ -90,6 +90,9 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
       <Link href="/bills" accessibilityLabel="Bills">
         <Body>Bills</Body>
       </Link>
+      <Link href="/investments" accessibilityLabel="Investments">
+        <Body>Investments</Body>
+      </Link>
     </View>
   )
 }

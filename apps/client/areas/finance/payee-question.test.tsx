@@ -6,6 +6,15 @@ import { Review } from '../../core/review/Review'
 import { SessionProvider } from '../../core/shell/session'
 import { FinanceReview } from './ReviewItem'
 
+// Finance's Review view links to Documents for an unread statement (HLD-10).
+vi.mock('expo-router', () => ({
+  Link: ({ href, children, accessibilityLabel }: any) => (
+    <a href={href} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
 // "What was this for?" in Notifications (CAT-13 to CAT-15, APP-23). Every name and amount here is made up.
 
 const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: 'p1', totp: false, guardians: [] }, almirah: { name: 'The Example Family', homeCurrency: 'INR' } }

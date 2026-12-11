@@ -25,7 +25,8 @@ const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' }>([
   ['categorise', { words: 'Suggesting Payees and Categories', of: 'almirah' }],
   ['discovery', { words: 'Looking for senders to track', of: 'almirah' }],
   ['bills-daily', { words: 'Rolling Bills over to their next Cycles', of: 'almirah' }],
-  ['finance-statements', { words: 'Reading bank and card statements', of: 'almirah' }],
+  ['statement-balances', { words: 'Checking statements\' balances', of: 'almirah' }],
+  ['statements', { words: 'Reading statements from Documents', of: 'almirah' }],
 ])
 const named = (of: 'almirah' | 'member') => [...JOBS].filter(([, job]) => job.of === of).map(([name]) => name)
 

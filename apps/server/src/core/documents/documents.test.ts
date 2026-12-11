@@ -143,7 +143,7 @@ test("an Area reads a Document's file and text with core.document, through its V
   expect(JSON.parse((await read(s.signedIn)).raw)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked).toString('base64'), state: 'locked' })
   await s.givePassword(s.signedIn, 'made-up-pass')
   const opened = await read(s.signedIn)
-  expect(JSON.parse(opened.raw)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked).toString('base64'), state: 'open', text: expect.stringContaining('Made-up locked statement') })
+  expect(JSON.parse(opened.raw)).toEqual({ type: 'application/pdf', bytes: Buffer.from(locked).toString('base64'), state: 'open', text: expect.stringContaining('Made-up locked statement'), pages: [[{ x: 50, y: 700, width: expect.any(Number), text: 'Made-up locked statement' }]] })
   expect(opened.raw).not.toContain('made-up-pass')
   // Ravi cannot see Asha's Private Document, so for his Area request it does not exist.
   expect((await read(s.asRavi)).status).toBe(404)

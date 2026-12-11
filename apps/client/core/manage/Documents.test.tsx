@@ -109,3 +109,9 @@ test('a PDF that could not be read says so in Notifications, and asks for no pas
   expect(screen.getByText(/could not be read/)).toBeTruthy()
   expect(screen.queryByRole('link')).toBeNull()
 })
+
+test('beside Private, it says that making a statement Private later does not hide what it already put on an Account others see (ADR 0003, #56 review finding 1)', async () => {
+  render(<Documents calls={calls()} />)
+  await settled()
+  expect(screen.getByText('Making a statement Private after it has been read does not hide what it put on an Account others see: change that Account instead.')).toBeTruthy()
+})

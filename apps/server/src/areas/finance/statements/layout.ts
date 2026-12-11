@@ -1,4 +1,16 @@
-import type { Word } from '../../../core/core.ts'
+import type { TextItem } from '../../../core/core.ts'
+
+/** A run of text on a page: its left and right edges and its baseline, in points from the page's bottom left. */
+export interface Word {
+  x: number
+  right: number
+  y: number
+  text: string
+}
+
+/** The statements job's pieces of text as words with a right edge, trimmed; blank ones dropped (TXN-26). */
+export const wordsOf = (pages: readonly TextItem[][]): Word[][] =>
+  pages.map((page) => page.flatMap((item) => (item.text.trim() ? [{ x: item.x, right: Math.round((item.x + item.width) * 10) / 10, y: item.y, text: item.text.trim() }] : [])))
 
 // Reading a statement's pages by where each word sits (TXN-26): lines, columns, and a table's rows. Every function here is
 // linear or close to it in the words of a page, and none trusts the PDF: anything it cannot place is left out, and a rule
@@ -159,11 +171,17 @@ export function rowsOf(pages: readonly Word[][], table: Table): { rows: Row[]; u
       })
     const anchors = body.filter((line) => line.words.some((word) => table.date.test(word.text)) && amountsOf(line).length > 0)
     const found = anchors.map((anchor) => ({ page: n + 1, header, anchor, date: anchor.words.find((word) => table.date.test(word.text))!, lines: [] as Line[], amounts: amountsOf(anchor) }))
+    // One pass: lines and rows both run top to bottom, so the row a line belongs to only ever moves down (review of #48
+    // finding 11). `next` is the first row whose first line is below this line (or, for `top`, starts below it).
+    let next = 0
     for (const line of body) {
+      if (table.align === 'middle') while (next < found.length && found[next]!.anchor.y >= line.y) next++
+      else while (next < found.length && found[next]!.anchor.y + (table.lead ?? 0) >= line.y - SAME_LINE) next++
+      const [above, below] = [found[next - 1], found[next]]
       const owner =
         table.align === 'middle'
-          ? found.reduce<(typeof found)[number] | undefined>((a, b) => (!a || Math.abs(b.anchor.y - line.y) < Math.abs(a.anchor.y - line.y) ? b : a), undefined)
-          : found.findLast((row) => row.anchor.y + (table.lead ?? 0) >= line.y - SAME_LINE)
+          ? above && (!below || Math.abs(above.anchor.y - line.y) <= Math.abs(below.anchor.y - line.y)) ? above : below
+          : above
       if (owner && Math.abs(owner.anchor.y - line.y) <= (table.reach ?? 60)) owner.lines.push(line)
       else if (unread === undefined && dated(line)) unread = n + 1
     }

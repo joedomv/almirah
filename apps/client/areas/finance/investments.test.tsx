@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { fakeFetch, settled } from '../../test-support'
+import { Investments } from './Investments'
+
+// Finance → Investments: Holdings by asset class (HLD-2, HLD-4, HLD-30, APP-10, APP-23).
+
+const holding = { id: 'h1', name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, investedMinor: null, currency: 'INR' }
+const fund = { id: 'h2', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR' }
+
+function server(answer: () => Response) {
+  const asked: string[] = []
+  fakeFetch(async (input: RequestInfo | URL) => {
+    asked.push(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test').pathname)
+    return answer()
+  })
+  return asked
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('each asset class is a labelled list with its total; each Holding says its units, Account, folio and the value its statement gives, as of its date (HLD-2, HLD-30)', async () => {
+  const asked = server(() =>
+    Response.json({
+      onDate: null,
+      groups: [
+        { assetClass: 'equity', valueMinor: 18_517_500, holdings: [holding] },
+        { assetClass: 'mutual_fund', valueMinor: 5_169_913, holdings: [fund] },
+      ],
+      asVisibleToYou: false,
+    }),
+  )
+  render(<Investments />)
+  await settled()
+  expect(asked).toEqual(['/api/finance/holdings'])
+  expect(screen.getByText('Shares: INR 1,85,175.00')).toBeTruthy()
+  expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31.',
+  ])
+  expect(within(screen.getByRole('list', { name: 'Funds and ETFs' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+    'Made-up Flexi Cap Fund - Direct Plan - Growth: 523.456 units in Mutual funds, folio 1234567/89. INR 51,699.13, valued from the statement of 2026-10-31. Invested: INR 43,210.00.',
+  ])
+  // HLD-17: a depository CAS gives no Transactions, so no return.
+  expect(screen.getByText('Returns are not available: a depository CAS does not list the purchases they are worked out from.')).toBeTruthy()
+  expect(screen.queryByText('As visible to you')).toBeNull()
+})
+
+test('with no Holdings it says how they arrive, and a total that leaves something out says "As visible to you" (APP-10)', async () => {
+  server(() => Response.json({ onDate: null, groups: [], asVisibleToYou: true }))
+  render(<Investments />)
+  await settled()
+  expect(screen.getByText('No Holdings yet. They come from a depository CAS: upload one in Manage → Documents, or let Gmail bring it.')).toBeTruthy()
+  expect(screen.getByText('As visible to you')).toBeTruthy()
+})
+
+test('a failure is said in words (APP-23)', async () => {
+  server(() => Response.json({ error: 'made-up' }, { status: 500 }))
+  render(<Investments />)
+  await settled()
+  expect(screen.getByText(/The Holdings could not be loaded\./)).toBeTruthy()
+})
+
+test('while the Holdings load, it says so in words (#56 review finding 14)', async () => {
+  server(() => Response.json({ onDate: null, groups: [], asVisibleToYou: false }))
+  render(<Investments />)
+  expect(screen.getByText('Loading Holdings…')).toBeTruthy()
+  await settled()
+  expect(screen.queryByText('Loading Holdings…')).toBeNull()
+})

@@ -72,6 +72,7 @@ export function Documents({ calls }: { calls: DocumentCalls }) {
       <Body>{Platform.OS === 'web' ? 'Drop a file anywhere on this screen, or choose one.' : 'Choose a file to keep.'} PDF, PNG or JPEG, up to 25 MB.</Body>
       <Toggle label="Private" value={isPrivate} onChange={setPrivate} />
       <Body>{PRIVATE_MEANS}</Body>
+      <Body>Making a statement Private after it has been read does not hide what it put on an Account others see: change that Account instead.</Body>
       <Button label="Choose a file to upload" onPress={choose} disabled={sending.busy} />
       {sending.busy && <Body>Uploading…</Body>}
       <Problem>{sending.problem}</Problem>

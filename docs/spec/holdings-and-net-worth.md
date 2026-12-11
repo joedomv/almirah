@@ -17,17 +17,24 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 - **HLD-1** An Instrument is a stock, an ETF, a mutual fund scheme or a bond. It has an ISIN where one exists, otherwise a ticker and exchange, plus a name, an asset class and a currency.
 - **HLD-2** A Holding is a number of units of one Instrument in one investment Account on one date. A mutual fund Holding also carries its folio number.
+  (Built as, #56: units are kept exactly as the statement prints them, as text, so none is rounded. Each Holding keeps its own statement's label for the Instrument, shown to whoever sees the Holding; the shared Instrument keeps only the ISIN and a name taken from that label when it has the shape of a security's name (letters, digits, spaces and a few marks, at most 120 characters), else the ISIN, until #57 names Instruments from public data. A Holding also keeps the value its statement states (HLD-30) and, for a folio, the amount the statement says was invested: a CDSL CAS prints a "Cumulative Amount Invested" column the spec had not expected. That amount is shown, never used for a return (HLD-17).)
 - **HLD-3** All of a Person's mutual funds sit in one investment Account. Their demat holdings sit in one Account per depository account.
+  (Built as, #56: a demat account's Account is found by its BO ID, kept as an identifier of type `demat`, and named "<DP name> demat"; the mutual fund Account, "Mutual funds", by any of its folios, kept as identifiers of type `folio`. Both are the statement's Owner's own; a new one takes its Document's Owner and Private flag. An Account is made only to hold something: a demat account the CAS lists as holding nothing, or a CAS with no folios, makes none.)
 - **HLD-4** Each statement adds a dated set of Holdings. Earlier sets are kept as history.
+  (Built as, #56: each set is a Holding set: one statement's Holdings in one Account on one day, with the value it states, the Balance snapshot of source `statement` it wrote, the Document it came from, the depository's statement id and the file's hash. A set may be empty: a CAS with no folios records the fund Account as holding nothing that day. Net worth counts the Account at the stated value until prices arrive (#57). The same statement (same statement id, or same file) is never read twice, wherever its Accounts are now. Another statement for a day an Account already has is not put over it: its Owner is asked (`finance.statement-conflict`), and placing it replaces that day's set and only the Balance snapshot that set wrote.)
 
 ### Statements
 
 - **HLD-5** A depository CAS (NSDL or CDSL) gives Holdings for demat securities and mutual fund folios.
+  (Built as, #56: CDSL only. NSDL's CAS is not built, as no real one has been seen; its reader goes beside CDSL's in `areas/finance/statements/cas.ts`. A CAS is read whole or not at all: every ISIN's check digit; every ISIN in a table belongs to a row with all its figures; a row that holds no units is worth nothing; each row's units at its price against its value; amounts and totals worked out exactly, and none past what a number holds exactly; each demat account printed once; every section valued on the statement's last day; each demat account's holdings against its "Portfolio Value", the folios against their "Grand Total", and all of them against the statement's grand total. Rows are matched to their lines in one pass. Holdings are grouped by what the Instrument is, from its ISIN: `INF` a fund or ETF, `INE` with security type 01 a share, `IN0` a government bond, anything else other; on the real statement this gave the same totals as the CAS's own Equity, Mutual Funds Held in Demat Form and Others. It is not exposure by asset class: an equity ETF is a fund here.)
 - **HLD-6** A CAMS or KFintech detailed CAS gives investment Transactions (purchase, SIP, redemption, switch, dividend) for mutual funds.
 - **HLD-7** A US broker's monthly statement, uploaded by a Member, gives Holdings and trades for US stocks.
 - **HLD-8** CAS parsing is a TypeScript port of casparser on a PDFium build that opens encrypted PDFs. Each statement type has a made-up fixture.
+  (Built as, #56: on pdf.js (unpdf), which the Almirah already uses and which opens RC4 and AES PDFs, inside the PDF child process with its memory and time limits (CAP-30), so no PDFium build is added. One extraction per Document gives every reader both shapes: each page's pieces of text with their positions (`{ x, y, text }`, points from the page's bottom left) and the same pieces merged in reading order. The reply is capped at 16 MB of text; past it, neither is sent. The password never leaves the Documents module. The fixture is a made-up CAS laid out where CDSL prints each piece.)
 - **HLD-9** A statement belongs to the Person whose PAN, or whose inbox, it came from. The PAN is stored as a secret, never on the Person.
+  (Built as, #56: a statement belongs to its Document's Owner: the inbox's Person, or the Member who uploaded it. A CAS uploaded by hand whose holder is not that Person (every word of the Person's name among the holder's) is not read until its uploader says it is theirs (`finance.statement-holder`). A CDSL CAS's password is the first holder's PAN in capitals, so the PAN is kept only as that Person's PDF password secret (CAP-31); the PAN printed in the CAS is not read into any record.)
 - **HLD-10** A statement no parser can read is kept as a Document and raises a Review item.
+  (Built as, #56: the one `statements` job, every 5 minutes, takes each Member's open PDF Documents not read yet, as that Member: one extraction, then each registered reader (`registerStatementReader`) is asked in turn whether it knows the Document, and the first that does reads it. A Document no reader knows is left as it was, still new, with no Review item, for a reader added later. One a reader knows but cannot read raises `finance.statement-unread` for its Owner, who can have it read again or dismiss it. A failure stays with its Document: the others are still read. A statement goes on an existing Account only when everyone who sees the Account sees the Document (ADR 0003); otherwise nothing is written and its Owner is asked (`finance.statement-private`), and may place it there anyway. Making a Document Private after it has been read does not hide what it put on an Account others see.)
 
 ### Prices and exchange rates
 
@@ -69,8 +76,9 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 | Table | Holds | Visibility |
 |---|---|---|
-| `instrument` | ISIN or ticker, name, asset class, currency | not family data |
-| `holding` | Account, Instrument, date, units, folio | inherits from `account` |
+| `instrument` | ISIN or ticker, name, asset class, currency | not family data: every Member reads the list; no route lists it, so an Instrument is shown only through the Holdings a Viewer sees |
+| `holding_set` | Account, date, the value the statement states, its Balance snapshot, the Document, the depository's statement id, the file's hash (built, #56) | inherits from `account` |
+| `holding` | Holding set, Instrument, the statement's label, units (as printed), folio, the value the statement states, the amount it says was invested | inherits from `holding_set` |
 | `investment_transaction` | Account, Instrument, date, type, units, amount | inherits from `account` |
 | `price` | Instrument, date, price, source | not family data |
 | `fx_rate` | currency pair, date, rate, source | not family data |
@@ -82,7 +90,8 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/finance/holdings` | Holdings as of a date, by asset class, with value and return |
+| `GET /api/finance/holdings` | Holdings as of a date, by asset class, with value and return. Built (#56): `on` (a day; each Account's latest set on or before it, else its latest) and `persons` (APP-8); each Holding has its statement's label, ISIN, units, folio, Account, date, the statement's value, the invested amount and currency; no return yet (HLD-17) |
+| `POST /api/finance/statements/review/:id` | Built (#56): the Owner's answer to a statement's Review item held for them: `{ choice: "retry" }` reads an unread one again, `{ choice: "place" }` places a held-back one anyway, recorded on its Capture; answers `{ outcome }` (`merged`, `ignored`, `review` or `waiting`). Dismissing the item leaves it unread |
 | `GET /api/finance/net-worth` | A total as of a date, or a series, for a scope |
 | `GET /api/finance/instruments/:id` | An Instrument and its price history |
 | `POST /api/sources/indmoney/connect`, `DELETE /api/sources/indmoney` | Connect and disconnect INDmoney |
@@ -91,8 +100,10 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 ## Screens
 
 - **Finance → Investments:** Holdings by asset class, with value, invested amount, return and "as of".
+  (Built, #56: from the Finance card on Home; Holdings grouped by what the Instrument is (Shares, Funds and ETFs, Government bonds, Other securities), each group a labelled list with its total; each Holding in words with its units, Account, folio, the value its statement states and that statement's date, and the invested amount where the statement gives one. It says when it is loading, and once that returns are not available from a depository CAS. No scope chips yet. Manage → Documents says, beside Private, that making a statement Private after it has been read does not hide what it put on an Account others see.)
 - **Finance → Net worth:** the total, its trend, and the Accounts behind it, with "As visible to you" where it applies.
 - **Notifications:** Cross-check differences, unreadable statements, a failing price feed, "Reconnect INDmoney".
+  (Built, #56: a statement waiting for its Owner says why in words, with its one choice: read it again; place a Private statement on the shared Accounts; "it is mine" for one naming someone else; use it for a day already read. Dismissing leaves it unread.)
 - **Manage → Sources:** INDmoney connection per Member, the Tiingo key.
 
 ## Acceptance
@@ -117,5 +128,6 @@ Show what the family owns and owes, what it is worth today and over time, and ho
 1. **Matching INDmoney holdings.** A check on the owner's account on 2026-12-07 found that INDmoney's codes are not ISINs: mutual funds carry a numeric id, Indian stocks an INDmoney key, and US stocks a ticker. INDmoney's fund and stock detail tools may return an ISIN for a code, which would make HLD-28 exact. That has not been checked.
 2. **INDmoney session length.** A sign-in on the owner's account was still valid after 2.9 days of daily use, with no new OTP asked for. Where it ends has not been observed yet.
 3. **One sign-in for the family.** INDmoney's tools accept a `family_member` argument. Should one Member's connection also check another Member's holdings, when that Member has agreed inside INDmoney? Proposal: no in v1; each Member connects their own, so consent is given inside the Almirah.
-4. **Which encryption real CAS PDFs use** has not been checked on a real file.
+4. **Which encryption real CAS PDFs use.** Checked on 2026-12-11 on one real CDSL CAS: AES-256 (revision 6), opened by the PAN in capitals. NSDL's is unchecked.
 5. **US broker statement format** is unknown until the owner uploads one.
+6. **NSDL CAS.** Not built (#56): no real NSDL CAS has been seen. Its reader needs one to check its layout against.

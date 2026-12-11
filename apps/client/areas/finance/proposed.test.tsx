@@ -31,6 +31,11 @@ function server({ proposed = [proposal] as object[], accounts = [joint] as objec
     const url = new URL(request.url)
     const body = request.method === 'GET' ? '' : await request.text()
     calls.push(`${request.method} ${url.pathname}${url.search}${body && ' ' + body}`)
+    // A DELETE carries no body.
+    if (request.method === 'DELETE' && url.pathname.includes('/always/')) {
+      accounts = accounts.map((account) => ({ ...account, statementsAlways: [] }))
+      return new Response(null, { status: 204 })
+    }
     if (request.method !== 'GET' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (url.pathname === '/api/people') return Response.json({ people })
     if (url.pathname === '/api/finance/accounts/proposed') return Response.json({ proposed })
@@ -116,6 +121,18 @@ test('the Account screen shows its identifiers and its Transactions, each state 
   expect(screen.getByRole('link', { name: 'Ask about Made-up joint savings' })).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Ask about 2026-12-05, INR 200.00' })).toBeTruthy()
   expect(calls).toContain('GET /api/finance/transactions?accountId=a2')
+})
+
+test('the Account screen says which of the Member’s statements go on it by themselves, and turns that off (TXN-25)', async () => {
+  const says = 'Your Private HDFC Bank savings statements for this Account go on it by themselves, and everyone who sees it sees their rows.'
+  const calls = server({ accounts: [{ ...joint, statementsAlways: [{ id: 'w1', says }] }] })
+  show(<Account id="a2" />)
+  await settled()
+  expect(screen.getByText(says)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Turn this off' }))
+  await settled()
+  expect(calls).toContain('DELETE /api/finance/accounts/a2/always/w1')
+  expect(screen.queryByText(says)).toBeNull()
 })
 
 test('opened from an answer\'s link, the Account screen marks the Transaction it cited (review finding 14)', async () => {

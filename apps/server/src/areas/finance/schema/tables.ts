@@ -1,13 +1,14 @@
 import type { Generated } from 'kysely'
 import type { DocumentTables, ReviewTables } from '../../../core/core.ts'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
+import type { AssetClass } from '../statements/cas.ts'
 
 // TXN-2
 export const accountKinds = ['savings', 'credit_card', 'deposit', 'loan', 'overdraft_loan', 'wallet', 'investment', 'retirement', 'cash', 'other_asset'] as const
 export type AccountKind = (typeof accountKinds)[number]
 
-// TXN-3: an account's or a card's last four digits, a UPI ID, or a tag number.
-export const identifierTypes = ['account', 'card', 'upi', 'tag'] as const
+// TXN-3: an account's or a card's last four digits, a UPI ID, or a tag number; a demat account's BO ID, a mutual fund folio's number (HLD-3).
+export const identifierTypes = ['account', 'card', 'upi', 'tag', 'demat', 'folio'] as const
 export type IdentifierType = (typeof identifierTypes)[number]
 
 export interface FinanceTables {
@@ -30,20 +31,17 @@ export interface FinanceTables {
   statement: {
     id: string
     capture_id: string
-    outcome: 'read' | 'unreadable' | 'not-a-statement' | 'held' | 'left'
-    rule: string | null
-    /** Why it could not be read, in words for its Member (TXN-27). */
-    reason: string | null
+    rule: string
     account_id: string | null
-    from_date: string | null
-    to_date: string | null
-    opening_minor: number | null
-    closing_minor: number | null
+    from_date: string
+    to_date: string
+    opening_minor: number
+    closing_minor: number
     /** Its closing balance less what the last statement's and the Transactions since make it; null until worked out (TXN-24). */
     gap_minor: number | null
-    /** A Private statement held for its Owner (TXN-25): what its rule read, as JSON, until they place it or leave it. */
-    held: string | null
   }
+  /** TXN-25: its Person's say that this reader's statements of theirs go on this Account by themselves, though others see it. */
+  statement_always: { id: string; account_id: string; person_id: string; reader: string }
   account_identifier: { id: string; account_id: string; type: IdentifierType; value: string; holder_id: string | null }
   transaction: {
     id: string
@@ -103,6 +101,18 @@ export interface FinanceTables {
   }
   /** CAT-2: a raw name, upper-cased with spaces collapsed, and its Payee. `waiting`: for the Categorise job's model, `any` or a `local` one only. */
   payee_alias: { id: string; raw: string; payee_id: string; decided_by: 'code' | 'model' | 'member'; waiting: 'any' | 'local' | null }
+  /** HLD-1: a stock, an ETF, a mutual fund scheme or a bond, by its ISIN (or ticker and exchange). Not family data. */
+  instrument: { id: string; isin: string | null; ticker: string | null; exchange: string | null; name: string; asset_class: AssetClass; currency: string }
+  /**
+   * HLD-4: one statement's Holdings in one Account on one day, with the value it states; the Balance snapshot it wrote, the
+   * Document it came from, the depository's statement id and the file's hash (#56 review findings 3, 7, 9).
+   */
+  holding_set: { id: string; account_id: string; on_date: string; value_minor: number; snapshot_id: string | null; document_id: string | null; statement_key: string | null; content_hash: string }
+  /**
+   * HLD-2: the units of one Instrument in a set, exactly as the statement prints them, and the statement's own label for it;
+   * a folio's number; the value the statement states (HLD-30), and for a folio what it says was invested.
+   */
+  holding: { id: string; set_id: string; instrument_id: string; label: string; units: string; folio: string | null; value_minor: number | null; invested_minor: number | null }
   /** CAT-16: an expected recurring payment, about one Account: the one it is paid from, or the card or loan it pays (CAT-20, CAT-29). */
   bill: {
     id: string
@@ -163,7 +173,9 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
   // Seen as the Document's Capture is: its Owner's alone, Private, until a gap Review item links it to its Account (TXN-24).
-  statement: { inherits: 'capture', via: 'capture_id', example: { outcome: 'not-a-statement' } },
+  statement: { inherits: 'capture', via: 'capture_id', example: { rule: 'made-up.statement', from_date: '2026-01-01', to_date: '2026-01-31', opening_minor: 100_000, closing_minor: 90_000 } },
+  // TXN-25: held for the Person who said it, while they see the Account; no one else ever learns of it.
+  statement_always: { inherits: 'account', via: 'account_id', heldFor: 'person_id', example: { reader: 'made-up.statement' } },
   // A Payee, and an alias, is seen through the Transactions the Viewer sees that it names (spec, Data). A Private Account's
   // Transactions use their Owner's Private Payees, so nothing of them reaches the shared side (open question 3).
   transaction: {
@@ -199,6 +211,12 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // A Bill, its suggestion and its Cycles are seen exactly as the Account they are about (ADR 0003): a Private Account's
   // Bills reach nobody who cannot see it, nor does any count of them.
   bill: { inherits: 'account', via: 'account_id', example: { kind: 'payee', name: 'Made-up bill', every: 'month', expected_minor: 49_900, fixed: 1, status: 'confirmed' } },
+  // HLD-1, spec Data: not family data, so one list every Member reads, and adds to from their own statements. No route lists
+  // it: an Instrument is shown only through the Holdings a Viewer sees.
+  instrument: { owner: null, everyMember: true, example: { isin: 'INE9MU990012', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR' } },
+  // Seen exactly as the Account it is in (spec, Data).
+  holding_set: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 18_517_500, content_hash: 'made-up content hash' } },
+  holding: { inherits: 'holding_set', via: 'set_id', example: { label: 'MADE-UP INDUSTRIES LIMITED', units: '150.000', value_minor: 18_517_500 } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

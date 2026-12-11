@@ -11,14 +11,14 @@ test('the limits are 512 MB and 30 seconds (CAP-30)', () => {
 test('an unlocked PDF opens with no password, and its text is read only when asked for', async () => {
   const pdf = await madeUpPdf('Made-up statement for March')
   expect(await pdfs.open(pdf, [])).toEqual({ state: 'open', password: undefined })
-  expect(await pdfs.open(pdf, [], { text: true })).toEqual({ state: 'open', password: undefined, text: expect.stringContaining('Made-up statement for March') })
+  expect(await pdfs.open(pdf, [], { text: true })).toMatchObject({ state: 'open', password: undefined, text: expect.stringContaining('Made-up statement for March') })
 })
 
 test.each<Cipher>(['RC4', 'AES-128', 'AES-256'])('a PDF locked with %s opens with the stored password that fits, and with no other (CAP-31)', async (cipher) => {
   const locked = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher })
   expect(await pdfs.open(locked, [])).toEqual({ state: 'locked' })
   expect(await pdfs.open(locked, ['made-up-wrong'])).toEqual({ state: 'locked' })
-  expect(await pdfs.open(locked, ['made-up-wrong', 'made-up-pass'], { text: true })).toEqual({ state: 'open', password: 'made-up-pass', text: expect.stringContaining('Made-up locked statement') })
+  expect(await pdfs.open(locked, ['made-up-wrong', 'made-up-pass'], { text: true })).toMatchObject({ state: 'open', password: 'made-up-pass', text: expect.stringContaining('Made-up locked statement') })
 })
 
 test('a file pdf.js cannot read is unreadable, not locked', async () => {
@@ -39,21 +39,35 @@ test('a PDF still being read at the time limit is killed and is unreadable (CAP-
   expect(await createPdfWork({ memoryMb: 512, timeMs: 1 }).open(await madeUpPdf('Made-up slow statement'), [])).toEqual({ state: 'unreadable' })
 })
 
-test('asked for its layout, a PDF gives each page\'s words with where they sit, a right-aligned one by its right edge (TXN-26)', async () => {
+test('an open PDF read for its text also gives each page\'s text items where they stand, for readers of tables (HLD-8)', async () => {
   const pdf = await madeUpPdf([
     [
-      { x: 50, y: 700, text: 'Withdrawals' },
-      { right: 400, y: 680, text: '1,234.50' },
+      { x: 22, y: 575, text: 'Made-up ISIN cell' },
+      { x: 260, y: 575, text: '100.000' },
     ],
-    [{ x: 60, y: 650, text: 'Page two' }],
+    [{ x: 23, y: 546, text: 'Made-up second page' }],
   ])
-  const opened = await pdfs.open(pdf, [], { text: true, layout: true })
-  if (opened.state !== 'open') throw new Error('not opened')
-  expect(opened.pages).toEqual([
-    [
-      { x: 50, right: expect.closeTo(93.6, 0), y: 700, text: 'Withdrawals' },
-      { x: expect.closeTo(368.9, 0), right: 400, y: 680, text: '1,234.50' },
+  const opened = await pdfs.open(pdf, [], { text: true })
+  expect(opened).toMatchObject({
+    state: 'open',
+    pages: [
+      [
+        { x: 22, y: 575, text: 'Made-up ISIN cell' },
+        { x: 260, y: 575, text: '100.000' },
+      ],
+      [{ x: 23, y: 546, text: 'Made-up second page' }],
     ],
-    [{ x: 60, right: expect.closeTo(93.4, 0), y: 650, text: 'Page two' }],
-  ])
+  })
+  // Loading only, the pages are not read.
+  expect(await pdfs.open(pdf, [])).not.toHaveProperty('pages')
+})
+
+test('a PDF whose text would make a reply over the limit is answered without its text or pages, so the server never holds it all (CAP-30, #56 review finding 4)', async () => {
+  const dense = await madeUpPdf([Array.from({ length: 200 }, (_, i) => ({ x: 20 + (i % 10) * 50, y: 800 - Math.floor(i / 10) * 30, text: 'made-up cell text' }))])
+  const small = createPdfWork({ replyBytes: 2_000 })
+  expect(await small.open(dense, [], { text: true })).toEqual({ state: 'open', password: undefined })
+  // Within the limit, the merged text is made from the same pieces as the pages, in reading order.
+  const whole = await pdfs.open(dense, [], { text: true })
+  expect(whole.state === 'open' && whole.pages?.[0]?.length).toBe(200)
+  expect(whole.state === 'open' && whole.text?.split('made-up cell text').length).toBe(201)
 })

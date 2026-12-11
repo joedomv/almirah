@@ -5,7 +5,9 @@ import { categoriseRun } from './categorise-job.ts'
 import { capturing, confirmAccounts } from './proposed.ts'
 import { questioned } from './questions.ts'
 import { routes } from './routes.ts'
-import { readStatements, STATEMENTS_EVERY_MS } from './statements/reading.ts'
+import { casStatements } from './statements/holdings.ts'
+import { readStatements, registerStatementReader, STATEMENTS_EVERY_MS } from './statements/statements.ts'
+import { BALANCE_CHECKS_EVERY_MS, balanceChecks, bankStatementReaders } from './statements/reading.ts'
 import { tables } from './schema/tables.ts'
 
 export { migrations } from './schema/migrations.ts'
@@ -19,8 +21,13 @@ export function register(core: Core) {
   core.modelJob('categorise', categoriseRun(core.today))
   // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.
   core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily(core.today))
-  // TXN-25 to TXN-28: new Documents read as statements, every five minutes, as each Member.
-  core.memberJob('finance-statements', STATEMENTS_EVERY_MS, readStatements(core))
+  // HLD-8, HLD-10: the one statements job: each new PDF Document, as its Owner, offered to each kind of statement in turn.
+  registerStatementReader(casStatements)
+  // TXN-25, TXN-26: a reader for each bank and card statement format.
+  for (const reader of bankStatementReaders(core.today)) registerStatementReader(reader)
+  // TXN-24: balance checks that waited on Review, caught up however its rows left it.
+  core.memberJob('statement-balances', BALANCE_CHECKS_EVERY_MS, balanceChecks)
+  core.memberJob('statements', STATEMENTS_EVERY_MS, readStatements(core))
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
   core.ask(asking(core))
   // APP-24: "Confirm Accounts" on the Get started card.

@@ -1,4 +1,4 @@
-import { createFakeGoogle, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
+import { cdslCasPages, createFakeGoogle, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -127,6 +127,7 @@ test('a fresh Almirah shows no sample data: every screen on the bar and in Manag
     ['/manage/accounts', 'Accounts', 'No Accounts yet.'],
     ['/spending', 'Spending', 'No spending in this month.'],
     ['/bills', 'Bills', /^No Bills yet\./],
+    ['/investments', 'Investments', /^No Holdings yet\./],
     ['/manage/documents', 'Documents', 'No Documents yet.'],
     ['/manage/sources', 'Sources', 'No senders are Tracked yet.'],
     ['/manage/people', 'People', 'No Dependents.'],
@@ -703,4 +704,25 @@ test('a Member asks Ask about spending: the answer comes from the tool, links th
   await page.see('You asked: How much did we spend in November?')
   await page.press('button', 'Delete “How much did we spend in November?”')
   await page.see('No conversations yet.')
+}, 120_000)
+
+test('Asha uploads her CDSL CAS in Documents; once it is read, Investments shows its Holdings by asset class, each valued from the statement (HLD-2, HLD-5, acceptance 1)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const documents = await asha.open('/manage/documents')
+  await documents.heading('Documents')
+  documents.drop(await madeUpPdf(cdslCasPages), 'made-up-cas.pdf')
+  await documents.see('Open made-up-cas.pdf')
+  server.clock.now += 5 * 60_000
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+
+  const page = await asha.open('/investments')
+  await page.heading('Investments')
+  await page.see('Shares: INR 2,39,835.00')
+  expect(await page.list('Shares')).toEqual([
+    'MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. INR 54,660.00, valued from the statement of 2026-10-31.',
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31.',
+  ])
+  expect(await page.list('Funds and ETFs')).toHaveLength(3)
+  await page.see('Government bonds: INR 61,234.50')
 }, 120_000)

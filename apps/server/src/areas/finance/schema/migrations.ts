@@ -274,26 +274,89 @@ const m0024: Migration = {
   },
 }
 
-const m0029: Migration = {
-  // TXN-25 to TXN-27: what Finance made of each Document it looked at, by the Document's Capture: a statement it read (its
-  // rule, Account, period, balances, and the gap its closing balance left, TXN-24, null until worked out), one it could not
-  // read and why, or no statement; or one held, as read, for its Owner to place on an Account others see, and one they left.
+const m0031: Migration = {
+  // TXN-25, TXN-24: each bank or card statement loaded, by its Document's Capture: its rule, Account, period, balances, and
+  // the gap its closing balance left (null until worked out).
   up: async (db: Kysely<unknown>) => {
     await sql`create table statement (
       id text not null primary key,
       capture_id text not null unique references capture (id) on delete cascade,
-      outcome text not null check (outcome in ('read', 'unreadable', 'not-a-statement', 'held', 'left')),
-      rule text,
-      reason text,
+      rule text not null,
       account_id text references account (id) on delete set null,
-      from_date text,
-      to_date text,
-      opening_minor integer,
-      closing_minor integer,
-      gap_minor integer,
-      held text
+      from_date text not null,
+      to_date text not null,
+      opening_minor integer not null,
+      closing_minor integer not null,
+      gap_minor integer
     )`.execute(db)
     await sql`create index statement_account_idx on statement (account_id)`.execute(db)
+    // TXN-25: a Document Owner's say that a reader's statements of theirs go on this Account by themselves, though others see it.
+    await sql`create table statement_always (
+      id text not null primary key,
+      account_id text not null references account (id) on delete cascade,
+      person_id text not null references person (id) on delete cascade,
+      reader text not null,
+      unique (account_id, person_id, reader)
+    )`.execute(db)
+  },
+}
+
+const m0030: Migration = {
+  // Instruments and Holdings (HLD-1, HLD-2), and the identifiers a depository CAS routes by: a demat account's BO ID and a
+  // mutual fund folio's number (HLD-3).
+  up: async (db: Kysely<unknown>) => {
+    // SQLite cannot change a check, so the identifiers' table is made again with the new kinds, as they are now (TXN-3).
+    await sql`create table account_identifier_new (
+      id text not null primary key,
+      account_id text not null references account (id),
+      type text not null check (type in ('account', 'card', 'upi', 'tag', 'demat', 'folio')),
+      value text not null,
+      holder_id text references person (id)
+    )`.execute(db)
+    await sql`insert into account_identifier_new (id, account_id, type, value, holder_id) select id, account_id, type, value, holder_id from account_identifier`.execute(db)
+    await sql`drop table account_identifier`.execute(db)
+    await sql`alter table account_identifier_new rename to account_identifier`.execute(db)
+    await sql`create index account_identifier_value_idx on account_identifier (type, value)`.execute(db)
+    // HLD-1: one per ISIN, or a ticker on an exchange where there is none.
+    await sql`create table instrument (
+      id text not null primary key,
+      isin text unique,
+      ticker text,
+      exchange text,
+      name text not null,
+      asset_class text not null check (asset_class in ('equity', 'mutual_fund', 'bond', 'other')),
+      currency text not null,
+      check (isin is not null or (ticker is not null and exchange is not null))
+    )`.execute(db)
+    // HLD-4: one statement's Holdings in one Account on one day, and where they came from (#56 review findings 3, 7, 9): the
+    // Document, the depository's statement id, and the file's hash, so the same statement is never read twice; and the
+    // Balance snapshot it wrote, the only one it ever replaces.
+    await sql`create table holding_set (
+      id text not null primary key,
+      account_id text not null references account (id),
+      on_date text not null,
+      value_minor integer not null,
+      snapshot_id text references balance_snapshot (id),
+      document_id text references document (id) on delete set null,
+      statement_key text,
+      content_hash text not null
+    )`.execute(db)
+    await sql`create index holding_set_account_idx on holding_set (account_id, on_date)`.execute(db)
+    await sql`create index holding_set_statement_idx on holding_set (statement_key)`.execute(db)
+    await sql`create index holding_set_hash_idx on holding_set (content_hash)`.execute(db)
+    // HLD-2: units exactly as the statement prints them, and its own label for the Instrument (#56 review finding 2); the value
+    // it states (HLD-30), and for a folio what it says was invested.
+    await sql`create table holding (
+      id text not null primary key,
+      set_id text not null references holding_set (id),
+      instrument_id text not null references instrument (id),
+      label text not null,
+      units text not null,
+      folio text,
+      value_minor integer,
+      invested_minor integer
+    )`.execute(db)
+    await sql`create index holding_set_idx on holding (set_id)`.execute(db)
   },
 }
 
@@ -306,5 +369,6 @@ export const migrations: Record<string, Migration> = {
   '0018_finance_one_sided_transfers': m0018,
   '0021_finance_payees_and_categories': m0021,
   '0024_finance_bills': m0024,
-  '0029_finance_statements': m0029,
+  '0030_finance_holdings': m0030,
+  '0031_finance_statements': m0031,
 }
