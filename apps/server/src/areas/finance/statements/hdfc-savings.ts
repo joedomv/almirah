@@ -1,6 +1,6 @@
 import type { Placed } from '../../../core/core.ts'
 import { dated } from '../parsers/alert.ts'
-import { lastFour, linesOf, rowsOf, textIn, valuesUnder, wordIn, type Line } from './layout.ts'
+import { countOf, lastFour, linesOf, pageWith, rowsOf, textIn, totalOf, valuesUnder, wordIn, type Line } from './layout.ts'
 import type { Statement, StatementRule } from './statement.ts'
 
 // HDFC Bank's combined email statement, its savings account pages: the layout and wording seen 2026-12-11. Every name,
@@ -101,13 +101,23 @@ export const hdfcSavings: StatementRule = {
     const summary = valuesUnder(lines, ['Opening Balance', 'Debit Amount', 'Credit Amount', 'Closing Balance'])
     if (!identifier || !from || !to || !summary) return 'Its account, period or summary could not be read.'
     const rows = []
-    for (const row of rowsOf(pages, { header: HEADER, money: ['Withdrawals', 'Deposits', 'Closing Balance'], date: /^\d{2}\/\d{2}\/\d{4}$/, align: 'top', end: /^SUMMARY$/ })) {
+    const table = rowsOf(pages, { header: HEADER, money: ['Withdrawals', 'Deposits', 'Closing Balance'], date: /^\d{2}\/\d{2}\/\d{4}$/, align: 'top', end: /^SUMMARY$/ })
+    for (const row of table.rows) {
       const paid = row.amounts.filter((a) => a.column !== 'Closing Balance' && a.minor > 0)
       const date = dayOf(row.date.text)
-      if (paid.length !== 1 || !date) return 'A row has no date, or not exactly one amount.'
+      if (paid.length !== 1 || !date) return `Page ${row.page}: a row has no date, or not exactly one amount.`
       const narration = textIn(row, 100, 290)
       rows.push({ date, direction: paid[0]!.column === 'Withdrawals' ? ('debit' as const) : ('credit' as const), amountMinor: paid[0]!.minor, description: narration.replace(/\s*Value Dt .*$/, '') || null, reference: /\bRef (\S+)$/.exec(narration)?.[1] ?? null })
     }
+    // Checks beyond the closing balance: no dated line left unread, and the summary's printed totals and counts (review finding 10).
+    if (table.unread) return `Page ${table.unread}: a dated line was not read as a row.`
+    const differs = (title: string, what: string, printed: number, read: number) => (printed === read ? undefined : `Page ${pageWith(pages, title)}: the printed ${what} does not match the rows read.`)
+    const counts = valuesUnder(lines, ['Debit Count', 'Credit Count'], countOf)
+    const failed =
+      differs('Debit Amount', 'debit total', summary[1]!, totalOf(rows, 'debit')) ??
+      differs('Credit Amount', 'credit total', summary[2]!, totalOf(rows, 'credit')) ??
+      (counts ? (differs('Debit Count', 'debit count', counts[0]!, rows.filter((row) => row.direction === 'debit').length) ?? differs('Credit Count', 'credit count', counts[1]!, rows.filter((row) => row.direction === 'credit').length)) : `Page ${pageWith(pages, 'Debit Amount')}: the printed counts could not be read.`)
+    if (failed) return failed
     return { institution: 'HDFC Bank', identifier: { type: 'account', value: identifier }, accountKind: 'savings', currency: 'INR', from, to, openingMinor: summary[0]!, closingMinor: summary[3]!, rows }
   },
   fixtures: [

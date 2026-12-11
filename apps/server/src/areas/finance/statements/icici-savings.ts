@@ -1,6 +1,6 @@
 import type { Placed } from '../../../core/core.ts'
 import { dated } from '../parsers/alert.ts'
-import { lastFour, linesOf, moneyOf, rowsOf, textIn } from './layout.ts'
+import { lastFour, linesOf, moneyOf, pageWith, rowsOf, textIn, totalOf } from './layout.ts'
 import type { Statement, StatementRule } from './statement.ts'
 
 // ICICI Bank's savings account statement: the layout and wording seen 2026-12-11. Every name, number, amount, date and
@@ -74,7 +74,8 @@ export const iciciSavings: StatementRule = {
     if (!identifier || !from || !to || closing === undefined) return 'Its account, period or closing balance could not be read.'
     let opening: number | undefined
     const rows = []
-    for (const row of rowsOf(pages, { header: HEADER, money: ['DEPOSITS', 'WITHDRAWALS', 'BALANCE'], date: /^\d{2}-\d{2}-\d{4}$/, align: 'middle', end: /^Total:/ })) {
+    const table = rowsOf(pages, { header: HEADER, money: ['DEPOSITS', 'WITHDRAWALS', 'BALANCE'], date: /^\d{2}-\d{2}-\d{4}$/, align: 'middle', end: /^Total:/ })
+    for (const row of table.rows) {
       const particulars = textIn(row, 140, 365)
       const paid = row.amounts.filter((a) => a.column !== 'BALANCE')
       // The balance brought forward from the period before opens the statement.
@@ -83,10 +84,17 @@ export const iciciSavings: StatementRule = {
         continue
       }
       const date = dayOf(row.date.text)
-      if (paid.length !== 1 || !date) return 'A row has no date, or not exactly one amount.'
+      if (paid.length !== 1 || !date) return `Page ${row.page}: a row has no date, or not exactly one amount.`
       rows.push({ date, direction: paid[0]!.column === 'WITHDRAWALS' ? ('debit' as const) : ('credit' as const), amountMinor: paid[0]!.minor, description: particulars || null, reference: /^UPI\/(\d{12})\//.exec(particulars)?.[1] ?? null })
     }
     if (opening === undefined) return 'Its opening balance could not be read.'
+    // Checks beyond the closing balance: no dated line left unread, and the Total line's printed deposits and withdrawals (review finding 10).
+    if (table.unread) return `Page ${table.unread}: a dated line was not read as a row.`
+    const differs = (title: string, what: string, printed: number, read: number) => (printed === read ? undefined : `Page ${pageWith(pages, title)}: the printed ${what} does not match the rows read.`)
+    const printed = total!.words.map((word) => moneyOf(word.text)?.minor).filter((minor) => minor !== undefined)
+    if (printed.length !== 3) return `Page ${pageWith(pages, 'Total:')}: its totals could not be read.`
+    const failed = differs('Total:', 'deposits total', printed[0]!, totalOf(rows, 'credit')) ?? differs('Total:', 'withdrawals total', printed[1]!, totalOf(rows, 'debit'))
+    if (failed) return failed
     return { institution: 'ICICI Bank', identifier: { type: 'account', value: identifier }, accountKind: 'savings', currency: 'INR', from, to, openingMinor: opening, closingMinor: closing, rows }
   },
   fixtures: [

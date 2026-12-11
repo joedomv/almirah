@@ -36,7 +36,8 @@ function examined(file: DocumentFile): Examined {
     const rule = ruleFor(statementRules, file.pages)
     if (!rule) return looksLikeStatement(file.text ?? '') ? { outcome: 'unreadable', reason: NO_RULE } : { outcome: 'not-a-statement' }
     const read = rule.read(file.pages)
-    if (typeof read === 'string') return { outcome: 'unreadable', rule, reason: NOT_READ }
+    // The rule's own words: which page, and which check failed (review finding 10).
+    if (typeof read === 'string') return { outcome: 'unreadable', rule, reason: read }
     if (!addsUp(read)) return { outcome: 'unreadable', rule, reason: NOT_ADDING_UP }
     return { outcome: 'read', rule, statement: read }
   } catch {

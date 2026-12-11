@@ -1,6 +1,6 @@
 import type { Placed } from '../../../core/core.ts'
 import { dated } from '../parsers/alert.ts'
-import { lastFour, linesOf, rowsOf, textIn, valuesUnder, wordIn, type Line } from './layout.ts'
+import { lastFour, linesOf, pageWith, rowsOf, textIn, totalOf, valuesUnder, wordIn, type Line } from './layout.ts'
 import type { Statement, StatementRule } from './statement.ts'
 
 // HDFC Bank's credit card statement: the layout and wording seen 2026-12-11. Its font draws the rupee sign as a C, and a
@@ -117,11 +117,12 @@ export const hdfcCard: StatementRule = {
     if (Math.abs(closing - total) >= 100) return 'Its summary does not add up to its total due.'
     const rows = []
     // A row is one line, or a few set close around its line; a section's title and header are no row's.
-    for (const row of rowsOf(pages, { header: HEADER, money: ['AMOUNT'], date: /^\d{2}\/\d{2}\/\d{4}/, align: 'middle', reach: 7, end: /Points Summary$|^GST Summary$/, skip: /Transactions$|^DATE & TIME / })) {
+    const table = rowsOf(pages, { header: HEADER, money: ['AMOUNT'], date: /^\d{2}\/\d{2}\/\d{4}/, align: 'middle', reach: 7, end: /Points Summary$|^GST Summary$/, skip: /Transactions$|^DATE & TIME / })
+    for (const row of table.rows) {
       const [paid, ...more] = row.amounts
       const date = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(row.date.text)
       const day = date && dated(date[1]!, date[2]!, date[3]!)
-      if (!paid || more.length || !day) return 'A row has no date, or not exactly one amount.'
+      if (!paid || more.length || !day) return `Page ${row.page}: a row has no date, or not exactly one amount.`
       const from = wordIn(row.header, 'TRANSACTION DESCRIPTION')!.x
       const to = wordIn(row.header, 'REWARDS')!.x
       // A credit is marked by a + just before the amount's rupee sign (read as one word with it when they touch); the
@@ -129,6 +130,11 @@ export const hdfcCard: StatementRule = {
       const credit = row.anchor.words.some((word) => word.text.startsWith('+') && word.x > to + 30 && word.x < paid.word.x)
       rows.push({ date: day, direction: credit ? ('credit' as const) : ('debit' as const), amountMinor: paid.minor, description: textIn(row, from, to - 40) || null, reference: null })
     }
+    // Checks beyond the closing balance: no dated line left unread, and the summary's printed payments and purchases (review finding 10).
+    if (table.unread) return `Page ${table.unread}: a dated line was not read as a row.`
+    const differs = (title: string, what: string, printed: number, read: number) => (printed === read ? undefined : `Page ${pageWith(pages, title)}: the printed ${what} does not match the rows read.`)
+    const failed = differs('PAYMENTS/CREDITS', 'payments total', moved[0]!, totalOf(rows, 'credit')) ?? differs('PURCHASES/DEBIT', 'purchases total', moved[1]!, totalOf(rows, 'debit'))
+    if (failed) return failed
     return { institution: 'HDFC Bank', identifier: { type: 'card', value: identifier }, accountKind: 'credit_card', currency: 'INR', from, to, openingMinor: previous, closingMinor: closing, rows }
   },
   fixtures: [

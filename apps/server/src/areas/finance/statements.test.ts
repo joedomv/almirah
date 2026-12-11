@@ -368,3 +368,14 @@ test('a statement email is set aside by rule even when a model had said to read 
   await s.hourly()
   expect(model.prompts.length).toBeGreaterThan(0)
 })
+
+test('a statement that fails a check its rule makes is not loaded, and its Review item names the page and the check (TXN-27, review finding 10)', async () => {
+  const s = await start()
+  const pages = madeUpHdfcStatement('50100000009914', '01/12/2026', '31/12/2026', 10_000_00, [{ date: '05/12/2026', narration: ['MADE-UP CHARGE'], minor: 1_000_00, out: true }], 10)
+  // The printed debit total disagrees with the one row, though the balances still add up.
+  const misprinted = pages.map((page) => page.map((word) => (word.text === '1,000.00' && word.y === 308 ? { ...word, text: '1,000.50' } : word)))
+  await s.uploads(await madeUpPdf(misprinted))
+  const [item] = await s.review()
+  expect(await s.get(`/api/finance/review/${item!.id}`)).toMatchObject({ kind: 'finance.statement-unreadable', reason: 'Page 1: the printed debit total does not match the rows read.' })
+  expect((await s.get<{ proposed: unknown[] }>('/api/finance/accounts/proposed')).proposed).toEqual([])
+})

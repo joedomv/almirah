@@ -1,6 +1,6 @@
 import type { Placed } from '../../../core/core.ts'
 import { dated } from '../parsers/alert.ts'
-import { lastFour, linesOf, rowsOf, textIn, valuesUnder, wordIn } from './layout.ts'
+import { lastFour, linesOf, pageWith, rowsOf, textIn, totalOf, valuesUnder, wordIn } from './layout.ts'
 import type { Statement, StatementRule } from './statement.ts'
 
 // ICICI Bank's credit card statement: the layout and wording seen 2026-12-11. Its font draws the rupee sign as `, and a
@@ -91,14 +91,22 @@ export const iciciCard: StatementRule = {
     const summary = valuesUnder(lines, ['Previous Balance', 'Total Amount due'])
     if (!identifier || !from || !to || !summary) return 'Its card, period or summary could not be read.'
     const rows = []
-    for (const row of rowsOf(pages, { header: HEADER, money: ['Intl.', 'Amount (in'], date: /^\d{2}\/\d{2}\/\d{4}$/, align: 'middle', reach: 8 })) {
+    const table = rowsOf(pages, { header: HEADER, money: ['Intl.', 'Amount (in'], date: /^\d{2}\/\d{2}\/\d{4}$/, align: 'middle', reach: 8 })
+    for (const row of table.rows) {
       const paid = row.amounts.filter((a) => a.column === 'Amount (in')
       const date = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(row.date.text)
       const day = date && dated(date[1]!, date[2]!, date[3]!)
-      if (paid.length !== 1 || !day) return 'A row has no date, or not exactly one amount.'
+      if (paid.length !== 1 || !day) return `Page ${row.page}: a row has no date, or not exactly one amount.`
       const details = textIn(row, wordIn(row.header, 'Transaction Details')!.x, row.header.words.find((word) => word.text.startsWith('Reward'))!.x)
       rows.push({ date: day, direction: paid[0]!.mark === 'CR' ? ('credit' as const) : ('debit' as const), amountMinor: paid[0]!.minor, description: details || null, reference: null })
     }
+    // Checks beyond the closing balance: no dated line left unread, and the summary's printed purchases, cash and payments (review finding 10).
+    if (table.unread) return `Page ${table.unread}: a dated line was not read as a row.`
+    const differs = (title: string, what: string, printed: number, read: number) => (printed === read ? undefined : `Page ${pageWith(pages, title)}: the printed ${what} does not match the rows read.`)
+    const moved = valuesUnder(lines, ['Purchases / Charges', 'Cash Advances', 'Payments / Credits'])
+    if (!moved) return `Page ${pageWith(pages, 'Previous Balance')}: its summary's totals could not be read.`
+    const failed = differs('Previous Balance', 'purchases total', moved[0]! + moved[1]!, totalOf(rows, 'debit')) ?? differs('Previous Balance', 'payments total', moved[2]!, totalOf(rows, 'credit'))
+    if (failed) return failed
     return { institution: 'ICICI Bank', identifier: { type: 'card', value: identifier }, accountKind: 'credit_card', currency: 'INR', from, to, openingMinor: summary[0]!, closingMinor: summary[1]!, rows }
   },
   fixtures: [

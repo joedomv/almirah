@@ -59,11 +59,20 @@ export const lineWith = (lines: readonly Line[], titles: readonly string[]) =>
 /** The word in `line` that is exactly `title`. */
 export const wordIn = (line: Line, title: string) => line.words.find((word) => word.text === title)
 
+/** An amount in minor units, below zero when marked DR. */
+const signedMoney = (text: string) => {
+  const money = moneyOf(text)
+  return money && (money.mark === 'DR' ? -money.minor : money.minor)
+}
+
+/** A count, such as a summary's number of debits. */
+export const countOf = (text: string) => (/^\d{1,6}$/.test(text) ? Number(text) : undefined)
+
 /**
  * Amounts printed under titles in a summary box: the line with every title, then for each title the amount on the next
  * few lines below it whose middle is nearest the title's. Undefined unless every title has one.
  */
-export function valuesUnder(lines: readonly Line[], titles: readonly string[]): number[] | undefined {
+export function valuesUnder(lines: readonly Line[], titles: readonly string[], valueOf: (text: string) => number | undefined = signedMoney): number[] | undefined {
   const at = lines.findIndex((line) => titles.every((title) => line.words.some((word) => word.text === title)))
   if (at < 0) return undefined
   const header = lines[at]!
@@ -74,9 +83,9 @@ export function valuesUnder(lines: readonly Line[], titles: readonly string[]): 
     let best: { distance: number; minor: number } | undefined
     for (const line of below)
       for (const word of line.words) {
-        const money = moneyOf(word.text)
+        const value = valueOf(word.text)
         const distance = Math.abs(centre(word) - over)
-        if (money && distance < 40 && (!best || distance < best.distance)) best = { distance, minor: money.mark === 'DR' ? -money.minor : money.minor }
+        if (value !== undefined && distance < 40 && (!best || distance < best.distance)) best = { distance, minor: value }
       }
     if (!best) return undefined
     values.push(best.minor)
@@ -86,6 +95,8 @@ export function valuesUnder(lines: readonly Line[], titles: readonly string[]): 
 
 /** One row of a statement's table: its first line with an amount, and every line that belongs to it, top to bottom. */
 export interface Row {
+  /** Its page, from 1, for a message to name. */
+  page: number
   /** Its page's header line, where the column titles sit on that page. */
   header: Line
   anchor: Line
@@ -116,13 +127,22 @@ export interface Table {
 }
 
 
-/** The rows of a statement's table, page after page: each page that repeats the header continues it. */
-export function rowsOf(pages: readonly Word[][], table: Table): Row[] {
+/**
+ * The rows of a statement's table, page after page: each page that repeats the header continues it. `unread` is the first
+ * page (from 1) holding a dated line no row took: in the table but in no row, or on a page with no header at all. A rule
+ * refuses such a statement, since its rows may balance without the ones it missed (review of #48 finding 10).
+ */
+export function rowsOf(pages: readonly Word[][], table: Table): { rows: Row[]; unread: number | undefined } {
   const rows: Row[] = []
-  for (const page of pages) {
+  let unread: number | undefined
+  const dated = (line: Line) => line.words.some((word) => table.date.test(word.text))
+  for (const [n, page] of pages.entries()) {
     const lines = linesOf(page)
     const at = lines.findIndex((line) => table.header.every((title) => line.words.some((word) => word.text === title)))
-    if (at < 0) continue
+    if (at < 0) {
+      if (unread === undefined && lines.some(dated)) unread = n + 1
+      continue
+    }
     const header = lines[at]!
     const columns = table.money.map((title) => ({ title, at: centre(wordIn(header, title)!) }))
     const body: Line[] = []
@@ -138,18 +158,25 @@ export function rowsOf(pages: readonly Word[][], table: Table): Row[] {
         return [{ column: nearest.title, ...money, word }]
       })
     const anchors = body.filter((line) => line.words.some((word) => table.date.test(word.text)) && amountsOf(line).length > 0)
-    const found = anchors.map((anchor) => ({ header, anchor, date: anchor.words.find((word) => table.date.test(word.text))!, lines: [] as Line[], amounts: amountsOf(anchor) }))
+    const found = anchors.map((anchor) => ({ page: n + 1, header, anchor, date: anchor.words.find((word) => table.date.test(word.text))!, lines: [] as Line[], amounts: amountsOf(anchor) }))
     for (const line of body) {
       const owner =
         table.align === 'middle'
           ? found.reduce<(typeof found)[number] | undefined>((a, b) => (!a || Math.abs(b.anchor.y - line.y) < Math.abs(a.anchor.y - line.y) ? b : a), undefined)
           : found.findLast((row) => row.anchor.y + (table.lead ?? 0) >= line.y - SAME_LINE)
       if (owner && Math.abs(owner.anchor.y - line.y) <= (table.reach ?? 60)) owner.lines.push(line)
+      else if (unread === undefined && dated(line)) unread = n + 1
     }
     rows.push(...found)
   }
-  return rows
+  return { rows, unread }
 }
+
+/** The page (from 1) whose words include `title`, for a check to name. */
+export const pageWith = (pages: readonly Word[][], title: string) => pages.findIndex((page) => page.some((word) => word.text === title)) + 1
+
+/** The total of a statement's rows in one direction. */
+export const totalOf = (rows: readonly { direction: 'debit' | 'credit'; amountMinor: number }[], direction: 'debit' | 'credit') => rows.filter((row) => row.direction === direction).reduce((sum, row) => sum + row.amountMinor, 0)
 
 /** The words of a row that sit in a column band, from `from` to `to` across, in reading order, as one text. */
 export const textIn = (row: Row, from: number, to: number) =>

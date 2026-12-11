@@ -34,3 +34,31 @@ describe.each(statementRules.map((rule) => [rule.id, rule] as const))('%s', (_, 
     expect(addsUp(fixture.read)).toBe(true)
   })
 })
+
+/** A fixture with one printed word changed, as a misprint or a misread would leave it. */
+const altered = (pages: Placed[][], from: string, to: string) => {
+  let done = false
+  const out = pages.map((page) => page.map((word) => (!done && word.text === from ? ((done = true), { ...word, text: to }) : word)))
+  if (!done) throw new Error(`No word ${from} in the fixture.`)
+  return out
+}
+const ruleOf = (id: string) => statementRules.find((rule) => rule.id === id)!
+
+test.each([
+  ['hdfc.savings-statement', '1,290.00', '1,290.01', /^Page 2: the printed debit total does not match the rows read\.$/],
+  ['icici.savings-statement', '60,312.75', '60,312.76', /^Page 1: the printed deposits total does not match the rows read\.$/],
+  ['idfc.savings-statement', '2,074.50', '2,074.51', /^Page 1: the printed withdrawals total does not match the rows read\.$/],
+  ['hdfc.card-statement', '6,380.05', '6,380.06', /^Page 1: the printed purchases total does not match the rows read\.$/],
+  ['icici.card-statement', '2,245.75', '2,245.76', /^Page 1: the printed purchases total does not match the rows read\.$/],
+])('%s: a printed total that the rows do not make refuses the statement, naming the page and the check (review finding 10)', async (id, from, to, reason) => {
+  const rule = ruleOf(id)
+  expect(rule.read(await pagesOf(altered(rule.fixtures[0]!.pages, from, to)))).toMatch(reason)
+})
+
+test('a dated line on a page the rule did not read as a table refuses the statement, naming the page (review finding 10)', async () => {
+  const rule = ruleOf('hdfc.savings-statement')
+  const pages = rule.fixtures[0]!.pages
+  // A third page with no header, holding a row-shaped line: an equal debit and credit there would leave the balances adding up.
+  const stray: Placed[] = [{ x: 52, y: 515, text: '29/11/2026' }, { x: 111, y: 515, text: 'MADE-UP LOST ROW' }, { right: 358, y: 515, text: '10.00' }, { right: 443, y: 515, text: '0.00' }, { right: 561, y: 515, text: '1.00' }]
+  expect(rule.read(await pagesOf([...pages, stray]))).toBe('Page 3: a dated line was not read as a row.')
+})

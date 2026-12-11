@@ -1,6 +1,6 @@
 import type { Placed } from '../../../core/core.ts'
 import { dated } from '../parsers/alert.ts'
-import { lastFour, linesOf, rowsOf, textIn, twelveDigits, valuesUnder } from './layout.ts'
+import { lastFour, linesOf, pageWith, rowsOf, textIn, totalOf, twelveDigits, valuesUnder } from './layout.ts'
 import type { Statement, StatementRule } from './statement.ts'
 
 // IDFC FIRST Bank's consolidated statement, its savings account: the layout and wording seen 2026-12-11. Every name,
@@ -92,14 +92,22 @@ export const idfcSavings: StatementRule = {
     const summary = valuesUnder(lines, ['Opening Balance', 'Closing Balance'])
     if (!identifier || !from || !to || !summary) return 'Its account, period or summary could not be read.'
     const rows = []
-    for (const row of rowsOf(pages, { header: HEADER, money: ['Withdrawals', 'Deposits', 'Balance'], date: SHORT_DATE, align: 'top', lead: 6, end: /^CUSTOMER NAME/, skip: /^Opening Balance/ })) {
+    const table = rowsOf(pages, { header: HEADER, money: ['Withdrawals', 'Deposits', 'Balance'], date: SHORT_DATE, align: 'top', lead: 6, end: /^CUSTOMER NAME/, skip: /^Opening Balance/ })
+    for (const row of table.rows) {
       const paid = row.amounts.filter((a) => a.column !== 'Balance')
       // The transaction's own date, in the first column; the value date beside it may be later.
       const date = shortDate(row.lines.flatMap((line) => line.words).find((word) => word.x < 110 && SHORT_DATE.test(word.text))?.text ?? '')
-      if (paid.length !== 1 || !date) return 'A row has no date, or not exactly one amount.'
+      if (paid.length !== 1 || !date) return `Page ${row.page}: a row has no date, or not exactly one amount.`
       const details = textIn(row, 165, 284)
       rows.push({ date, direction: paid[0]!.column === 'Withdrawals' ? ('debit' as const) : ('credit' as const), amountMinor: paid[0]!.minor, description: details || null, reference: twelveDigits(details) })
     }
+    // Checks beyond the closing balance: no dated line left unread, and the summary's printed withdrawals and deposits (review finding 10).
+    if (table.unread) return `Page ${table.unread}: a dated line was not read as a row.`
+    const differs = (title: string, what: string, printed: number, read: number) => (printed === read ? undefined : `Page ${pageWith(pages, title)}: the printed ${what} does not match the rows read.`)
+    const moved = valuesUnder(lines, ['Withdrawals', 'Deposits'])
+    if (!moved) return `Page ${pageWith(pages, 'Closing Balance')}: its summary's totals could not be read.`
+    const failed = differs('Closing Balance', 'withdrawals total', moved[0]!, totalOf(rows, 'debit')) ?? differs('Closing Balance', 'deposits total', moved[1]!, totalOf(rows, 'credit'))
+    if (failed) return failed
     return { institution: 'IDFC FIRST Bank', identifier: { type: 'account', value: identifier }, accountKind: 'savings', currency: 'INR', from, to, openingMinor: summary[0]!, closingMinor: summary[1]!, rows }
   },
   fixtures: [
