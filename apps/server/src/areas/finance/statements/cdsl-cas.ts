@@ -1,5 +1,5 @@
 import type { TextItem } from '../../../core/core.ts'
-import { assetClassOf, dayOf, isinValid, paise, type Cas, type CasHolding, type CasReader, type Reading } from './cas.ts'
+import { assetClassOf, dayOf, isinValid, paise, type Cas, type CasHolding, type CasReader, type CasTransaction, type Reading } from './cas.ts'
 
 /** Pieces of text on one line of a page, left to right. */
 interface Line {
@@ -20,7 +20,7 @@ class Unread extends Error {}
 /** The start of an ISIN, whole or wrapped: a country, then at least eight more letters and digits. */
 const ISIN_START = /^[A-Z]{2}[A-Z0-9]{8,10}$/
 /** A figure as the tables print it, or `--` for none. */
-const FIGURE = /^(-?[\d,]*\d(\.\d+)?|--)$/
+const FIGURE = /^(-?[\d,]*\d(\.\d+)?|-?\.\d+|--)$/
 
 /** A page's lines, top to bottom. */
 function linesOf(page: TextItem[]): Line[] {
@@ -37,7 +37,7 @@ function linesOf(page: TextItem[]): Line[] {
   return lines
 }
 
-const figuresOf = (line: Line) => line.items.filter((item) => item.x >= FIGURES_FROM && FIGURE.test(item.text.trim())).map((item) => item.text.trim())
+const figuresOf = (line: Line, from = FIGURES_FROM) => line.items.filter((item) => item.x >= from && FIGURE.test(item.text.trim())).map((item) => item.text.trim())
 
 /** Wrapped lines joined back: after a hyphen that ends a word, with no space (`FUND-DIRECT-` `GROWTH`). */
 const joined = (parts: string[]) => parts.reduce((all, part) => (!all ? part : /\S-$/.test(all) ? all + part : `${all} ${part}`), '').replace(/\s+/g, ' ').trim()
@@ -46,8 +46,8 @@ const joined = (parts: string[]) => parts.reduce((all, part) => (!all ? part : /
  * A table's rows: each is a line with `width` figures; the text left of the figures within ROW_REACH of it is its name,
  * ISIN and folio, by the column (`columns`, left edges) each piece starts in. Anything nearer no row, such as a heading, is no part of one.
  */
-function rowsOf(lines: Line[], width: number, columns: { isin: [number, number]; name: [number, number]; folio?: [number, number] }) {
-  const rows = lines.filter((line) => figuresOf(line).length === width).map((line) => ({ y: line.y, figures: figuresOf(line), isin: [] as string[], name: [] as string[], folio: [] as string[] }))
+function rowsOf(lines: Line[], width: number, columns: { isin: [number, number]; name: [number, number]; folio?: [number, number] }, from = FIGURES_FROM) {
+  const rows = lines.filter((line) => figuresOf(line, from).length === width).map((line) => ({ y: line.y, figures: figuresOf(line, from), isin: [] as string[], name: [] as string[], folio: [] as string[] }))
   // One pass: lines and rows both run top to bottom, so the row nearest a line only ever moves down (#56 review finding 4).
   let at = 0
   for (const line of lines) {
@@ -117,6 +117,51 @@ function nameOf(isin: string, printed: string) {
   return isin.startsWith('INE') ? issuer : [issuer, ...rest].join(' ')
 }
 
+/** Units as an integer at 8 places, signed, for exact sums; `(1.5)` and `-1.5` are both below zero. */
+const SCALE = 8
+function exactUnits(text: string | undefined): bigint {
+  const match = /^(-|\()?([\d,]*\d)(?:\.(\d{1,8}))?\)?$/.exec(text?.trim() ?? '')
+  if (!match || (match[1] === '(') !== (text?.trim().endsWith(')') ?? false)) throw new Unread('A transaction\'s units could not be read.')
+  const n = BigInt(match[2]!.replaceAll(',', '') + (match[3] ?? '').padEnd(SCALE, '0'))
+  return match[1] ? -n : n
+}
+/** An integer at 8 places, written back with the places the CAS printed. */
+const writtenUnits = (n: bigint, places: number) => {
+  const text = (n < 0n ? -n : n).toString().padStart(SCALE + 1, '0')
+  const whole = text.slice(0, -SCALE)
+  return places ? `${whole}.${text.slice(-SCALE, -SCALE + places)}` : whole
+}
+const placesOf = (text: string) => /\.(\d+)/.exec(text)?.[1]?.length ?? 0
+
+/** A fund transaction's amount as printed (`5000`, `4999.8`, `4,999.75`), in paise. */
+function rupees(text: string | undefined): number {
+  const match = /^([\d,]*\d)(?:\.(\d{1,2}))?$/.exec(text?.trim() ?? '')
+  const minor = match ? BigInt(match[1]!.replaceAll(',', '') + (match[2] ?? '').padEnd(2, '0')) : null
+  if (minor === null || minor > BigInt(Number.MAX_SAFE_INTEGER)) throw new Unread('A fund transaction\'s amount could not be read.')
+  return Number(minor)
+}
+
+/** The figure whose left edge is in `[from, to)`, on a line; undefined when that cell is empty. */
+const cell = (line: Line, [from, to]: [number, number]) => line.items.find((item) => item.x >= from && item.x < to && FIGURE_OR_BRACKETED.test(item.text.trim()))?.text.trim()
+const FIGURE_OR_BRACKETED = /^(-?[\d,]*\d(\.\d+)?|\([\d,]*\d(\.\d+)?\)|--)$/
+const DAY = /^\d{2}-\d{2}-\d{4}$/
+
+/** Lines of words (a description) given to the dated row nearest each, within ROW_REACH, on one page. */
+function describe<T extends { y: number; words: string[] }>(rows: T[], lines: { y: number; text: string }[]) {
+  for (const line of lines) {
+    const row = rows.reduce<T | undefined>((best, one) => (Math.abs(one.y - line.y) <= ROW_REACH && (!best || Math.abs(one.y - line.y) < Math.abs(best.y - line.y)) ? one : best), undefined)
+    row?.words.push(line.text)
+  }
+}
+
+/**
+ * Demat transactions (HLD-6), CDSL's columns by left edge: ISIN, Security, Transaction Particulars, Date, Op. Bal, Credit,
+ * Debit, Cl. Bal, Stamp Duty. A row with no ISIN goes on from the security above it, and prints no opening balance.
+ */
+const DEMAT_TXN = { particulars: [215, 300] as [number, number], date: [300, 360] as [number, number], opening: [360, 405] as [number, number], credit: [405, 455] as [number, number], debit: [455, 495] as [number, number], closing: [495, 560] as [number, number] }
+/** Fund transactions (HLD-6): Date, Transaction Description, Amount, NAV, Price, Units, Stamp Duty, and two columns never seen used. */
+const FUND_TXN = { date: [0, 75] as [number, number], description: [75, 195] as [number, number], amount: [195, 260] as [number, number], price: [320, 380] as [number, number], units: [380, 440] as [number, number], stamp: [440, 500] as [number, number] }
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const periodDay = (day: string, month: string, year: string) => dayOf(`${day}-${String(MONTHS.indexOf(month) + 1).padStart(2, '0')}-${year}`)
 
@@ -130,11 +175,105 @@ function read(pages: TextItem[][]): Cas {
   const demat: Cas['demat'] = []
   const pending: { dp: string; boId: string; asOf?: string; valueMinor?: number; holdings: CasHolding[] }[] = []
   let folios: { asOf: string; valueMinor?: number; investedMinor?: number; holdings: CasHolding[] } | undefined
-  let mode: 'none' | 'demat' | 'folios' = 'none'
+  let mode: 'none' | 'demat' | 'folios' | 'demat-txn' | 'fund-txn' = 'none'
   let table: Line[] = []
+  let inFunds = false
+  // Each demat account's running balance per ISIN, and the ISIN a row without one goes on from; across pages.
+  const dematTxns = new Map<string, { balances: Map<string, bigint>; last?: string; transactions: CasTransaction[] }>()
+  // The fund whose transactions are being read, and every fund read, to be squared with the folios at the end.
+  let fund: { isin: string; balance?: bigint; transactions: CasTransaction[] } | undefined
+  const funds: { isin: string; closing: bigint; transactions: CasTransaction[] }[] = []
+
+  const dematRows = () => {
+    const account = pending.at(-1)
+    if (!account) throw new Unread('A demat account\'s transactions name no account.')
+    const state = dematTxns.get(account.boId) ?? { balances: new Map<string, bigint>(), transactions: [] }
+    dematTxns.set(account.boId, state)
+    const rows: { y: number; words: string[]; transaction: CasTransaction }[] = []
+    const words: { y: number; text: string }[] = []
+    for (const line of table) {
+      const date = line.items.find((item) => item.x >= DEMAT_TXN.date[0] && item.x < DEMAT_TXN.date[1] && DAY.test(item.text.trim()))
+      const particulars = line.items.filter((item) => item.x >= DEMAT_TXN.particulars[0] && item.x < DEMAT_TXN.particulars[1]).map((item) => item.text.trim()).join(' ')
+      if (particulars) words.push({ y: line.y, text: particulars })
+      if (!date) continue
+      const day = dayOf(date.text.trim())
+      const isin = line.items.find((item) => item.x < 95 && ISIN_START.test(item.text.trim()))?.text.trim() ?? state.last
+      if (!day || !isin || !isinValid(isin)) throw new Unread('A demat transaction could not be read whole.')
+      const opening = cell(line, DEMAT_TXN.opening)
+      const [credit, debit, closing] = [cell(line, DEMAT_TXN.credit), cell(line, DEMAT_TXN.debit), cell(line, DEMAT_TXN.closing)]
+      if (credit === undefined || debit === undefined || closing === undefined) throw new Unread('A demat transaction could not be read whole.')
+      const before = state.balances.get(isin)
+      if (opening !== undefined && before !== undefined && exactUnits(opening) !== before) throw new Unread('A demat account\'s transactions do not agree with its balances.')
+      const start = opening !== undefined ? exactUnits(opening) : before
+      if (start === undefined) throw new Unread('A demat transaction could not be read whole.')
+      const [into, out] = [credit === '--' ? 0n : exactUnits(credit), debit === '--' ? 0n : exactUnits(debit)]
+      if ((into > 0n) === (out > 0n) || into < 0n || out < 0n) throw new Unread('A demat transaction could not be read whole.')
+      if (start + into - out !== exactUnits(closing)) throw new Unread('A demat account\'s transactions do not agree with its balances.')
+      state.balances.set(isin, start + into - out)
+      state.last = isin
+      const moved = into > 0n ? credit : debit
+      const transaction: CasTransaction = { isin, day, kind: into > 0n ? 'in' : 'out', units: moved.replace(/^-/, ''), amountMinor: null, description: '' }
+      rows.push({ y: line.y, words: [], transaction })
+      state.transactions.push(transaction)
+    }
+    describe(rows, words)
+    for (const row of rows) row.transaction.description = row.words.join(' ')
+  }
+
+  const fundRows = () => {
+    const rows: { y: number; words: string[]; transaction: CasTransaction }[] = []
+    const words: { y: number; text: string }[] = []
+    for (const line of table) {
+      const isinAt = line.items.findIndex((item) => item.text.trim() === 'ISIN :')
+      if (isinAt >= 0) {
+        if (fund) throw new Unread('A fund\'s transactions have no closing balance.')
+        const isin = line.items[isinAt + 1]?.text.trim() ?? ''
+        if (!isinValid(isin)) throw new Unread('A fund transaction\'s ISIN does not check out.')
+        fund = { isin, transactions: [] }
+        continue
+      }
+      const balance = /^(Opening|Closing) Balance$/.exec(line.items.filter((item) => item.x < FUND_TXN.amount[0]).map((item) => item.text.trim()).join(' '))
+      if (balance) {
+        const units = exactUnits(cell(line, [380, 460]))
+        if (!fund) throw new Unread('A fund\'s transactions name no fund.')
+        if (balance[1] === 'Opening') {
+          fund.balance = units
+          continue
+        }
+        if (fund.balance !== units) throw new Unread('A fund\'s transactions do not agree with its balances.')
+        funds.push({ isin: fund.isin, closing: units, transactions: fund.transactions })
+        fund = undefined
+        continue
+      }
+      const date = line.items.find((item) => item.x < FUND_TXN.date[1] && DAY.test(item.text.trim()))
+      const description = line.items.filter((item) => item.x >= FUND_TXN.description[0] && item.x < FUND_TXN.description[1]).map((item) => item.text.trim()).join(' ')
+      if (description) words.push({ y: line.y, text: description })
+      if (!date) continue
+      const day = dayOf(date.text.trim())
+      if (!day || !fund || fund.balance === undefined) throw new Unread('A fund transaction could not be read whole.')
+      const unitsText = cell(line, FUND_TXN.units)
+      const units = exactUnits(unitsText)
+      const amountMinor = rupees(cell(line, FUND_TXN.amount))
+      const stamp = cell(line, FUND_TXN.stamp)
+      const price = Number(cell(line, FUND_TXN.price)?.replaceAll(',', ''))
+      const stampMinor = stamp === undefined || stamp === '--' ? 0 : rupees(stamp)
+      // Bought: units at their price, plus stamp duty, is what was paid; sold: units at their price is what was got back.
+      const worth = (Number(units < 0n ? -units : units) / 10 ** SCALE) * price * 100 + (units > 0n ? stampMinor : 0)
+      if (!Number.isFinite(worth) || units === 0n) throw new Unread('A fund transaction could not be read whole.')
+      if (Math.abs(worth - amountMinor) > Math.max(100, amountMinor / 1000)) throw new Unread('A fund transaction\'s amount is not its units at their price.')
+      fund.balance += units
+      const transaction: CasTransaction = { isin: fund.isin, day, kind: units > 0n ? 'buy' : 'sell', units: writtenUnits(units < 0n ? -units : units, placesOf(unitsText!)), amountMinor, description: '' }
+      rows.push({ y: line.y, words: [], transaction })
+      fund.transactions.push(transaction)
+    }
+    describe(rows, words)
+    for (const row of rows) row.transaction.description = row.words.join(' ')
+  }
 
   // The rows of a table so far, read when it ends: at its total, at a page's end, or when another part begins.
   const flush = () => {
+    if (mode === 'demat-txn') dematRows()
+    if (mode === 'fund-txn') fundRows()
     if (mode === 'demat') {
       const account = pending.at(-1)!
       for (const row of rowsOf(table, 7, { isin: [0, 95], name: [95, FIGURES_FROM] })) {
@@ -145,7 +284,11 @@ function read(pages: TextItem[][]): Cas {
       }
     }
     if (mode === 'folios') {
-      for (const row of rowsOf(table, 6, { name: [0, 105], isin: [105, 168], folio: [168, FIGURES_FROM] })) {
+      // Some months CDSL adds an ARN code column, and expense ratios and commission after the valuation (seen on a September 2026 CAS).
+      const rows = table.some((line) => line.text.includes('Expense Ratio'))
+        ? rowsOf(table, 9, { name: [0, 88], isin: [88, 138], folio: [138, 178] }, 220)
+        : rowsOf(table, 6, { name: [0, 105], isin: [105, 168], folio: [168, FIGURES_FROM] })
+      for (const row of rows) {
         const [balance, nav, invested, valuation] = row.figures
         const units = unitsOf(balance)
         if (!units) {
@@ -212,9 +355,13 @@ function read(pages: TextItem[][]): Cas {
           folios!.valueMinor = amount(found[2])
         } else if (found[2] === undefined) grandTotal = amount(found[1])
         mode = 'none'
-      } else if (/STATEMENT OF TRANSACTIONS|MUTUAL FUND UNITS HELD WITH/.test(line.text)) {
+      } else if (/MUTUAL FUND UNITS HELD WITH/.test(line.text)) {
         flush()
+        inFunds = true
         mode = 'none'
+      } else if (/STATEMENT OF TRANSACTIONS/.test(line.text)) {
+        flush()
+        mode = inFunds ? 'fund-txn' : 'demat-txn'
       } else if (mode !== 'none') table.push(line)
     }
     flush()
@@ -226,7 +373,23 @@ function read(pages: TextItem[][]): Cas {
     if (sumOf(account.holdings.map((holding) => holding.valueMinor)) !== account.valueMinor) throw new Unread('A demat account\'s holdings do not add up to its stated value.')
     const asOf = account.holdings.length ? account.asOf : (account.asOf ?? period.to)
     if (!asOf) throw new Unread('A demat account\'s date could not be read.')
-    demat.push({ dp: account.dp, boId: account.boId, asOf, valueMinor: account.valueMinor, holdings: account.holdings })
+    // HLD-6: each security's balance after the period's transactions is what the account holds at its end.
+    const state = dematTxns.get(account.boId)
+    for (const [isin, balance] of state?.balances ?? []) {
+      const held = account.holdings.find((holding) => holding.isin === isin)
+      if (balance !== (held ? exactUnits(held.units) : 0n)) throw new Unread('A demat account\'s closing balance is not what it holds.')
+    }
+    demat.push({ dp: account.dp, boId: account.boId, asOf, valueMinor: account.valueMinor, holdings: account.holdings, transactions: state?.transactions ?? [] })
+  }
+  if (fund) throw new Unread('A fund\'s transactions have no closing balance.')
+  if (funds.length && !folios) folios = { asOf: period.to, valueMinor: 0, investedMinor: 0, holdings: [] }
+  const fundTransactions: CasTransaction[] = []
+  for (const one of funds) {
+    // A fund's transactions belong to the one folio that holds it; one held in two folios cannot be told apart, and is not guessed.
+    const held = folios?.holdings.filter((holding) => holding.isin === one.isin) ?? []
+    if (held.length > 1) throw new Unread('A fund\'s transactions cannot be tied to one folio.')
+    if (one.closing !== (held[0] ? exactUnits(held[0].units) : 0n)) throw new Unread('A fund\'s closing balance is not what its folio holds.')
+    fundTransactions.push(...one.transactions.map((transaction) => (held[0]?.folio ? { ...transaction, folio: held[0].folio } : transaction)))
   }
   if (folios) {
     const { asOf, valueMinor, investedMinor, holdings } = folios
@@ -239,7 +402,7 @@ function read(pages: TextItem[][]): Cas {
   if ([...demat.map((account) => account.asOf), ...(folios ? [folios.asOf] : [])].some((day) => day !== period!.to)) throw new Unread('The statement\'s sections are valued on different days.')
   const total = sumOf([...demat.map((account) => account.valueMinor), folios?.valueMinor ?? 0])
   if (grandTotal === undefined || total !== grandTotal) throw new Unread('The accounts do not add up to the statement\'s grand total.')
-  return { depository: 'CDSL', casId, holder, ...period, demat, folios: folios ? { asOf: folios.asOf, valueMinor: folios.valueMinor!, holdings: folios.holdings } : null }
+  return { depository: 'CDSL', casId, holder, ...period, demat, folios: folios ? { asOf: folios.asOf, valueMinor: folios.valueMinor!, holdings: folios.holdings, transactions: fundTransactions } : null }
 }
 
 /** CDSL's consolidated account statement (HLD-5), as CDSL lays it out. */

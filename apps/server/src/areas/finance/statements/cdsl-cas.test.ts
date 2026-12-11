@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
 import { paise, readCas } from './cas.ts'
 import { cdslCas } from './cdsl-cas.ts'
-import { cdslCasPages, cdslCasRead } from './cdsl-cas.fixture.ts'
+import { cdslCasPages, cdslCasPagesWithExpenseRatios, cdslCasRead } from './cdsl-cas.fixture.ts'
 
 /** The fixture with one piece of text changed. */
 const changed = (from: string, to: string): TextItem[][] => cdslCasPages.map((page) => page.map((item) => (item.text === from ? { ...item, text: to } : item)))
@@ -82,4 +82,37 @@ test('rows are matched to their lines in one pass: a page of 20,000 rows is read
   const started = performance.now()
   cdslCas.read([...cdslCasPages.slice(0, 3), page])
   expect(performance.now() - started).toBeLessThan(1_000)
+})
+
+test('a CAS\'s own transactions are read with it, each agreeing with its opening and closing balances and with what is held (HLD-6)', () => {
+  const reading = cdslCas.read(cdslCasPages)
+  expect(reading).toMatchObject({ read: { demat: [{ transactions: [] }, { transactions: cdslCasRead.demat[1]!.transactions }], folios: { transactions: cdslCasRead.folios!.transactions } } })
+})
+
+test('transactions that do not agree with their balances, or with what is held, leave the CAS unread for its Owner to look at, never guessed (HLD-6)', () => {
+  // A demat row whose closing balance is not its opening plus its credit.
+  expect(cdslCas.read(changed('1250.000', '1251.000'))).toEqual({ unread: 'A demat account\'s transactions do not agree with its balances.' })
+  // A fund's closing balance that is not its opening plus its units.
+  expect(cdslCas.read(changed('472.825', '472.800'))).toEqual({ unread: 'A fund\'s transactions do not agree with its balances.' })
+  // A fund's closing balance that is not what the folio holds.
+  const closing = cdslCasPages.map((page) => page.map((item) => (item.text === '523.456' && item.x === 405 ? { ...item, text: '523.457' } : item.text === '472.825' ? { ...item, text: '472.826' } : item)))
+  expect(cdslCas.read(closing)).toEqual({ unread: 'A fund\'s closing balance is not what its folio holds.' })
+  // An amount that is not its units at their price.
+  expect(cdslCas.read(changed('5000', '5100'))).toEqual({ unread: 'A fund transaction\'s amount is not its units at their price.' })
+})
+
+test('a redemption is read as units sold, whichever way the CAS marks it', () => {
+  const sold = (units: string) => cdslCasPages.map((page) => page.map((item) => {
+    if (item.text === '472.825') return { ...item, text: '574.087' }
+    if (item.text === '50.631') return { ...item, text: units }
+    if (item.text === 'SIP Purchase-BSE -') return { ...item, text: 'Redemption -' }
+    return item
+  }))
+  for (const units of ['-50.631', '(50.631)']) {
+    expect(cdslCas.read(sold(units))).toMatchObject({ read: { folios: { transactions: [{ kind: 'sell', units: '50.631', amountMinor: 500_000 }] } } })
+  }
+})
+
+test('the folios table with expense ratios and commission, as CDSL printed it in some months, gives the same Holdings', () => {
+  expect(cdslCas.read(cdslCasPagesWithExpenseRatios)).toEqual({ read: cdslCasRead })
 })
