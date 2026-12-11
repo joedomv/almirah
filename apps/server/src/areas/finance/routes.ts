@@ -14,13 +14,11 @@ import { proposal, settle } from './proposed.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { holdingsOf } from './statements/holdings.ts'
+import { netWorthOf } from './prices/net-worth.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
-
-// What is owed, so it counts against net worth (HLD-19).
-const debts: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
 
 /** What a Member may change on an Account. */
 export interface AccountEdit {
@@ -636,34 +634,20 @@ export function routes(core: Core) {
         return c.json({ outcome }, 200)
       },
     )
-    // HLD-19: what the Viewer's Accounts are worth, one total per currency.
-    // shortcut: no conversion to the Home currency yet (TXN-30): that needs exchange rates, which arrive with Holdings.
+    // HLD-19 to HLD-22, HLD-29, HLD-34: net worth as the Viewer sees it, in the Home currency: today's, or a past day's (`on`),
+    // and its trend since `from` (a year when left out), each day the sum of that day's stored values.
     // APP-8: `persons`, a scope of Person ids joined by commas, counts only their Accounts. Left out: the whole Almirah.
-    .get('/net-worth', validator('query', (query) => (typeof query.persons === 'string' ? { persons: query.persons } : {})), async (c) => {
-      const { persons } = c.req.valid('query')
-      const scope = persons?.split(',').filter(Boolean)
-      // Only what a total needs: no identifiers or alert lookups, which the Accounts list alone shows (#55 review finding 12).
-      const rows = await c.var.scoped
-        .selectFrom('account')
-        .select(['account.kind', 'account.currency', 'account.owner_id', 'account.in_totals'])
-        .select((eb) => newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'))
-        .where('account.proposed_for', 'is', null)
-        .execute()
-      const totals = new Map<string, number>()
-      for (const account of rows) {
-        if (!account.in_totals || account.balance_minor === null) continue
-        if (scope && !scope.includes(account.owner_id ?? '')) continue
-        const signed = debts.includes(account.kind) ? -account.balance_minor : account.balance_minor
-        totals.set(account.currency, (totals.get(account.currency) ?? 0) + signed)
-      }
-      return c.json(
-        {
-          totals: [...totals].sort().map(([currency, amountMinor]) => ({ currency, amountMinor })),
-          asVisibleToYou: await c.var.scoped.hidesAny('account'),
-          // APP-31: whether the Viewer sees any Account at all, whatever the scope, so Home says how to begin until one exists.
-          hasAccounts: rows.length > 0,
-        },
-        200,
-      )
-    })
+    .get(
+      '/net-worth',
+      validator('query', (query, c) => {
+        const { persons, on, from } = query
+        for (const day of [on, from]) if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) return c.json({ error: 'Give on and from as days, such as 2026-10-31.' }, 400)
+        if (persons !== undefined && typeof persons !== 'string') return c.json({ error: 'Give persons once, as Person ids joined by commas.' }, 400)
+        return { ...(typeof persons === 'string' && { persons }), ...(typeof on === 'string' && { on }), ...(typeof from === 'string' && { from }) }
+      }),
+      async (c) => {
+        const { persons, on, from } = c.req.valid('query')
+        return c.json(await netWorthOf(c.var.scoped, { persons: persons?.split(',').filter(Boolean), on, from }, core.today(), await core.homeCurrency()), 200)
+      },
+    )
 }

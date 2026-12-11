@@ -43,7 +43,8 @@ async function start() {
   return { ...s, asRavi, upload, read, holdings, accounts, review, decide, captures }
 }
 
-const october = [
+// As the CAS prints them; with no prices yet, each Holding is valued from it (HLD-30).
+const printed = [
   {
     assetClass: 'equity',
     valueMinor: 23_983_500,
@@ -67,12 +68,14 @@ const october = [
     holdings: [{ id: expect.any(String), name: 'GOVERNMENT OF INDIA SOVEREIGN GOLD BOND 2026 SERIES I', isin: 'IN0020MU0015', units: '10.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 6_123_450, investedMinor: null, currency: 'INR' }],
   },
 ]
+const october = printed.map((group) => ({ ...group, holdings: group.holdings.map((holding) => ({ ...holding, valuedOn: holding.onDate, tag: 'from-statement', statementValueMinor: holding.valueMinor })) }))
+const listed = { currency: 'INR', stale: 0, unvalued: 0 }
 
 test('a depository CAS gives the expected Holdings on the statement\'s date, by asset class: one Account per demat account, one for all the mutual funds (acceptance 1; HLD-1 to HLD-3, HLD-5)', async () => {
   const s = await start()
   await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
   await s.read()
-  expect(await s.holdings(s.signedIn)).toEqual({ onDate: null, groups: october, asVisibleToYou: false })
+  expect(await s.holdings(s.signedIn)).toEqual({ onDate: null, ...listed, groups: october, asVisibleToYou: false })
   // The Accounts, each with the value the statement states as its Balance snapshot. The demat account that holds nothing is none.
   const accounts = (await s.accounts(s.signedIn)).accounts.filter((account) => account.kind === 'investment')
   expect(accounts.map(({ name, institution, balanceMinor, private: isPrivate }) => ({ name, institution, balanceMinor, isPrivate }))).toEqual([
@@ -93,7 +96,7 @@ test('each statement adds a dated set of Holdings to the same Accounts, and earl
   expect(now.groups.flatMap((group) => group.holdings.map((holding) => holding.onDate))).toEqual(Array(6).fill('2026-11-30'))
   expect((await s.accounts(s.signedIn)).accounts.filter((account) => account.kind === 'investment')).toHaveLength(2)
   // As of a day in November before the new statement: October's set.
-  expect(await s.holdings(s.signedIn, '?on=2026-11-15')).toEqual({ onDate: '2026-11-15', groups: october, asVisibleToYou: false })
+  expect(await s.holdings(s.signedIn, '?on=2026-11-15')).toEqual({ onDate: '2026-11-15', ...listed, groups: october, asVisibleToYou: false })
   expect((await s.holdings(s.signedIn, '?on=2026-10-30')).groups).toEqual([])
 })
 
@@ -103,7 +106,7 @@ test("what a Private CAS gives is its Owner's alone: Private Accounts, seen by n
   await s.read()
   expect((await s.holdings(s.signedIn)).groups).toEqual(october)
   expect((await s.accounts(s.signedIn)).accounts.filter((account) => account.kind === 'investment').every((account) => account.private)).toBe(true)
-  expect(await s.holdings(s.asRavi)).toEqual({ onDate: null, groups: [], asVisibleToYou: true })
+  expect(await s.holdings(s.asRavi)).toEqual({ onDate: null, ...listed, groups: [], asVisibleToYou: true })
 })
 
 test('a statement a reader knows but cannot read is kept as a Document and raises a Review item for its Owner, who can have it read again; a PDF no reader knows is left as it was, for a reader added later (HLD-10, #56 review findings 10, 11)', async () => {

@@ -96,3 +96,76 @@ test('once a day the held Instruments\' prices are fetched from whole public fil
   expect(s.market.asked.length).toBeGreaterThan(0)
   expect(s.market.asked.filter((request) => /INE9MU|INF9MU/.test(request.url + JSON.stringify(request.headers)))).toEqual([])
 })
+
+test('with a feed down on a trading day, its Holdings are tagged "No current price" and keep their last value, which stays in net worth, counted; on a Sunday with Friday\'s prices nothing is tagged (acceptance 5; HLD-13, HLD-29)', async () => {
+  const s = await start('2026-12-09T06:30:00Z') // a Wednesday
+  s.market.price('nse', '2026-12-08', 'INE9MU101018', '100.00')
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-12-01', [{ isin: 'INE9MU101018', units: '10', valueMinor: 900_00 }])
+  await s.tick()
+  // Tuesday's close is current on Wednesday: Wednesday's file comes out in the evening.
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ valueMinor: 1_000_00, valuedOn: '2026-12-08', tag: null }])
+
+  s.market.down('nse')
+  await s.later(1) // Thursday: Wednesday's file cannot be had
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ valueMinor: 1_000_00, valuedOn: '2026-12-08', tag: 'no-current-price' }])
+  expect(await s.netWorth(s.signedIn)).toMatchObject({ currency: 'INR', totalMinor: 1_000_00, stale: 1 })
+
+  s.market.up('nse')
+  s.market.price('nse', '2026-12-11', 'INE9MU101018', '110.00')
+  await s.later(3) // Sunday, with Friday's close
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ valueMinor: 1_100_00, valuedOn: '2026-12-11', tag: null }])
+  expect(await s.netWorth(s.signedIn)).toMatchObject({ totalMinor: 1_100_00, stale: 0 })
+})
+
+test('a Holding no feed covers shows its statement\'s value, tagged "valued from statement"; one with no value at all is tagged "not valued" and left out of the total (acceptance 12; HLD-30)', async () => {
+  const s = await start()
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-11-30', [
+    { isin: 'INE9MU101018', units: '1', valueMinor: 90_00 },
+    { isin: 'INE9MU201016', label: 'MADE-UP UNLISTED LIMITED', units: '3', valueMinor: 45_00 },
+    { isin: 'INE9MU601010', label: 'MADE-UP UNVALUED LIMITED', units: '5', valueMinor: null },
+  ])
+  await s.tick()
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([
+    { name: 'MADE-UP INE9MU101018', valueMinor: 100_00, tag: null },
+    { name: 'MADE-UP UNLISTED LIMITED', valueMinor: 45_00, valuedOn: '2026-11-30', tag: 'from-statement' },
+    { name: 'MADE-UP UNVALUED LIMITED', valueMinor: null, valuedOn: null, tag: 'not-valued' },
+  ])
+  // The statement's value counts once: the priced Holding at its price, not beside the statement's Balance snapshot.
+  await s.snapshot(demat, '2026-11-30', 999_99)
+  expect(await s.netWorth(s.signedIn)).toMatchObject({ totalMinor: 145_00, stale: 0, unvalued: 1 })
+})
+
+test('a US Holding is valued in INR at the price and the rate of the day chosen (acceptance 4; HLD-14, HLD-16)', async () => {
+  const s = await start()
+  await s.secrets.set('tiingo-api-key', 'almirah', 'made-up-key')
+  s.market.price('tiingo', '2026-12-07', 'MADE', '190.125')
+  s.market.price('tiingo', '2026-12-08', 'MADE', '200.00')
+  s.market.rate('2026-12-07', '88.1234')
+  s.market.rate('2026-12-08', '88.5000')
+  const broker = await s.account({ owner: s.asha, currency: 'USD', name: 'Made-up US broker' })
+  await s.holds(broker, '2026-12-01', [{ ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '10', valueMinor: 1_800_00 }])
+  await s.tick()
+  // 10 × 190.125 USD × 88.1234 = ₹1,67,544.61425.
+  expect(await s.holdingsOf(s.signedIn, '?on=2026-12-07')).toMatchObject([{ valueMinor: 16_754_461, valuedOn: '2026-12-07', tag: null }])
+  // 10 × 200 × 88.5 = ₹1,77,000.
+  expect(await s.holdingsOf(s.signedIn, '?on=2026-12-08')).toMatchObject([{ valueMinor: 17_700_000, valuedOn: '2026-12-08' }])
+  // Tiingo is asked per ticker, with the key in a header (HLD-14); nobody else is told of the ticker.
+  const told = s.market.asked.filter((request) => request.url.includes('made'))
+  expect(told.length).toBeGreaterThan(0)
+  expect(told.every((request) => request.url.startsWith('https://api.tiingo.com/') && request.headers.authorization === 'Token made-up-key' && !request.url.includes('made-up-key'))).toBe(true)
+})
+
+test('without a Tiingo key, US Holdings are valued at their last statement\'s value and Tiingo is never asked (HLD-14)', async () => {
+  const s = await start()
+  s.market.price('tiingo', '2026-12-09', 'MADE', '200.00')
+  s.market.rate('2026-12-09', '88.0000')
+  const broker = await s.account({ owner: s.asha, currency: 'USD', name: 'Made-up US broker' })
+  await s.holds(broker, '2026-12-01', [{ ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '10', valueMinor: 1_800_00 }])
+  await s.tick()
+  // USD 1,800.00 at 88: ₹1,58,400.
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ valueMinor: 15_840_000, valuedOn: '2026-12-01', tag: 'from-statement' }])
+  expect(s.market.asked.filter((request) => request.url.startsWith('https://api.tiingo.com/'))).toEqual([])
+})

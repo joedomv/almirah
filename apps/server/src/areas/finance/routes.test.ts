@@ -90,7 +90,7 @@ test('a Private Account is seen by its Owner only, and the other Member is told 
   expect(JSON.stringify(forRavi)).not.toContain(hidden.body.id)
 })
 
-test('net worth counts only what the Viewer can see, with loans and card balances negative (HLD-19, HLD-21)', async () => {
+test('net worth counts only what the Viewer can see, in the Home currency, with loans and card balances negative; a balance with no rate for its currency is not valued (HLD-19, HLD-21, HLD-16)', async () => {
   const { asha, ravi } = await start()
   await asha.add({ ...savings, ownerId: null, balanceMinor: 100_000_00 })
   await asha.add({ ...savings, kind: 'credit_card', name: 'Made-up card', ownerId: ravi.personId, balanceMinor: 12_000_00 })
@@ -99,24 +99,17 @@ test('net worth counts only what the Viewer can see, with loans and card balance
   await asha.add({ ...savings, name: 'Made-up left out', ownerId: null, inTotals: false, balanceMinor: 7_00 })
   await asha.add({ ...savings, name: 'Made-up private', ownerId: asha.personId, private: true, balanceMinor: 5_000_00 })
 
-  expect((await asha.call('/api/finance/net-worth')).body).toEqual({
-    totals: [{ currency: 'INR', amountMinor: 63_000_00 }, { currency: 'USD', amountMinor: 500_00 }],
-    asVisibleToYou: false,
-    hasAccounts: true,
-  })
-  expect((await ravi.call('/api/finance/net-worth')).body).toEqual({
-    totals: [{ currency: 'INR', amountMinor: 58_000_00 }, { currency: 'USD', amountMinor: 500_00 }],
-    asVisibleToYou: true,
-    hasAccounts: true,
-  })
+  const today = { onDate: '2026-03-04', currency: 'INR', stale: 0, fromStatement: 0, unvalued: 1, hasAccounts: true }
+  expect((await asha.call('/api/finance/net-worth')).body).toEqual({ ...today, totalMinor: 63_000_00, trend: [{ day: '2026-03-04', valueMinor: 63_000_00 }], asVisibleToYou: false })
+  expect((await ravi.call('/api/finance/net-worth')).body).toEqual({ ...today, totalMinor: 58_000_00, trend: [{ day: '2026-03-04', valueMinor: 58_000_00 }], asVisibleToYou: true })
 })
 
 test('net worth says whether the Viewer sees any Account at all, whatever the scope, so Home needs no Accounts list (APP-31, #55 review finding 12)', async () => {
   const { asha, ravi } = await start()
-  expect((await asha.call('/api/finance/net-worth')).body).toEqual({ totals: [], asVisibleToYou: false, hasAccounts: false })
+  expect((await asha.call('/api/finance/net-worth')).body).toMatchObject({ totalMinor: 0, asVisibleToYou: false, hasAccounts: false })
   await asha.add({ ...savings, ownerId: asha.personId, balanceMinor: 100_00 })
   // Ravi's scope holds none of them; the Almirah still has an Account.
-  expect((await asha.call(`/api/finance/net-worth?persons=${ravi.personId}`)).body).toEqual({ totals: [], asVisibleToYou: false, hasAccounts: true })
+  expect((await asha.call(`/api/finance/net-worth?persons=${ravi.personId}`)).body).toMatchObject({ totalMinor: 0, asVisibleToYou: false, hasAccounts: true })
 })
 
 test('the newest Balance snapshot is the balance', async () => {
