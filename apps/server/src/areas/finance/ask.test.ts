@@ -297,6 +297,8 @@ test('the model is offered only read-only tools and told it cannot recommend; wi
   const [request] = asker.requests
   expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['accounts', 'spending_summary', 'list_transactions', 'net_worth', 'bills', 'holdings', 'spending_anomalies', 'explain_card_cycle'])
   expect(request).toContain('say that you cannot recommend')
+  // Planning questions come after v1 (ADR 0006): the model is told to say so plainly, not to work one out.
+  expect(request).toContain('Planning questions (retirement or FIRE, forecasts, what-if, switching a fund or paying off a loan early) are not answered yet')
   await s.models.set('ask', { model: 'nobody:model', localOnly: false, fallback: null })
   const down = await ask(s, 'How much did we spend?')
   expect(down.status).toBe(503)
