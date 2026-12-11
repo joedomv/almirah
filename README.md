@@ -139,7 +139,7 @@ The family installs it through TestFlight: see [Building the iOS app for TestFli
 ```sh
 docker compose exec almirah almirah reset-password asha@example.org   # a one-hour link, when no other Member can help
 docker compose run --rm keys almirah restore ...                      # see Restore
-docker compose run --rm keys almirah demo                             # a fresh server only: load the made-up Example Family, to show the app
+docker compose run --rm keys almirah demo                             # a fresh server only: a made-up family to show the app; prints each Member's password once, and the Almirah stays marked as a demo
 ```
 
 ## Work on it

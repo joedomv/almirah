@@ -35,5 +35,5 @@ Members ask questions about the family's money in plain language. The AI must ne
 ## Consequences
 
 - **Groundwork for planning:** loan Accounts carry optional interest rate, tenure and EMI fields; the built-in Categories include income; every Holding has an asset class.
-- **Advice tone:** in v1, "should I" questions get a description of what the data shows and an explicit "can't recommend". Planning answers after v1 carry a "not investment advice" line.
+- **Advice tone:** in v1, a question asking what to do gets a description of what the data shows and an explicit "can't recommend"; one that plainly asks for a forecast, a FIRE or retirement target, "should I" or a choice of fund gets a fixed "not answered yet" before any model is asked, and an answer that puts a figure in the future is not shown (amended in #61 after review). Planning answers after v1 carry a "not investment advice" line.
 - **After v1:** the planning layer (Goals, FIRE, forecast, loan prepayment, risk profile, fund comparison), built as calculator tools. The owner's own questions are its first eval set.

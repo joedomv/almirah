@@ -69,12 +69,16 @@ A Member's questions to Ask and its answers, with the records each answer linked
 _Avoid_: Chat, thread, session
 
 **Anomaly**:
-A Category whose Spending in a month is far from its median month of the six before: at least 50% above or below it, and at least ₹1,000 away. A rule in code, stated with every anomaly Ask reports, never a model's judgement.
+A Category whose Spending in a month is far from its median month of the six before (months before any Transaction are no history, and at least three are needed): at least 50% above or below it, and at least ₹1,000 away, at the day's rate in another Home currency. A rule in code, stated with every anomaly Ask reports and in every answer, never a model's judgement.
 _Avoid_: Outlier, spike, unusual spend
 
 **Synthetic Almirah**:
-An invented family's Almirah, every name and amount made up, kept in the repo as one data file. Ask's eval asks its questions of it, and `almirah demo` loads it into a fresh server to show the app without real data.
+An invented family's Almirah, every name and amount made up, kept in the repo as one data file with no password in it. Ask's eval asks its questions of it, and `almirah demo` loads it into a fresh server to show the app without real data: a Demo Almirah.
 _Avoid_: Demo data, fixture family, sample household
+
+**Demo Almirah**:
+An Almirah `almirah demo` filled with the Synthetic Almirah. It says so on every screen and on Status, refuses every real Source, and stays a demo: real data goes in a fresh Almirah.
+_Avoid_: Sandbox, trial, sample install
 
 **Stand-in**:
 What stands for a person's name in what a model is sent, such as "Person A" for a Person or "Payee B" for a Payee who may be a person. Each stands for one record, so two Persons with one name have two. The answer the Member reads has the names back.
