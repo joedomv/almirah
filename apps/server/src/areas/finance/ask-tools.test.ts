@@ -152,3 +152,32 @@ test('the anomaly rule: at least 50% from the median and at least ₹1,000.00 fr
   expect(anomalous(1_000_00, 0)).toBe(true)
   expect(anomalous(999_99, 0)).toBe(false)
 })
+
+test('explain_card_cycle sets the card\'s latest Cycle against its average Cycle, by Category, with its largest Transactions (ASK-5, ASK-26)', async () => {
+  const { result, body } = await called('explain_card_cycle', { scope: 'almirah' }, { answer: 'The Cycle due on 2026-12-08 is ₹26,804.40 against an average of ₹2,206.06: a ₹24,567.80 flight on 2026-10-25.' })
+  const flights = { category: 'Travel › Flights', spent: '₹24,567.80', average: '₹0.00', difference: '₹24,567.80' }
+  expect(result).toEqual({
+    card: 'Made-up ICICI card',
+    cycle: { dueOn: '2026-12-08', status: 'overdue', billed: '₹26,804.40', from: '2026-10-21', to: '2026-11-20', period: 'its statement' },
+    spent: '₹26,804.40',
+    average: { cycles: 6, spent: '₹2,206.06' },
+    difference: '₹24,598.34',
+    categories: [
+      flights,
+      { category: 'Food & Dining › Restaurants', spent: '₹1,587.25', average: '₹1,556.71', difference: '₹30.54' },
+      { category: 'Entertainment › Streaming & subscriptions', spent: '₹649.35', average: '₹649.35', difference: '₹0.00' },
+    ],
+    largest: [
+      { date: '2026-10-25', amount: '₹24,567.80', payee: 'MADE-UP AIRLINES', category: 'Travel › Flights' },
+      { date: '2026-11-12', amount: '₹1,587.25', payee: 'MADE-UP CAFE', category: 'Food & Dining › Restaurants' },
+      { date: '2026-10-25', amount: '₹649.35', payee: 'MADE-UP STREAMING', category: 'Entertainment › Streaming & subscriptions' },
+    ],
+  })
+  expect(body).toMatchObject({ verified: true })
+  expect(body.links.map((link) => link.table)).toEqual(['bill', 'account', 'transaction', 'transaction', 'transaction'])
+
+  // An earlier Cycle by its due date; a card that is not one of the Viewer's cards is an error naming theirs.
+  expect((await called('explain_card_cycle', { scope: 'almirah', dueOn: '2026-11-08' })).result).toMatchObject({ cycle: { dueOn: '2026-11-08', status: 'paid', from: '2026-09-21', to: '2026-10-20' }, spent: '₹2,179.30', average: { cycles: 5 } })
+  expect((await called('explain_card_cycle', { scope: 'almirah', card: 'Made-up other card' })).result).toEqual({ error: 'card must be one of: Made-up ICICI card.' })
+  expect((await called('explain_card_cycle', { scope: 'almirah', dueOn: '2026-11-09' })).result).toEqual({ error: 'That card has no Cycle due on 2026-11-09.' })
+})

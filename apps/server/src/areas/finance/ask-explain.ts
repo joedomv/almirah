@@ -1,5 +1,6 @@
 import type { Core, ToolRun } from '../../core/core.ts'
-import { accountPath, payeeOf, scopeInput, unknownInputs, type FinanceTool } from './ask-common.ts'
+import { accountPath, isDay, MAX_GROUPS, payeeOf, scopeInput, transactionTitle, unknownInputs, type FinanceTool } from './ask-common.ts'
+import { billsOf } from './bill-routes.ts'
 import { categoryName } from './catalogue.ts'
 import { addDays } from './prices/days.ts'
 import { ratesOf } from './prices/valuation.ts'
@@ -124,6 +125,90 @@ export const spendingAnomalies = (core: Core): FinanceTool => ({
       },
       links: [...accounts].map(([id, name]) => ({ table: 'account', id, title: name, path: accountPath(id) })),
       used: { account: [...accounts.keys()], transaction: rows.map((row) => row.id) },
+      asVisibleToYou: await run.read.hidesAny('account'),
+    }
+  },
+})
+
+/** How many earlier Cycles make a card's average Cycle; how many Transactions are named as the Cycle's largest. */
+const AVERAGE_CYCLES = 6
+const LARGEST = 5
+
+/** `sum / n` in whole minor units, halves away from zero. */
+const averageOf = (sum: number, n: number) => Math.sign(sum) * Math.round(Math.abs(sum) / n)
+
+/**
+ * The days a card's Cycle due on `dueOn` bills for: the period of the card's statement closing in the month before the due
+ * date, when one was read; else that month itself.
+ */
+function periodOf(dueOn: string, statements: readonly { from_date: string; to_date: string }[]) {
+  const monthBefore = `${monthAfter(dueOn.slice(0, 7), -1)}${dueOn.slice(7)}`
+  const statement = statements.filter((s) => s.to_date >= monthBefore && s.to_date <= dueOn).sort((a, b) => b.to_date.localeCompare(a.to_date))[0]
+  return statement ? { from: statement.from_date, to: statement.to_date, period: 'its statement' } : { from: monthBefore, to: addDays(dueOn, -1), period: 'the month before its due date' }
+}
+
+/** ASK-5: one card statement Cycle against that card's average Cycle, by Category, with its largest Transactions. */
+export const explainCardCycle = (core: Core): FinanceTool => ({
+  name: 'explain_card_cycle',
+  description: `Why a credit card's bill is what it is: one Cycle of the card's Bill (the latest that is not upcoming, unless dueOn is given) against the card's average Cycle over the ${AVERAGE_CYCLES} before it, by Category, with the Cycle's largest Transactions. A Cycle's spending is the card's Transactions in the period of its statement, or the month before its due date when no statement was read. card is its name as results give it; it may be left out when there is one card. Scope is the Spender.`,
+  inputSchema: { type: 'object', properties: { scope: scopeInput, card: { type: 'string' }, dueOn: { type: 'string', description: "The Cycle's due date, YYYY-MM-DD." } }, required: ['scope'], additionalProperties: false },
+  async run(input, run) {
+    const { scope, card, dueOn, ...extra } = input
+    const unknown = unknownInputs(extra)
+    if (unknown) return { error: unknown }
+    if (card !== undefined && typeof card !== 'string') return { error: 'card must be a name.' }
+    if (dueOn !== undefined && !isDay(dueOn)) return { error: 'dueOn must be a day, written YYYY-MM-DD.' }
+    const persons = run.persons(scope)
+    if (typeof persons === 'string') return { error: persons }
+
+    const cards = (await run.read.selectFrom('account').select(['id', 'name']).where('kind', '=', 'credit_card').where('proposed_for', 'is', null).orderBy('name').orderBy('id').execute()).map((row) => ({ ...row, label: run.label(row.name) }))
+    const chosen = card === undefined ? (cards.length === 1 ? cards[0] : undefined) : cards.find((one) => one.label === card)
+    if (!chosen) return { error: cards.length ? `card must be one of: ${cards.map((one) => one.label).join(', ')}.` : 'There is no credit card to explain.' }
+    const bill = (await billsOf(run.read, run.today)).find((one) => one.accountId === chosen.id && one.kind === 'card')
+    if (!bill || bill.cycles.length === 0) return { error: 'That card has no Bill with Cycles yet.' }
+    const cycles = [...bill.cycles].sort((a, b) => a.dueOn.localeCompare(b.dueOn))
+    const cycle = dueOn === undefined ? cycles.filter((c) => c.status !== 'upcoming').at(-1) : cycles.find((c) => c.dueOn === dueOn)
+    if (!cycle) return { error: dueOn === undefined ? 'That card has no Cycle that is due yet.' : `That card has no Cycle due on ${dueOn}.` }
+    const earlier = cycles.filter((c) => c.dueOn < cycle.dueOn).slice(-AVERAGE_CYCLES)
+
+    const statements = await run.read.selectFrom('statement').select(['from_date', 'to_date']).where('account_id', '=', chosen.id).execute()
+    const period = periodOf(cycle.dueOn, statements)
+    const periods = earlier.map((c) => periodOf(c.dueOn, statements))
+    const home = await core.homeCurrency()
+    const rows = (await spentIn(run.read, { from: [period, ...periods].map((p) => p.from).sort()[0]!, to: period.to, persons: persons?.join(',') })).filter((row) => row.account_id === chosen.id)
+    const rates = await ratesOf(run.read, home, period.to)
+    const inPeriod = (p: { from: string; to: string }) => rows.filter((row) => row.on_date >= p.from && row.on_date <= p.to)
+    const byCategory = (p: { from: string; to: string }) => summed(inPeriod(p), (row) => categoryOf(row, run), home, rates)
+    const sum = (amounts: Map<string, number>) => [...amounts.values()].reduce((a, b) => a + b, 0)
+
+    const current = inPeriod(period)
+    const now = byCategory(period)
+    const before = periods.map(byCategory)
+    const spent = sum(now)
+    const average = before.length ? averageOf(before.reduce((total, m) => total + sum(m), 0), before.length) : undefined
+    const categories = [...new Set([now, ...before].flatMap((m) => [...m.keys()]))]
+      .map((category) => {
+        const usual = before.length ? averageOf(before.reduce((total, m) => total + (m.get(category) ?? 0), 0), before.length) : 0
+        return { category, spent: now.get(category) ?? 0, usual, difference: (now.get(category) ?? 0) - usual }
+      })
+      .sort((a, b) => b.difference - a.difference || a.category.localeCompare(b.category))
+    const largest = [...current].sort((a, b) => b.amount_minor - a.amount_minor || a.on_date.localeCompare(b.on_date)).slice(0, LARGEST)
+    return {
+      result: {
+        card: chosen.label,
+        cycle: { dueOn: run.date(cycle.dueOn), status: cycle.status, billed: run.amount(cycle.expectedMinor, bill.currency), from: run.date(period.from), to: run.date(period.to), period: period.period },
+        spent: run.amount(spent, home),
+        average: average === undefined ? 'not known: the card has no earlier Cycle' : { cycles: run.count(before.length), spent: run.amount(average, home) },
+        ...(average !== undefined && { difference: run.amount(spent - average, home) }),
+        categories: categories.slice(0, MAX_GROUPS).map((c) => ({ category: c.category, spent: run.amount(c.spent, home), average: run.amount(c.usual, home), difference: run.amount(c.difference, home) })),
+        largest: largest.map((row) => ({ date: run.date(row.on_date), amount: run.amount(row.amount_minor, row.currency), payee: payeeNameOf(row, run), category: categoryOf(row, run) })),
+      },
+      links: [
+        { table: 'bill', id: bill.id, title: bill.name, path: '/bills' },
+        { table: 'account', id: chosen.id, title: chosen.name, path: accountPath(chosen.id) },
+        ...largest.map((row) => ({ table: 'transaction', id: row.id, title: transactionTitle(row), path: accountPath(chosen.id, row.id) })),
+      ],
+      used: { bill: [bill.id], cycle: [cycle.id, ...earlier.map((c) => c.id)], account: [chosen.id], transaction: rows.map((row) => row.id) },
       asVisibleToYou: await run.read.hidesAny('account'),
     }
   },

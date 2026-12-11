@@ -5,7 +5,7 @@ import { ratesOf } from './prices/valuation.ts'
 import { groupings, groupOf, spentIn, totalled, type Grouping, type SpentRow } from './spending.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { accountsTool, billsTool, listTransactions } from './ask-records.ts'
-import { spendingAnomalies } from './ask-explain.ts'
+import { explainCardCycle, spendingAnomalies } from './ask-explain.ts'
 import { accountPath, MAX_GROUPS, MAX_ROWS, payeeOf, scopeAndDay, staleNote, transactionTitle, valueInputs, isDay } from './ask-common.ts'
 
 // Finance's Ask tools (ASK-5). Every sum is worked out here, in code; every figure and name goes out through `run`, which
@@ -108,9 +108,16 @@ const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
 /** HLD-13, HLD-30: a tag in words. */
 const TAGS = { 'no-current-price': 'no current price', 'from-statement': 'valued from statement', 'not-valued': 'not valued', 'too-large': 'too large to value exactly' } as const
 
+/**
+ * HLD-17: a Holding's return, cost basis and XIRR, are worked out from its investment Transactions, which #58 reads. Until then
+ * every return is "not known", in words, never a figure. shortcut: #58 supplies `returnsOf(read, holdingIds, on)` in
+ * `prices/returns.ts` (by Holding: `{ xirrPercent, costMinor } | null`); put each through `run.percent` and `run.amount` here.
+ */
+const NOT_KNOWN = 'not known'
+
 const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
   name: 'holdings',
-  description: 'The Holdings in scope on a day, by asset class, each with its value in the Home currency, the day its price or statement is from, and its tag when it has no current price, is valued from a statement, or is not valued. At most 50. When the result has a note, the answer must say it.',
+  description: 'The Holdings in scope on a day, by asset class, each with its value in the Home currency, the day its price or statement is from, and its tag when it has no current price, is valued from a statement, or is not valued, and its return ("not known" where none can be worked out). At most 50. When the result has a note, the answer must say it.',
   inputSchema: { type: 'object', properties: valueInputs, required: ['scope'], additionalProperties: false },
   async run(input, run) {
     const asked = scopeAndDay(input, run)
@@ -132,7 +139,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
           value: run.amount(group.valueMinor, held.currency),
           holdings: group.holdings
             .filter(() => listed++ < MAX_ROWS)
-            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }) })),
+            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }), return: NOT_KNOWN })),
         })),
         ...(all.length > MAX_ROWS && { notListed: `and ${run.count(all.length - MAX_ROWS)} more` }),
         ...(notes.length && { note: notes[0] }),
@@ -147,7 +154,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
 
 /** Finance's part of Ask: its tools, and Accounts and Transactions to ask about (ASK-2). */
 export const asking = (core: Core): Asking<Tables> => ({
-  tools: [accountsTool(core), spendingSummary(core), listTransactions, netWorth(core), billsTool, holdingsTool(core), spendingAnomalies(core)],
+  tools: [accountsTool(core), spendingSummary(core), listTransactions, netWorth(core), billsTool, holdingsTool(core), spendingAnomalies(core), explainCardCycle(core)],
   about: {
     account: async (id, run) => {
       const account = await run.read.selectFrom('account').select(['id', 'name', 'kind']).where('id', '=', id).where('proposed_for', 'is', null).executeTakeFirst()

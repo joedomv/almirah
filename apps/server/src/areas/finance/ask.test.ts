@@ -295,7 +295,7 @@ test('the model is offered only read-only tools and told it cannot recommend; wi
   const s = await startWithAlerts({ asker })
   await ask(s, 'Should I buy a made-up thing?')
   const [request] = asker.requests
-  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['accounts', 'spending_summary', 'list_transactions', 'net_worth', 'bills', 'holdings', 'spending_anomalies'])
+  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['accounts', 'spending_summary', 'list_transactions', 'net_worth', 'bills', 'holdings', 'spending_anomalies', 'explain_card_cycle'])
   expect(request).toContain('say that you cannot recommend')
   await s.models.set('ask', { model: 'nobody:model', localOnly: false, fallback: null })
   const down = await ask(s, 'How much did we spend?')
@@ -586,7 +586,7 @@ describe('net worth and Holdings (HLD-29)', () => {
     expect(body.steps[0]!.result).toEqual({
       on: '2026-12-06',
       total: '₹1,000.00',
-      groups: [{ assetClass: 'equity', value: '₹1,000.00', holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', account: 'Made-up demat', value: '₹1,000.00', valuedOn: '2026-11-02', tag: 'no current price' }] }],
+      groups: [{ assetClass: 'equity', value: '₹1,000.00', holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', account: 'Made-up demat', value: '₹1,000.00', valuedOn: '2026-11-02', tag: 'no current price', return: 'not known' }] }],
       note,
     })
     expect(body.answer).toBe(`You hold one share, worth ₹1,000.00. ${note}`)
