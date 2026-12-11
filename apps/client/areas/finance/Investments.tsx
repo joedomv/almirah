@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
-import { api } from '../../core/api'
-import { AsVisibleToYou, Body, Problem, Screen, size, useNewest } from '../../core/ui'
-import { money } from './money'
+import { api, refusal } from '../../core/api'
+import { AsVisibleToYou, Body, Button, Field, Problem, Screen, size, useNewest, useSubmit } from '../../core/ui'
+import { money, toMinor } from './money'
+import { OpeningPosition } from './OpeningPosition'
 
 interface Holding {
   id: string
@@ -17,6 +18,8 @@ interface Holding {
   tag: 'no-current-price' | 'from-statement' | 'not-valued' | 'too-large' | null
   investedMinor: number | null
   currency: string
+  /** HLD-17: worked out from its Transactions; units of no known cost counted, and no gain or XIRR while there are any. */
+  returns: { costMinor: number | null; unknownUnits: string | null; gainMinor: number | null; xirr: number | null; derived: boolean }
 }
 interface Loaded {
   currency: string
@@ -39,13 +42,49 @@ function valueOf(holding: Holding, currency: string) {
   return `${value}, at the price of ${holding.valuedOn}.`
 }
 
-/** One Holding in words: its units, where, its folio, its value and what it is from, and what its statement says was invested. */
+/** HLD-17: its cost and return in words; never a return from part of its history. */
+function returnOf({ returns }: Holding, currency: string) {
+  if (returns.costMinor === null) return 'Its Transactions add up to more units than it holds, so its cost is not known.'
+  const cost = money(returns.costMinor, currency)
+  if (returns.unknownUnits !== null) return `Cost not known for ${returns.unknownUnits} units${returns.costMinor > 0 ? ` (${cost} for the rest)` : ''}, so no return is shown.`
+  if (returns.gainMinor === null) return `Cost: ${cost}.`
+  const xirr = returns.xirr === null ? 'XIRR cannot be worked out.' : `XIRR: ${(returns.xirr * 100).toFixed(2)}% a year.`
+  return `Cost: ${cost}. Gain: ${money(returns.gainMinor, currency)}. ${xirr}`
+}
+
+/** One Holding in words: its units, where, its folio, its value and what it is from, what its statement says was invested, its return. */
 const said = (holding: Holding, currency: string) =>
   [
     `${holding.name}: ${holding.units} units in ${holding.account}${holding.folio ? `, folio ${holding.folio}` : ''}.`,
     valueOf(holding, currency),
     ...(holding.investedMinor === null ? [] : [`Invested: ${money(holding.investedMinor, holding.currency)}.`]),
+    returnOf(holding, currency),
+    ...(holding.returns.derived ? ["Its dollar cost is worked out from the rupees paid, at each day's rate."] : []),
   ].join(' ')
+
+/** HLD-17: a Member's cost for the units held before the oldest Transaction, in the Holding's own currency, on a day. */
+function CostForm({ holding, onSaved }: { holding: Holding; onSaved: () => void }) {
+  const [amount, setAmount] = useState('')
+  const [day, setDay] = useState('')
+  const { busy, problem, submit } = useSubmit()
+  const save = () =>
+    submit(async () => {
+      const amountMinor = toMinor(amount)
+      if (amountMinor === null || amountMinor <= 0) return 'Give the cost as an amount, such as 42,000.00.'
+      const res = await api().api.finance.holdings[':id'].cost.$put({ param: { id: holding.id }, json: { onDate: day.trim(), amountMinor } })
+      if (!res.ok) return (await refusal(res)) ?? 'The server refused. Try again.'
+      onSaved()
+      return null
+    })
+  return (
+    <View style={{ gap: 4 }}>
+      <Field label={`Cost of the ${holding.returns.unknownUnits} units, in ${holding.currency}`} value={amount} onChangeText={setAmount} />
+      <Field label="Bought on, as YYYY-MM-DD" value={day} onChangeText={setDay} />
+      <Button label="Save the cost" onPress={save} disabled={busy} />
+      <Problem>{problem}</Problem>
+    </View>
+  )
+}
 
 /**
  * Finance → Investments (spec, Screens): the Holdings of each Account's latest statement, by asset class, each valued at the
@@ -55,9 +94,10 @@ const said = (holding: Holding, currency: string) =>
 export function Investments() {
   const [loaded, setLoaded] = useState<Loaded>()
   const [problem, setProblem] = useState<string | null>(null)
+  const [costing, setCosting] = useState<string | null>(null)
   const newest = useNewest()
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const answer = api()
       .api.finance.holdings.$get({ query: {} })
       .then(async (res) => {
@@ -66,13 +106,13 @@ export function Investments() {
       })
     newest(answer, setLoaded, () => setProblem('The Holdings could not be loaded.'))
   }, [newest])
+  useEffect(load, [load])
 
   return (
     <Screen title="Investments">
       {!loaded && !problem && <Body>Loading Holdings…</Body>}
       {loaded && loaded.groups.length === 0 && <Body>No Holdings yet. They come from a depository CAS: upload one in Manage → Documents, or let Gmail bring it.</Body>}
       {loaded && loaded.stale > 0 && <Body>{`Includes ${loaded.stale} holding${loaded.stale === 1 ? '' : 's'} without a current price.`}</Body>}
-      {loaded && loaded.groups.length > 0 && <Body>Returns are not available: a depository CAS does not list the purchases they are worked out from.</Body>}
       {loaded?.groups.map((group) => {
         const name = classNames[group.assetClass] ?? group.assetClass
         return (
@@ -82,14 +122,27 @@ export function Investments() {
             </Text>
             <View role="list" aria-label={name} style={{ gap: 4 }}>
               {group.holdings.map((holding) => (
-                <View role="listitem" key={holding.id}>
+                <View role="listitem" key={holding.id} style={{ gap: 4 }}>
                   <Body>{said(holding, loaded.currency)}</Body>
+                  {holding.returns.unknownUnits !== null && costing !== holding.id && (
+                    <Button label={`Give the cost of the ${holding.returns.unknownUnits} units of ${holding.name} held before`} onPress={() => setCosting(holding.id)} />
+                  )}
+                  {costing === holding.id && (
+                    <CostForm
+                      holding={holding}
+                      onSaved={() => {
+                        setCosting(null)
+                        load()
+                      }}
+                    />
+                  )}
                 </View>
               ))}
             </View>
           </View>
         )
       })}
+      <OpeningPosition onSaved={load} />
       <AsVisibleToYou when={loaded?.asVisibleToYou === true} />
       <Problem>{problem}</Problem>
     </Screen>

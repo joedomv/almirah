@@ -7,6 +7,7 @@ import { CategoryPicker, type Category } from './CategoryPicker'
 import { money } from './money'
 import { PayeeQuestionItem } from './PayeeQuestion'
 import { identifierText } from './ProposedAccounts'
+import { UsStockReview } from './UsStockReview'
 
 interface Loaded {
   kind: string
@@ -52,7 +53,7 @@ const questions: Record<string, string> = {
 }
 
 /** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs; or a statement waiting for its Owner. */
-export const FinanceReview: ReviewView = (props) => (props.item.kind in statements ? <StatementReview {...props} /> : <AlertReview {...props} />)
+export const FinanceReview: ReviewView = (props) => (props.item.kind in statements ? <StatementReview {...props} /> : props.item.kind.startsWith('finance.us-') ? <UsStockReview {...props} /> : <AlertReview {...props} />)
 
 /**
  * HLD-10, #56 review findings 1, 3, 7, 11: why a statement of theirs was not read, and the one thing its Owner can do about

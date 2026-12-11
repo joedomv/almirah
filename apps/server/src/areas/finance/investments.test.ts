@@ -22,7 +22,10 @@ async function start(now = AFTER_A_YEAR) {
     clock.now += 5 * 60_000
     await s.jobs.tick()
   }
-  const holdings = async (as: As): Promise<Holding[]> => ((await (await s.app.request('/api/finance/holdings', as())).json()) as { groups: { holdings: Holding[] }[] }).groups.flatMap((group) => group.holdings)
+  const holdings = async (as: As): Promise<Holding[]> => {
+    const body: { groups: { holdings: Holding[] }[] } = await (await s.app.request('/api/finance/holdings', as())).json()
+    return body.groups.flatMap((group) => group.holdings)
+  }
   const holding = async (as: As, name: string) => (await holdings(as)).find((one) => one.name.startsWith(name))!
   const json = (method: string, body: unknown) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   return { ...s, clock, upload, holdings, holding, json }
@@ -84,7 +87,7 @@ test('returns are per Viewer: another Member never sees a Private Account\'s Hol
   const asRavi = await s.join()
   await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
   const flexi = await s.holding(s.signedIn, 'Made-up Flexi Cap')
-  const accounts = (await (await s.app.request('/api/finance/accounts', s.signedIn())).json()) as { accounts: { id: string; kind: string }[] }
+  const accounts: { accounts: { id: string; kind: string }[] } = await (await s.app.request('/api/finance/accounts', s.signedIn())).json()
   for (const account of accounts.accounts.filter((one) => one.kind === 'investment')) {
     expect((await s.app.request(`/api/finance/accounts/${account.id}`, s.signedIn(s.json('PATCH', { private: true })))).status).toBe(200)
   }

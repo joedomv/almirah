@@ -6,8 +6,10 @@ import { Investments } from './Investments'
 
 // Finance → Investments: Holdings by asset class (HLD-2, HLD-4, HLD-30, APP-10, APP-23).
 
-const holding = { id: 'h1', name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 18_517_500, investedMinor: null, currency: 'INR' }
-const fund = { id: 'h2', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR' }
+// HLD-17: a cost with no value to set it against (returns.test.tsx has the rest).
+const returns = { costMinor: 100_000, unknownUnits: null, gainMinor: null, xirr: null, derived: false }
+const holding = { id: 'h1', name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 18_517_500, investedMinor: null, currency: 'INR', returns }
+const fund = { id: 'h2', name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, valuedOn: '2026-10-31', tag: 'from-statement', statementValueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR', returns }
 
 function server(answer: () => Response) {
   const asked: string[] = []
@@ -39,16 +41,15 @@ test('each asset class is a labelled list with its total; each Holding says its 
   )
   render(<Investments />)
   await settled()
-  expect(asked).toEqual(['/api/finance/holdings'])
+  // The Accounts too: an opening position of US stocks is offered on a US stocks Account (HLD-7).
+  expect(asked.sort()).toEqual(['/api/finance/accounts', '/api/finance/holdings'])
   expect(screen.getByText('Shares: INR 1,85,175.00')).toBeTruthy()
   expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31.',
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31. Cost: INR 1,000.00.',
   ])
   expect(within(screen.getByRole('list', { name: 'Funds and ETFs' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'Made-up Flexi Cap Fund - Direct Plan - Growth: 523.456 units in Mutual funds, folio 1234567/89. INR 51,699.13, valued from the statement of 2026-10-31. Invested: INR 43,210.00.',
+    'Made-up Flexi Cap Fund - Direct Plan - Growth: 523.456 units in Mutual funds, folio 1234567/89. INR 51,699.13, valued from the statement of 2026-10-31. Invested: INR 43,210.00. Cost: INR 1,000.00.',
   ])
-  // HLD-17: a depository CAS gives no Transactions, so no return.
-  expect(screen.getByText('Returns are not available: a depository CAS does not list the purchases they are worked out from.')).toBeTruthy()
   expect(screen.queryByText('As visible to you')).toBeNull()
 })
 
@@ -78,10 +79,10 @@ test('a Holding at the day\'s price says its day; one without a current price sa
   await settled()
   expect(screen.getByText('Includes 1 holding without a current price.')).toBeTruthy()
   expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,86,000.00, at the price of 2026-12-09.',
-    'MADE-UP FOODS LIMITED: 10 units in EXAMPLE BROKING LIMITED demat. No current price: INR 500.00 is its last known value, at the price of 2026-12-04, which is old.',
-    'MADE-UP UNVALUED LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Not valued: left out of the totals.',
-    'MADE-UP HUGE LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Too large to value exactly: left out of the totals.',
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,86,000.00, at the price of 2026-12-09. Cost: INR 1,000.00.',
+    'MADE-UP FOODS LIMITED: 10 units in EXAMPLE BROKING LIMITED demat. No current price: INR 500.00 is its last known value, at the price of 2026-12-04, which is old. Cost: INR 1,000.00.',
+    'MADE-UP UNVALUED LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Not valued: left out of the totals. Cost: INR 1,000.00.',
+    'MADE-UP HUGE LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Too large to value exactly: left out of the totals. Cost: INR 1,000.00.',
   ])
 })
 

@@ -30,7 +30,7 @@ test('an SIP instalment makes the Member\'s own Private US stocks Account and a 
   const accounts = (await s.get<{ accounts: { name: string; kind: string; currency: string; private: boolean }[] }>('/api/finance/accounts')).accounts
   expect(accounts.find((account) => account.name === 'INDmoney US stocks')).toMatchObject({ kind: 'investment', currency: 'USD', private: true })
   const { transactions } = await s.get<{ transactions: { kind: string; amountMinor: number; currency: string; note: string | null }[] }>(`/api/finance/holdings/${holding!.id}/transactions`)
-  expect(transactions).toEqual([expect.objectContaining({ kind: 'buy', amountMinor: 200_000, currency: 'INR', note: expect.stringContaining('dollar cost') as unknown })])
+  expect(transactions).toEqual([expect.objectContaining({ kind: 'buy', amountMinor: 200_000, currency: 'INR', note: expect.stringContaining('dollar cost') })])
   // Ravi sees none of it.
   expect(await s.holdings(s.asRavi)).toEqual([])
 })
@@ -108,7 +108,8 @@ test('an opening position, entered by hand for what was held before the emails (
   const [holding] = await s.holdings()
   expect(holding).toMatchObject({ name: 'MUPX', units: '1.612947', returns: { costMinor: 200_000, unknownUnits: '1.5' } })
   // $150.00 for those 1.5 shares, given later: in rupees at that day's rate (made up), so a rate must be known.
-  await (s.db as Kysely<any>).insertInto('fx_rate').values({ id: newId(), currency: 'USD', on_date: '2026-01-14', rate: '87.1307', source: 'rbi' }).execute()
+  const rates: Kysely<any> = s.db // Finance's tables are not in the core's type
+  await rates.insertInto('fx_rate').values({ id: newId(), currency: 'USD', on_date: '2026-01-14', rate: '87.1307', source: 'rbi' }).execute()
   expect((await s.app.request(`/api/finance/holdings/${holding!.id}/cost`, s.signedIn(jsonInit('PUT', { onDate: '2026-01-15', amountMinor: 15_000 })))).status).toBe(204)
   expect((await s.holdings())[0]).toMatchObject({ units: '1.612947', returns: { unknownUnits: null, costMinor: 200_000 + 1_306_961 } })
   // Refused: not a ticker, units that are not a number, an Account the Member does not see.

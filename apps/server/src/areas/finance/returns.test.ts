@@ -39,7 +39,8 @@ describe('returnsOf', () => {
       { day: '2025-01-01', kind: 'buy', units: '10', minor: 1000 },
       { day: '2026-01-01', kind: 'buy', units: '5', minor: 1000 },
     ], '15', 2310, today)
-    expect(result).toEqual({ costMinor: 2000, unknownUnits: null, gainMinor: 310, xirr: expect.closeTo(0.1, 6) as number })
+    expect(result).toMatchObject({ costMinor: 2000, unknownUnits: null, gainMinor: 310 })
+    expect(result.xirr).toBeCloseTo(0.1, 6)
   })
 
   test('a redemption takes the oldest units first, at their own cost', () => {
@@ -48,7 +49,8 @@ describe('returnsOf', () => {
       { day: '2025-01-01', kind: 'buy', units: '10', minor: 1000 },
       { day: '2026-01-01', kind: 'sell', units: '4', minor: 550 },
     ], '6', 605, today)
-    expect(result).toEqual({ costMinor: 600, unknownUnits: null, gainMinor: 5, xirr: expect.closeTo(0.1, 6) as number })
+    expect(result).toMatchObject({ costMinor: 600, unknownUnits: null, gainMinor: 5 })
+    expect(result.xirr).toBeCloseTo(0.1, 6)
   })
 
   test('units held before the oldest statement have no known cost: no gain and no return, and how many are said', () => {
@@ -61,7 +63,8 @@ describe('returnsOf', () => {
       { day: '2025-01-01', kind: 'opening', units: '10', minor: 1000 },
       { day: '2026-01-01', kind: 'buy', units: '5', minor: 1000 },
     ], '15', 2310, today)
-    expect(result).toEqual({ costMinor: 2000, unknownUnits: null, gainMinor: 310, xirr: expect.closeTo(0.1, 6) as number })
+    expect(result).toMatchObject({ costMinor: 2000, unknownUnits: null, gainMinor: 310 })
+    expect(result.xirr).toBeCloseTo(0.1, 6)
   })
 
   test('a Member\'s cost for a different number of units than are unexplained now is not used', () => {

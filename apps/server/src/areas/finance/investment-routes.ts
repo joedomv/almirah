@@ -32,8 +32,9 @@ function costOf(body: unknown, today: string): { onDate: string; amountMinor: nu
   const match = typeof fields.onDate === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(fields.onDate) : null
   const onDate = match ? dated(match[3]!, match[2]!, match[1]!) : null
   if (!onDate || onDate > today) return 'Give onDate as a day up to today, such as 2026-10-05.'
-  if (!Number.isSafeInteger(fields.amountMinor) || (fields.amountMinor as number) <= 0) return 'Give amountMinor as a whole number of paise or cents, more than nothing.'
-  return { onDate, amountMinor: fields.amountMinor as number }
+  const { amountMinor } = fields
+  if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) return 'Give amountMinor as a whole number of paise or cents, more than nothing.'
+  return { onDate, amountMinor }
 }
 
 /** A day that exists, up to today. */
@@ -53,8 +54,17 @@ function openingOf(body: unknown, today: string) {
   if (typeof units !== 'string' || !/^\d{1,12}(\.\d{1,8})?$/.test(units) || scaled(units) === 0n) return 'Give units as a number of shares more than nothing, such as 1.5.'
   const onDate = dayUpTo(fields.onDate, today)
   if (!onDate) return 'Give onDate as a day up to today, such as 2026-07-01.'
-  if (amountMinor !== undefined && (!Number.isSafeInteger(amountMinor) || (amountMinor as number) <= 0)) return 'Give amountMinor as a whole number of cents, more than nothing, or leave it out.'
-  return { accountId, ticker, units, onDate, amountMinor: amountMinor === undefined ? null : (amountMinor as number) }
+  if (amountMinor === undefined || amountMinor === null) return { accountId, ticker, units, onDate, amountMinor: null }
+  if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) return 'Give amountMinor as a whole number of cents, more than nothing, or leave it out.'
+  return { accountId, ticker, units, onDate, amountMinor }
+}
+
+/** A buy email's fields as stored on its Capture, checked: what placing it needs. */
+function buyOf(text: string | null): (UsStockFields & { company: string; units: string; amountMinor: number }) | undefined {
+  const fields = fieldsOf(text === null ? null : JSON.parse(text))
+  const { company, units, amountMinor, price } = fields ?? {}
+  if (typeof company !== 'string' || typeof units !== 'string' || typeof amountMinor !== 'number' || (price !== undefined && typeof price !== 'string')) return undefined
+  return { what: 'buy', currency: 'USD', company, units, amountMinor, ...(price !== undefined && { price }) }
 }
 
 /** A Review item of Finance's US kinds held for the Viewer, with what its email read. */
@@ -73,9 +83,9 @@ export function investmentRoutes(core: Core) {
     // HLD-7: a buy email naming a company the Almirah has not been told the ticker of: what it read, for its Member to answer.
     .get('/investments/review/:id', async (c) => {
       const item = await usItemOf(c.var.scoped, c.req.param('id'))
-      if (!item?.fields) return c.json({ error: 'There is no Review item of yours with that id.' }, 404)
-      const fields = JSON.parse(item.fields) as UsStockFields
-      return c.json({ id: item.id, kind: item.kind, company: fields.company ?? '', units: fields.units ?? '', amountMinor: fields.amountMinor, currency: fields.currency }, 200)
+      const fields = buyOf(item?.fields ?? null)
+      if (!item || !fields) return c.json({ error: 'There is no Review item of yours with that id.' }, 404)
+      return c.json({ id: item.id, kind: item.kind, company: fields.company, units: fields.units, amountMinor: fields.amountMinor, currency: fields.currency }, 200)
     })
     // HLD-7: the Member says which ticker the company is; it is remembered for its name, and the buy is placed.
     .post(
@@ -90,11 +100,11 @@ export function investmentRoutes(core: Core) {
         try {
           const done = await c.var.scoped.transaction(async (write) => {
             const item = await usItemOf(write, c.req.param('id'))
-            if (!item?.fields || item.person_id !== c.var.viewer.personId) return false
-            const fields = JSON.parse(item.fields) as UsStockFields
+            const fields = buyOf(item?.fields ?? null)
+            if (!item || !fields || item.person_id !== c.var.viewer.personId) return false
             const instrumentId = await usInstrument(write, ticker)
-            const alias = await write.selectFrom('instrument_alias').select(['id', 'instrument_id']).where('name', '=', nameKey(fields.company!)).executeTakeFirst()
-            if (!alias) await write.insert('instrument_alias', { id: newId(), instrument_id: instrumentId, name: nameKey(fields.company!) })
+            const alias = await write.selectFrom('instrument_alias').select(['id', 'instrument_id']).where('name', '=', nameKey(fields.company)).executeTakeFirst()
+            if (!alias) await write.insert('instrument_alias', { id: newId(), instrument_id: instrumentId, name: nameKey(fields.company) })
             else if (alias.instrument_id !== instrumentId) await write.update('instrument_alias', alias.id, { instrument_id: instrumentId })
             const day = await emailDayOf(write, item.capture_id)
             const account = await write.selectFrom('account').select('id').where('institution', '=', 'INDmoney').where('currency', '=', 'USD').where('kind', '=', 'investment').where('owner_id', '=', item.person_id).where('proposed_for', 'is', null).execute()
