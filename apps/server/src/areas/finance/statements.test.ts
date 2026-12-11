@@ -274,3 +274,31 @@ test('in Review, a statement row is never offered the Transaction another row of
   expect(view.candidates.map((c) => c.id)).not.toContain(alerted!.id)
   expect((await s.app.request(`/api/finance/review/${second!.id}`, s.signedIn(jsonInit('POST', { transactionId: alerted!.id })))).status).toBe(400)
 })
+
+test('an Account proposed from a statement can be attached to an Account the Member has: its rows, balance and statement go with it, still confirmed (TXN-8, review finding 6)', async () => {
+  const s = await start()
+  await s.uploads(await hdfc(10_000_00, [{ date: '05/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true }]))
+  const added = await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up existing savings', kind: 'savings', currency: 'INR', ownerId: s.ashaPerson, private: false })))
+  const { id: target }: { id: string } = await added.json()
+  const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+  const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { accountId: target })))
+  expect(res.status).toBe(200)
+  expect((await s.transactions(target)).map((t) => [t.date, t.amountMinor, t.status])).toEqual([['2026-12-05', 20_000, 'confirmed']])
+  const { accounts } = await s.get<{ accounts: { id: string; balanceMinor: number | null; balanceOn: string | null }[] }>('/api/finance/accounts')
+  expect(accounts.find((a) => a.id === target)).toMatchObject({ balanceMinor: 980_000, balanceOn: '2026-12-31' })
+  // The next statement checks its balance against this one, on the Account it now is.
+  await s.uploads(await hdfc(9_800_00, [{ date: '05/01/2027', narration: ['MADE-UP LATER'], minor: 100_00, out: true }], '01/01/2027', '31/01/2027'), s.signedIn, 'january.pdf')
+  expect(await s.review()).toEqual([])
+})
+
+test('attached onto the alert it is, a statement row keeps the Transaction confirmed with the statement\'s day (TXN-8, TXN-13, review finding 6)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const target = await s.confirm()
+  // The same payment on a statement for an account ending the Almirah does not know yet: proposed, then attached.
+  await s.uploads(await madeUpPdf(madeUpHdfcStatement('50100000009930', '01/12/2026', '31/12/2026', 10_000_00, [{ date: '06/12/2026', narration: ['UPI-RAVI EXAMPLE', 'Value Dt 06/12/2026 Ref 100000000001'], minor: 200_00, out: true }], 10)))
+  const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+  expect((await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { accountId: target })))).status).toBe(200)
+  const after = await s.transactions(target)
+  expect(after.map((t) => [t.date, t.status, t.captures.length])).toEqual([['2026-12-06', 'confirmed', 2]])
+})

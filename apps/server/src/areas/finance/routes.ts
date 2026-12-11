@@ -390,6 +390,9 @@ export function routes(core: Core) {
               await write.update('account_identifier', id, { account_id: target.id })
             }
             await attach(write, proposed.id, target)
+            // Its statements and their balances go with its Transactions, so later ones are checked against them (TXN-24).
+            for (const { id } of await write.selectFrom('balance_snapshot').select('id').where('account_id', '=', proposed.id).execute()) await write.update('balance_snapshot', id, { account_id: target.id })
+            for (const { id } of await write.selectFrom('statement').select('id').where('account_id', '=', proposed.id).execute()) await write.update('statement', id, { account_id: target.id })
             await write.delete('account', proposed.id)
             return { id: target.id }
           })),

@@ -291,7 +291,10 @@ export function disagree(one: Whole, other: Whole) {
  * either (TXN-14) and takes a reference it lacked; `from` goes. Callers check first that they do not disagree.
  */
 export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
-  for (const { link } of await capturesBehind(write, from.id)) await write.update('transaction_capture', link, { transaction_id: into.id })
+  const moving = await capturesBehind(write, from.id)
+  for (const { link } of moving) await write.update('transaction_capture', link, { transaction_id: into.id })
+  // A statement row among them confirms the one payment both now are, with its amount and day (TXN-13).
+  const row = moving.find((capture) => capture.fields?.statement)?.fields
   const [mine, theirs]: string[][] = [JSON.parse(into.member_set), JSON.parse(from.member_set)]
   const taken = EDITABLE.filter((column) => theirs.includes(column) && !mine.includes(column))
   await write.update('transaction', into.id, {
@@ -303,9 +306,10 @@ export async function absorb(write: Writer<Tables>, from: Whole, into: Whole) {
     // A Member's Category is never a suggestion (CAT-8).
     ...(taken.includes('category_id') && { category_id: from.category_id, category_suggested: 0 }),
     member_set: JSON.stringify([...mine, ...taken]),
+    ...(row && { status: 'confirmed' as const, on_date: row.date, amount_minor: row.amountMinor }),
   })
-  const moving = await transferOf(write, from.id)
-  if (moving && !(await transferOf(write, into.id))) await write.update('transfer', moving.id, moving.debit_id === from.id ? { debit_id: into.id } : { credit_id: into.id })
+  const pair = await transferOf(write, from.id)
+  if (pair && !(await transferOf(write, into.id))) await write.update('transfer', pair.id, pair.debit_id === from.id ? { debit_id: into.id } : { credit_id: into.id })
   // A refund of `from` refunds the one payment both now are (TXN-22).
   for (const { id } of await write.selectFrom('transaction').select('id').where('refund_of', '=', from.id).execute()) await write.update('transaction', id, { refund_of: into.id })
   // What `from` paid goes with the one payment both now are (CAT-24, CAT-26).
