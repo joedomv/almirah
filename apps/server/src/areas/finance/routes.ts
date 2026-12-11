@@ -15,6 +15,7 @@ import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { netWorthOf } from './prices/net-worth.ts'
+import { failingFeeds } from './prices/market.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
@@ -650,4 +651,6 @@ export function routes(core: Core) {
         return c.json(await netWorthOf(c.var.scoped, { persons: persons?.split(',').filter(Boolean), on, from }, core.today(), await core.homeCurrency()), 200)
       },
     )
+    // HLD-31: a market data feed that has failed on three days in a row, for every Full Member to see in Notifications.
+    .get('/prices/feeds', core.signedIn<Tables>('full'), async (c) => c.json({ failing: await failingFeeds(c.var.scoped, core.today()) }, 200))
 }

@@ -280,3 +280,52 @@ test('an Account the Almirah owns is counted once in the Almirah\'s scope and no
   expect(byDay(asha, '2026-12-10')['2026-12-02']).toBe(1_000_00)
   expect((await s.netWorth(s.signedIn, `?persons=${s.asha},${s.ravi}`)).totalMinor).toBe(700_00)
 })
+
+test('a feed that has failed for three days is shown to every Full Member, and to no Limited Member; it clears once the feed answers (HLD-31)', async () => {
+  const s = await start()
+  const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+  await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
+  await s.tick()
+  const feeds = async (as: As) => (await s.app.request('/api/finance/prices/feeds', as())).json() as Promise<{ failing: { feed: string; words: string; since: string }[] }>
+  expect(await feeds(s.signedIn)).toEqual({ failing: [] })
+
+  s.market.down('nse')
+  await s.later(1)
+  await s.later(1)
+  expect(await feeds(s.signedIn)).toEqual({ failing: [] })
+  await s.later(1)
+  const failing = { failing: [{ feed: 'nse', words: 'NSE\'s daily prices', since: '2026-12-11' }] }
+  expect(await feeds(s.signedIn)).toEqual(failing)
+  expect(await feeds(s.asRavi)).toEqual(failing)
+  expect((await s.app.request('/api/finance/prices/feeds', asKavi())).status).toBe(403)
+
+  s.market.up('nse')
+  await s.later(1)
+  expect(await feeds(s.signedIn)).toEqual({ failing: [] })
+})
+
+test('Status shows the day of the newest price (OPS-35)', async () => {
+  const s = await start()
+  const status = async () => ((await (await s.app.request('/api/status', s.signedIn())).json()) as { latestPrices: string | null }).latestPrices
+  expect(await status()).toBeNull()
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+  await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
+  await s.tick()
+  expect(await status()).toBe('2026-12-09')
+})
+
+test('with outside requests turned off (MARKET_DATA=off), no feed is ever asked and Holdings are valued from their statements (HLD-11)', async () => {
+  const s = await startSignedIn()
+  const finance: Kysely<any> = s.db
+  const account = newId()
+  await finance.insertInto('account').values({ id: account, name: 'Made-up demat', kind: 'investment', institution: null, currency: 'INR', owner_id: null, private: 0, in_totals: 1, proposed_for: null }).execute()
+  const set = newId()
+  await finance.insertInto('holding_set').values({ id: set, account_id: account, on_date: '2026-01-01', value_minor: 0, content_hash: 'made-up' }).execute()
+  const instrument = newId()
+  await finance.insertInto('instrument').values({ id: instrument, isin: 'INE9MU101018', name: 'MADE-UP', asset_class: 'equity', currency: 'INR' }).execute()
+  await finance.insertInto('holding').values({ id: newId(), set_id: set, instrument_id: instrument, label: 'MADE-UP', units: '1', value_minor: 5_00 }).execute()
+  for (let i = 0; i < 3; i++) await s.jobs.tick()
+  expect(await finance.selectFrom('price_feed').selectAll().execute()).toEqual([])
+  expect(((await (await s.app.request('/api/finance/holdings', s.signedIn())).json()) as { groups: { holdings: Holding[] }[] }).groups[0]!.holdings[0]).toMatchObject({ valueMinor: 5_00, tag: 'from-statement' })
+})

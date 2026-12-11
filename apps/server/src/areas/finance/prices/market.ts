@@ -212,3 +212,21 @@ async function rates(shared: Shared, get: Outbound, today: string) {
     }
   }
 }
+
+/** Each feed in words a Member reads (HLD-31). */
+const FEED_WORDS: Record<FeedName, string> = {
+  nse: 'NSE\'s daily prices',
+  bse: 'BSE\'s daily prices',
+  amfi: 'AMFI\'s mutual fund NAVs',
+  nps: 'NPS Trust\'s NAVs',
+  tiingo: 'Tiingo\'s US prices',
+  rbi: 'RBI\'s USD/INR rate',
+  fbil: 'FBIL\'s USD/INR rate',
+  ecb: 'the ECB\'s exchange rates',
+}
+
+/** HLD-31: the feeds that have failed on three days or more in a row, and since when. */
+export async function failingFeeds(read: Pick<Shared, 'selectFrom'>, today: string) {
+  const feeds = await read.selectFrom('price_feed').select(['feed', 'failing_since']).where('failing_since', '<=', addDays(today, -2)).orderBy('feed').execute()
+  return feeds.map(({ feed, failing_since }) => ({ feed, words: FEED_WORDS[feed], since: failing_since! }))
+}
