@@ -14,6 +14,9 @@ interface Holding {
   valuedOn: string | null
   tag: 'no-current-price' | 'from-statement' | 'not-valued' | null
 }
+interface Held {
+  groups: { holdings: Holding[] }[]
+}
 interface NetWorth {
   currency: string
   totalMinor: number
@@ -34,7 +37,10 @@ async function start(at = '2026-12-10T06:30:00Z') {
   const s = await startSignedIn(() => clock.now, undefined, undefined, undefined, undefined, market.get)
   const asRavi = await s.join()
   const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
-  const personOf = async (as: As): Promise<string> => ((await (await s.app.request('/api/me', as())).json()) as { member: { personId: string } }).member.personId
+  const personOf = async (as: As) => {
+    const me: { member: { personId: string } } = await (await s.app.request('/api/me', as())).json()
+    return me.member.personId
+  }
   const asha = await personOf(s.signedIn)
   const ravi = await personOf(asRavi)
 
@@ -70,7 +76,10 @@ async function start(at = '2026-12-10T06:30:00Z') {
     clock.now += 60 * 60_000
     await tick()
   }
-  const holdingsOf = async (as: As, query = ''): Promise<Holding[]> => ((await (await s.app.request(`/api/finance/holdings${query}`, as())).json()) as { groups: { holdings: Holding[] }[] }).groups.flatMap((group) => group.holdings)
+  const holdingsOf = async (as: As, query = '') => {
+    const held: Held = await (await s.app.request(`/api/finance/holdings${query}`, as())).json()
+    return held.groups.flatMap((group) => group.holdings)
+  }
   const netWorth = async (as: As, query = ''): Promise<NetWorth> => (await s.app.request(`/api/finance/net-worth${query}`, as())).json()
   return { ...s, market, clock, finance, asRavi, asha, ravi, account, snapshot, holds, tick, later, hour, holdingsOf, netWorth }
 }
@@ -287,7 +296,10 @@ test('a feed that has failed for three days is shown to every Full Member, and t
   s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
   await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
   await s.tick()
-  const feeds = async (as: As) => (await s.app.request('/api/finance/prices/feeds', as())).json() as Promise<{ failing: { feed: string; words: string; since: string }[] }>
+  const feeds = async (as: As) => {
+    const answer: { failing: { feed: string; words: string; since: string }[] } = await (await s.app.request('/api/finance/prices/feeds', as())).json()
+    return answer
+  }
   expect(await feeds(s.signedIn)).toEqual({ failing: [] })
 
   s.market.down('nse')
@@ -307,7 +319,10 @@ test('a feed that has failed for three days is shown to every Full Member, and t
 
 test('Status shows the day of the newest price (OPS-35)', async () => {
   const s = await start()
-  const status = async () => ((await (await s.app.request('/api/status', s.signedIn())).json()) as { latestPrices: string | null }).latestPrices
+  const status = async () => {
+    const answer: { latestPrices: string | null } = await (await s.app.request('/api/status', s.signedIn())).json()
+    return answer.latestPrices
+  }
   expect(await status()).toBeNull()
   s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
   await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
@@ -327,7 +342,8 @@ test('with outside requests turned off (MARKET_DATA=off), no feed is ever asked 
   await finance.insertInto('holding').values({ id: newId(), set_id: set, instrument_id: instrument, label: 'MADE-UP', units: '1', value_minor: 5_00 }).execute()
   for (let i = 0; i < 3; i++) await s.jobs.tick()
   expect(await finance.selectFrom('price_feed').selectAll().execute()).toEqual([])
-  expect(((await (await s.app.request('/api/finance/holdings', s.signedIn())).json()) as { groups: { holdings: Holding[] }[] }).groups[0]!.holdings[0]).toMatchObject({ valueMinor: 5_00, tag: 'from-statement' })
+  const held: Held = await (await s.app.request('/api/finance/holdings', s.signedIn())).json()
+  expect(held.groups[0]!.holdings[0]).toMatchObject({ valueMinor: 5_00, tag: 'from-statement' })
 })
 
 test('spending in a foreign currency is counted in the Home currency at its own day\'s rate, the last one published on a weekend (TXN-30)', async () => {
@@ -336,6 +352,6 @@ test('spending in a foreign currency is counted in the Home currency at its own 
   await s.tick()
   const card = await s.account({ owner: s.asha, kind: 'credit_card', currency: 'USD', name: 'Made-up USD card' })
   await s.finance.insertInto('transaction').values({ id: newId(), account_id: card, on_date: '2026-12-05', amount_minor: 10_00, currency: 'USD', direction: 'debit', description: 'MADE-UP SHOP', status: 'confirmed' }).execute()
-  const spending = (await (await s.app.request('/api/finance/spending?month=2026-12', s.signedIn())).json()) as { totalMinor: number; unconverted: unknown[] }
+  const spending: { totalMinor: number; unconverted: unknown[] } = await (await s.app.request('/api/finance/spending?month=2026-12', s.signedIn())).json()
   expect(spending).toMatchObject({ totalMinor: 880_00, unconverted: [] })
 })
