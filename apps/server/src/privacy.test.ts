@@ -329,10 +329,12 @@ async function world(privateIds?: Record<string, string>) {
       // A Guardian must be a Person that exists; a Capture behind a Transaction must be one.
       if (table === 'transaction_capture' || table === 'capture_account') row.capture_id = ids.capture
       // A Holding is of an Instrument: the one example, which is not family data, so the Private Holding names it too (HLD-2).
-      if (table === 'holding') {
+      if (table === 'holding' || table === 'price') {
         await add('instrument')
         row.instrument_id = (await db.selectFrom('instrument').select('id').executeTakeFirstOrThrow()).id
       }
+      // An Account is due once (HLD-32): the triggers made it due when its example Balance snapshot went in.
+      if (table === 'value_due') await db.deleteFrom('value_due').where('account_id', '=', row.account_id).execute()
       // Asha's own Gmail is really connected, and a Person has one connection.
       if (table === 'gmail_connection') row.person_id = meera
       if (table === 'guardian') row.guardian_id = asha.personId
@@ -668,7 +670,7 @@ test('Status tells a Limited Member nothing, not even how many connections, targ
 })
 
 test('a Limited Member\'s total counts only his own Accounts (acceptance 11)', () => {
-  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ totals: [{ currency: 'INR', amountMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
+  expect(JSON.parse(kavis['GET /api/finance/net-worth']!.raw)).toEqual({ onDate: '2026-03-04', currency: 'INR', totalMinor: 500, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-03-04', valueMinor: 500 }], asVisibleToYou: true, hasAccounts: true })
   expect(notKavis.flat().length).toBeGreaterThan(5)
 })
 
@@ -714,13 +716,16 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   expect(JSON.parse(ashas['GET /api/status']!.raw).failedJobs).toContainEqual({ job: 'Fetching mail from Gmail', reason: 'It failed on each of its 5 tries.', tries: 5 })
   expect(privateTables).toEqual(expect.arrayContaining(['account', 'balance_snapshot']))
   expect(ashas['GET /api/finance/accounts']!.raw).toContain(privateIds.account)
-  // The example balance is 9,876.54: Asha has it twice (one open, one Private) beside the 1.00 Ravi added; Ravi has it once.
+  // Each example Account holds the example Holding, 150 units at the example price of 1,234.50 (HLD-16): Asha has it twice (one
+  // open, one Private) beside the 1.00 Ravi added; Ravi has it once. The stored example value, 9,876.54, is in each one's trend
+  // the same way: a Private Account's stored value reaches nobody else, the trend included (HLD-22, HLD-34).
   const netWorth = (answer: { raw: string }) => JSON.parse(answer.raw)
   const last = 'GET /api/finance/net-worth (again, after the changes)'
   // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
-  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 2 * 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
-  expect(netWorth(ravis.with[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
-  expect(netWorth(ravis.without[last]!)).toEqual({ totals: [{ currency: 'INR', amountMinor: 987_654 + 100 }], asVisibleToYou: true, hasAccounts: true })
+  const total = (minor: number, stored: number) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued: 0, trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
+  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual(total(2 * 18_517_500 + 100, 2 * 987_654))
+  expect(netWorth(ravis.with[last]!)).toEqual(total(18_517_500 + 100, 987_654))
+  expect(netWorth(ravis.without[last]!)).toEqual(total(18_517_500 + 100, 987_654))
   // The example Holding is in each example Account's statement set: Asha has both, Ravi only the open one (HLD-2, HLD-4).
   const holdings = (answer: { raw: string }): number => JSON.parse(answer.raw).groups.flatMap((group: { holdings: unknown[] }) => group.holdings).length
   expect([holdings(ashas['GET /api/finance/holdings']!), holdings(ravis.with['GET /api/finance/holdings']!), holdings(ravis.without['GET /api/finance/holdings']!)]).toEqual([2, 1, 1])
