@@ -1,5 +1,5 @@
 import { ALMIRAH } from '../core/secrets/secrets.ts'
-import { runEval, scriptedModel } from './eval.ts'
+import { expectedResults, runEval, scriptedModel } from './eval.ts'
 import { evalServer } from './server.ts'
 
 // Ask's eval on demand (ASK-26), never part of `pnpm check`: `pnpm eval <provider:model>` asks each question of the
@@ -36,7 +36,9 @@ const server = await evalServer({ providers: { scripted: scripted.provider }, fe
 try {
   for (const [secret, value] of [['anthropic-api-key', process.env.ANTHROPIC_API_KEY], ['openai-api-key', process.env.OPENAI_API_KEY]] as const) if (value) await server.secrets.set(secret, ALMIRAH, value)
   await server.models.set('ask', { model: model === 'scripted' ? 'scripted:model' : model, localOnly: false, fallback: null })
-  const outcomes = await runEval({ app: server.app, sessions: server.sessions, exact: model === 'scripted', asking: scripted.asking })
+  // A real model is judged by what its calls return, against a scripted pass's results (free: no model is called).
+  const expected = model === 'scripted' ? undefined : await expectedResults(server, scripted)
+  const outcomes = await runEval({ app: server.app, sessions: server.sessions, exact: model === 'scripted', asking: scripted.asking, expected })
   for (const outcome of outcomes) {
     console.log(`${outcome.pass ? 'PASS' : 'FAIL'}  ${String(outcome.id).padStart(2)}  ${outcome.question}`)
     if (!outcome.pass) console.log(`        called: ${outcome.called.join(', ') || 'nothing'}\n        answer: ${outcome.answer}\n        ${outcome.failures.join('\n        ')}`)

@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, expect, test } from 'vitest'
-import { questions, runEval, scriptedModel, type Outcome } from './eval.ts'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { expectedResults, questions, runEval, scriptedModel, seenBy, withoutPrivate, type Outcome, type Question } from './eval.ts'
+import { oracle } from './expected.ts'
 import { evalServer } from './server.ts'
-import { seed } from './synthetic.ts'
+import { seed, type Seed } from './synthetic.ts'
 
 // Ask's eval with a scripted model (ASK-26, ASK-27; acceptance 1 and 3): deterministic, so it checks the tools, the loop,
 // the number check and privacy on every run. `pnpm eval` runs the same questions against a real model.
@@ -44,4 +45,55 @@ test('a planted leak fails its question: an answer to Ravi naming the Private Ac
   const [outcome] = await runEval({ app: server.app, sessions: server.sessions, exact: true, asking: scripted.asking }, [leaky])
   expect(outcome!.pass).toBe(false)
   expect(outcome!.failures).toContain('The answer or its steps show "Made-up private savings", which this Member must not see.')
+})
+
+test('the expected figures are worked out from the seed by code, and agree with the figures worked out by hand (review finding 12)', () => {
+  const figure = oracle()
+  expect(figure('{worth:asha} {worth:ravi}')).toBe('₹2,16,127.36 ₹1,39,584.15')
+  expect(figure('{spend:asha:2026-11} {spend:ravi:2026-11} {spend:asha:2026-11:shopping.online}')).toBe('₹51,686.28 ₹48,475.30 ₹30,656.90')
+  expect(figure('{median:asha:2026-11:shopping.online} {cycle:2026-12-08} {average:2026-12-08}')).toBe('₹1,998.15 ₹26,804.40 ₹2,206.06')
+  expect(figure('{holdings:ravi} {account:overdraft} {spend:asha:2026-05..2026-11:food.groceries}')).toBe('₹1,86,265.20 -₹3,76,543.21 ₹30,537.40')
+})
+
+describe('an answer passes only for the right reasons (review finding 12)', () => {
+  test('a figure said of the wrong Category fails', async () => {
+    const wrong = { ...questions[0]!, answer: 'Yes: groceries came to {spend:asha:2026-11:shopping.online} in November 2026.' }
+    const [outcome] = await runEval({ app: server.app, sessions: server.sessions, exact: true, asking: scripted.asking }, [wrong])
+    expect(outcome!.failures).toContain('The answer does not say ₹30,656.90 of online shopping.')
+  })
+
+  test('a real model is judged by what its calls returned: a call over the wrong period fails, though its figures match', async () => {
+    const overdue = questions.find((q) => q.id === 8)!
+    const expected = await expectedResults(server, scripted)
+    const [right] = await runEval({ app: server.app, sessions: server.sessions, exact: false, asking: scripted.asking, expected }, [overdue])
+    expect(right!.failures).toEqual([])
+    const wrongPeriod = (q: Question) => scripted.asking({ ...q, calls: [{ name: 'bills', input: { scope: 'almirah', status: 'overdue', from: '2026-12-01', to: '2026-12-31' } }] })
+    const [wrong] = await runEval({ app: server.app, sessions: server.sessions, exact: false, asking: wrongPeriod, expected }, [overdue])
+    expect(wrong!.failures).toContain('Expected the result of bills with {"scope":"almirah","status":"overdue"}.')
+  })
+})
+
+describe("Ravi's questions are compared whole with and without Asha's Private records (ASK-27, review finding 11)", () => {
+  const ravis = questions.filter((q) => q.as === 'ravi')
+  /** Ravi's questions on a server holding `data`, after `change`: each one's results, links and what the model was sent. */
+  async function asked(data: Seed, change?: (db: Awaited<ReturnType<typeof evalServer>>['db']) => Promise<unknown>) {
+    const model = scriptedModel()
+    const other = await evalServer({ providers: { scripted: model.provider }, data })
+    try {
+      await other.models.set('ask', { model: 'scripted:model', localOnly: false, fallback: null })
+      await change?.(other.db)
+      return seenBy(await runEval({ app: other.app, sessions: other.sessions, exact: true, asking: model.asking }, ravis), model)
+    } finally {
+      await other.close()
+    }
+  }
+
+  test('without them, Ravi gets the same results, links and requests', async () => {
+    expect(await asked(seed)).toEqual(await asked(withoutPrivate(seed)))
+  })
+
+  test('a planted leak, the Private Account shown to Ravi, is found', async () => {
+    const leaked = await asked(seed, (db) => db.withTables<{ account: { name: string; private: number } }>().updateTable('account').set({ private: 0 }).where('name', '=', 'Made-up private savings').execute())
+    expect(leaked).not.toEqual(await asked(withoutPrivate(seed)))
+  })
 })
