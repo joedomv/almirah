@@ -165,3 +165,15 @@ test('a feed that answers with an error or with something that is not its file f
   const garbage = internet({ [day]: amfiDay.split('\r\n')[0] + '\r\n' + ';;;;;;;\r\n'.repeat(50_000) + amfiDay.split('\r\n')[7] + '\r\n' })
   expect((await amfi.day!(garbage.get, '2026-06-01'))?.skipped).toBe(50_000)
 })
+
+test('BSE: its page for a day with no file has headers Node will not parse (seen 2026-12-11); that is no file, and any other failure still fails', async () => {
+  const malformed = Object.assign(new Error('Response does not match the HTTP/1.1 protocol (Unexpected whitespace after header value)'), { name: 'HTTPParserError' })
+  const refusing: Outbound = async () => {
+    throw new TypeError('fetch failed', { cause: malformed })
+  }
+  expect(await bse.day!(refusing, '2026-12-08')).toBeNull()
+  const down: Outbound = async () => {
+    throw new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND') })
+  }
+  await expect(bse.day!(down, '2026-12-08')).rejects.toThrow('fetch failed')
+})

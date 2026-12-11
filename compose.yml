@@ -45,6 +45,7 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-}
       # Whether Status asks GitHub, once a day, for a newer release (OPS-30). Off unless "on".
       RELEASE_CHECK: ${RELEASE_CHECK:-}
+      # The daily market data fetch from public files (HLD-11); the README lists each host. On unless "off".
       MARKET_DATA: ${MARKET_DATA:-}
     volumes:
       - ./data:/data
