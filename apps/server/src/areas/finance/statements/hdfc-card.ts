@@ -119,7 +119,7 @@ export const hdfcCard: StatementRule = {
     // A row is one line, or a few set close around its line; a section's title and header are no row's.
     for (const row of rowsOf(pages, { header: HEADER, money: ['AMOUNT'], date: /^\d{2}\/\d{2}\/\d{4}/, align: 'middle', reach: 7, end: /Points Summary$|^GST Summary$/, skip: /Transactions$|^DATE & TIME / })) {
       const [paid, ...more] = row.amounts
-      const date = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(row.anchor.words[0]?.text ?? '')
+      const date = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(row.date.text)
       const day = date && dated(date[1]!, date[2]!, date[3]!)
       if (!paid || more.length || !day) return 'A row has no date, or not exactly one amount.'
       const from = wordIn(row.header, 'TRANSACTION DESCRIPTION')!.x

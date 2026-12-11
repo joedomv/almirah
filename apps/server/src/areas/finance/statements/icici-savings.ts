@@ -82,7 +82,7 @@ export const iciciSavings: StatementRule = {
         opening = row.amounts[0]!.minor
         continue
       }
-      const date = dayOf(row.anchor.words[0]?.text ?? '')
+      const date = dayOf(row.date.text)
       if (paid.length !== 1 || !date) return 'A row has no date, or not exactly one amount.'
       rows.push({ date, direction: paid[0]!.column === 'WITHDRAWALS' ? ('debit' as const) : ('credit' as const), amountMinor: paid[0]!.minor, description: particulars || null, reference: /^UPI\/(\d{12})\//.exec(particulars)?.[1] ?? null })
     }

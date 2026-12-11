@@ -101,7 +101,7 @@ export const hdfcSavings: StatementRule = {
     const rows = []
     for (const row of rowsOf(pages, { header: HEADER, money: ['Withdrawals', 'Deposits', 'Closing Balance'], date: /^\d{2}\/\d{2}\/\d{4}$/, align: 'top', end: /^SUMMARY$/ })) {
       const paid = row.amounts.filter((a) => a.column !== 'Closing Balance' && a.minor > 0)
-      const date = dayOf(row.anchor.words[0]?.text ?? '')
+      const date = dayOf(row.date.text)
       if (paid.length !== 1 || !date) return 'A row has no date, or not exactly one amount.'
       const narration = textIn(row, 100, 290)
       rows.push({ date, direction: paid[0]!.column === 'Withdrawals' ? ('debit' as const) : ('credit' as const), amountMinor: paid[0]!.minor, description: narration.replace(/\s*Value Dt .*$/, '') || null, reference: /\bRef (\S+)$/.exec(narration)?.[1] ?? null })

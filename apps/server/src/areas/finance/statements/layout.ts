@@ -89,6 +89,8 @@ export interface Row {
   /** Its page's header line, where the column titles sit on that page. */
   header: Line
   anchor: Line
+  /** The word on its first line that the table's `date` matched: other words, such as a side column's, may sit left of it. */
+  date: Word
   lines: Line[]
   /** The amounts on its first line, each under the money column whose title is nearest. */
   amounts: { column: string; minor: number; mark: 'CR' | 'DR' | undefined; word: Word }[]
@@ -136,7 +138,7 @@ export function rowsOf(pages: readonly Word[][], table: Table): Row[] {
         return [{ column: nearest.title, ...money, word }]
       })
     const anchors = body.filter((line) => line.words.some((word) => table.date.test(word.text)) && amountsOf(line).length > 0)
-    const found = anchors.map((anchor) => ({ header, anchor, lines: [] as Line[], amounts: amountsOf(anchor) }))
+    const found = anchors.map((anchor) => ({ header, anchor, date: anchor.words.find((word) => table.date.test(word.text))!, lines: [] as Line[], amounts: amountsOf(anchor) }))
     for (const line of body) {
       const owner =
         table.align === 'middle'
