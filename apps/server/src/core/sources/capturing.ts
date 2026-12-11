@@ -45,6 +45,12 @@ export interface Capturing<F, DB> {
   settled?(write: Writer<DB>): Promise<void>
   /** How the hourly job reads this Area's mail that no rule read (CAP-21, CAP-22). Left out, such mail waits. */
   extraction?: Extraction<F, DB>
+  /**
+   * Mail whose body holds nothing to read, such as a statement's covering note (its PDF is read as a Document): each a
+   * sender's address and a made-up subject in its wording, compared as the verdict table keys subjects (CAP-23). The hourly
+   * job sets such mail aside by rule, asking no model; a Member can still turn the verdict to "read".
+   */
+  setAside?: readonly { from: string; subject: string }[]
 }
 
 /**

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Placed } from '../../core/core.ts'
 import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
-import { jsonInit, startWithAlerts } from '../../test-support.ts'
+import { fakeModel, jsonInit, startWithAlerts } from '../../test-support.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { idfcAccountCredit } from './parsers/idfc-account-credit.ts'
 import { madeUpHdfcStatement } from './statements/hdfc-savings.ts'
@@ -13,8 +13,8 @@ import { statementRules } from './statements/index.ts'
 type As = Awaited<ReturnType<typeof startWithAlerts>>['signedIn']
 type Transaction = { id: string; date: string; amountMinor: number; direction: string; status: string; captures: string[] }
 
-async function start() {
-  const s = await startWithAlerts()
+async function start(options: Parameters<typeof startWithAlerts>[0] = {}) {
+  const s = await startWithAlerts(options)
   /** Asha (unless named) uploads a PDF, and the jobs run until nothing is due: statements are read every five minutes. */
   const uploads = async (pdf: Uint8Array, as: As = s.signedIn, name = 'statement.pdf') => {
     const form = new FormData()
@@ -153,4 +153,25 @@ test('an alert that states a balance leaves a Balance snapshot (TXN-23)', async 
   const accountId = await s.confirm()
   const { accounts } = await s.get<{ accounts: { id: string; balanceMinor: number | null }[] }>('/api/finance/accounts')
   expect(accounts.find((a) => a.id === accountId)?.balanceMinor).toBe(340_012_075)
+})
+
+test('a statement email is known by its sender and subject: its covering note is set aside with no model asked, and its PDF is read (TXN-25, CAP-21)', async () => {
+  const model = fakeModel({ verdict: 'read', extraction: {} })
+  const s = await start({ model })
+  const fixture = statementRules.find((rule) => rule.id === 'icici.savings-statement')!.fixtures[0]!
+  // The subject as ICICI masks it, with a made-up account ending and month.
+  s.google.deliver('asha@example.test', {
+    from: 'estatement@icici.bank.in',
+    subject: 'ICICI Bank Statement from October 01, 2026 to October 31, 2026 for XXXXXXXX4321',
+    text: 'Dear Customer, your account statement is attached. Made-up covering note.',
+    attachments: [{ name: 'statement.pdf', type: 'application/pdf', bytes: await madeUpPdf(fixture.pages) }],
+    date: s.clock.now - 60_000,
+  })
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  await s.hourly()
+  expect(model.prompts).toEqual([])
+  expect(await s.db.selectFrom('capture').select(['kind', 'status']).where('kind', '=', 'unmatched').execute()).toEqual([{ kind: 'unmatched', status: 'ignored' }])
+  const { proposed } = await s.get<{ proposed: { name: string; transactions: number }[] }>('/api/finance/accounts/proposed')
+  expect(proposed).toEqual([expect.objectContaining({ name: 'ICICI Bank ending 6789', transactions: 4 })])
 })

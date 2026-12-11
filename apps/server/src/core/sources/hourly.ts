@@ -159,6 +159,8 @@ class RunOver extends Error {}
  */
 export async function hourlyJob({ db, visibility, capturing, models, jobs, log, now }: HourlyOptions) {
   const internal = visibility.internal<Tables>()
+  /** The mail the Areas set aside, each subject keyed as the table keys it (CAP-23). */
+  const setAside = () => capturing.areas().flatMap((area) => (area.setAside ?? []).map((known) => ({ from: known.from, subject: normalised(known.subject, []) })))
   /**
    * Whose verdicts a Member's mail writes: the Almirah's shared ones for a Full Member; a Limited Member's own, so their mail
    * never changes what a Full Member is shown (CAP-33, review finding 5). Every inbox uses the shared ones first.
@@ -168,7 +170,7 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     internal.selectFrom('subject_verdict').select(['id', 'verdict', 'limited_to']).where('sender', '=', sender).where('subject', '=', subject).where('limited_to', '=', circle).executeTakeFirst()
   const verdictOf = async (sender: string, subject: string, member: { personId: string; role: string }) =>
     (await verdictIn(sender, subject, '')) ?? (member.role === 'full' ? undefined : await verdictIn(sender, subject, member.personId))
-  const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'keyword' | 'model', member: { personId: string; role: string }) => {
+  const remember = async (sender: string, subject: string, verdict: 'read' | 'ignore', decidedBy: 'rule' | 'keyword' | 'model', member: { personId: string; role: string }) => {
     await db.insertInto('subject_verdict').values({ id: newId(), sender, subject, verdict, decided_by: decidedBy, limited_to: circleOf(member) }).onConflict((oc) => oc.doNothing()).execute()
     return (await verdictIn(sender, subject, circleOf(member)))!
   }
@@ -206,6 +208,8 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     const included = capture.included === 1
     if (run.unclear.has(`${sender}\n${subject}`)) return
     let verdict = await verdictOf(sender, subject, member)
+    // Mail an Area says holds nothing to read, such as a statement's covering note, is set aside by rule.
+    if (!verdict && setAside().some((known) => known.from === sender && known.subject === subject)) verdict = await remember(sender, subject, 'ignore', 'rule', member)
     if (!verdict && !worthAsking(sender, mail.subject, tracked.map((t) => t.address), included)) verdict = await remember(sender, subject, 'ignore', 'keyword', member)
     if (!verdict) {
       // Step 3: From and Subject only, the subject as the table keys it (masked, no digits or names).

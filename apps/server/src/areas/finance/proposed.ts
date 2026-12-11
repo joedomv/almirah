@@ -6,6 +6,7 @@ import { upcoming } from './bills.ts'
 import { classify, place, raise, respend, type Placed, type Readable } from './merging.ts'
 import type { AlertFields, Identifier } from './parsers/alert.ts'
 import { rules } from './parsers/index.ts'
+import { statementMail } from './statements/index.ts'
 import type { Tables } from './schema/tables.ts'
 
 /**
@@ -61,6 +62,7 @@ export const capturing: Capturing<AlertFields, Tables> = {
   area: 'finance',
   rules,
   extraction,
+  setAside: statementMail,
   async route(capture, write) {
     const { fields } = capture
     const { identifier, amountMinor, date } = fields
