@@ -21,6 +21,8 @@ export interface Rule<F> {
   fixtures: readonly (Message & { subject: string; fields: F })[]
   /** Made-up messages from the same sender that this rule must not read, such as one that quotes an alert. */
   mustNotRead?: readonly (Message & { subject: string })[]
+  /** `ignore`: an email this rule reads has its attachments neither fetched nor kept (a deposit's remittance form, review finding 10). */
+  attachments?: 'ignore'
 }
 
 /** A Capture as its Area's handler gets it, inside the transaction that stores it. */
@@ -75,6 +77,28 @@ export interface Message {
   from: string
   text?: string
   html?: string
+}
+
+/**
+ * ADR 0013, review finding 8: the kind of a Capture from a Tracked sender whose sender Gmail could not confirm: read by no rule
+ * and no model, and one Review item for the inbox's Member.
+ */
+export const UNVERIFIED = 'sources.unverified'
+
+/**
+ * ADR 0013, review finding 8: whether Gmail's own Authentication-Results header (the topmost, which Gmail adds on receipt, by
+ * `mx.google.com`; one lower down, or another host's, may be the sender's own) says the From domain sent it: DMARC passing for
+ * that domain, or DKIM passing with a signing domain aligned with it (the same, or a parent of it).
+ */
+export function authenticated(results: readonly string[], from: string) {
+  const domain = from.split('@').at(-1)?.toLowerCase() ?? ''
+  const top = results[0]?.replace(/\s+/g, ' ').trim().toLowerCase() ?? ''
+  if (!domain || !top.startsWith('mx.google.com;')) return false
+  const methods = top.slice('mx.google.com;'.length).split(';').map((method) => method.trim())
+  const aligned = (signer: string | undefined) => signer !== undefined && signer.includes('.') && (signer === domain || domain.endsWith(`.${signer}`) || signer.endsWith(`.${domain}`))
+  const dmarc = methods.some((method) => /^dmarc=pass\b/.test(method) && /\bheader\.from=([^\s;]+)/.exec(method)?.[1] === domain)
+  const dkim = methods.some((method) => /^dkim=pass\b/.test(method) && aligned(/\bheader\.(?:i=[^@\s;]*@|d=)([^\s;]+)/.exec(method)?.[1]))
+  return dmarc || dkim
 }
 
 /** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */

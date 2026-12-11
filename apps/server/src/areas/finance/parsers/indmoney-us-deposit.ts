@@ -26,6 +26,8 @@ export const indmoneyUsDeposit: UsStockRule = {
       String.raw`Transfer amount: ₹ ?(?<rupees>[\d,.]{1,20}) Dollars: \$(?<dollars>[\d,.]{1,20}) Remittance id ?: (?<remittance>[A-Za-z0-9-]{4,40}) US a/c no\. ?: X{0,4}\d{3,4} Savings a/c no\. ?: X{0,16}(?<savings>\d{3,4}) ` +
       TAIL,
   ),
+  // Its remittance form (a PDF) is never fetched or kept: nothing in it is read (review finding 10).
+  attachments: 'ignore',
   fields: (g) => ({ what: 'deposit', amountMinor: minorUnits(g.rupees!), currency: 'INR', dollarsMinor: minorUnits(g.dollars!), reference: g.remittance!, savings: g.savings! }),
   fixtures: [
     { from: 'INDmoney <transactions@transactions.indmoney.com>', subject: 'Your US Stocks a/c XX4417 | Deposit of ₹25,017 is being processed', text: deposit('25017', '281.63', '5531907', '4417', '9918'), fields: fields(2_501_700, 28_163, '5531907', '9918') },

@@ -736,11 +736,11 @@ test('Asha uploads her CDSL CAS in Documents; once it is read, Investments shows
   await page.see('Government bonds: INR 61,234.50')
   // She gives the cost of the fund units held before its October SIP instalment: its gain and XIRR are worked out (acceptance 2).
   await page.see(/Cost not known for 472\.825 units \(INR 5,000\.00 for the rest\), so no return is shown\./)
-  await page.press('button', 'Give the cost of the 472.825 units of Made-up Flexi Cap Fund - Direct Plan - Growth held before')
-  await page.type('Cost of the 472.825 units, in INR', '42,000')
-  await page.type('Bought on, as YYYY-MM-DD', '2026-10-05')
+  await page.press('button', 'Give the cost of the 472.825 units of Made-up Flexi Cap Fund - Direct Plan - Growth held before 2026-10-05')
+  await page.type('Cost of the 472.825 units held before 2026-10-05, in INR', '42,000')
+  await page.type('Bought on, as YYYY-MM-DD, no later than 2026-10-05', '2026-10-05')
   await page.press('button', 'Save the cost')
-  await page.see(/Cost: INR 47,000\.00\. Gain: INR 4,699\.13\. XIRR: \d+\.\d\d% a year\./)
+  await page.see(/Cost: INR 47,000\.00\. Gain: INR 4,699\.13, unrealised\. XIRR: \d+\.\d\d% a year\./)
 }, 120_000)
 
 test('the next day\'s prices value Asha\'s Holdings: Investments shows each at its price, and one with no current price says so, as Home\'s net worth does (HLD-11, HLD-13, HLD-16, HLD-29)', async () => {

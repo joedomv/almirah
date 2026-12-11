@@ -3,7 +3,7 @@ import { PriceFeedNotice } from '../areas/finance/PriceFeedNotice'
 import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
 import { DocumentReview } from '../core/manage/Documents'
-import { GmailNotice, SenderReview } from '../core/manage/Sources'
+import { GmailNotice, SourcesReview } from '../core/manage/Sources'
 import { backupCalls } from '../core/api'
 import { BackupNotice } from '../core/manage/Backups'
 import { Review } from '../core/review/Review'
@@ -22,7 +22,7 @@ export default function Notifications() {
       <GmailNotice personId={member.personId} />
       <ProposedAccounts />
       <BillNotices />
-      <Review views={{ finance: FinanceReview, document: DocumentReview, sources: SenderReview }} />
+      <Review views={{ finance: FinanceReview, document: DocumentReview, sources: SourcesReview }} />
     </Screen>
   )
 }

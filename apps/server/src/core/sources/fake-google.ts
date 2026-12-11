@@ -36,6 +36,11 @@ export interface Delivery {
   /** The From headers as sent, in place of the one made from `from`: to test a forged or ambiguous one. */
   fromHeaders?: string[]
   /**
+   * The Authentication-Results headers, topmost first. Left out, Gmail's own for a genuine message: DKIM and DMARC passing
+   * for the From domain (ADR 0013). `[]` for none.
+   */
+  authentication?: string[]
+  /**
    * Files attached, each fetched apart from the message (users.messages.attachments.get); with `inline`, its bytes are in
    * the part itself (`body.data`), as Gmail may send a small one (MessagePartBody).
    */
@@ -251,7 +256,10 @@ export function createFakeGoogle({ clientId = 'made-up-client.apps.googleusercon
       const box = mailbox(address)
       // Real ids are hex; a long digit run would trip the repo's secrets scan.
       const id = `fake${box.messages.length + 1}`
+      const domain = delivery.from.split('@').at(-1) ?? ''
+      const genuine = `mx.google.com;\r\n       dkim=pass header.i=@${domain} header.s=made-up header.b=MadeUp;\r\n       spf=pass smtp.mailfrom=${domain};\r\n       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=${domain}`
       const headers = [
+        ...(delivery.authentication ?? [genuine]).map((value) => ({ name: 'Authentication-Results', value })),
         ...(delivery.fromHeaders ?? [`Made-up Sender <${delivery.from}>`]).map((value) => ({ name: 'From', value })),
         { name: 'To', value: address },
         { name: 'Subject', value: delivery.subject },

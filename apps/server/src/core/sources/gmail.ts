@@ -119,7 +119,8 @@ export function gmail(fetch: typeof globalThis.fetch, access: { current(): Promi
       return ids
     },
     /** A message's labels and its From and Message-ID headers, without its body. */
-    metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`),
+    // Authentication-Results too, so who sent it is known before its body is read (ADR 0013, review finding 8).
+    metadata: (id: string) => call<Message>(`messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID&metadataHeaders=Authentication-Results`),
     /**
      * Only a message's From and Subject headers and when Gmail received it: no body, snippet or labels, as the `fields`
      * mask asks Gmail to send nothing else (discovery, CAP-26; Gmail's partial responses).
