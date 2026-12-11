@@ -59,6 +59,9 @@ export const readStatements = (core: Core) => async (scoped: Scoped<StatementTab
     .orderBy('id')
     .limit(PAGE)
     .execute()
+  // A statement whose check waited on Review is checked once nothing holds it back, however its rows left Review (TXN-24).
+  const pending = await scoped.selectFrom('statement').select('id').where('outcome', '=', 'read').where('gap_minor', 'is', null).orderBy('id').execute()
+  for (const { id } of pending) await scoped.transaction((write) => checked(write, id))
   for (const capture of waiting) {
     const file = await core.document(scoped, capture.document_id!, { layout: true })
     if (!file) continue
@@ -264,7 +267,15 @@ export async function checked(write: Writer<Tables>, statementId: string) {
   const account = statement?.account_id ? await write.selectFrom('account').select(['id', 'owner_id', 'kind']).where('id', '=', statement.account_id).executeTakeFirst() : undefined
   if (!statement || !account || statement.gap_minor !== null) return
   const capture = await write.selectFrom('capture').select(['document_id', 'person_id']).where('id', '=', statement.capture_id).executeTakeFirstOrThrow()
-  const waiting = await write.selectFrom('capture').select('id').where('document_id', '=', capture.document_id).where('kind', 'like', 'finance.statement.%').where('status', '=', 'review').executeTakeFirst()
+  // Only a row not yet placed holds it back: one behind a Transaction counts already, whatever else Review asks of it.
+  const waiting = await write
+    .selectFrom('capture')
+    .select('id')
+    .where('document_id', '=', capture.document_id)
+    .where('kind', 'like', 'finance.statement.%')
+    .where('status', '=', 'review')
+    .where((eb) => eb.not(eb.exists(eb.selectFrom('transaction_capture').select('transaction_capture.id').whereRef('transaction_capture.capture_id', '=', 'capture.id'))))
+    .executeTakeFirst()
   if (waiting) return
   const [from, to, closing] = [statement.from_date!, statement.to_date!, statement.closing_minor!]
   const last = await write.selectFrom('balance_snapshot').select(['on_date', 'amount_minor']).where('account_id', '=', account.id).where('source', '=', 'statement').where('on_date', '<', to).orderBy('on_date', 'desc').orderBy('id', 'desc').executeTakeFirst()

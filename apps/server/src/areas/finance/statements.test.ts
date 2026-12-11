@@ -302,3 +302,23 @@ test('attached onto the alert it is, a statement row keeps the Transaction confi
   const after = await s.transactions(target)
   expect(after.map((t) => [t.date, t.status, t.captures.length])).toEqual([['2026-12-06', 'confirmed', 2]])
 })
+
+test('a statement\'s balance is checked once its last row leaves Review, however it leaves: dismissed too (TXN-24, review finding 8)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  // A second payment from the account that the statement does not show: the balance will not add up.
+  await s.arrives(hdfcUpiDebit.fixtures[1])
+  await s.confirm()
+  await s.uploads(
+    await hdfc(10_000_00, [
+      { date: '08/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true },
+      { date: '10/12/2026', narration: ['MADE-UP SNACK'], minor: 50_00, out: true },
+    ]),
+  )
+  const waiting = await s.review()
+  expect(waiting.map((item) => item.kind)).toEqual(['finance.duplicate'])
+  expect((await s.app.request(`/api/review/${waiting[0]!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 3; i++) await s.jobs.tick()
+  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.balance-gap'])
+})
