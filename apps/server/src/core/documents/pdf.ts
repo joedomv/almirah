@@ -7,6 +7,8 @@ export type { TextItem } from './pdf-child.ts'
 /** How much memory one PDF may take, in megabytes, and how long, in milliseconds, before it is killed (CAP-30). */
 export const PDF_MEMORY_MB = 512
 export const PDF_TIME_MS = 30_000
+/** The most a PDF's text may weigh in the reply to the server, pages and merged text together (#56 review finding 4). */
+export const PDF_REPLY_BYTES = 16 * 1024 * 1024
 /** How many PDFs are worked on at once, so a burst of them cannot take more than this many times the limit. */
 const AT_ONCE = 2
 /** How often the child's memory is looked at. */
@@ -28,7 +30,7 @@ const residentBytes = (pid: number) => {
  * its text. The child's V8 heap is capped and its resident memory watched; past `memoryMb` or `timeMs` it is killed, and
  * the PDF is 'unreadable'. The server's own process never parses a PDF, so a hostile one cannot take it down or block it.
  */
-export function createPdfWork({ memoryMb = PDF_MEMORY_MB, timeMs = PDF_TIME_MS } = {}) {
+export function createPdfWork({ memoryMb = PDF_MEMORY_MB, timeMs = PDF_TIME_MS, replyBytes = PDF_REPLY_BYTES } = {}) {
   let running = 0
   const waiting: (() => void)[] = []
   const turn = async () => {
@@ -72,7 +74,7 @@ export function createPdfWork({ memoryMb = PDF_MEMORY_MB, timeMs = PDF_TIME_MS }
     async open(bytes: Uint8Array, passwords: readonly string[], { text = false } = {}): Promise<Opened> {
       await turn()
       try {
-        const answer = await inChild({ bytes, passwords: [...passwords], text })
+        const answer = await inChild({ bytes, passwords: [...passwords], text, replyBytes })
         if (answer.state !== 'open') return answer
         const opened: Opened = { state: 'open', password: answer.password < 0 ? undefined : passwords[answer.password] }
         return { ...opened, ...(answer.text !== undefined && { text: answer.text }), ...(answer.pages && { pages: answer.pages }) }

@@ -61,3 +61,13 @@ test('an open PDF read for its text also gives each page\'s text items where the
   // Loading only, the pages are not read.
   expect(await pdfs.open(pdf, [])).not.toHaveProperty('pages')
 })
+
+test('a PDF whose text would make a reply over the limit is answered without its text or pages, so the server never holds it all (CAP-30, #56 review finding 4)', async () => {
+  const dense = await madeUpPdf([Array.from({ length: 200 }, (_, i) => ({ x: 20 + (i % 10) * 50, y: 800 - Math.floor(i / 10) * 30, text: 'made-up cell text' }))])
+  const small = createPdfWork({ replyBytes: 2_000 })
+  expect(await small.open(dense, [], { text: true })).toEqual({ state: 'open', password: undefined })
+  // Within the limit, the merged text is made from the same pieces as the pages, in reading order.
+  const whole = await pdfs.open(dense, [], { text: true })
+  expect(whole.state === 'open' && whole.pages?.[0]?.length).toBe(200)
+  expect(whole.state === 'open' && whole.text?.split('made-up cell text').length).toBe(201)
+})
