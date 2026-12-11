@@ -472,3 +472,19 @@ test('an other asset in another currency is counted in the Home currency at each
   expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')).toMatchObject({ '2026-12-01': 8_800_00, '2026-12-03': 8_800_00, '2026-12-04': 8_950_00, '2026-12-06': 8_950_00, '2026-12-09': 9_025_00 })
   expect((await s.netWorth(s.signedIn)).totalMinor).toBe(9_025_00)
 })
+
+test('with BSE failing, as it does from Node today, an Instrument only BSE lists is valued from its statement, tagged; NSE still prices the rest (HLD-30, HLD-31)', async () => {
+  const s = await start()
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
+  s.market.price('bse', '2026-12-09', 'INE9MU601010', '10.25')
+  s.market.down('bse')
+  await s.holds(await s.account({ owner: s.asha }), '2026-11-30', [
+    { isin: 'INE9MU101018', units: '1', valueMinor: 90_00 },
+    { isin: 'INE9MU601010', label: 'MADE-UP BSE ONLY LIMITED', units: '4', valueMinor: 40_00 },
+  ])
+  await s.tick()
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([
+    { name: 'MADE-UP BSE ONLY LIMITED', valueMinor: 40_00, valuedOn: '2026-11-30', tag: 'from-statement' },
+    { name: 'MADE-UP INE9MU101018', valueMinor: 100_00, tag: null },
+  ])
+})

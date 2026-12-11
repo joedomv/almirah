@@ -120,6 +120,7 @@ Nothing about the family leaves the server unless a line below says so. Each is 
 
 - **Market data, once a day** (HLD-11). On unless `MARKET_DATA=off` in `.env`. Whole public files are fetched and filtered on the server, so these hosts learn that an Almirah fetched their file that day, and nothing about what it holds:
   - `nsearchives.nseindia.com` and `www.bseindia.com`: each exchange's closing prices, one file per trading day;
+    **BSE is currently unreadable from Node:** since 2026-12-11 its replies carry a header Node's HTTP parser refuses, so every BSE request fails and Notifications shows BSE as a failing feed. NSE and AMFI cover most holdings; an Instrument only BSE lists is valued from its statement and tagged "valued from statement".
   - `portal.amfiindia.com`: mutual fund NAVs, one report per day;
   - `npstrust.org.in`: NPS NAVs, the latest file;
   - `www.rbi.org.in`, then `www.fbil.org.in` when RBI does not answer, then `www.ecb.europa.eu`: the USD/INR reference rate. FBIL allows no commercial use of its rates without its written permission; a family's own server is not commercial use.
