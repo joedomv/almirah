@@ -382,3 +382,32 @@ test('an Overdraft loan\'s limit entered by hand moves and goes with the value i
   expect((await s.app.request(`/api/finance/accounts/${added.id}/snapshots/${snapshot}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   expect(await s.account(added.id)).toMatchObject({ balanceMinor: null, overdraft: null })
 })
+
+test('a proposal from a Private statement confirmed as shared first asks its Owner to place the statement there, and nothing moves until they do (TXN-8, TXN-25, review finding 3)', async () => {
+  const s = await start()
+  await s.uploads(november!.pages, s.signedIn, true)
+  const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+  const confirm = () => s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up joint loan', ownerId: null, private: false })))
+  expect((await confirm()).status).toBe(409)
+  const items = (await s.get<{ items: { id: string; kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.statement-private')
+  expect(items).toHaveLength(1)
+  expect((await s.get<{ accounts: unknown[] }>('/api/finance/accounts', s.asRavi)).accounts).toEqual([])
+  expect((await s.get<{ items: unknown[] }>('/api/review', s.asRavi)).items).toEqual([])
+  expect((await s.app.request(`/api/finance/statements/review/${items[0]!.id}`, s.signedIn(jsonInit('POST', { choice: 'place' })))).status).toBe(200)
+  expect((await confirm()).status).toBe(200)
+  expect(await s.account(proposed[0]!.id, s.asRavi)).toMatchObject({ balanceMinor: 1_911_111_11, overdraft: { limitMinor: 2_534_567_89 } })
+})
+
+test('a proposal from a Private statement is attached to a shared Account only once its Owner places the statement there; kept Private for themselves, nothing is asked (TXN-8, review finding 3)', async () => {
+  const s = await start()
+  const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up joint loan', kind: 'overdraft_loan', ownerId: null, currency: 'INR' })))).json()
+  await s.uploads(november!.pages, s.signedIn, true)
+  const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+  expect((await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { accountId: added.id })))).status).toBe(409)
+  expect(await s.account(added.id, s.asRavi)).toMatchObject({ balanceMinor: null, overdraft: null })
+  // Another of Asha's Private statements, for a loan she keeps Private: confirmed so, nothing is asked.
+  await s.uploads(madeUpIciciOverdraft({ account: '000000008803', asOn: '02/12/2026', sanctionMinor: 1_234_567_89, limitMinor: 1_123_456_78, surplusMinor: 12_345_67, rate: '9.10', interestMinor: 0, savedMinor: 0, rows: [] }), s.signedIn, true)
+  const { proposed: mine } = await s.get<{ proposed: { id: string; name: string }[] }>('/api/finance/accounts/proposed')
+  const own = mine.find((p) => p.name.endsWith('8803'))!
+  expect((await s.app.request(`/api/finance/accounts/${own.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up own loan', ownerId: s.ashaPerson, private: true })))).status).toBe(200)
+})

@@ -17,7 +17,7 @@ import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { overdraftOn, owedOn } from './overdraft.ts'
 import { isDebt } from './statements/statement.ts'
 import { holdingsOf } from './statements/holdings.ts'
-import { decided } from './statements/statements.ts'
+import { decided, unplaced } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
@@ -501,7 +501,11 @@ export function routes(core: Core) {
             const proposed = await proposal(write, c.req.param('id'))
             // Someone else's proposal is held for them, so it is answered as one that does not exist (TXN-7).
             if (!proposed) return { refused: 404 as const, error: 'There is no proposed Account of yours with that id.' }
+            // TXN-25, review finding 3: a Private statement behind it goes where others see it only once its Owner says so.
+            const unasked = "A Private statement of yours is behind this Account. Say in Review whether it may go where others see it; nothing has moved."
             if (!('accountId' in input)) {
+              const kept = input.private && input.ownerId === c.var.viewer.personId
+              if (await unplaced(write, proposed.id, proposed.id, async () => !kept)) return { refused: 409 as const, error: unasked }
               await write.update('account', proposed.id, { ...columns(input), proposed_for: null })
               await settle(write, { id: proposed.id, owner_id: input.ownerId })
               return { id: proposed.id }
@@ -523,6 +527,7 @@ export function routes(core: Core) {
             if (target.currency !== proposed.currency || isDebt(target.kind) !== isDebt(proposed.kind)) {
               return { refused: 400 as const, error: 'That Account is of another kind or currency, so this one cannot be added to it.' }
             }
+            if (await unplaced(write, proposed.id, target.id, async (documentId) => !(await write.alsoSeen('account', target.id, [{ table: 'document', id: documentId }])))) return { refused: 409 as const, error: unasked }
             if (!target.institution) await write.update('account', target.id, { institution: proposed.institution })
             for (const { id } of await write.selectFrom('account_identifier').select('id').where('account_id', '=', proposed.id).execute()) {
               await write.update('account_identifier', id, { account_id: target.id })

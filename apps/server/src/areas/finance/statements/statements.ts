@@ -140,6 +140,37 @@ export async function readOne(core: Pick<Core, 'document'>, scoped: Scoped<State
 
 // shortcut: which Captures no reader knew, in memory, so each is extracted once per start and per set of readers; a restart
 // looks at them all again. Store it if restarts get frequent or the waiting pile large.
+/**
+ * TXN-25, review finding 3: the Private statements already loaded on a proposal that a confirmation would put where Members
+ * who do not see them would see them (`widens`), and that their Owner has not placed on `targetId`, once or always. Each
+ * gets the same question a statement for such an Account gets, `finance.statement-private`, held for its Owner, about
+ * `targetId`; nothing moves meanwhile. Returns how many wait.
+ */
+export async function unplaced(write: Writer<StatementTables>, proposalId: string, targetId: string, widens: (documentId: string) => Promise<boolean>) {
+  const personId = write.viewer.personId
+  const behind = await write
+    .selectFrom('statement')
+    .innerJoin('capture', 'capture.id', 'statement.capture_id')
+    .innerJoin('document', 'document.id', 'capture.document_id')
+    .select(['capture.id as captureId', 'capture.fields', 'statement.rule', 'document.id as documentId'])
+    .where('statement.account_id', '=', proposalId)
+    .where('document.private', '=', 1)
+    .execute()
+  let waiting = 0
+  for (const statement of behind) {
+    if (!(await widens(statement.documentId))) continue
+    const saved: unknown = statement.fields ? JSON.parse(statement.fields) : null
+    const placedThere = typeof saved === 'object' && saved !== null && Reflect.get(saved, 'account') === targetId && allowedOf(statement.fields).includes('private')
+    const always = await write.selectFrom('statement_always').select('id').where('account_id', '=', targetId).where('person_id', '=', personId).where('reader', '=', statement.rule).executeTakeFirst()
+    if (placedThere || always) continue
+    waiting++
+    if (await write.selectFrom('review_item').select('id').where('capture_id', '=', statement.captureId).where('kind', '=', STATEMENT_PRIVATE).executeTakeFirst()) continue
+    await write.update('capture', statement.captureId, { fields: JSON.stringify({ ...(typeof saved === 'object' && saved), account: targetId, reader: statement.rule }) })
+    await settle(write, statement.captureId, personId, { review: STATEMENT_PRIVATE })
+  }
+  return waiting
+}
+
 const declined = new Map<string, string>()
 
 /**
@@ -191,8 +222,16 @@ export async function decided(core: Core, scoped: Scoped<StatementTables>, itemI
       if (!had) await write.insert('statement_always', { id: newId(), account_id: accountId, person_id: scoped.viewer.personId, reader })
     }
     await write.delete('review_item', item.id)
-    await write.update('capture', item.capture_id, { status: 'new', fields: JSON.stringify({ allowed: [...allowedOf(item.fields), ...(allowance ? [allowance] : [])] }) })
+    const allowed = [...allowedOf(item.fields), ...(allowance ? [allowance] : [])]
+    // Loaded already, on a proposal (review finding 3): the answer is kept for its confirmation, and nothing is read again.
+    if (await write.selectFrom('statement').select('id').where('capture_id', '=', item.capture_id).executeTakeFirst()) {
+      const saved: unknown = item.fields ? JSON.parse(item.fields) : null
+      await write.update('capture', item.capture_id, { status: 'merged', fields: JSON.stringify({ ...(typeof saved === 'object' && saved), allowed }) })
+      return 'placed' as const
+    }
+    await write.update('capture', item.capture_id, { status: 'new', fields: JSON.stringify({ allowed }) })
     return item.capture_id
   })
+  if (captureId === 'placed') return 'merged' as const
   return captureId === undefined || captureId === 'refused' ? captureId : readOne(core, scoped, captureId)
 }
