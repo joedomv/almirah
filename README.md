@@ -139,6 +139,7 @@ The family installs it through TestFlight: see [Building the iOS app for TestFli
 ```sh
 docker compose exec almirah almirah reset-password asha@example.org   # a one-hour link, when no other Member can help
 docker compose run --rm keys almirah restore ...                      # see Restore
+docker compose run --rm keys almirah demo                             # a fresh server only: load the made-up Example Family, to show the app
 ```
 
 ## Work on it
@@ -150,6 +151,7 @@ pnpm install
 pnpm build                # the web app, into apps/client/dist
 CLIENT_DIR=apps/client/dist pnpm start
 pnpm check                # what CI runs: type checks, lint, tests, the import rule, the secrets scan
+pnpm eval anthropic:claude-sonnet-5-5   # Ask's eval against a real model (ANTHROPIC_API_KEY; EVAL_PRICE_IN/OUT for the cost); `pnpm eval scripted` needs no key
 docker compose up -d --build   # the image, from this checkout
 ```
 

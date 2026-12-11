@@ -68,6 +68,14 @@ _Avoid_: Function, plugin, action
 A Member's questions to Ask and its answers, with the records each answer linked. Held for that Member alone: no Guardian or other Member sees it, or that it exists.
 _Avoid_: Chat, thread, session
 
+**Anomaly**:
+A Category whose Spending in a month is far from its median month of the six before: at least 50% above or below it, and at least ₹1,000 away. A rule in code, stated with every anomaly Ask reports, never a model's judgement.
+_Avoid_: Outlier, spike, unusual spend
+
+**Synthetic Almirah**:
+An invented family's Almirah, every name and amount made up, kept in the repo as one data file. Ask's eval asks its questions of it, and `almirah demo` loads it into a fresh server to show the app without real data.
+_Avoid_: Demo data, fixture family, sample household
+
 **Stand-in**:
 What stands for a person's name in what a model is sent, such as "Person A" for a Person or "Payee B" for a Payee who may be a person. Each stands for one record, so two Persons with one name have two. The answer the Member reads has the names back.
 _Avoid_: Handle, alias (a Payee's raw name), pseudonym, placeholder
