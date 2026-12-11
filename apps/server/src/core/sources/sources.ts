@@ -34,7 +34,7 @@ const WAIT = 10 * MINUTE
 /** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
 const NEEDS_RULE = 5
 
-type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen'>
+type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen' | 'review_item'>
 
 /** How Sources' records are seen (HH-24). `message_seen` is left undeclared: it is the fetch job's own bookkeeping. */
 export const sourcesTables: Record<string, Declaration> = {
@@ -241,7 +241,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const body = text ?? html
     // ADR 0013, review finding 8: a Tracked sender's email is read only when Gmail's own header says that sender sent it.
     const from = addressOf(header(metadata.payload, 'From') ?? '')
-    const results = metadata.payload.headers.filter((h) => h.name.toLowerCase() === 'authentication-results').map((h) => h.value)
+    const results = (metadata.payload?.headers ?? []).filter((h) => h.name.toLowerCase() === 'authentication-results').map((h) => h.value)
     const verified = !tracked.some((sender) => isFrom(from, sender)) || authenticated(results, from)
     // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database;
     // and before any attachment is fetched, so a rule can say its email's attachments are never fetched (review finding 10).
