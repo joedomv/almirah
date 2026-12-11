@@ -192,6 +192,7 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
   for (const row of rows) for (const t of (await candidates(write, account.id, row.fields)).all) claims.set(t.id, (claims.get(t.id) ?? 0) + 1)
   const taken: string[] = []
   const statuses: ('merged' | 'review')[] = []
+  const fresh: { at: number; id: string; row: Readable }[] = []
   const joined = async (row: Readable, id: string) => {
     taken.push(id)
     statuses.push(await join(write, row, account, id))
@@ -216,9 +217,12 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
       const id = await made(write, row, account)
       taken.push(id)
       await link(write, row.id, id)
-      statuses.push(await classify(write, id, row))
+      fresh.push({ at: statuses.length, id, row })
+      statuses.push('merged')
     }
   }
+  // Classified once every row is in, so a Transfer waiting for one of them sees all that could be it (review finding 6).
+  for (const { at, id, row } of fresh) statuses[at] = await classify(write, id, row)
   return statuses
 }
 

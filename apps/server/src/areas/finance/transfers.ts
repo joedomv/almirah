@@ -108,7 +108,7 @@ const waitingFor = (write: Writer<Tables>, t: Side) =>
   write
     .selectFrom('transfer')
     .innerJoin('transaction as debit', 'debit.id', 'transfer.debit_id')
-    .select(['transfer.id', 'transfer.debit_id', 'transfer.linked_by'])
+    .select(['transfer.id', 'transfer.debit_id', 'transfer.linked_by', 'debit.on_date as debit_on'])
     .where('transfer.credit_id', 'is', null)
     .where('transfer.to_account_id', '=', t.account_id)
     .where('debit.amount_minor', '=', t.amount_minor)
@@ -117,6 +117,24 @@ const waitingFor = (write: Writer<Tables>, t: Side) =>
     .where('debit.on_date', '<=', shifted(t.on_date, 3))
     .orderBy('transfer.id')
     .execute()
+
+/** Other credits in `t`'s Account, in no Transfer, of its amount and within three days of the debit waiting for one. */
+async function rivalCredits(write: Writer<Tables>, t: Side, debitOn: string) {
+  const rivals = await write
+    .selectFrom('transaction')
+    .select('id')
+    .where('account_id', '=', t.account_id)
+    .where('id', '!=', t.id)
+    .where('direction', '=', 'credit')
+    .where('amount_minor', '=', t.amount_minor)
+    .where('currency', '=', t.currency)
+    .where('on_date', '>=', shifted(debitOn, -3))
+    .where('on_date', '<=', shifted(debitOn, 3))
+    .where('member_set', 'not like', '%"transfer"%')
+    .where('id', 'not in', write.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
+    .execute()
+  return rivals.length
+}
 
 /** Links a debit and its credit, or for a one-sided Transfer the Account it went into, as a Transfer. */
 async function linked(write: Writer<Tables>, debit: Side, credit: Side | null, toAccountId: string, linkedBy: 'rule' | 'member') {
@@ -186,6 +204,8 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   if (!t || decided(t) || (await transferOf(write, t.id))) return 'none'
   if (t.direction === 'credit') {
     const waiting = await waitingFor(write, t)
+    // Another credit that could fill the same one-sided Transfer: nothing is guessed (review finding 6).
+    if (waiting.length === 1 && (await rivalCredits(write, t, waiting[0]!.debit_on)) > 0) return 'ambiguous'
     if (waiting.length === 1) {
       await write.update('transfer', waiting[0]!.id, { credit_id: t.id })
       return 'paired'

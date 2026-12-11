@@ -253,3 +253,24 @@ test('a withdrawal from an Overdraft loan that is no interest and has no other s
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toContain('finance.transfer')
   expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: 0 })
 })
+
+test('a Transfer marked ahead takes no row by itself when two rows of the statement could be its other side: both wait in Transfer Review (TXN-37, review finding 6)', async () => {
+  const s = await start()
+  s.clock.now = Date.parse('2027-01-10T10:00:00Z')
+  await s.uploads(loan('02/11/2026', 0, []))
+  const loanId = await s.confirm()
+  await s.uploads(savings('01/11/2026', '30/11/2026', 1_023_456_78, [{ date: '20/11/2026', narration: ['NEFT-MADE-UP TOP UP'], minor: 13_273_97, out: true }]))
+  const savingsId = await s.confirm('savings')
+  const transactions = async (accountId: string) => (await s.get<{ transactions: Listed[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
+  const [paid] = await transactions(savingsId)
+  expect((await s.app.request('/api/finance/transfers', s.signedIn(jsonInit('POST', { debitId: paid!.id, accountId: loanId })))).status).toBe(201)
+  // The interest collection comes first in the statement, the top-up after it, both of the marked amount.
+  await s.uploads(loan('02/12/2026', 13_273_97, [
+    { date: '20-11-2026', remarks: interest('01-10-2026 to 31-1'), minor: 13_273_97, out: true },
+    { date: '20-11-2026', remarks: interest('01-10-2026 to 31-1'), minor: 13_273_97, out: false },
+    { date: '20-11-2026', remarks: 'INF/INFT/041100000080/Self', minor: 13_273_97, out: false },
+  ]))
+  expect((await transactions(savingsId))[0]).toMatchObject({ transfer: { otherId: null, toAccountId: loanId } })
+  expect((await transactions(loanId)).filter((t) => t.direction === 'credit').map((t) => t.transfer)).toEqual([null, null])
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.transfer')).toHaveLength(2)
+})
