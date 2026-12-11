@@ -4,6 +4,8 @@ import { connectIndmoney as connected, createFakeIndmoney, startSignedIn } from 
 // HLD-23, HLD-24, HLD-27 and acceptance 11 of the Holdings spec, against a fake INDmoney shaped as issue #21 recorded it.
 
 const PUBLIC_URL = 'https://almirah.example.test'
+/** A JSON answer, read as the type the test expects of it. */
+const bodyOf = async <T,>(res: Response | Promise<Response>): Promise<T> => (await res).json()
 type As = (init?: RequestInit) => RequestInit
 
 async function start() {
@@ -89,7 +91,7 @@ describe('connecting INDmoney (HLD-23)', () => {
   })
 })
 
-const personOf = async (s: Server) => (await (await s.app.request('/api/me', s.signedIn())).json()).member.personId as string
+const personOf = async (s: Server) => (await bodyOf<{ member: { personId: string } }>(s.app.request('/api/me', s.signedIn()))).member.personId
 
 
 /** A day later, the daily check runs. */
@@ -97,7 +99,7 @@ async function nextDay(s: Server) {
   s.clock.now += 24 * 60 * 60 * 1000
   for (let i = 0; i < 3; i++) await s.jobs.tick()
 }
-const itemsOf = async (s: Server, as: As) => ((await (await s.app.request('/api/review', as())).json()) as { items: { id: string; kind: string }[] }).items
+const itemsOf = async (s: Server, as: As) => (await bodyOf<{ items: { id: string; kind: string }[] }>(s.app.request('/api/review', as()))).items
 
 describe('when INDmoney says no (HLD-27) or answers in a shape it did not before', () => {
   test('a rejected token stops the checks for that Member and raises one "Reconnect INDmoney"', async () => {
@@ -168,12 +170,11 @@ describe('acceptance 11: no request to INDmoney asks for more than the two read 
 
     expect(s.indmoney.requests.length).toBeGreaterThan(10)
     for (const seen of s.indmoney.requests) {
-      const scopes = [seen.params.scope, (seen.json as { scope?: string } | undefined)?.scope].filter((scope) => scope !== undefined)
+      const scopes = [seen.params.scope, seen.json?.scope].filter((scope) => scope !== undefined)
       for (const scope of scopes) expect(scope).toBe('portfolio:read market:read')
       if (seen.path === '/mcp') {
-        const message = seen.json as { method: string; params?: { name?: string } }
-        expect(['initialize', 'notifications/initialized', 'tools/call']).toContain(message.method)
-        if (message.method === 'tools/call') expect(message.params?.name).toBe('networth_holdings')
+        expect(['initialize', 'notifications/initialized', 'tools/call']).toContain(seen.json?.method)
+        if (seen.json?.method === 'tools/call') expect(seen.json.params?.name).toBe('networth_holdings')
       }
     }
     // The consent URLs asked for exactly the two as well (checked in the first test); the token requests carry none.

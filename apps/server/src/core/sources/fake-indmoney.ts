@@ -19,6 +19,15 @@ export interface FakeHolding {
   [field: string]: unknown
 }
 
+/** The JSON bodies the Almirah sends: a JSON-RPC message to the MCP server, or a client registration. */
+interface SentJson {
+  id?: number
+  method?: string
+  params?: { name?: string; arguments?: Record<string, unknown> }
+  redirect_uris?: string[]
+  scope?: string
+}
+
 /** Every request the fake saw, for acceptance 11: what was asked for, of which endpoint. */
 export interface SeenRequest {
   method: string
@@ -26,7 +35,7 @@ export interface SeenRequest {
   /** The query string's parameters, or a form body's. */
   params: Record<string, string>
   /** A JSON body, parsed. */
-  json?: unknown
+  json?: SentJson
   authorization?: string
 }
 
@@ -63,7 +72,7 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
   const mcp = (seen: SeenRequest) => {
     const account = access.get((seen.authorization ?? '').replace(/^Bearer /, ''))
     if (!account) return json({ error: 'invalid_token' }, 401)
-    const message = seen.json as { id?: number; method?: string; params?: { name?: string; arguments?: Record<string, unknown> } }
+    const message = seen.json ?? {}
     if (message.id === undefined) return new Response(null, { status: 202 })
     const reply = (result: unknown, headers: Record<string, string> = {}) => {
       const body = { jsonrpc: '2.0', id: message.id, result }
@@ -99,7 +108,7 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
     if (method === 'GET' && url.pathname === '/.well-known/oauth-authorization-server')
       return json({ issuer: ORIGIN, authorization_endpoint: `${ORIGIN}/authorize`, token_endpoint: `${ORIGIN}/token`, registration_endpoint: `${ORIGIN}/register`, scopes_supported: ['portfolio:read', 'market:read', 'insights:write'], code_challenge_methods_supported: ['S256'], response_types_supported: ['code'] })
     if (method === 'POST' && url.pathname === '/register') {
-      const asked = seen.json as { redirect_uris?: string[] }
+      const asked = seen.json ?? {}
       const id = `made-up-client-${clients.size + 1}`
       const secret = token()
       clients.set(id, { secret, redirectUris: asked.redirect_uris ?? [] })

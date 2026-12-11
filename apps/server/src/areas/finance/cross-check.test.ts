@@ -10,6 +10,8 @@ import { usInstrument } from './us-stocks.ts'
 // as issue #21 recorded it. Every name and figure is made up.
 
 type As = (init?: RequestInit) => RequestInit
+/** A JSON answer, read as the type the test expects of it. */
+const bodyOf = async <T,>(res: Response | Promise<Response>): Promise<T> => (await res).json()
 interface Check {
   id: string
   name: string
@@ -24,7 +26,7 @@ async function start() {
   const indmoney = createFakeIndmoney()
   const s = await startSignedIn(undefined, undefined, 'https://almirah.example.test', undefined, undefined, undefined, indmoney.fetch)
   const ravi = await s.join('Ravi Example', 'ravi@example.test', 'full')
-  const personOf = async (as: As) => ((await (await s.app.request('/api/me', as())).json()) as { member: { personId: string } }).member.personId
+  const personOf = async (as: As) => (await bodyOf<{ member: { personId: string } }>(s.app.request('/api/me', as()))).member.personId
   const asha = await personOf(s.signedIn)
   const raviId = await personOf(ravi)
   const writer = async (personId: string) => s.visibility.scoped<Tables>(await viewerOf(s.db, { personId, role: 'full' }))
@@ -32,7 +34,7 @@ async function start() {
   const account = async (as: As, owner: string, name: string, kind = 'investment', currency = 'INR') => {
     const res = await s.app.request('/api/finance/accounts', as(jsonInit('POST', { name, kind, currency, ownerId: owner, private: false })))
     expect(res.status).toBe(201)
-    return ((await res.json()) as { id: string }).id
+    return (await bodyOf<{ id: string }>(res)).id
   }
   /** Holdings read from a (made-up) statement on a day, valued as it states. */
   const held = async (owner: string, accountId: string, onDate: string, holdings: { isin: string; name: string; units: string; valueMinor: number; assetClass?: 'equity' | 'mutual_fund' }[]) =>
@@ -54,8 +56,8 @@ async function start() {
     s.clock.now += 24 * 60 * 60 * 1000
     await run()
   }
-  const checks = async (as: As) => ((await (await s.app.request('/api/finance/cross-checks', as())).json()) as { checks: Check[]; choices: { id: string; name: string }[] })
-  const items = async (as: As) => ((await (await s.app.request('/api/review', as())).json()) as { items: { id: string; kind: string }[] }).items.filter((item) => item.kind.startsWith('finance.cross-check'))
+  const checks = async (as: As) => bodyOf<{ checks: Check[]; choices: { id: string; name: string }[] }>(s.app.request('/api/finance/cross-checks', as()))
+  const items = async (as: As) => (await bodyOf<{ items: { id: string; kind: string }[] }>(s.app.request('/api/review', as()))).items.filter((item) => item.kind.startsWith('finance.cross-check'))
   const connect = (as: As, account_: string) => connectIndmoney(s.app, indmoney, as, account_)
   return { ...s, indmoney, ravi, asha, raviId, writer, account, held, fromEmails, run, nextDay, checks, items, connect }
 }
@@ -110,7 +112,7 @@ describe('comparing holdings (HLD-24, HLD-25, HLD-28)', () => {
     const s = await start()
     const us = await s.account(s.signedIn, s.asha, 'INDmoney US stocks', 'investment', 'USD')
     await s.fromEmails(s.asha, us, 'MUPX', '1.612947', '2026-03-02')
-    const unitsOf = async () => ((await (await s.app.request('/api/finance/holdings', s.signedIn())).json()) as { groups: { holdings: { name: string; units: string; returns: { units: string } }[] }[] }).groups.flatMap((g) => g.holdings).find((h) => h.name === 'MUPX')!
+    const unitsOf = async () => (await bodyOf<{ groups: { holdings: { name: string; units: string; returns: { units: string } }[] }[] }>(s.app.request('/api/finance/holdings', s.signedIn()))).groups.flatMap((g) => g.holdings).find((h) => h.name === 'MUPX')!
     expect((await unitsOf()).returns.units).toBe('unchecked')
 
     // Disagreeing: a Review item; the units stay as the emails made them.
@@ -187,7 +189,7 @@ describe('EPF, NPS and PPF (HLD-26)', () => {
     const holding = await (await s.writer(s.asha)).selectFrom('holding').select('units').execute()
     expect(holding).toEqual([{ units: '3' }])
     // And the Account is valued from it.
-    const accounts = ((await (await s.app.request('/api/finance/accounts', s.signedIn())).json()) as { accounts: { id: string; balanceMinor: number | null }[] }).accounts
+    const accounts = (await bodyOf<{ accounts: { id: string; balanceMinor: number | null }[] }>(s.app.request('/api/finance/accounts', s.signedIn()))).accounts
     expect(accounts.find((a) => a.id === epf)?.balanceMinor).toBe(23_456_789)
   })
 
