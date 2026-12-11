@@ -1,11 +1,29 @@
 # Copy .env.example to .env and set SETUP_PASSWORD, then: docker compose up -d, and open http://localhost:8080/setup
+# With Tailscale, also see compose.tailscale.yml.
 services:
+  # Runs once before every start, and exits: writes the master key on the first start (OPS-9), and is the one
+  # service that may write keys/, so the server can mount it read-only (OPS-5). Restore runs here too (OPS-24):
+  # docker compose run --rm -i keys almirah restore --from <remote:folder> --config /data/rclone.conf
+  keys:
+    image: ghcr.io/joedomv/almirah:latest
+    build: .
+    command: ["almirah", "key"]
+    restart: "no"
+    environment:
+      TZ: ${TZ:-Asia/Kolkata}
+    volumes:
+      - ./data:/data
+      - ./keys:/keys
+
   almirah:
     image: ghcr.io/joedomv/almirah:latest
     build: .
     restart: unless-stopped
+    depends_on:
+      keys:
+        condition: service_completed_successfully
     ports:
-      - "8080:8080"
+      - "${HOST_PORT:-8080}:8080"
     environment:
       # Empty when .env has none: the server then makes a setup password and prints it in its logs (HH-2).
       SETUP_PASSWORD: ${SETUP_PASSWORD:-}
@@ -21,5 +39,5 @@ services:
       RELEASE_CHECK: ${RELEASE_CHECK:-}
     volumes:
       - ./data:/data
-      # The master key, kept apart from the data (OPS-5).
-      - ./keys:/keys
+      # The master key, kept apart from the data, and read-only: only the `keys` service above writes it (OPS-5).
+      - ./keys:/keys:ro

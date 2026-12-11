@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { holdDataLock } from './lock.ts'
 
 const folder = () => mkdtempSync(join(tmpdir(), 'almirah-lock-'))
@@ -34,4 +34,19 @@ test('the server does not start while a restore holds its data folder (review fi
   restore.release()
   expect(run.status).toBe(1)
   expect(run.stderr).toContain('A restore is running on this data folder')
+}, 40_000)
+
+test('a server sent SIGTERM, as `docker stop` sends, exits at once and gives its lock up, so the next start or a restore need not wait (OPS-27)', async () => {
+  const dataDir = folder()
+  const server = spawn(process.execPath, [join(import.meta.dirname, '../../main.ts')], { env: { PATH: process.env.PATH, DATA_DIR: dataDir, KEYS_DIR: join(folder(), 'keys'), PORT: '0' } })
+  let out = ''
+  server.stdout.on('data', (chunk: Buffer) => void (out += String(chunk)))
+  await vi.waitFor(() => expect(out).toContain('is listening'), { timeout: 30_000, interval: 100 })
+  expect(existsSync(join(dataDir, 'almirah.lock'))).toBe(true)
+  server.kill('SIGTERM')
+  const code = await new Promise((resolve) => server.once('exit', resolve))
+  expect(code).toBe(0)
+  expect(existsSync(join(dataDir, 'almirah.lock'))).toBe(false)
+  const next = holdDataLock(dataDir, 'restore')
+  next.release()
 }, 40_000)

@@ -19,7 +19,16 @@ try {
   const keysDir = process.env.KEYS_DIR ?? 'keys'
   // Held while the server runs, so `almirah restore` never works on the same folder (OPS-25).
   mkdirSync(dataDir, { recursive: true })
-  holdDataLock(dataDir, 'server')
+  const lock = holdDataLock(dataDir, 'server')
+  // `docker stop` sends SIGTERM, which Node ignores as a container's first process: without this the server is killed
+  // 10 s later, and its lock keeps the next start (an upgrade, a restart) or a restore out for 30 s more. SQLite's
+  // journal keeps every finished write; an unfinished one is rolled back.
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, () => {
+      lock.release()
+      process.exit(0)
+    })
+  }
   const masterKey = loadMasterKey({ keysDir, dataDir })
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey })

@@ -1,0 +1,4 @@
+#!/bin/sh
+# The operator's commands (`almirah reset-password`, `almirah restore`, `almirah key`), run as `node` like the server,
+# so every file they write stays the server's.
+exec entrypoint.sh node /app/apps/server/src/cli.ts "$@"

@@ -55,3 +55,22 @@ test('the server will not start on a database with no master key (OPS-13)', asyn
   expect(run.stderr).toMatch(/master key/i)
   expect(existsSync(join(keysDir, 'master.key'))).toBe(false)
 })
+
+test('`almirah key`, which compose runs before the server, writes the key once and keeps the OPS-13 refusal (OPS-5)', async () => {
+  const keysDir = tempDir()
+  const dataDir = tempDir()
+  const key = () => spawnSync(process.execPath, [join(import.meta.dirname, '../../cli.ts'), 'key'], { env: { ...process.env, DATA_DIR: dataDir, KEYS_DIR: keysDir }, encoding: 'utf8', timeout: 20_000 })
+
+  expect(key().status).toBe(0)
+  const written = readFileSync(join(keysDir, 'master.key'))
+  expect(statSync(join(keysDir, 'master.key')).mode & 0o777).toBe(0o400)
+  expect(key().status).toBe(0)
+  expect(readFileSync(join(keysDir, 'master.key')).equals(written)).toBe(true)
+
+  const emptyKeys = tempDir()
+  await (await openDatabase({ dataDir, version: '1.0.0' })).destroy()
+  const refused = spawnSync(process.execPath, [join(import.meta.dirname, '../../cli.ts'), 'key'], { env: { ...process.env, DATA_DIR: dataDir, KEYS_DIR: emptyKeys }, encoding: 'utf8', timeout: 20_000 })
+  expect(refused.status).toBe(1)
+  expect(refused.stderr).toMatch(/master key.*missing/is)
+  expect(readdirSync(emptyKeys)).toEqual([])
+})

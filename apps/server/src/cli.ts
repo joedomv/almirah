@@ -5,6 +5,7 @@ import { restore } from './core/backups/restore.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createResetLink } from './core/people/reset-link.ts'
 import { safeMessage } from './core/safe-error.ts'
+import { loadMasterKey } from './core/secrets/master-key.ts'
 
 // The operator's commands, run on the server itself: `almirah <command>` in the container.
 const fail = (message: string): never => {
@@ -14,6 +15,7 @@ const fail = (message: string): never => {
 
 const USAGE = `Usage:
   almirah reset-password <email>
+  almirah key
   almirah restore --from <remote:folder> [--config <rclone.conf>] [--date YYYY-MM-DD] [--force]`
 
 const [command, ...rest] = process.argv.slice(2)
@@ -27,8 +29,16 @@ if (command === 'reset-password') {
   await db.destroy()
   if (!path) fail(`No Member signs in with ${email}.`)
   console.log(`Add this to your server's address and open it. It works once, for one hour:\n${path}`)
+} else if (command === 'key') {
+  // OPS-5, OPS-9: the one step that writes to keys/, run by compose's `keys` service before the server, which then
+  // mounts keys/ read-only. With a key already there it only reads it; beside a database with no key it refuses (OPS-13).
+  try {
+    loadMasterKey({ keysDir: process.env.KEYS_DIR ?? 'keys', dataDir })
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e))
+  }
 } else if (command === 'restore') {
-  // OPS-24: run with the server stopped, as `docker compose run --rm almirah almirah restore …`.
+  // OPS-24: run with the server stopped, as `docker compose run --rm keys almirah restore …` (the service that may write keys/).
   const { values } = parseArgs({ args: rest, options: { from: { type: 'string' }, config: { type: 'string' }, date: { type: 'string' }, force: { type: 'boolean' } } })
   if (!values.from || (values.date && !/^\d{4}-\d{2}-\d{2}$/.test(values.date))) fail(USAGE)
   // Asked for, never an argument: a command line is readable by every process on the host (ADR 0007).
