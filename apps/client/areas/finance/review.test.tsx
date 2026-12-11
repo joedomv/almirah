@@ -219,3 +219,16 @@ test('a credit that may be a refund: the Member picks the purchase it refunds, o
   await settled()
   expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":null}'])
 })
+
+test('a statement no reader could read says so in words and points to Documents, asking the server nothing more (HLD-10)', async () => {
+  const asked: string[] = []
+  fakeFetch(async (input: RequestInfo | URL) => {
+    asked.push(String(input instanceof Request ? input.url : input))
+    return Response.json({ error: 'made-up' }, { status: 500 })
+  })
+  render(<FinanceReview item={{ id: 'r9', kind: 'finance.statement-unread' }} onDecided={() => {}} />)
+  await settled()
+  expect(screen.getByText('A statement of yours could not be read, so nothing was taken from it. It is kept in Documents.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Open Documents' }).getAttribute('href')).toBe('/manage/documents')
+  expect(asked).toEqual([])
+})

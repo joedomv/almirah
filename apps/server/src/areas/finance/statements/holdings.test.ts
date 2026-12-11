@@ -41,23 +41,23 @@ const october = [
     assetClass: 'equity',
     valueMinor: 23_983_500,
     holdings: [
-      { id: expect.any(String), name: 'MADE-UP FOODS LIMITED', isin: 'INE9MU201016', units: '1200.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 5_466_000, investedMinor: null },
-      { id: expect.any(String), name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, investedMinor: null },
+      { id: expect.any(String), name: 'MADE-UP FOODS LIMITED', isin: 'INE9MU201016', units: '1200.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 5_466_000, investedMinor: null, currency: 'INR' },
+      { id: expect.any(String), name: 'MADE-UP INDUSTRIES LIMITED', isin: 'INE9MU101018', units: '150.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 18_517_500, investedMinor: null, currency: 'INR' },
     ],
   },
   {
     assetClass: 'mutual_fund',
     valueMinor: 17_648_913,
     holdings: [
-      { id: expect.any(String), name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, investedMinor: 4_321_000 },
-      { id: expect.any(String), name: 'Made-up Liquid Fund - Direct Plan - Growth Option', isin: 'INF9MU301EF2', units: '12.345', folio: '9100000001', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 2_469_000, investedMinor: 2_345_600 },
-      { id: expect.any(String), name: 'MADE-UP MF-MADE-UP NIFTY 50 ETF', isin: 'INF9MU101AB3', units: '400.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 10_010_000, investedMinor: null },
+      { id: expect.any(String), name: 'Made-up Flexi Cap Fund - Direct Plan - Growth', isin: 'INF9MU201CD3', units: '523.456', folio: '1234567/89', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 5_169_913, investedMinor: 4_321_000, currency: 'INR' },
+      { id: expect.any(String), name: 'Made-up Liquid Fund - Direct Plan - Growth Option', isin: 'INF9MU301EF2', units: '12.345', folio: '9100000001', account: 'Mutual funds', onDate: '2026-10-31', valueMinor: 2_469_000, investedMinor: 2_345_600, currency: 'INR' },
+      { id: expect.any(String), name: 'MADE-UP MF-MADE-UP NIFTY 50 ETF', isin: 'INF9MU101AB3', units: '400.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 10_010_000, investedMinor: null, currency: 'INR' },
     ],
   },
   {
     assetClass: 'bond',
     valueMinor: 6_123_450,
-    holdings: [{ id: expect.any(String), name: 'GOVERNMENT OF INDIA SOVEREIGN GOLD BOND 2026 SERIES I', isin: 'IN0020MU0015', units: '10.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 6_123_450, investedMinor: null }],
+    holdings: [{ id: expect.any(String), name: 'GOVERNMENT OF INDIA SOVEREIGN GOLD BOND 2026 SERIES I', isin: 'IN0020MU0015', units: '10.000', folio: null, account: 'EXAMPLE BROKING LIMITED demat', onDate: '2026-10-31', valueMinor: 6_123_450, investedMinor: null, currency: 'INR' }],
   },
 ]
 

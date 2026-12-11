@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { api, refusal } from '../../core/api'
 import type { ReviewView } from '../../core/review/Review'
@@ -44,8 +45,20 @@ const questions: Record<string, string> = {
   'finance.unreadable': 'Its amount or date could not be read, so it cannot become a Transaction.',
 }
 
-/** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs. */
-export const FinanceReview: ReviewView = ({ item, onDecided }) => {
+/** Finance's view of one of its Review items (APP-14): the alert as read, and the decision it needs; or a statement it could not read. */
+export const FinanceReview: ReviewView = (props) => (props.item.kind === 'finance.statement-unread' ? <StatementUnread /> : <AlertReview {...props} />)
+
+/** HLD-10: a statement no reader could read. There is nothing to decide: its Document is kept, and the item is dismissed. */
+const StatementUnread = () => (
+  <>
+    <Body>A statement of yours could not be read, so nothing was taken from it. It is kept in Documents.</Body>
+    <Link href="/manage/documents" accessibilityLabel="Open Documents">
+      <Body>Open Documents</Body>
+    </Link>
+  </>
+)
+
+const AlertReview: ReviewView = ({ item, onDecided }) => {
   const [loaded, setLoaded] = useState<Loaded>()
   const [choice, setChoice] = useState<string>()
   const [problem, setProblem] = useState<string | null>(null)

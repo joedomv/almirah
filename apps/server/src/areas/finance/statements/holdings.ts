@@ -150,7 +150,7 @@ export async function holdingsOf(scoped: Scoped<Tables>, { on, persons }: { on?:
         .selectFrom('holding')
         .innerJoin('account', 'account.id', 'holding.account_id')
         .innerJoin('instrument', 'instrument.id', 'holding.instrument_id')
-        .select(['holding.id', 'instrument.name', 'instrument.isin', 'instrument.asset_class', 'holding.units', 'holding.folio', 'account.name as account', 'holding.on_date', 'holding.value_minor', 'holding.invested_minor'])
+        .select(['holding.id', 'instrument.name', 'instrument.isin', 'instrument.asset_class', 'holding.units', 'holding.folio', 'account.name as account', 'holding.on_date', 'holding.value_minor', 'holding.invested_minor', 'instrument.currency'])
         .where((eb) => eb.or(sets.map((set) => eb.and([eb('holding.account_id', '=', set.account_id), eb('holding.on_date', '=', String(set.on_date))]))))
         .execute()
     : []
@@ -158,7 +158,7 @@ export async function holdingsOf(scoped: Scoped<Tables>, { on, persons }: { on?:
     const holdings = rows
       .filter((row) => row.asset_class === assetClass)
       .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.account.localeCompare(b.account) || (a.folio ?? '').localeCompare(b.folio ?? ''))
-      .map((row) => ({ id: row.id, name: row.name, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor: row.value_minor, investedMinor: row.invested_minor }))
+      .map((row) => ({ id: row.id, name: row.name, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor: row.value_minor, investedMinor: row.invested_minor, currency: row.currency }))
     return { assetClass, valueMinor: holdings.reduce((sum, holding) => sum + (holding.valueMinor ?? 0), 0), holdings }
   }).filter((group) => group.holdings.length > 0)
   return { onDate: on ?? null, groups, asVisibleToYou: await scoped.hidesAny('account') }

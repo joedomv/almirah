@@ -103,6 +103,9 @@ export { createFakeGoogle }
 /** A parsing rule with its made-up fixtures, for tests that deliver a real wording as mail (CAP-20). */
 export { hdfcUpiDebit, iciciCardPayment }
 
+/** A made-up CDSL CAS, page by page, for `madeUpPdf` (HLD-8). */
+export { cdslCasPages } from './areas/finance/statements/cdsl-cas.fixture.ts'
+
 /** A JSON request's init, for `app.request`. */
 export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 
