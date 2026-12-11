@@ -18,7 +18,7 @@ export interface Step<DB> {
   state(scoped: Scoped<DB>, viewer: Viewer): Promise<{ done: boolean; detail: string }>
 }
 
-type Tables = Pick<Database, 'onboarding' | 'member' | 'person' | 'guardian' | 'gmail_connection' | 'tracked_sender' | 'document' | 'backup_target' | 'almirah'>
+type Tables = Pick<Database, 'onboarding' | 'member' | 'person' | 'guardian' | 'gmail_connection' | 'tracked_sender' | 'document' | 'backup_target' | 'almirah' | 'indmoney_connection'>
 
 /** Only a Member's own card: held for them, so no Guardian or anyone else sees it, and it goes when they leave. */
 export const onboardingTables = {
@@ -134,9 +134,21 @@ export function onboardingRoutes({ core, passwordSet, loadingHistory, areaSteps 
     },
   ]
 
+  // HLD-23: last, as APP-24 lists it; every Member's, a Limited Member's too (HH-30). Their own connection only.
+  const indmoney: Step<Tables> = {
+    key: 'indmoney',
+    title: 'Connect INDmoney',
+    href: '/manage/sources',
+    async state(scoped, viewer) {
+      const connection = await scoped.selectFrom('indmoney_connection').select('status').where('person_id', '=', viewer.personId).executeTakeFirst()
+      if (connection?.status === 'connected') return { done: true, detail: 'Your INDmoney is connected.' }
+      if (connection?.status === 'rejected') return { done: false, detail: 'INDmoney no longer accepts your connection. Connect it again.' }
+      return { done: false, detail: 'Optional: connect your INDmoney, and your holdings are checked against it once a day.' }
+    },
+  }
   const stepsFor = async (scoped: S, viewer: Viewer): Promise<Step<Tables>[]> => {
     const sources = viewer.role === 'full' ? [gmail, senders] : [gmail]
-    const steps = [...sources, ...areaSteps, ...later]
+    const steps = [...sources, ...areaSteps, ...later, indmoney]
     if (viewer.role !== 'full') return steps
     // The first Member is the one who set up the Almirah: nobody joined before them. Ids are UUIDv7, in order of making (ADR 0008).
     const own = await scoped.selectFrom('member').select('id').where('personId', '=', viewer.personId).executeTakeFirstOrThrow()

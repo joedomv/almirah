@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from '../../test-support.ts'
+import { connectIndmoney, createFakeIndmoney, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from '../../test-support.ts'
 
 interface Card {
   show: boolean
@@ -24,9 +24,10 @@ test('the first Member starts at backups; an invited Member at "connect Gmail"; 
   const asKavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
   const first = await cardOf(s)
   expect(first.show).toBe(true)
-  expect(keys(first)).toEqual(['backups', 'invite', 'dependents', 'gmail', 'senders', 'accounts', 'pdf-passwords', 'history'])
-  expect(keys(await cardOf(s, asRavi))).toEqual(['gmail', 'senders', 'accounts', 'pdf-passwords', 'history'])
-  expect(keys(await cardOf(s, asKavi))).toEqual(['gmail', 'accounts', 'pdf-passwords', 'history'])
+  expect(keys(first)).toEqual(['backups', 'invite', 'dependents', 'gmail', 'senders', 'accounts', 'pdf-passwords', 'history', 'indmoney'])
+  expect(keys(await cardOf(s, asRavi))).toEqual(['gmail', 'senders', 'accounts', 'pdf-passwords', 'history', 'indmoney'])
+  // A Limited Member may connect their own INDmoney (HH-30), so the step is theirs too.
+  expect(keys(await cardOf(s, asKavi))).toEqual(['gmail', 'accounts', 'pdf-passwords', 'history', 'indmoney'])
   // Every step links to the screen that does the work.
   expect(first.steps.map((step) => step.href)).toEqual([
     '/manage/backups',
@@ -36,6 +37,7 @@ test('the first Member starts at backups; an invited Member at "connect Gmail"; 
     '/manage/sources',
     '/notifications',
     '/manage/documents',
+    '/manage/sources',
     '/manage/sources',
   ])
 })
@@ -89,7 +91,7 @@ test('steps can be skipped, except backups; the card goes when dismissed or when
   expect(skipped.show).toBe(true)
   // An invited Member has no backups step; skipping every one of theirs that is left to do takes the card away.
   const asRavi = await s.join()
-  for (const key of ['gmail', 'senders']) await patch({ skip: key }, asRavi)
+  for (const key of ['gmail', 'senders', 'indmoney']) await patch({ skip: key }, asRavi)
   const ravis: Card = await (await patch({ skip: 'history' }, asRavi)).json()
   expect(ravis.show).toBe(false)
 
@@ -186,4 +188,18 @@ test('a skip or its undo changes that one step; two at once, on a card never sav
   expect(['invite', 'dependents', 'gmail'].map((key) => stateOf(after, key).split(':')[0])).toEqual(['to do', 'skipped', 'skipped'])
   expect((await patch({ skip: 'backups' })).status).toBe(400)
   expect((await patch({ skip: 'made-up-step' })).status).toBe(400)
+})
+
+test('"Connect INDmoney" is done once the Member\'s own INDmoney is connected, and only theirs counts (APP-24, HLD-23)', async () => {
+  const indmoney = createFakeIndmoney()
+  const s = await startSignedIn(undefined, undefined, 'https://almirah.example.test', undefined, undefined, undefined, indmoney.fetch)
+  const asRavi = await s.join()
+  expect(stateOf(await cardOf(s), 'indmoney')).toMatch(/^to do: /)
+  await connectIndmoney(s.app, indmoney, asRavi, 'ravi')
+  expect(stateOf(await cardOf(s, asRavi), 'indmoney')).toBe('done: Your INDmoney is connected.')
+  expect(stateOf(await cardOf(s), 'indmoney')).toMatch(/^to do: /)
+  indmoney.revoke('ravi')
+  s.clock.now += 24 * 60 * 60 * 1000
+  for (let i = 0; i < 3; i++) await s.jobs.tick()
+  expect(stateOf(await cardOf(s, asRavi), 'indmoney')).toBe('to do: INDmoney no longer accepts your connection. Connect it again.')
 })
