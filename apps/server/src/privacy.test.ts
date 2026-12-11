@@ -11,6 +11,8 @@ import { shifted } from './areas/finance/parsers/alert.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { viewerOf } from './core/people/viewer.ts'
+import { hdfcSavings } from './areas/finance/statements/hdfc-savings.ts'
 import { createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
@@ -213,7 +215,26 @@ async function world(privateIds?: Record<string, string>) {
   for (const from of ['statements@samplecard.example', ...(privateIds ? ['alerts@samplewallet.example'] : [])]) {
     google.deliver('asha@example.test', { from, subject: 'Your statement for February-2026 is ready', text: 'Made-up body', date: Date.parse('2026-03-04T09:59:00Z') })
   }
+  // On the second only: two Private statements of Asha's, read as her (TXN-25, TXN-27): one no rule reads, which raises an
+  // item for her alone; one for an account no one has, which proposes an Account held for her, with its confirmed rows.
+  if (privateIds) {
+    for (const [bytes, name] of [[await madeUpPdf('Made-up Bank savings account statement for February 2026'), 'made-up-unknown.pdf'], [await madeUpPdf(hdfcSavings.fixtures[0]!.pages), 'made-up-hdfc.pdf']] as const) {
+      const form = upload(bytes, name)
+      form.set('private', 'true')
+      await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
+    }
+  }
   for (let i = 0; i < 5; i++) await s.jobs.tick()
+  if (privateIds) {
+    // Both were read as Asha's: one loaded, one unreadable; Ravi sees neither, nor their Captures. (Asha leaves at the end
+    // of the run, which deletes them, so this is checked here.)
+    const finance: Kysely<any> = s.db
+    const read = await finance.selectFrom('statement').select(['capture_id', 'outcome']).orderBy('outcome').execute()
+    expect(read.map((row) => row.outcome)).toEqual(['read', 'unreadable'])
+    const ravi = await s.db.selectFrom('member').select(['personId', 'role']).where('email', '=', 'ravi@example.test').executeTakeFirstOrThrow()
+    const asRaviSees = s.visibility.scoped<any>(await viewerOf(s.db, ravi))
+    for (const table of ['statement', 'capture']) expect(await asRaviSees.selectFrom(table).select('id').where(table === 'statement' ? 'capture_id' : 'id', 'in', read.map((row) => row.capture_id)).execute()).toEqual([])
+  }
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
   // A locked PDF of Asha's, waiting for its password (CAP-31).
@@ -378,7 +399,7 @@ async function world(privateIds?: Record<string, string>) {
   if (privateIds) await db.insertInto('job').values({ id: newId(), name: 'gmail-fetch', payload: JSON.stringify({ personId: asha.personId, connectionId: newId() }), run_at: 0, attempts: 5, status: 'failed', error: 'TypeError' }).execute()
   const kavi = await personOf('kavi@example.test')
   await s.app.request('/api/finance/accounts', asKavi({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up pocket money', kind: 'cash', currency: 'INR', ownerId: kavi, private: true, balanceMinor: 500 }) }))
-  const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).executeTakeFirst())?.id
+  const proposed = (await db.selectFrom('account').select('id').where('proposed_for', 'is not', null).where('name', '=', 'HDFC Bank ending 9914').executeTakeFirst())?.id
   const items: { id: string; kind: string; person_id: string | null }[] = await db.selectFrom('review_item').select(['id', 'kind', 'person_id']).orderBy('id').execute()
   const reviews = items.filter((item) => item.kind === 'finance.two-accounts').map((item) => item.id)
   const duplicates = items.filter((item) => item.kind === 'finance.duplicate')
@@ -773,3 +794,4 @@ test("what Ask's model is sent while Ravi asks is the same whether or not Asha h
   expect(sentForRavi.with.length).toBeGreaterThan(0)
   expect(sentForRavi.with.map((sent) => comparable(sent))).toEqual(sentForRavi.without.map((sent) => comparable(sent)))
 })
+
