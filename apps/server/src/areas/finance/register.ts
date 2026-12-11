@@ -9,7 +9,7 @@ import { casStatements } from './statements/holdings.ts'
 import { readStatements, registerStatementReader, STATEMENTS_EVERY_MS } from './statements/statements.ts'
 import { BALANCE_CHECKS_EVERY_MS, balanceChecks, bankStatementReaders } from './statements/reading.ts'
 import { tables, type Tables } from './schema/tables.ts'
-import { MARKET_EVERY_MS, marketRun } from './prices/market.ts'
+import { MARKET_EVERY_MS, MARKET_TABLES, marketRun } from './prices/market.ts'
 import { storedValues, VALUES_EVERY_MS } from './prices/values-job.ts'
 
 export { migrations } from './schema/migrations.ts'
@@ -31,11 +31,11 @@ export function register(core: Core) {
   core.memberJob('statement-balances', BALANCE_CHECKS_EVERY_MS, balanceChecks)
   core.memberJob('statements', STATEMENTS_EVERY_MS, readStatements(core))
   // HLD-11 to HLD-15, HLD-33: the day's prices and rates, once a day, for the Instruments held; then their history.
-  core.almirahJob<Tables>('market-prices', MARKET_EVERY_MS, marketRun(core.today))
+  core.almirahJob<Tables>('market-prices', MARKET_EVERY_MS, MARKET_TABLES, marketRun(core.today))
   // HLD-22, HLD-32: each Account's value for each day, stored, and worked out again from any day a fact behind it changed.
   core.memberJob('account-values', VALUES_EVERY_MS, storedValues(core.today, core.homeCurrency))
-  // OPS-35: Status shows the day of the newest price.
-  core.latestPrices<Tables>(async (shared) => (await shared.selectFrom('price').select((eb) => eb.fn.max('on_date').as('day')).executeTakeFirst())?.day ?? null)
+  // OPS-35: Status shows the day of the newest price of anything the Viewer sees held, never one only a hidden Holding explains.
+  core.latestPrices<Tables>(async (scoped) => (await scoped.selectFrom('price').select((eb) => eb.fn.max('on_date').as('day')).where('instrument_id', 'in', scoped.selectFrom('holding').select('instrument_id')).executeTakeFirst())?.day ?? null)
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
   core.ask(asking(core))
   // APP-24: "Confirm Accounts" on the Get started card.

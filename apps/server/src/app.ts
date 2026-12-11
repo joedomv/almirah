@@ -137,7 +137,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
     .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
-    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: async () => (prices.read ? prices.read(visibility.scoped({ personId: '', role: 'limited', guardianOf: [] })) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
+    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: async (scoped) => (prices.read ? prices.read(scoped) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 

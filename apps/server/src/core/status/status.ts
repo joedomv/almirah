@@ -5,6 +5,7 @@ import type { Core, SignedIn } from '../core.ts'
 import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import type { Backups } from '../backups/backups.ts'
+import type { Scoped } from '../visibility/visibility.ts'
 
 type StatusTables = Pick<Database, 'gmail_connection' | 'person' | 'backup_target'>
 
@@ -131,8 +132,8 @@ export function statusRoutes({
   version: string
   /** Where the database and Documents are kept: its disk's free space is shown. */
   dataDir: string
-  /** The day of the newest price, `YYYY-MM-DD`, or null while there is none. */
-  latestPrices: () => Promise<string | null>
+  /** The day of the newest price of anything this Viewer sees held, `YYYY-MM-DD`, or null while there is none. */
+  latestPrices: (scoped: Scoped<StatusTables>) => Promise<string | null>
   release: (version: string) => Promise<Release>
   /** The Almirah's time zone (OPS-6): the screen shows every time in it, and names it. */
   timeZone: string
@@ -165,6 +166,6 @@ export function statusRoutes({
       .orderBy('person.name')
       .execute()
     const disk = await statfs(dataDir)
-    return c.json({ version, ...(await release(version)), freeBytes: disk.bavail * disk.bsize, timeZone, jobsRunning: jobs.alive(), targets, connections, failedJobs, latestPrices: await latestPrices() }, 200)
+    return c.json({ version, ...(await release(version)), freeBytes: disk.bavail * disk.bsize, timeZone, jobsRunning: jobs.alive(), targets, connections, failedJobs, latestPrices: await latestPrices(c.var.scoped) }, 200)
   })
 }

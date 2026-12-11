@@ -98,6 +98,15 @@ export interface Writer<DB> {
   linked(table: keyof DB & string, columns: readonly string[], id: string): Promise<string[]>
 }
 
+/** Reads and writes on a fixed list of tables, and nothing else (`Visibility.limitedTo`). */
+export interface Limited<DB> {
+  selectFrom: QueryCreator<DB>['selectFrom']
+  insert<T extends keyof DB & string>(table: T, row: Insertable<DB[T]> & { id: string }): Promise<void>
+  /** False when there is no such record. */
+  update<T extends keyof DB & string>(table: T, id: string, patch: Updateable<DB[T]>): Promise<boolean>
+  delete<T extends keyof DB & string>(table: T, id: string): Promise<boolean>
+}
+
 /** The only way routes and Ask tools read or change records (HH-23): everything is limited to what the Viewer may see. */
 export interface Scoped<DB> extends Writer<DB> {
   /**
@@ -124,6 +133,11 @@ export interface Visibility {
    * Tracked senders they cannot see (CAP-33). Only a table whose declaration names its `internalUse`; never for an answer.
    */
   internal<DB>(): { selectFrom: QueryCreator<DB>['selectFrom'] }
+  /**
+   * Reads and writes on the named tables only, as no one: for a job about the Almirah's public data (ADR 0004, #57). Any
+   * other table, in a join, a subquery or raw SQL included, is refused. No Viewer, no visibility rule, no link following.
+   */
+  limitedTo<DB>(tables: readonly (keyof DB & string)[]): Limited<DB>
   /** True only for a reader this layer handed out (`scoped`, `writerIn`, `internal`): for code that must refuse any other, such as the database. */
   issued(reader: unknown): boolean
 }
@@ -214,12 +228,17 @@ export function createVisibility(db: Kysely<Any>): Visibility {
     return 'heldFor' in declaration && declaration.heldFor ? eb(eb.ref(`${table}.${declaration.heldFor}`), 'is not', null) : eb.lit(false)
   }
 
-  /** Rewrites every table a query reads into "the rows of that table this Viewer may see". */
+  /**
+   * Rewrites every table a query reads into "the rows of that table this Viewer may see"; or, given `tables` and no Viewer,
+   * refuses any table not among them and leaves the rest as they are (`limitedTo`).
+   */
   class Scoper extends OperationNodeTransformer {
-    readonly #viewer: Viewer
-    constructor(viewer: Viewer) {
+    readonly #viewer: Viewer | null
+    readonly #tables: ReadonlySet<string> | undefined
+    constructor(viewer: Viewer | null, tables?: ReadonlySet<string>) {
       super()
       this.#viewer = viewer
+      this.#tables = tables
     }
     #scope = (node: OperationNode): OperationNode => {
       const table = TableNode.is(node) ? node : AliasNode.is(node) && TableNode.is(node.node) ? node.node : undefined
@@ -229,6 +248,10 @@ export function createVisibility(db: Kysely<Any>): Visibility {
         throw new Error('scoped(viewer) reads only tables and subqueries, never raw SQL.')
       }
       const name = table.table.identifier.name
+      if (!this.#viewer) {
+        if (!this.#tables?.has(name)) throw new Error(`This job did not name the table "${name}"; it may read only the tables it named.`)
+        return node
+      }
       const rows = expressionBuilder<Any, Any>().selectFrom(name).selectAll().where(visible(this.#viewer, name)).toOperationNode()
       return AliasNode.create(rows, AliasNode.is(node) ? node.alias : IdentifierNode.create(name))
     }
@@ -401,6 +424,21 @@ export function createVisibility(db: Kysely<Any>): Visibility {
       }
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
       return issue({ selectFrom: selectFrom as QueryCreator<DB>['selectFrom'] })
+    },
+    limitedTo<DB>(tables: readonly (keyof DB & string)[]): Limited<DB> {
+      const named = new Set<string>(tables)
+      const reader = new QueryCreator<Any>({ executor: scopedExecutor(db.getExecutor(), new Scoper(null, named)) })
+      const allowed = (table: string) => {
+        if (!named.has(table)) throw new Error(`This job did not name the table "${table}"; it may write only the tables it named.`)
+        return table
+      }
+      return {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the reader is untyped (see Any); callers get their own tables' types
+        selectFrom: ((from: Any) => reader.selectFrom(from)) as Limited<DB>['selectFrom'],
+        insert: async (table, row) => void (await db.insertInto(allowed(table)).values(row).execute()),
+        update: async (table, id, patch) => ((await db.updateTable(allowed(table)).set(patch).where('id', '=', id).executeTakeFirst()).numUpdatedRows ?? 0n) > 0n,
+        delete: async (table, id) => ((await db.deleteFrom(allowed(table)).where('id', '=', id).executeTakeFirst()).numDeletedRows ?? 0n) > 0n,
+      }
     },
     scoped<DB>(viewer: Viewer): Scoped<DB> {
       const reader = readerOn(viewer, db)

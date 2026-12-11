@@ -4,7 +4,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { RUN_CALLS, RUN_MS } from '../sources/hourly.ts'
 import type { Outbound } from '../outbound.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
-import type { Scoped, Viewer, Visibility, Writer } from '../visibility/visibility.ts'
+import type { Limited, Scoped, Visibility } from '../visibility/visibility.ts'
 import { Unavailable, type Job, type Models } from './models.ts'
 
 /** What an Area's model job is given for one Member, each run (ADR 0006, ASK-20). */
@@ -23,18 +23,15 @@ export interface ModelRun<DB> {
 export const operatorKeys = ['tiingo-api-key'] as const
 export type OperatorKey = (typeof operatorKeys)[number]
 
-/** What an Almirah job is given, each run: no Member's view, the internet, and the operator's keys (HLD-11). */
+/** What an Almirah job is given, each run: the tables it named and no Viewer, the internet, and the operator's keys (HLD-11). */
 export interface AlmirahRun<DB> {
-  /** What every Member sees alike: the lists declared `everyMember` (Categories, Instruments, prices), and nothing else. */
-  shared: Writer<DB>
+  /** Reads and writes on the tables the job named when it was defined, and on no other (ADR 0004). */
+  tables: Limited<DB>
   /** The server's bounded request for a public file; null when the operator turned outside requests off. */
   get: Outbound | null
   /** An operator's key, never to be logged or sent anywhere but its own service. Undefined when it is not set. */
   operatorKey(name: OperatorKey): Promise<string | undefined>
 }
-
-/** No one in particular: a Limited Member who is no Person, so sees exactly the lists every Member reads, and no one's records. */
-const noOne: Viewer = { personId: '', role: 'limited', guardianOf: [] }
 
 /** A run has done what it may: the rest waits for the next one. */
 class RunOver extends Error {}
@@ -65,10 +62,10 @@ export function createModelJobs({ db, visibility, models, jobs, log, now, secret
      * A job about the Almirah's public data, not any Member's, such as the daily market prices (HLD-11): every `everyMs`, once.
      * When `work` says `more` (it stopped at its own limit), it runs again straight after.
      */
-    almirah<DB>(name: string, everyMs: number, work: (run: AlmirahRun<DB>) => Promise<'more' | void>) {
+    almirah<DB>(name: string, everyMs: number, tables: readonly (keyof DB & string)[], work: (run: AlmirahRun<DB>) => Promise<'more' | void>) {
       plain.push([name, everyMs])
       const run: AlmirahRun<DB> = {
-        shared: visibility.scoped<DB>(noOne),
+        tables: visibility.limitedTo<DB>(tables),
         get: outbound,
         operatorKey: async (key) => {
           if (!operatorKeys.includes(key)) throw new Error('Only an operator\'s key for a public data service may be read by an Almirah job.')

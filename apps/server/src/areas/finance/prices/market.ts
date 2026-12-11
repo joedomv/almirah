@@ -1,6 +1,6 @@
 import type { AlmirahRun, Outbound } from '../../../core/core.ts'
 import { newId } from '../../../core/db/id.ts'
-import type { Writer } from '../../../core/visibility/visibility.ts'
+import type { Limited } from '../../../core/visibility/visibility.ts'
 import type { Tables } from '../schema/tables.ts'
 import { SECURITY_NAME } from '../statements/holdings.ts'
 import { amfi } from './amfi.ts'
@@ -30,7 +30,9 @@ const BACKFILL = 30
 /** How far back rates are kept when no foreign Instrument asks for more. */
 const RATE_DAYS = 400
 
-type Shared = Writer<Tables>
+/** The tables the market job names, and the only ones it can reach (ADR 0004). */
+export const MARKET_TABLES = ['instrument', 'price', 'fx_rate', 'price_day', 'price_feed'] as const
+type Shared = Limited<Tables>
 type Instrument = Awaited<ReturnType<typeof instrumentsOf>>[number]
 
 const instrumentsOf = (shared: Shared) => shared.selectFrom('instrument').select(['id', 'isin', 'ticker', 'exchange', 'name', 'currency', 'feed', 'wanted_from', 'priced_from', 'named_from']).execute()
@@ -38,7 +40,7 @@ const instrumentsOf = (shared: Shared) => shared.selectFrom('instrument').select
 /** One run: each feed fetched at most once a day, then past days for price history, a bounded number at a time. */
 export const marketRun =
   (today: () => string) =>
-  async ({ shared, get, operatorKey }: AlmirahRun<Tables>): Promise<'more' | void> => {
+  async ({ tables: shared, get, operatorKey }: AlmirahRun<Tables>): Promise<'more' | void> => {
     if (!get) return
     const day = today()
     let more = false

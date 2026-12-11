@@ -51,9 +51,9 @@ test('core.signedIn() answers 401 with no session', async () => {
   expect((await app.request('/')).status).toBe(401)
 })
 
-test('an Almirah job sees only what every Member sees alike, asks the internet only through what it is given, and reads only an operator\'s key (HLD-11)', async () => {
+test('an Almirah job reads and writes only the tables it named, has no Viewer and no way to follow links, asks the internet only through what it is given, and reads only an operator\'s key (HLD-11, ADR 0004)', async () => {
   const s = await startSignedIn()
-  // An open Account of Asha's, which any Full Member sees: the Almirah's job is no Member and must not.
+  // An open Account of Asha's: the Almirah's job named no Account table, so it must not reach it, nor any Person.
   await s.app.request('/api/finance/accounts', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up savings', kind: 'savings', institution: 'Example Bank', currency: 'INR', ownerId: null, balanceMinor: 1_00 }) }))
   await s.secrets.set('tiingo-api-key', ALMIRAH, 'made-up-key')
   await s.secrets.set('google-client-secret', ALMIRAH, 'made-up-secret')
@@ -63,20 +63,43 @@ test('an Almirah job sees only what every Member sees alike, asks the internet o
   const core = createCore({ db: s.db, auth: await createAuth(s.db, s.secrets), visibility: s.visibility, now: Date.now, modelJobs })
   const seen: Record<string, unknown> = {}
   const held: unknown[] = []
-  core.almirahJob<{ category: { id: string }; account: { id: string }; person: { id: string } }>('made-up-almirah-job', 60_000, async (run) => {
+  const refused = (work: () => Promise<unknown>) => work().then(
+    () => 'reached',
+    () => 'refused',
+  )
+  type Tables = { category: { id: string; name: string }; account: { id: string; name: string } }
+  core.almirahJob<Tables>('made-up-almirah-job', 60_000, ['category'], async (run) => {
     held.push(run)
-    seen.categories = (await run.shared.selectFrom('category').select('id').execute()).length
-    seen.accounts = await run.shared.selectFrom('account').select('id').execute()
-    seen.persons = await run.shared.selectFrom('person').select('id').execute()
+    seen.categories = (await run.tables.selectFrom('category').select('id').execute()).length
+    seen.account = await refused(() => run.tables.selectFrom('account').select('id').execute())
+    seen.join = await refused(() => run.tables.selectFrom('category').innerJoin('account', 'account.id', 'category.id').select('category.id').execute())
+    seen.subquery = await refused(() => run.tables.selectFrom('category').select('id').where('id', 'in', run.tables.selectFrom('account').select('id')).execute())
+    seen.insert = await refused(() => run.tables.insert('account', { id: 'made-up', name: 'Made-up' }))
+    seen.update = await refused(() => run.tables.update('account', 'made-up', { name: 'Made-up' }))
+    seen.handle = Object.keys(run.tables).sort()
+    seen.run = Object.keys(run).sort()
     seen.reply = (await run.get!('https://example.test/file')).body.toString()
     seen.key = await run.operatorKey('tiingo-api-key')
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a name that is no operator key, as code might pass by mistake
-    seen.other = await run.operatorKey('google-client-secret' as 'tiingo-api-key').catch(() => 'refused')
+    seen.other = await refused(() => run.operatorKey('google-client-secret' as 'tiingo-api-key'))
   })
   await modelJobs.schedule()
   await jobs.tick()
-  expect(seen).toEqual({ categories: expect.any(Number), accounts: [], persons: [], reply: 'made-up', key: 'made-up-key', other: 'refused' })
+  expect(seen).toEqual({
+    categories: expect.any(Number),
+    account: 'refused',
+    join: 'refused',
+    subquery: 'refused',
+    insert: 'refused',
+    update: 'refused',
+    handle: ['delete', 'insert', 'selectFrom', 'update'],
+    run: ['get', 'operatorKey', 'tables'],
+    reply: 'made-up',
+    key: 'made-up-key',
+    other: 'refused',
+  })
   expect(seen.categories).toBeGreaterThan(0)
   expect(asked).toEqual(['https://example.test/file'])
   expect(held.flatMap(reachable)).not.toContain(s.db)
+  expect(held.flatMap(reachable).filter((value) => value instanceof Kysely)).toEqual([])
 })

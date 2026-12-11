@@ -317,17 +317,18 @@ test('a feed that has failed for three days is shown to every Full Member, and t
   expect(await feeds(s.signedIn)).toEqual({ failing: [] })
 })
 
-test('Status shows the day of the newest price (OPS-35)', async () => {
+test('Status shows the day of the newest price of what the Member sees held; a Private Holding gives no one else a date (OPS-35, ADR 0004)', async () => {
   const s = await start()
-  const status = async () => {
-    const answer: { latestPrices: string | null } = await (await s.app.request('/api/status', s.signedIn())).json()
+  const status = async (as: As) => {
+    const answer: { latestPrices: string | null } = await (await s.app.request('/api/status', as())).json()
     return answer.latestPrices
   }
-  expect(await status()).toBeNull()
+  expect(await status(s.signedIn)).toBeNull()
   s.market.price('nse', '2026-12-09', 'INE9MU101018', '100.00')
-  await s.holds(await s.account({ owner: s.asha }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
+  await s.holds(await s.account({ owner: s.asha, isPrivate: true }), '2026-12-01', [{ isin: 'INE9MU101018', units: '1' }])
   await s.tick()
-  expect(await status()).toBe('2026-12-09')
+  expect(await status(s.signedIn)).toBe('2026-12-09')
+  expect(await status(s.asRavi)).toBeNull()
 })
 
 test('with outside requests turned off (MARKET_DATA=off), no feed is ever asked and Holdings are valued from their statements (HLD-11)', async () => {
