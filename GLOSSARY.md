@@ -172,6 +172,10 @@ _Avoid_: Security, asset, scheme, ticker
 The units of one Instrument in an investment Account on a given date.
 _Avoid_: Position, investment, lot
 
+**Asset class**:
+What kind of thing an Instrument is, for grouping Holdings: equity, mutual funds, bonds or other.
+_Avoid_: Category (that is a Transaction's), type, segment
+
 **Home currency**:
 The single currency the Almirah reports totals in. Other currencies are converted at each day's rate.
 _Avoid_: Base currency, reporting currency, default currency

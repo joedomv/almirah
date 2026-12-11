@@ -18,6 +18,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 - **TXN-1** An Account has a name, a kind, an institution, one currency, an Owner, a Private flag, an "include in household totals" flag, and identifiers.
 - **TXN-2** The kinds are: savings or current, credit card, deposit (FD, RD), loan, overdraft loan, wallet, investment, retirement (EPF, PPF, NPS), cash, other asset.
 - **TXN-3** An identifier is an account's last four digits, a card's last four digits, a UPI ID or a tag number. A card identifier can name the Person who holds that card.
+  (Amended, #56: an investment Account also has a demat account's BO ID (`demat`) or a mutual fund folio's number (`folio`), which a CAS routes its Holdings by (HLD-3).)
 - **TXN-4** A loan Account can hold an interest rate, a tenure and an EMI amount. All three are optional.
 - **TXN-5** A Member can add an Account by hand, for anything that sends no email.
 - **TXN-39** An **other asset** Account holds something no Source or price feed covers, such as crypto, gold or property. A Member enters its value on a date, as a Balance snapshot, and adds a new value whenever they like. Each value holds until the next one. A value entered with a past date counts from that date (HLD-32).
