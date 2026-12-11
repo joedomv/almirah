@@ -4,30 +4,11 @@ import { netWorthOf, TooLarge } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
 import { groupings, groupOf, spentIn, totalled, type Grouping, type SpentRow } from './spending.ts'
 import { holdingsOf } from './statements/holdings.ts'
+import { accountsTool } from './ask-records.ts'
+import { accountPath, MAX_GROUPS, MAX_ROWS, payeeOf, scopeAndDay, staleNote, transactionTitle, valueInputs, isDay } from './ask-common.ts'
 
 // Finance's Ask tools (ASK-5). Every sum is worked out here, in code; every figure and name goes out through `run`, which
 // writes it as it may be sent and as the answer may use it (ASK-11, ASK-16).
-
-/** The most Transactions a result lists when rows are asked for, and the most groups (ASK-9, review finding 9). */
-const MAX_ROWS = 50
-const MAX_GROUPS = 50
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/
-/** A day that exists: "2026-02-30" parses to another day, and "2026-12-32" to none. */
-const isDay = (value: unknown): value is string => {
-  const time = typeof value === 'string' && DAY.test(value) ? Date.parse(`${value}T00:00:00Z`) : NaN
-  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(String(value))
-}
-
-/** Where the app shows an Account, and with a Transaction, that row on it (review finding 14). */
-export const accountPath = (accountId: string, transactionId?: string) => `/manage/account?id=${accountId}${transactionId ? `&transaction=${transactionId}` : ''}`
-
-/** A Payee as the model is sent it: a business by its name; a person, or a name that may be one, by a stand-in (CAT-3). */
-const payeeOf = (row: { payee_id: string | null; payee_name: string | null; payee_kind: string | null }, run: ToolRun<Tables>) =>
-  row.payee_id === null || row.payee_name === null ? null : row.payee_kind === 'business' ? run.label(row.payee_name) : run.payee(row.payee_id)
-
-/** A Transaction as a link names it, for the Member only. */
-const transactionTitle = (row: { on_date: string; payee_name: string | null; amount_minor: number; currency: string }) => `${row.on_date} · ${row.payee_name ?? 'No Payee'} · ${(row.amount_minor / 100).toFixed(2)} ${row.currency}`
 
 const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
   name: 'spending_summary',
@@ -99,26 +80,6 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
   },
 })
 
-/** HLD-29: what a total that includes Holdings without a current price says, in the result and in every answer. */
-const staleNote = (stale: number, run: ToolRun<Tables>) => (stale ? [`It includes ${run.count(stale)} holding${stale === 1 ? '' : 's'} without a current price.`] : [])
-
-/** The scope and day every value tool takes. */
-const valueInputs = {
-  scope: { description: 'Whose: "almirah" for the whole family, or a list of people by stand-in, such as ["Person A"].', anyOf: [{ const: 'almirah' }, { type: 'array', items: { type: 'string' }, minItems: 1 }] },
-  on: { type: 'string', description: 'The day, YYYY-MM-DD; today when left out.' },
-} satisfies NonNullable<Asking<Tables>['tools'][number]['inputSchema']['properties']>
-
-/** The scope's Persons and the day, checked (ASK-8); a string is the error to send back. */
-function scopeAndDay(input: Record<string, unknown>, run: ToolRun<Tables>) {
-  const { scope, on, ...extra } = input
-  if (Object.keys(extra).length > 0) return `Unknown inputs: ${Object.keys(extra).join(', ')}.`
-  if (on !== undefined && !isDay(on)) return 'on must be a day, written YYYY-MM-DD.'
-  if (typeof on === 'string' && on > run.today) return 'on must not be after today.'
-  const persons = run.persons(scope)
-  if (typeof persons === 'string') return persons
-  return { persons, on: typeof on === 'string' ? on : run.today }
-}
-
 const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
   name: 'net_worth',
   description: 'Net worth on a day: what the Accounts in scope are worth, debts taken off, in the Home currency, as worked out by the app. When the result has a note, the answer must say it.',
@@ -185,7 +146,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
 
 /** Finance's part of Ask: its tools, and Accounts and Transactions to ask about (ASK-2). */
 export const asking = (core: Core): Asking<Tables> => ({
-  tools: [spendingSummary(core), netWorth(core), holdingsTool(core)],
+  tools: [accountsTool(core), spendingSummary(core), netWorth(core), holdingsTool(core)],
   about: {
     account: async (id, run) => {
       const account = await run.read.selectFrom('account').select(['id', 'name', 'kind']).where('id', '=', id).where('proposed_for', 'is', null).executeTakeFirst()

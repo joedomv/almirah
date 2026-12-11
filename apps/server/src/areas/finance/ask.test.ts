@@ -295,7 +295,7 @@ test('the model is offered only read-only tools and told it cannot recommend; wi
   const s = await startWithAlerts({ asker })
   await ask(s, 'Should I buy a made-up thing?')
   const [request] = asker.requests
-  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['spending_summary', 'net_worth', 'holdings'])
+  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['accounts', 'spending_summary', 'net_worth', 'holdings'])
   expect(request).toContain('say that you cannot recommend')
   await s.models.set('ask', { model: 'nobody:model', localOnly: false, fallback: null })
   const down = await ask(s, 'How much did we spend?')

@@ -1,0 +1,76 @@
+{
+  "about": "A synthetic Almirah for Ask's eval (ASK-26) and for showing the app without real data. Every name, amount and number in it is made up. Amounts are rupees as written, with Indian grouping. Edit it freely: the eval's expected figures (questions.json) follow from it.",
+  "today": "2026-12-10",
+  "almirah": { "name": "The Example Family", "homeCurrency": "INR" },
+  "people": [
+    { "key": "asha", "name": "Asha Example", "email": "asha@example.test", "password": "made-up horse battery", "role": "full" },
+    { "key": "ravi", "name": "Ravi Example", "email": "ravi@example.test", "password": "made-up correct staple", "role": "full" }
+  ],
+  "accounts": [
+    { "key": "savings", "name": "Made-up HDFC savings", "kind": "savings", "owner": "asha", "balance": ["2026-12-01", "2,45,678.91"] },
+    { "key": "private", "name": "Made-up private savings", "kind": "savings", "owner": "asha", "private": true, "balance": ["2026-12-01", "76,543.21"] },
+    { "key": "card", "name": "Made-up ICICI card", "kind": "credit_card", "owner": "asha", "balance": ["2026-11-20", "26,804.40"] },
+    { "key": "ravi", "name": "Made-up IDFC savings", "kind": "savings", "owner": "ravi", "balance": ["2026-12-01", "1,10,987.65"] },
+    { "key": "overdraft", "name": "Made-up home overdraft", "kind": "overdraft_loan", "owner": null, "balance": ["2026-11-30", "3,76,543.21"] },
+    { "key": "demat", "name": "Made-up demat", "kind": "investment", "owner": "ravi" }
+  ],
+  "payees": [
+    { "name": "MADE-UP HELPER", "kind": "person" },
+    { "name": "MADE-UP EMPLOYER", "kind": "business" }
+  ],
+  "monthly": [
+    { "account": "savings", "payee": "MADE-UP GROCER", "category": "food.groceries", "day": 3, "from": "2026-05", "amounts": ["4,312.55", "4,498.10", "4,205.35", "4,377.90", "4,451.15", "4,289.60", "4,402.75", "4,350.05"] },
+    { "account": "savings", "payee": "MADE-UP POWER", "category": "bills.electricity", "day": 8, "from": "2026-05", "amounts": ["2,134.40", "2,456.80", "2,301.20", "2,198.60", "2,045.30", "1,987.70", "2,078.90", "2,112.30"] },
+    { "account": "savings", "payee": "MADE-UP BAZAAR", "category": "shopping.online", "day": 15, "from": "2026-05", "amounts": ["1,845.25", "2,110.75", "1,960.45", "2,035.85", "1,790.15", "2,240.95", "2,015.35"] },
+    { "account": "private", "payee": "MADE-UP CLINIC", "category": "health.doctors", "day": 4, "from": "2026-05", "amounts": ["3,210.98", "3,210.98", "3,210.98", "3,210.98", "3,210.98", "3,210.98", "3,210.98", "3,210.98"] },
+    { "account": "ravi", "payee": "MADE-UP FUEL STATION", "category": "transport.fuel", "day": 10, "from": "2026-05", "amounts": ["3,120.45", "3,245.10", "3,010.85", "3,198.30", "3,087.65", "3,156.20", "3,099.40"] },
+    { "account": "ravi", "payee": "MADE-UP HELPER", "category": "home.help", "day": 1, "from": "2026-05", "amounts": ["6,000.75", "6,000.75", "6,000.75", "6,000.75", "6,000.75", "6,000.75", "6,000.75", "6,000.75"] },
+    { "account": "ravi", "payee": "MADE-UP EMPLOYER", "category": "income.salary", "direction": "credit", "day": 1, "from": "2026-05", "amounts": ["85,432.10", "85,432.10", "85,432.10", "85,432.10", "85,432.10", "85,432.10", "85,432.10", "85,432.10"] },
+    { "account": "card", "payee": "MADE-UP CAFE", "category": "food.restaurants", "day": 12, "from": "2026-05", "amounts": ["1,512.30", "1,634.85", "1,488.60", "1,571.15", "1,603.40", "1,529.95", "1,587.25", "1,544.70"] },
+    { "account": "card", "payee": "MADE-UP STREAMING", "category": "entertainment.streaming", "day": 25, "from": "2026-04", "amounts": ["649.35", "649.35", "649.35", "649.35", "649.35", "649.35", "649.35", "649.35"] }
+  ],
+  "transactions": [
+    { "date": "2026-10-25", "account": "card", "payee": "MADE-UP AIRLINES", "category": "travel.flights", "amount": "24,567.80" },
+    { "date": "2026-11-18", "account": "savings", "payee": "MADE-UP BAZAAR", "category": "shopping.online", "amount": "18,765.40" },
+    { "date": "2026-11-22", "account": "savings", "payee": "MADE-UP GADGETS", "category": "shopping.online", "amount": "9,876.15" }
+  ],
+  "transfers": [
+    { "date": "2026-06-05", "from": "savings", "to": "card", "amount": "2,161.65" },
+    { "date": "2026-07-05", "from": "savings", "to": "card", "amount": "2,284.20" },
+    { "date": "2026-08-05", "from": "savings", "to": "card", "amount": "2,137.95" },
+    { "date": "2026-09-05", "from": "savings", "to": "card", "amount": "2,220.50" },
+    { "date": "2026-10-05", "from": "savings", "to": "card", "amount": "2,252.75" },
+    { "date": "2026-11-05", "from": "savings", "to": "card", "amount": "2,179.30" }
+  ],
+  "statements": [
+    { "account": "card", "from": "2026-04-21", "to": "2026-05-20", "closing": "2,161.65" },
+    { "account": "card", "from": "2026-05-21", "to": "2026-06-20", "closing": "2,284.20" },
+    { "account": "card", "from": "2026-06-21", "to": "2026-07-20", "closing": "2,137.95" },
+    { "account": "card", "from": "2026-07-21", "to": "2026-08-20", "closing": "2,220.50" },
+    { "account": "card", "from": "2026-08-21", "to": "2026-09-20", "closing": "2,252.75" },
+    { "account": "card", "from": "2026-09-21", "to": "2026-10-20", "closing": "2,179.30" },
+    { "account": "card", "from": "2026-10-21", "to": "2026-11-20", "closing": "26,804.40" }
+  ],
+  "bills": [
+    {
+      "account": "card", "kind": "card", "name": "Made-up ICICI card", "expected": "0.00",
+      "cycles": [["2026-06-08", "2,161.65", "paid"], ["2026-07-08", "2,284.20", "paid"], ["2026-08-08", "2,137.95", "paid"], ["2026-09-08", "2,220.50", "paid"], ["2026-10-08", "2,252.75", "paid"], ["2026-11-08", "2,179.30", "paid"], ["2026-12-08", "26,804.40", "open"], ["2027-01-08", "0.00", "open"]]
+    },
+    {
+      "account": "savings", "kind": "payee", "payee": "MADE-UP POWER", "name": "Made-up electricity", "expected": "2,150.00",
+      "cycles": [["2026-11-08", "2,150.00", "paid"], ["2026-12-08", "2,150.00", "paid"], ["2027-01-08", "2,150.00", "open"]]
+    },
+    {
+      "account": "overdraft", "kind": "interest", "name": "Made-up overdraft interest", "expected": "2,651.24", "rateBp": 845,
+      "cycles": [["2026-11-30", "2,651.24", "paid"], ["2026-12-31", "2,651.24", "open"]]
+    },
+    {
+      "account": "private", "kind": "payee", "payee": "MADE-UP CLINIC", "name": "Made-up clinic visits", "expected": "3,210.98", "fixed": true,
+      "cycles": [["2026-12-04", "3,210.98", "paid"], ["2027-01-04", "3,210.98", "open"]]
+    }
+  ],
+  "holdings": [
+    { "account": "demat", "on": "2026-11-30", "isin": "INE9MU101018", "name": "MADE-UP INDUSTRIES LIMITED", "assetClass": "equity", "units": "25", "value": "61,234.50", "price": ["2026-12-09", "2512.34"] },
+    { "account": "demat", "on": "2026-11-30", "isin": "INF9MU101019", "name": "MADE-UP BALANCED FUND", "assetClass": "mutual_fund", "units": "1234.567", "value": "1,23,456.70" }
+  ]
+}
