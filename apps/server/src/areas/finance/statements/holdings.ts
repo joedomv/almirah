@@ -1,6 +1,7 @@
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import type { IdentifierType, Tables } from '../schema/tables.ts'
+import { exact } from '../prices/net-worth.ts'
 import { valuer } from '../prices/valuation.ts'
 import { casReaders, readCas, type Cas, type CasHolding } from './cas.ts'
 import { STATEMENT_CONFLICT, STATEMENT_HOLDER, STATEMENT_PRIVATE, type Outcome, type StatementReader, type StatementSource, type StatementTables } from './statements.ts'
@@ -192,7 +193,7 @@ export async function holdingsOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
       .map((row) => ({ row, name: row.named_from ? row.public_name : row.label, ...values.get(row.id)! }))
       .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.row.account.localeCompare(b.row.account) || (a.row.folio ?? '').localeCompare(b.row.folio ?? ''))
       .map(({ row, name, valueMinor, valuedOn, tag }) => ({ id: row.id, name, isin: row.isin, units: row.units, folio: row.folio, account: row.account, onDate: row.on_date, valueMinor, valuedOn, tag, statementValueMinor: row.value_minor, investedMinor: row.invested_minor, currency: row.currency }))
-    return { assetClass, valueMinor: holdings.reduce((sum, holding) => sum + (holding.valueMinor ?? 0), 0), holdings }
+    return { assetClass, valueMinor: exact(holdings.reduce((sum, holding) => sum + BigInt(holding.valueMinor ?? 0), 0n)), holdings }
   }).filter((group) => group.holdings.length > 0)
   const tagged = (tag: string) => groups.reduce((sum, group) => sum + group.holdings.filter((holding) => holding.tag === tag).length, 0)
   return { onDate: on ?? null, currency: home, groups, stale: tagged('no-current-price'), unvalued: tagged('not-valued'), asVisibleToYou: await scoped.hidesAny('account') }

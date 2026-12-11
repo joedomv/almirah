@@ -2,8 +2,8 @@ import type { Writer } from '../../../core/visibility/visibility.ts'
 import type { AccountKind, Tables } from '../schema/tables.ts'
 import type { FeedName } from './feeds.ts'
 import { weekdayBefore, weekdayOnOrBefore } from './days.ts'
-import { converted, type Rates } from '../spending.ts'
-import { minorOf, product, quotient } from './decimal.ts'
+import type { Rates } from '../spending.ts'
+import { quotient, roundedOnce, safeMinor } from './decimal.ts'
 
 // What Holdings and Accounts are worth on a day (HLD-13, HLD-16, HLD-18, HLD-29, HLD-30), worked out in code from what the
 // reader sees, in the Home currency at that day's own rate. Used for today's total as it is read, and by the job that stores
@@ -15,7 +15,10 @@ type Reader = Pick<Writer<Tables>, 'selectFrom'>
 export const DEBTS: readonly AccountKind[] = ['credit_card', 'loan', 'overdraft_loan']
 
 /** HLD-13, HLD-30: no current price; valued from its statement; not valued at all (left out of totals). */
-export type Tag = 'no-current-price' | 'from-statement' | 'not-valued'
+export type Tag = 'no-current-price' | 'from-statement' | 'not-valued' | 'too-large'
+
+/** HLD-16: a value no number holds exactly is never rounded to fit: the Holding says so, and is left out of totals. */
+const TOO_LARGE: HoldingValue = { valueMinor: null, valuedOn: null, tag: 'too-large' }
 
 export interface HoldingValue {
   /** In the Home currency; null when not valued. */
@@ -50,19 +53,33 @@ const grouped = <T, K>(rows: readonly T[], key: (row: T) => K) => {
   return groups
 }
 
+/** Home-currency units for one unit of a currency, kept as a ratio of two exact decimals, so no inverse is ever rounded. */
+type Ratio = { times: string; per: string }
+
 /**
- * TXN-30, HLD-16: Home-currency units for one unit of a currency on a day: that day's rate, or on a day without one (a weekend,
- * a holiday) the last one published before it; null with none. Rates are kept as INR for one unit of each currency.
+ * HLD-16: one unit of a currency in the Home currency on a day, as INR for it over INR for the Home currency: that day's rate,
+ * or on a day without one (a weekend, a holiday) the last one published before it; null with none.
  */
-export async function ratesOf(read: Reader, home: string, to: string): Promise<Rates> {
+async function ratiosOf(read: Reader, home: string, to: string) {
   const rates = await read.selectFrom('fx_rate').select(['currency', 'on_date as day', 'rate']).where('on_date', '<=', to).orderBy('on_date').execute()
   const byCurrency = grouped(rates, (rate) => rate.currency)
-  return (currency, day) => {
-    if (currency === home) return '1'
+  return (currency: string, day: string): Ratio | null => {
+    if (currency === home) return { times: '1', per: '1' }
     const inr = (of: string) => (of === 'INR' ? '1' : (latest(byCurrency.get(of) ?? [], day)?.rate ?? null))
-    const [from, into] = [inr(currency), inr(home)]
-    if (!from || !into) return null
-    return into === '1' ? from : quotient(from, into, 8)
+    const [times, per] = [inr(currency), inr(home)]
+    return times && per ? { times, per } : null
+  }
+}
+
+/**
+ * TXN-30: the same rates for spending, as one decimal: exact when the Home currency is INR; else the ratio to twelve places.
+ * shortcut: spending rounds twice for a Home currency other than INR; widen `Rates` to a ratio if one is ever used.
+ */
+export async function ratesOf(read: Reader, home: string, to: string): Promise<Rates> {
+  const ratio = await ratiosOf(read, home, to)
+  return (currency, day) => {
+    const r = ratio(currency, day)
+    return r && (r.per === '1' ? r.times : quotient(r.times, r.per, 12))
   }
 }
 
@@ -89,7 +106,7 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
   const snapshots = await read.selectFrom('balance_snapshot').select(['account_id', 'on_date as day', 'amount_minor', 'id']).where('account_id', 'in', ids).where('on_date', '<=', to).orderBy('on_date').orderBy('id').execute()
   const overdrafts = accounts.filter((account) => account.kind === 'overdraft_loan').map((account) => account.id)
   const moves = overdrafts.length ? await read.selectFrom('transaction').select(['account_id', 'on_date as day', 'amount_minor', 'direction']).where('account_id', 'in', overdrafts).where('on_date', '<=', to).orderBy('on_date').execute() : []
-  const rateOn = await ratesOf(read, home, to)
+  const rateOn = await ratiosOf(read, home, to)
 
   const setsOf = grouped(sets, (set) => set.account_id)
   const holdingsOf = grouped(holdings, (holding) => holding.set_id)
@@ -110,10 +127,14 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
     const rate = rateOn(holding.currency, day)
     if (price && rate) {
       const stale = holding.feed !== null && price.day < required(holding.feed, day)
-      return { valueMinor: minorOf(product(holding.units, price.price, rate)), valuedOn: price.day, tag: stale ? 'no-current-price' : null }
+      const value = safeMinor(roundedOnce([holding.units, price.price, rate.times, '100'], rate.per))
+      return value === null ? TOO_LARGE : { valueMinor: value, valuedOn: price.day, tag: stale ? 'no-current-price' : null }
     }
     // HLD-30: no price (no feed covers it, or none yet): the value its statement printed.
-    if (holding.value_minor !== null && rate) return { valueMinor: converted(holding.value_minor, rate), valuedOn: setDay, tag: 'from-statement' }
+    if (holding.value_minor !== null && rate) {
+      const value = safeMinor(roundedOnce([String(holding.value_minor), rate.times], rate.per))
+      return value === null ? TOO_LARGE : { valueMinor: value, valuedOn: setDay, tag: 'from-statement' }
+    }
     return { valueMinor: null, valuedOn: null, tag: 'not-valued' }
   }
 
@@ -134,13 +155,16 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
       const set = latest(setsOf.get(accountId) ?? [], day)
       if (set) {
         const value: DayValue = { valueMinor: 0, stale: 0, fromStatement: 0, unvalued: 0 }
+        let sum = 0n
         for (const holding of this.holdings(set.id, set.day, day).values()) {
           if (holding.valueMinor === null) value.unvalued++
-          else value.valueMinor += sign * holding.valueMinor
+          else sum += BigInt(sign * holding.valueMinor)
           if (holding.tag === 'no-current-price') value.stale++
           if (holding.tag === 'from-statement') value.fromStatement++
         }
-        return value
+        // Holdings each held exactly may still add up past what a number holds: then the Account is not valued.
+        const total = safeMinor(sum)
+        return total === null ? { valueMinor: 0, stale: value.stale, fromStatement: value.fromStatement, unvalued: value.unvalued + 1 } : { ...value, valueMinor: total }
       }
       const snapshot = latest(snapshotsOf.get(accountId) ?? [], day)
       if (!snapshot) return undefined
@@ -148,7 +172,8 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
       const amount = since.reduce((sum, move) => sum + (move.direction === 'debit' ? move.amount_minor : -move.amount_minor), snapshot.amount_minor)
       const rate = rateOn(account.currency, day)
       if (!rate) return { valueMinor: 0, stale: 0, fromStatement: 0, unvalued: 1 }
-      return { valueMinor: sign * converted(amount, rate), stale: 0, fromStatement: 0, unvalued: 0 }
+      const value = safeMinor(BigInt(sign) * roundedOnce([String(amount), rate.times], rate.per))
+      return value === null ? { valueMinor: 0, stale: 0, fromStatement: 0, unvalued: 1 } : { valueMinor: value, stale: 0, fromStatement: 0, unvalued: 0 }
     },
   }
 }

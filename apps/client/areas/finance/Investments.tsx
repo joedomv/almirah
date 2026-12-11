@@ -14,7 +14,7 @@ interface Holding {
   /** In the Home currency, at the day's price and rate; or as its statement states (`from-statement`); null when not valued. */
   valueMinor: number | null
   valuedOn: string | null
-  tag: 'no-current-price' | 'from-statement' | 'not-valued' | null
+  tag: 'no-current-price' | 'from-statement' | 'not-valued' | 'too-large' | null
   investedMinor: number | null
   currency: string
 }
@@ -31,6 +31,7 @@ const classNames: Record<string, string> = { equity: 'Shares', mutual_fund: 'Fun
 
 /** A Holding's value in words, its state said, never shown by colour alone (HLD-13, HLD-30, APP-23). */
 function valueOf(holding: Holding, currency: string) {
+  if (holding.tag === 'too-large') return 'Too large to value exactly: left out of the totals.'
   if (holding.valueMinor === null) return 'Not valued: left out of the totals.'
   const value = money(holding.valueMinor, currency)
   if (holding.tag === 'no-current-price') return `No current price: ${value} is its last known value, at the price of ${holding.valuedOn}, which is old.`

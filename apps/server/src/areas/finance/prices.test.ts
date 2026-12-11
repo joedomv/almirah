@@ -551,3 +551,22 @@ test('A Private Account\'s job-created daily value is visible only to its Owner 
   expect(await storedFor(s.asha, 'full')).toBeGreaterThan(5)
   expect(await storedFor(s.ravi, 'full')).toBe(0)
 })
+
+test('values are worked out exactly and rounded once: a USD Home currency converts INR by the rate itself, not a rounded inverse; a Holding whose value no exact number holds is tagged and left out (HLD-16, review finding 12)', async () => {
+  const s = await start()
+  await s.finance.updateTable('almirah').set({ home_currency: 'USD' }).execute()
+  // ₹1,00,00,000.50 at 3 INR to the dollar is exactly $3,333,333.50. Through the inverse rounded to eight places first,
+  // 0.33333333, it would be $3,333,333.47.
+  await s.account({ owner: s.asha, kind: 'savings', name: 'Made-up rupees', balance: ['2026-12-01', 1_00_00_000_50] })
+  s.market.rate('2026-12-01', '3')
+  await s.tick()
+  expect((await s.netWorth(s.signedIn)).totalMinor).toBe(333_333_350)
+
+  await s.finance.updateTable('almirah').set({ home_currency: 'INR' }).execute()
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '999999999.99')
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-12-01', [{ isin: 'INE9MU101018', label: 'MADE-UP HUGE LIMITED', units: '99999999.999', valueMinor: 1_00 }])
+  await s.later(1)
+  expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ name: 'MADE-UP INE9MU101018', valueMinor: null, tag: 'too-large' }])
+  expect(await s.netWorth(s.signedIn)).toMatchObject({ unvalued: 1 })
+})

@@ -48,3 +48,20 @@ export function minorOf(amount: string): number {
   const { digits, scale } = parts(amount)
   return Number(rounded(digits * 100n, scale))
 }
+
+/** The product of `times` divided by `per`, rounded once to a whole number, halves away from zero; exact for any size. */
+export function roundedOnce(times: string[], per: string): bigint {
+  const top = times.map(parts).reduce((a, b) => ({ digits: a.digits * b.digits, scale: a.scale + b.scale }), { digits: 1n, scale: 0 })
+  const bottom = parts(per)
+  if (bottom.digits === 0n) throw new Error('Division by zero.')
+  // (top / 10^ts) / (bottom / 10^bs) = top * 10^bs / (bottom * 10^ts)
+  const n = top.digits * 10n ** BigInt(bottom.scale)
+  const d = bottom.digits * 10n ** BigInt(top.scale)
+  const negative = n < 0n !== d < 0n
+  const [an, ad] = [n < 0n ? -n : n, d < 0n ? -d : d]
+  const magnitude = (2n * an + ad) / (2n * ad)
+  return negative ? -magnitude : magnitude
+}
+
+/** A whole number of minor units as a number, or null when no number holds it exactly (HLD-16). */
+export const safeMinor = (value: bigint): number | null => (value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null)

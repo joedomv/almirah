@@ -17,7 +17,7 @@ import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { overdraftOn, owedOn } from './overdraft.ts'
 import { isDebt } from './statements/statement.ts'
 import { holdingsOf } from './statements/holdings.ts'
-import { netWorthOf } from './prices/net-worth.ts'
+import { netWorthOf, TooLarge } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
 import { failingFeeds } from './prices/market.ts'
 import { dayOf } from './prices/feeds.ts'
@@ -748,7 +748,11 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const { on, persons } = c.req.valid('query')
-        return c.json(await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }, core.today(), await core.homeCurrency()), 200)
+        const held = await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }, core.today(), await core.homeCurrency()).catch((e: unknown) => {
+          if (e instanceof TooLarge) return e
+          throw e
+        })
+        return held instanceof TooLarge ? c.json({ error: held.message }, 422) : c.json(held, 200)
       },
     )
     // HLD-10, #56 review findings 1, 3, 7, 11: the Owner's decision on a statement's Review item: place it anyway, or read it again.
@@ -787,7 +791,11 @@ export function routes(core: Core) {
       }),
       async (c) => {
         const { persons, on, from } = c.req.valid('query')
-        return c.json(await netWorthOf(c.var.scoped, { persons: persons?.split(',').filter(Boolean), on, from }, core.today(), await core.homeCurrency()), 200)
+        const worth = await netWorthOf(c.var.scoped, { persons: persons?.split(',').filter(Boolean), on, from }, core.today(), await core.homeCurrency()).catch((e: unknown) => {
+          if (e instanceof TooLarge) return e
+          throw e
+        })
+        return worth instanceof TooLarge ? c.json({ error: worth.message }, 422) : c.json(worth, 200)
       },
     )
     // HLD-31: a market data feed that has failed on three days in a row, for every Full Member to see in Notifications.

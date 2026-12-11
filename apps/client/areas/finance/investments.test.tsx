@@ -67,6 +67,7 @@ test('a Holding at the day\'s price says its day; one without a current price sa
             { ...holding, valueMinor: 18_600_000, valuedOn: '2026-12-09', tag: null },
             { ...holding, id: 'h3', name: 'MADE-UP FOODS LIMITED', units: '10', valueMinor: 50_000, valuedOn: '2026-12-04', tag: 'no-current-price' },
             { ...holding, id: 'h4', name: 'MADE-UP UNVALUED LIMITED', units: '5', valueMinor: null, valuedOn: null, tag: 'not-valued', statementValueMinor: null },
+            { ...holding, id: 'h5', name: 'MADE-UP HUGE LIMITED', units: '5', valueMinor: null, valuedOn: null, tag: 'too-large' },
           ],
         },
       ],
@@ -80,6 +81,7 @@ test('a Holding at the day\'s price says its day; one without a current price sa
     'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,86,000.00, at the price of 2026-12-09.',
     'MADE-UP FOODS LIMITED: 10 units in EXAMPLE BROKING LIMITED demat. No current price: INR 500.00 is its last known value, at the price of 2026-12-04, which is old.',
     'MADE-UP UNVALUED LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Not valued: left out of the totals.',
+    'MADE-UP HUGE LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Too large to value exactly: left out of the totals.',
   ])
 })
 

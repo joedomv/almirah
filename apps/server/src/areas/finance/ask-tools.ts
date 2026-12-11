@@ -1,6 +1,6 @@
 import type { Asking, Core, Link, ToolRun } from '../../core/core.ts'
 import type { Tables } from './schema/tables.ts'
-import { netWorthOf } from './prices/net-worth.ts'
+import { netWorthOf, TooLarge } from './prices/net-worth.ts'
 import { ratesOf } from './prices/valuation.ts'
 import { groupings, groupOf, spentIn, totalled, type Grouping, type SpentRow } from './spending.ts'
 import { holdingsOf } from './statements/holdings.ts'
@@ -126,7 +126,11 @@ const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
   async run(input, run) {
     const asked = scopeAndDay(input, run)
     if (typeof asked === 'string') return { error: asked }
-    const worth = await netWorthOf(run.read, { persons: asked.persons, on: asked.on }, run.today, await core.homeCurrency())
+    const worth = await netWorthOf(run.read, { persons: asked.persons, on: asked.on }, run.today, await core.homeCurrency()).catch((e: unknown) => {
+      if (e instanceof TooLarge) return e
+      throw e
+    })
+    if (worth instanceof TooLarge) return { error: worth.message }
     const accounts = await run.read.selectFrom('account').select('id').where('proposed_for', 'is', null).where('in_totals', '=', 1).$if(asked.persons !== undefined, (q) => q.where('owner_id', 'in', asked.persons!.length ? asked.persons! : [''])).execute()
     const notes = staleNote(worth.stale, run)
     return {
@@ -140,7 +144,7 @@ const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
 })
 
 /** HLD-13, HLD-30: a tag in words. */
-const TAGS = { 'no-current-price': 'no current price', 'from-statement': 'valued from statement', 'not-valued': 'not valued' } as const
+const TAGS = { 'no-current-price': 'no current price', 'from-statement': 'valued from statement', 'not-valued': 'not valued', 'too-large': 'too large to value exactly' } as const
 
 const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
   name: 'holdings',
@@ -149,7 +153,11 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
   async run(input, run) {
     const asked = scopeAndDay(input, run)
     if (typeof asked === 'string') return { error: asked }
-    const held = await holdingsOf(run.read, { on: asked.on, persons: asked.persons }, run.today, await core.homeCurrency())
+    const held = await holdingsOf(run.read, { on: asked.on, persons: asked.persons }, run.today, await core.homeCurrency()).catch((e: unknown) => {
+      if (e instanceof TooLarge) return e
+      throw e
+    })
+    if (held instanceof TooLarge) return { error: held.message }
     const all = held.groups.flatMap((group) => group.holdings)
     let listed = 0
     const notes = staleNote(held.stale, run)

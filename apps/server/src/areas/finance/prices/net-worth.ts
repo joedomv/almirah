@@ -1,7 +1,18 @@
+import { SafeError } from '../../../core/core.ts'
 import type { Scoped } from '../../../core/visibility/visibility.ts'
 import type { Tables } from '../schema/tables.ts'
 import { addDays } from './days.ts'
+import { safeMinor } from './decimal.ts'
 import { valuer } from './valuation.ts'
+
+/** A total no number holds exactly (HLD-16): it is never rounded to fit. */
+export class TooLarge extends SafeError {}
+/** A sum of minor units as a number, refused (TooLarge) when no number holds it exactly. */
+export const exact = (sum: bigint) => {
+  const value = safeMinor(sum)
+  if (value === null) throw new TooLarge('Net worth is too large to show exactly.')
+  return value
+}
 
 /** How far back the trend goes when no `from` is given. */
 export const TREND_DAYS = 365
@@ -19,7 +30,7 @@ export async function netWorthOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
     counted.length && since <= until
       ? scoped
           .selectFrom('account_value')
-          .select((eb) => ['on_date', eb.fn.sum<number>('value_minor').as('value'), eb.fn.sum<number>('stale').as('stale'), eb.fn.sum<number>('from_statement').as('from_statement'), eb.fn.sum<number>('unvalued').as('unvalued')])
+          .select((eb) => ['on_date', eb.cast<string>(eb.fn.sum('value_minor'), 'text').as('value'), eb.fn.sum<number>('stale').as('stale'), eb.fn.sum<number>('from_statement').as('from_statement'), eb.fn.sum<number>('unvalued').as('unvalued')])
           .where('account_id', 'in', counted)
           .where('on_date', '>=', since)
           .where('on_date', '<=', until)
@@ -32,15 +43,20 @@ export async function netWorthOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hi
   let total = { totalMinor: 0, stale: 0, fromStatement: 0, unvalued: 0 }
   if (day >= today) {
     const value = await valuer(scoped, counted, today, today, home)
+    let sum = 0n
     for (const id of counted) {
       const account = value.account(id, today)
-      if (account) total = { totalMinor: total.totalMinor + account.valueMinor, stale: total.stale + account.stale, fromStatement: total.fromStatement + account.fromStatement, unvalued: total.unvalued + account.unvalued }
+      if (!account) continue
+      sum += BigInt(account.valueMinor)
+      total = { ...total, stale: total.stale + account.stale, fromStatement: total.fromStatement + account.fromStatement, unvalued: total.unvalued + account.unvalued }
     }
+    total.totalMinor = exact(sum)
   } else {
     const [row] = await stored(day, day)
-    if (row) total = { totalMinor: Number(row.value), stale: Number(row.stale), fromStatement: Number(row.from_statement), unvalued: Number(row.unvalued) }
+    if (row) total = { totalMinor: exact(BigInt(row.value)), stale: Number(row.stale), fromStatement: Number(row.from_statement), unvalued: Number(row.unvalued) }
   }
-  const trend = (await stored(from ?? addDays(today, -TREND_DAYS), addDays(today, -1))).map((row) => ({ day: row.on_date, valueMinor: Number(row.value) }))
+  // Summed by SQLite in 64-bit integers, read as text, so a sum past what a number holds is refused, not rounded.
+  const trend = (await stored(from ?? addDays(today, -TREND_DAYS), addDays(today, -1))).map((row) => ({ day: row.on_date, valueMinor: exact(BigInt(row.value)) }))
   return {
     onDate: day,
     currency: home,
