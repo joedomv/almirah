@@ -104,13 +104,22 @@ export const iciciOverdraft: StatementRule = {
           header = { from: columns.x, middle: (columns.x + end) / 2, to: end }
           continue
         }
-        if (!DATE.test(line.words[0]!.text)) continue
+        if (!DATE.test(line.words[0]!.text)) {
+          // An amount in the table on a line that is no row: a row that lost its date, never skipped (review finding 8).
+          if (header && line.words.some((word) => signedMinor(word.text) !== undefined)) return `Page ${n + 1}: a line of the table was not read as a row.`
+          continue
+        }
         const row = header && rowOf(line, header)
         if (!row) return UNREAD_ROW(n + 1)
         rows.push(row)
       }
     }
     const { limitMinor, surplusMinor, rateBp, interestMinor, interestSavedMinor } = summary
+    // The month's interest: on the statement's day, one charge and one collection of the printed amount, or none (review finding 8).
+    const month = rows.filter((row) => row.date === to && /Int\.Coll/i.test(row.description ?? ''))
+    const paired = month.length === 2 && month.some((row) => row.direction === 'debit') && month.some((row) => row.direction === 'credit') && month.every((row) => row.amountMinor === interestMinor)
+    if (interestMinor > 0 ? !paired : month.length > 0) return `Page ${valuesPage + 1}: the month's interest is not one charge and one collection of the printed amount.`
+
     // What is owed: the limit less the surplus. A debt grows with withdrawals, so the opening balance is worked back from it.
     const closingMinor = limitMinor - surplusMinor
     const openingMinor = rows.reduce((sum, row) => sum + (row.direction === 'debit' ? -row.amountMinor : row.amountMinor), closingMinor)

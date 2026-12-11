@@ -149,7 +149,7 @@ test('a Member sets an Overdraft loan\'s limit by hand beside what is owed, and 
 
 /** A made-up statement of the Overdraft loan ending 7702 as on `asOn` (`dd/mm/yyyy`), its limit ₹25,34,567.89. */
 const loan = (asOn: string, surplusMinor: number, rows: { date: string; remarks: string; minor: number; out: boolean }[]) =>
-  madeUpIciciOverdraft({ account: '000000007702', asOn, sanctionMinor: 3_123_456_78, limitMinor: 2_534_567_89, surplusMinor, rate: '8.50', interestMinor: 0, savedMinor: 0, rows: rows.map((row) => ({ ...row, valueDate: row.date })) })
+  madeUpIciciOverdraft({ account: '000000007702', asOn, sanctionMinor: 3_123_456_78, limitMinor: 2_534_567_89, surplusMinor, rate: '8.50', interestMinor: rows.find((row) => row.date === asOn.split('/').join('-') && row.remarks.includes('Int.Coll'))?.minor ?? 0, savedMinor: 0, rows: rows.map((row) => ({ ...row, valueDate: row.date })) })
 /** A made-up savings statement of the account ending 9914. */
 const savings = (from: string, to: string, opening: number, rows: Parameters<typeof madeUpHdfcStatement>[4]) => madeUpHdfcStatement('50100000009914', from, to, opening, rows, 10)
 const interest = (period: string) => `000000007702:Transfer Int.Coll:${period}`
