@@ -86,6 +86,8 @@ export function valuesUnder(lines: readonly Line[], titles: readonly string[]): 
 
 /** One row of a statement's table: its first line with an amount, and every line that belongs to it, top to bottom. */
 export interface Row {
+  /** Its page's header line, where the column titles sit on that page. */
+  header: Line
   anchor: Line
   lines: Line[]
   /** The amounts on its first line, each under the money column whose title is nearest. */
@@ -107,10 +109,10 @@ export interface Table {
   end?: RegExp
   /** Lines inside the table that belong to no row, such as an opening balance's. */
   skip?: RegExp
+  /** How far, in points, a line may sit from its row's first line and still belong to it (60 unless given). */
+  reach?: number
 }
 
-/** How far a line may sit from its row's first line and still belong to it. */
-const REACH = 60
 
 /** The rows of a statement's table, page after page: each page that repeats the header continues it. */
 export function rowsOf(pages: readonly Word[][], table: Table): Row[] {
@@ -134,13 +136,13 @@ export function rowsOf(pages: readonly Word[][], table: Table): Row[] {
         return [{ column: nearest.title, ...money, word }]
       })
     const anchors = body.filter((line) => line.words.some((word) => table.date.test(word.text)) && amountsOf(line).length > 0)
-    const found = anchors.map((anchor) => ({ anchor, lines: [] as Line[], amounts: amountsOf(anchor) }))
+    const found = anchors.map((anchor) => ({ header, anchor, lines: [] as Line[], amounts: amountsOf(anchor) }))
     for (const line of body) {
       const owner =
         table.align === 'middle'
           ? found.reduce<(typeof found)[number] | undefined>((a, b) => (!a || Math.abs(b.anchor.y - line.y) < Math.abs(a.anchor.y - line.y) ? b : a), undefined)
           : found.findLast((row) => row.anchor.y + (table.lead ?? 0) >= line.y - SAME_LINE)
-      if (owner && Math.abs(owner.anchor.y - line.y) <= REACH) owner.lines.push(line)
+      if (owner && Math.abs(owner.anchor.y - line.y) <= (table.reach ?? 60)) owner.lines.push(line)
     }
     rows.push(...found)
   }
