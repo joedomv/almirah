@@ -30,6 +30,7 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
     if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
+    if (request.method === 'GET' && path === '/api/sources/indmoney') return Response.json({ connection: null, pending: false, shares: 'Made-up words.', redirectUri: 'https://almirah.example.ts.net/api/sources/indmoney/callback' })
     if (request.method === 'GET' && path === '/api/sources/gmail/found') return Response.json({ found: found.filter((f) => builtIn.some((b) => b.address === f.address)) })
     // APP-26: the server's refusal until backups are chosen.
     const notYet = { error: 'No Source can be connected, and nothing uploaded, before backups are set up: a Full Member must choose a backup target in Manage → Backups, or choose "later" there.', needs: 'backups' }

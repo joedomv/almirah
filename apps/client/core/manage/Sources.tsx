@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { api, refusal, refusalOf } from '../api'
 import type { ReviewView } from '../review/Review'
+import { Indmoney } from './Indmoney'
 import { TiingoKey } from './ProviderKeys'
 import { Body, Button, Field, Problem, Screen, size, Toggle, useNewest, useSubmit } from '../ui'
 
@@ -63,7 +64,7 @@ const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
  * Each Tracked sender lists its subjects and what became of their mail; a Full Member reads or ignores a subject (CAP-21, CAP-24).
  * A Full Member turns discovery of new senders in their own Gmail off or on (CAP-28); it never runs for a Limited Member (CAP-33).
  */
-export function Sources({ personId, full, open = Linking.openURL, outcome }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string }) {
+export function Sources({ personId, full, open = Linking.openURL, outcome, indmoney }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string; indmoney?: string }) {
   const [gmail, setGmail] = useState<{ connections: Connection[]; pending: string | null; clientSet: boolean; redirectUri: string }>()
   const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
   const [discovery, setDiscovery] = useState<boolean>()
@@ -232,6 +233,9 @@ export function Sources({ personId, full, open = Linking.openURL, outcome }: { p
         </>
       )}
 
+      {/* HLD-23: each Member's own INDmoney, a Limited Member's too (HH-30). */}
+      <Indmoney open={open} outcome={indmoney} />
+
       {full && (
         <>
       <Text accessibilityRole="header" aria-level={2} style={heading}>
@@ -377,8 +381,22 @@ SenderReview.answersOnly = true
 
 /**
  * The Sources Area's Review items: a likely sender to Track (answered only), or an email from a Tracked sender whose sender
- * Gmail could not confirm (ADR 0013, review finding 8), said in words and dismissed.
+ * Gmail could not confirm (ADR 0013, review finding 8), said in words and dismissed; and INDmoney's two about the
+ * connection itself (HLD-27).
  */
-export const SourcesReview: ReviewView = (props) =>
-  props.item.kind === 'sources.unverified' ? <Body>Almirah could not confirm who sent this email, so nothing was read from it. If it is genuine, check that the sender signs its mail, or enter what it says by hand.</Body> : <SenderReview {...props} />
+export const SourcesReview: ReviewView = (props) => {
+  if (props.item.kind === 'sources.unverified') return <Body>Almirah could not confirm who sent this email, so nothing was read from it. If it is genuine, check that the sender signs its mail, or enter what it says by hand.</Body>
+  // HLD-27: INDmoney refused the Member's token; the checks wait until they connect again.
+  if (props.item.kind === 'sources.indmoney-reconnect')
+    return (
+      <View style={{ gap: 8 }}>
+        <Body>INDmoney no longer accepts your connection, so your holdings are not being checked.</Body>
+        <Link href="/manage/sources" accessibilityLabel="Reconnect INDmoney">
+          <Body>Reconnect INDmoney</Body>
+        </Link>
+      </View>
+    )
+  if (props.item.kind === 'sources.indmoney-unreadable') return <Body>INDmoney's answer could not be read, so your holdings were not checked. The Almirah tries again tomorrow.</Body>
+  return <SenderReview {...props} />
+}
 SourcesReview.answersOnly = ['sources.new-sender']

@@ -50,7 +50,8 @@ export function Status({ load }: { load: () => Promise<StatusAnswer> }) {
         {status.connections.map((c) => (
           <Body key={c.id}>{`Gmail, ${c.name} (${c.address}): ${CONNECTION[c.status]}`}</Body>
         ))}
-        <Body>No INDmoney connection.</Body>
+        {/* The Member's own only: no other Member's INDmoney, or whether they connected it, is ever shown (HLD-23). */}
+        <Body>{status.indmoney ? `Your INDmoney: ${CONNECTION[status.indmoney.status]}` : 'Your INDmoney: not connected.'}</Body>
 
         <Body>Recent failed jobs</Body>
         {status.failedJobs.length === 0 && <Body>No job has failed recently.</Body>}

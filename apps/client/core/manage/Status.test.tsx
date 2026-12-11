@@ -19,6 +19,7 @@ const quiet: StatusAnswer = {
   jobsRunning: true,
   targets: [],
   connections: [],
+  indmoney: null,
   failedJobs: [],
   latestPrices: null,
   demo: null,
@@ -47,7 +48,7 @@ test('Status lists free disk space, each target, each connection, recent failed 
   drive.getByText('Failing for over a day')
   drive.getByText('No snapshot yet')
   screen.getByText('Gmail, Asha Example (asha@example.test): needs connecting again')
-  screen.getByText('No INDmoney connection.')
+  screen.getByText('Your INDmoney: not connected.')
   screen.getByText('Recent failed jobs')
   screen.getByText('Fetching mail from Gmail failed. It failed on each of its 5 tries.')
   screen.getByText('No prices yet.')
@@ -111,4 +112,10 @@ test('Status says when the Almirah is a demo (review finding 1)', async () => {
   render(<Status load={vi.fn().mockResolvedValue({ ...quiet, demo: 'Demo data: made-up family' } satisfies StatusAnswer)} />)
   await settled()
   expect(screen.getByText('Demo data: made-up family. Its people and money are made up; for real data, start a fresh Almirah.')).toBeTruthy()
+})
+
+test("Status shows the Member's own INDmoney connection in words, and nobody else's (OPS-35, HLD-23)", async () => {
+  render(<Status load={vi.fn().mockResolvedValue({ ...quiet, indmoney: { id: 'i1', status: 'rejected', checkedAt: null } } satisfies StatusAnswer)} />)
+  await settled()
+  screen.getByText('Your INDmoney: needs connecting again')
 })
