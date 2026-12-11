@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { GONE } from '../../core/ask/ask.ts'
+import { GONE, QUESTION_BUDGET } from '../../core/ask/ask.ts'
 import { fakeAsker, jsonInit, startSynthetic, type AskTurn } from '../../test-support.ts'
 import { anomalous, periodOf } from './ask-explain.ts'
 import type { FinanceTables } from './schema/tables.ts'
@@ -301,4 +301,38 @@ test("a Bill's name goes to the model only when it cannot name a person: a perso
   expect(sent).not.toContain('NEIGHBOUR')
   expect(sent).toContain('Bill to Payee A')
   expect(body.steps[0]!.result).toMatchObject({ bills: [{ name: 'A Bill on Made-up IDFC savings' }, { name: 'Bill to MADE-UP HELPER' }] })
+})
+
+describe('what one question may read and send is bounded (review finding 8)', () => {
+  test('a period longer than a year is an error the model can correct', async () => {
+    const decade = { scope: 'almirah', from: '2016-01-01', to: '2026-12-31' }
+    const error = { error: 'from and to may be at most 366 days apart; ask about a shorter period.' }
+    expect((await called('list_transactions', decade)).result).toEqual(error)
+    expect((await called('spending_summary', { ...decade, by: 'category' })).result).toEqual(error)
+    expect((await called('bills', decade)).result).toEqual(error)
+  })
+
+  test('the rows of all its tool calls share one budget; past it a tool lists none and says how many it left out', async () => {
+    const year = { scope: 'almirah', from: '2026-01-01', to: '2026-12-31', limit: 50 }
+    const calls = [...Array.from({ length: QUESTION_BUDGET.rows / 50 }, () => ({ name: 'list_transactions', input: year })), { name: 'bills', input: { scope: 'almirah' } }]
+    const asker = fakeAsker(({ step }): AskTurn => (step === 1 ? { calls } : { text: 'Made-up answer.' }))
+    const s = await startSynthetic(asker)
+    const body: Answer = await (await s.app.request('/api/ask', s.as.asha!(jsonInit('POST', { question: 'A made-up question?' })))).json()
+    expect(body.steps.slice(0, -1).map((step) => (step.result.rows as unknown[]).length)).toEqual([50, 50, 50, 50])
+    expect(body.steps.at(-1)!.result).toMatchObject({ cyclesNotListed: 'and 11 more' })
+  })
+
+  test('so do their bytes: a result past what is left is an error, and none of it is sent', async () => {
+    const asker = fakeAsker(({ step }): AskTurn => (step === 1 ? { calls: [{ name: 'list_transactions', input: { scope: 'almirah', from: '2026-01-01', to: '2026-12-31', limit: 50 } }] } : { text: 'Made-up answer.' }))
+    const s = await startSynthetic(asker)
+    const bytes = QUESTION_BUDGET.bytes
+    QUESTION_BUDGET.bytes = 2_000
+    try {
+      const body: Answer = await (await s.app.request('/api/ask', s.as.asha!(jsonInit('POST', { question: 'A made-up question?' })))).json()
+      expect(body.steps[0]!.result).toEqual({ error: 'This question has read as much as one question may. Ask a narrower question.' })
+      expect(asker.requests[1]).not.toContain('MADE-UP GROCER')
+    } finally {
+      QUESTION_BUDGET.bytes = bytes
+    }
+  })
 })

@@ -1,5 +1,5 @@
 import type { Core } from '../../core/core.ts'
-import { accountPath, isDay, MAX_ROWS, payeeOf, scopeInput, staleNote, transactionTitle, unknownInputs, type FinanceTool } from './ask-common.ts'
+import { accountPath, isDay, MAX_ROWS, payeeOf, scopeInput, staleNote, tooLong, transactionTitle, unknownInputs, type FinanceTool } from './ask-common.ts'
 import { categoryName } from './catalogue.ts'
 import { billsOf } from './bill-routes.ts'
 import type { CycleStatus } from './bills.ts'
@@ -30,7 +30,8 @@ export const accountsTool = (core: Core): FinanceTool => ({
     const home = await core.homeCurrency()
     const value = await valuer(run.read, rows.map((row) => row.id), run.today, run.today, home)
     let stale = 0
-    const listed = rows.slice(0, MAX_ROWS).map((row) => {
+    const shown = rows.slice(0, run.rows(Math.min(rows.length, MAX_ROWS)))
+    const listed = shown.map((row) => {
       const worth = value.account(row.id, run.today)
       stale += worth?.stale ?? 0
       // Not valued: nothing dated tells its value, or nothing in it could be valued (no price, no rate).
@@ -45,8 +46,8 @@ export const accountsTool = (core: Core): FinanceTool => ({
     })
     const notes = staleNote(stale, run)
     return {
-      result: { on: run.date(run.today), accounts: listed, ...(rows.length > MAX_ROWS && { notListed: `and ${run.count(rows.length - MAX_ROWS)} more` }), ...(notes.length && { note: notes[0] }) },
-      links: rows.slice(0, MAX_ROWS).map((row) => ({ table: 'account', id: row.id, title: row.name, path: accountPath(row.id) })),
+      result: { on: run.date(run.today), accounts: listed, ...(rows.length > shown.length && { notListed: `and ${run.count(rows.length - shown.length)} more` }), ...(notes.length && { note: notes[0] }) },
+      links: shown.map((row) => ({ table: 'account', id: row.id, title: row.name, path: accountPath(row.id) })),
       used: { account: rows.map((row) => row.id) },
       asVisibleToYou: await run.read.hidesAny('account', persons && { owner_id: persons }),
       notes,
@@ -89,6 +90,8 @@ export const listTransactions: FinanceTool = {
     if (unknown) return { error: unknown }
     if (!isDay(from) || !isDay(to)) return { error: 'from and to must be days, written YYYY-MM-DD.' }
     if (from > to) return { error: 'from must not be after to.' }
+    const long = tooLong(from, to)
+    if (long) return { error: long }
     const wanted = direction === 'debit' || direction === 'credit' ? direction : undefined
     if (direction !== undefined && wanted === undefined) return { error: 'direction must be debit or credit.' }
     for (const [key, value] of Object.entries({ category, payee, account })) if (value !== undefined && (typeof value !== 'string' || !value.trim())) return { error: `${key} must be a name.` }
@@ -136,7 +139,7 @@ export const listTransactions: FinanceTool = {
       .map((row) => ({ row, names: named(row) }))
       .filter(({ names }) => (category === undefined || names.category === category || names.group === category) && (payee === undefined || names.payee === payee) && (account === undefined || names.account === account))
       .sort((a, b) => (order === 'largest' ? b.row.amount_minor - a.row.amount_minor : 0) || b.row.on_date.localeCompare(a.row.on_date) || a.row.id.localeCompare(b.row.id))
-    const listed = matching.slice(0, limit)
+    const listed = matching.slice(0, run.rows(Math.min(limit, matching.length)))
     return {
       result: {
         from: run.date(from),
@@ -152,7 +155,7 @@ export const listTransactions: FinanceTool = {
           ...(row.spender_id && { spender: run.person(row.spender_id) }),
           ...(row.transfer_id && { transfer: true }),
         })),
-        ...(matching.length > limit && { notListed: `and ${run.count(matching.length - limit)} more` }),
+        ...(matching.length > listed.length && { notListed: `and ${run.count(matching.length - listed.length)} more` }),
       },
       links: listed.map(({ row }) => ({ table: 'transaction', id: row.id, title: transactionTitle(row), path: accountPath(row.account_id, row.id) })),
       // Every Transaction that matched, and its Account: what "matched" counts.
@@ -184,6 +187,8 @@ export const billsTool: FinanceTool = {
     if (unknown) return { error: unknown }
     if (!isDay(from) || !isDay(to)) return { error: 'from and to must be days, written YYYY-MM-DD.' }
     if (from > to) return { error: 'from must not be after to.' }
+    const long = tooLong(from, to)
+    if (long) return { error: long }
     if (status !== undefined && !CYCLE_STATUSES.some((known) => known === status)) return { error: `status must be one of: ${CYCLE_STATUSES.join(', ')}.` }
     const persons = run.persons(scope)
     if (typeof persons === 'string') return { error: persons }
@@ -207,12 +212,13 @@ export const billsTool: FinanceTool = {
       return payee ? `Bill to ${run.payee(payee.id)}` : `A Bill on ${run.label(accounts.get(bill.accountId) ?? '')}`
     }
     const named = bills.map((bill) => ({ bill, name: sentName(bill) })).sort((a, b) => a.name.localeCompare(b.name) || a.bill.id.localeCompare(b.bill.id))
-    const listed = named.slice(0, MAX_ROWS)
+    const listed = named.slice(0, MAX_ROWS).map((one) => ({ ...one, cycles: one.bill.cycles.slice(0, run.rows(one.bill.cycles.length)) }))
+    const cyclesLeft = named.reduce((n, one) => n + one.bill.cycles.length, 0) - listed.reduce((n, one) => n + one.cycles.length, 0)
     return {
       result: {
         from: run.date(from),
         to: run.date(to),
-        bills: listed.map(({ bill, name }) => {
+        bills: listed.map(({ bill, name, cycles }) => {
           const payee = bill.payeeId ? payees.get(bill.payeeId) : undefined
           return {
             name,
@@ -223,10 +229,11 @@ export const billsTool: FinanceTool = {
             every: bill.every === 'days' ? `every ${run.count(bill.everyDays ?? 0)} days` : bill.every,
             expected: run.amount(bill.expectedMinor, bill.currency),
             ...(bill.fixed && { fixed: true }),
-            cycles: bill.cycles.map((cycle) => ({ dueOn: run.date(cycle.dueOn), expected: run.amount(cycle.expectedMinor, bill.currency), status: cycle.status })),
+            cycles: cycles.map((cycle) => ({ dueOn: run.date(cycle.dueOn), expected: run.amount(cycle.expectedMinor, bill.currency), status: cycle.status })),
           }
         }),
         ...(bills.length > MAX_ROWS && { notListed: `and ${run.count(bills.length - MAX_ROWS)} more` }),
+        ...(cyclesLeft > 0 && { cyclesNotListed: `and ${run.count(cyclesLeft)} more` }),
       },
       links: listed.map(({ bill }) => ({ table: 'bill', id: bill.id, title: bill.name, path: '/bills' })),
       used: { bill: bills.map((bill) => bill.id), cycle: bills.flatMap((bill) => bill.cycles.map((cycle) => cycle.id)), account: [...accounts.keys()] },

@@ -60,6 +60,11 @@ export interface ToolRun<DB> {
   person(id: string): string
   /** The stand-in of a Payee that is or may be a person ("Payee A"). */
   payee(id: string): string
+  /**
+   * How many of `wanted` rows a result may list: every tool call of one question shares QUESTION_BUDGET's rows (review finding
+   * 8). A tool lists that many, and says how many it left out with `count`.
+   */
+  rows(wanted: number): number
 }
 
 /** A tool's answer: `result` is sent to the model as it is, built with `ToolRun`'s helpers. `asVisibleToYou` is the server's alone. */
@@ -118,6 +123,9 @@ const HISTORY_TURNS = 10
 const HISTORY_CHARACTERS = 20_000
 /** Review finding 9: how many questions a Member may ask in a day. The spend cap is #62's (ASK-24). */
 export const DAILY_QUESTIONS = 100
+/** Review finding 8: what all the tool results of one question may hold together, in rows listed and in bytes sent. */
+export const QUESTION_BUDGET = { rows: 200, bytes: 100_000 }
+const OVER_BUDGET = 'This question has read as much as one question may. Ask a narrower question.'
 const MAX_QUESTION = 2000
 /** Checking whether a Viewer sees records, this many at a time. */
 const CHUNK = 500
@@ -262,6 +270,8 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
     const personsIn = () => persons.map((person) => ins.of('person', person.id, 'Person'))
     const hidden = (text: string) => masked(ins.hide(text, persons))
     const figures = createFigures()
+    let rowsLeft = QUESTION_BUDGET.rows
+    let bytesLeft = QUESTION_BUDGET.bytes
     const labels: string[] = []
     const run: ToolRun<any> = {
       read,
@@ -278,6 +288,11 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
       },
       person: (id) => (persons.some((person) => person.id === id) ? ins.of('person', id, 'Person') : 'Someone else'),
       payee: (id) => ins.of('payee', id, 'Payee'),
+      rows(wanted) {
+        const granted = Math.max(0, Math.min(wanted, rowsLeft))
+        rowsLeft -= granted
+        return granted
+      },
       persons(scope) {
         // The shape first, for everyone (review finding 12); then a Limited Member's is themselves (ASK-7).
         const named = scope === 'almirah' ? undefined : Array.isArray(scope) && scope.length > 0 && scope.every((item) => typeof item === 'string') ? scope : null
@@ -345,8 +360,12 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
         for (const [i, call] of reply.toolCalls.entries()) {
           const tool = registry.tools.find((known) => known.name === call.name)
           const input = call.input
-          const answered: ToolResult =
+          const built: ToolResult =
             i >= CALLS_PER_STEP ? { error: `At most ${CALLS_PER_STEP} tool calls a step.` } : !tool ? { error: `No tool is called ${call.name}.` } : typeof input !== 'object' || input === null || Array.isArray(input) ? { error: 'The input must be a JSON object.' } : await tool.run({ ...input }, run)
+          // Review finding 8: a result past the bytes the question has left is not sent, nor kept.
+          const size = 'error' in built ? 0 : JSON.stringify(built.result).length
+          const answered: ToolResult = size > bytesLeft ? { error: OVER_BUDGET } : built
+          bytesLeft -= 'error' in answered ? 0 : size
           // ASK-10: whether anything was left out is the server's to say; the model is never told (review finding 4).
           // As JSON, which is all a result is: what is sent is what was built, with nothing that does not survive JSON.
           const value: JSONValue = JSON.parse(JSON.stringify('error' in answered ? { error: answered.error } : answered.result))

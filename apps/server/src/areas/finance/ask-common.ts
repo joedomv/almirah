@@ -52,3 +52,8 @@ export function scopeAndDay(input: Record<string, unknown>, run: ToolRun<Tables>
   if (typeof persons === 'string') return persons
   return { persons, on: typeof on === 'string' ? on : run.today }
 }
+
+/** The longest period a tool reads at once, so no question makes one read years of records (review finding 8). */
+export const MAX_SPAN_DAYS = 366
+/** The error for a period longer than MAX_SPAN_DAYS, or undefined. */
+export const tooLong = (from: string, to: string) => ((Date.parse(to) - Date.parse(from)) / 86_400_000 > MAX_SPAN_DAYS ? `from and to may be at most ${MAX_SPAN_DAYS} days apart; ask about a shorter period.` : undefined)

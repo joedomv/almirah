@@ -6,7 +6,7 @@ import { groupings, groupOf, spentIn, totalled, type Grouping, type SpentRow } f
 import { holdingsOf } from './statements/holdings.ts'
 import { accountsTool, billsTool, listTransactions } from './ask-records.ts'
 import { explainCardCycle, spendingAnomalies } from './ask-explain.ts'
-import { accountPath, MAX_GROUPS, MAX_ROWS, payeeOf, scopeAndDay, staleNote, transactionTitle, valueInputs, isDay } from './ask-common.ts'
+import { accountPath, MAX_GROUPS, MAX_ROWS, payeeOf, scopeAndDay, staleNote, tooLong, transactionTitle, valueInputs, isDay } from './ask-common.ts'
 
 // Finance's Ask tools (ASK-5). Every sum is worked out here, in code; every figure and name goes out through `run`, which
 // writes it as it may be sent and as the answer may use it (ASK-11, ASK-16).
@@ -33,6 +33,8 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
     if (Object.keys(extra).length > 0) return { error: `Unknown inputs: ${Object.keys(extra).join(', ')}.` }
     if (!isDay(from) || !isDay(to)) return { error: 'from and to must be days, written YYYY-MM-DD.' }
     if (from > to) return { error: 'from must not be after to.' }
+    const long = tooLong(from, to)
+    if (long) return { error: long }
     const grouping = groupings.find((known) => known === by)
     if (!grouping) return { error: `by must be one of: ${groupings.join(', ')}.` }
     if (rows !== undefined && typeof rows !== 'boolean') return { error: 'rows must be true or false.' }
@@ -53,7 +55,8 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
       home,
       await ratesOf(run.read, home, to),
     )
-    const listed = rows ? spent.slice(0, MAX_ROWS) : []
+    const groups = total.groups.slice(0, run.rows(Math.min(total.groups.length, MAX_GROUPS)))
+    const listed = rows ? spent.slice(0, run.rows(Math.min(spent.length, MAX_ROWS))) : []
     const accounts = new Map(spent.map((row) => [row.account_id, row.account_name]))
     const links: Link[] = [
       ...[...accounts].map(([id, name]) => ({ table: 'account', id, title: name, path: accountPath(id) })),
@@ -65,12 +68,12 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
         to: run.date(to),
         total: run.amount(total.totalMinor, total.currency),
         transactions: run.count(spent.length),
-        groups: total.groups.slice(0, MAX_GROUPS).map((group) => ({ name: group.name, amount: run.amount(group.amountMinor, total.currency) })),
-        ...(total.groups.length > MAX_GROUPS && { notListed: `and ${run.count(total.groups.length - MAX_GROUPS)} more` }),
+        groups: groups.map((group) => ({ name: group.name, amount: run.amount(group.amountMinor, total.currency) })),
+        ...(total.groups.length > groups.length && { notListed: `and ${run.count(total.groups.length - groups.length)} more` }),
         ...(total.unconverted.length > 0 && { notConverted: total.unconverted.map((item) => run.amount(item.amountMinor, item.currency)) }),
         ...(rows && {
           rows: listed.map((row) => ({ date: run.date(row.on_date), amount: run.amount(row.amount_minor, row.currency), account: run.label(row.account_name), payee: payeeOf(row, run), category: label(row, 'category').name, spender: label(row, 'spender').name })),
-          ...(spent.length > MAX_ROWS && { rowsNotListed: `and ${run.count(spent.length - MAX_ROWS)} more` }),
+          ...(spent.length > listed.length && { rowsNotListed: `and ${run.count(spent.length - listed.length)} more` }),
         }),
       },
       links,
@@ -128,6 +131,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
     })
     if (held instanceof TooLarge) return { error: held.message }
     const all = held.groups.flatMap((group) => group.holdings)
+    const allowed = run.rows(Math.min(all.length, MAX_ROWS))
     let listed = 0
     const notes = staleNote(held.stale, run)
     return {
@@ -138,10 +142,10 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
           assetClass: group.assetClass,
           value: run.amount(group.valueMinor, held.currency),
           holdings: group.holdings
-            .filter(() => listed++ < MAX_ROWS)
+            .filter(() => listed++ < allowed)
             .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }), return: NOT_KNOWN })),
         })),
-        ...(all.length > MAX_ROWS && { notListed: `and ${run.count(all.length - MAX_ROWS)} more` }),
+        ...(all.length > allowed && { notListed: `and ${run.count(all.length - allowed)} more` }),
         ...(notes.length && { note: notes[0] }),
       },
       links: [],
