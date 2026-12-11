@@ -415,6 +415,7 @@ export async function suggestOwn(write: Writer<Tables>) {
  * CAT-29: an Overdraft loan's interest Bill expects what is owed times the yearly rate divided by twelve, or the last charge
  * when no rate is known; so do its open Cycles, but those a Member settled. Worked out again whenever what is owed changes.
  * TXN-38: the rate kept on the Account, from its newest statement or a Member's limit, comes first; the Bill's own after it.
+ * Nothing is owed, so no interest, while more is parked than owed (#49 review finding 10).
  */
 export async function estimated(write: Writer<Tables>, accountId: string) {
   const stated = await write.selectFrom('account_limit').select('rate_bp').where('account_id', '=', accountId).where('rate_bp', 'is not', null).orderBy('on_date', 'desc').orderBy('id', 'desc').executeTakeFirst()
@@ -422,7 +423,7 @@ export async function estimated(write: Writer<Tables>, accountId: string) {
   for (const { id, rate_bp } of bills) {
     const bill = { id, rate_bp: stated?.rate_bp ?? rate_bp }
     const last = bill.rate_bp === null ? await write.selectFrom('transaction').select('amount_minor').where('account_id', '=', accountId).where('direction', '=', 'debit').where('id', 'not in', write.selectFrom('transfer').select('debit_id')).orderBy('on_date', 'desc').orderBy('id', 'desc').executeTakeFirst() : undefined
-    const expected = bill.rate_bp === null ? last?.amount_minor : Math.round(((await owedOn(write, accountId)) * bill.rate_bp) / 120_000)
+    const expected = bill.rate_bp === null ? last?.amount_minor : Math.round((Math.max(0, await owedOn(write, accountId)) * bill.rate_bp) / 120_000)
     if (expected === undefined || expected < 0) continue
     await write.update('bill', bill.id, { expected_minor: expected })
     for (const cycle of await write.selectFrom('cycle').select('id').where('bill_id', '=', bill.id).where('status', '=', 'open').where('set_by', '=', 'code').execute()) {

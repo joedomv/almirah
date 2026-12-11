@@ -630,3 +630,16 @@ test('the Bills answer lists when the phone should remind: 9 in the morning, the
   // 9:00 in Asia/Kolkata is 3:30 UTC.
   expect(reminders.map((r) => r.at)).toEqual(['2026-12-17T03:30:00.000Z', '2026-12-21T03:30:00.000Z'])
 })
+
+test('an Overdraft loan with more parked in it than is owed expects no interest, not the last estimate (CAT-29, #49 review finding 10)', async () => {
+  const s = await startWithAlerts()
+  const overdraft = await identified(s, 'overdraft_loan', '7702', { balanceMinor: 100_000_000 })
+  await daily(s)
+  const interest = (await suggestions(s)).find((b) => b.kind === 'interest')!
+  expect((await confirm(s, interest.id, { dueOn: '2026-12-31', rateBp: 900 })).status).toBe(200)
+  const expected = async () => (await bills(s)).find((b) => b.id === interest.id)!.cycles[0]!.expectedMinor
+  expect(await expected()).toBe(750_000)
+  // ₹12,345.67 more parked than owed.
+  expect((await s.app.request(`/api/finance/accounts/${overdraft}/snapshots`, s.signedIn(json('POST', { onDate: '2026-12-06', amountMinor: -1_234_567 })))).status).toBe(201)
+  expect(await expected()).toBe(0)
+})
