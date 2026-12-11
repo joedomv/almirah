@@ -40,6 +40,11 @@ export interface Jobs {
   /** Starts the loop, ticking every `intervalMs`. */
   start(intervalMs?: number): void
   stop(): void
+  /**
+   * The server is stopping: claims nothing more, and waits for the job in hand until `deadline`. One still running then
+   * is put back as it was, its try not counted, to run again at the next start.
+   */
+  shutdown(deadline: Promise<void>): Promise<void>
   /** True while the loop is started and has made progress in the last ten minutes: what `/healthz` reports (OPS-34). */
   alive(): boolean
 }
@@ -72,6 +77,11 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
   }
   let timer: ReturnType<typeof setInterval> | undefined
   let busy = false
+  // Set once the server is stopping: nothing more is claimed.
+  let stopping = false
+  let ticking: Promise<void> = Promise.resolve()
+  // The job this runner is running, so a shutdown can put it back.
+  let inHand: { id: string; attempts: number } | undefined
   // When the runner last got through its own queries: what `alive` measures.
   let progress = monotonic()
 
@@ -108,6 +118,7 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
   /** The next due job this runner can run, claimed for it alone; undefined when there is none. */
   const claimNext = async () => {
     for (;;) {
+      if (stopping) return undefined
       const job = await db
         .selectFrom('job')
         .selectAll()
@@ -130,6 +141,7 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
   }
 
   const run = async (job: NonNullable<Awaited<ReturnType<typeof claimNext>>>) => {
+    inHand = job
     try {
       // claimNext picks only jobs that have a handler.
       await handlers.get(job.name)!(JSON.parse(job.payload))
@@ -143,12 +155,18 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
       const retry = job.attempts < TRIES ? { status: 'pending' as const, run_at: now() + MINUTE * 2 ** (job.attempts - 1) } : { status: 'failed' as const }
       await db.updateTable('job').set({ ...retry, error, lease_until: null }).where('id', '=', job.id).execute()
       if (retry.status === 'failed') await gaveUp(job.name, job.payload)
+    } finally {
+      inHand = undefined
     }
   }
 
-  const tick = async () => {
-    if (busy) return
+  const tick = () => {
+    if (busy) return Promise.resolve()
     busy = true
+    ticking = ticked()
+    return ticking
+  }
+  const ticked = async () => {
     try {
       await recoverExpired()
       await schedulesDue()
@@ -204,6 +222,14 @@ export function createJobs({ db, now, monotonic = () => performance.now(), log }
     stop() {
       clearInterval(timer)
       timer = undefined
+    },
+    async shutdown(deadline) {
+      stopping = true
+      clearInterval(timer)
+      timer = undefined
+      await Promise.race([ticking.catch(() => undefined), deadline])
+      const job = inHand
+      if (job) await db.updateTable('job').set({ status: 'pending', attempts: job.attempts - 1, lease_until: null, run_at: now() }).where('id', '=', job.id).where('status', '=', 'running').execute()
     },
     alive: () => timer !== undefined && monotonic() - progress < STUCK_AFTER,
   }

@@ -19,6 +19,8 @@ services:
     image: ghcr.io/joedomv/almirah:latest
     build: .
     restart: unless-stopped
+    # On stop the server finishes the work in hand for up to 25 s, then closes the database (STOP_WAIT_MS).
+    stop_grace_period: 30s
     depends_on:
       keys:
         condition: service_completed_successfully

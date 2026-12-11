@@ -36,16 +36,19 @@ test('the server does not start while a restore holds its data folder (review fi
   expect(run.stderr).toContain('A restore is running on this data folder')
 }, 40_000)
 
-test('a server sent SIGTERM, as `docker stop` sends, exits at once and gives its lock up, so the next start or a restore need not wait (OPS-27)', async () => {
+test('a server sent SIGTERM, as `docker stop` sends, finishes, closes its database and gives its lock up, so the next start or a restore need not wait (OPS-27)', async () => {
   const dataDir = folder()
   const server = spawn(process.execPath, [join(import.meta.dirname, '../../main.ts')], { env: { PATH: process.env.PATH, DATA_DIR: dataDir, KEYS_DIR: join(folder(), 'keys'), PORT: '0' } })
   let out = ''
   server.stdout.on('data', (chunk: Buffer) => void (out += String(chunk)))
   await vi.waitFor(() => expect(out).toContain('is listening'), { timeout: 30_000, interval: 100 })
   expect(existsSync(join(dataDir, 'almirah.lock'))).toBe(true)
+  // Twice, as an impatient operator might: one shutdown, not two.
+  server.kill('SIGTERM')
   server.kill('SIGTERM')
   const code = await new Promise((resolve) => server.once('exit', resolve))
   expect(code).toBe(0)
+  expect(out.match(/Stopping:/g)).toHaveLength(1)
   expect(existsSync(join(dataDir, 'almirah.lock'))).toBe(false)
   const next = holdDataLock(dataDir, 'restore')
   next.release()

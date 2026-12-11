@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../db/open.ts'
 import { SafeError } from '../safe-error.ts'
 import { createJobs } from './jobs.ts'
@@ -272,4 +272,32 @@ test('gaveUp runs once, when a job fails for good, with its payload (OPS-32, #55
     clock.now += 20 * MINUTE
   }
   expect(gaveUp).toEqual([{ personId: 'made-up-asha' }])
+})
+
+test('a shutdown claims nothing more and waits for the job in hand, which finishes (#64 review finding 6)', async () => {
+  const { db, jobs } = await start()
+  let finish: (() => void) | undefined
+  const done: string[] = []
+  jobs.define('slow', (payload: { n: number }) => new Promise<void>((resolve) => (finish = () => resolve(void done.push(`slow ${payload.n}`)))))
+  await jobs.enqueue('slow', { n: 1 })
+  await jobs.enqueue('slow', { n: 2 })
+  const ticking = jobs.tick()
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  const stopped = jobs.shutdown(new Promise(() => {}))
+  finish!()
+  await stopped
+  await ticking
+  expect(done).toEqual(['slow 1'])
+  // The second was never claimed: it waits, with no try counted, for the next start.
+  expect(await db.selectFrom('job').select(['status', 'attempts']).execute()).toEqual([{ status: 'pending', attempts: 0 }])
+})
+
+test('a job still running at the shutdown deadline is put back with its try not counted (#64 review finding 6)', async () => {
+  const { db, jobs } = await start()
+  jobs.define('stuck', () => new Promise(() => {}))
+  await jobs.enqueue('stuck', {})
+  jobs.tick().catch(() => {})
+  await vi.waitFor(async () => expect((await db.selectFrom('job').select('status').executeTakeFirstOrThrow()).status).toBe('running'))
+  await jobs.shutdown(Promise.resolve())
+  expect(await db.selectFrom('job').select(['status', 'attempts', 'lease_until']).execute()).toEqual([{ status: 'pending', attempts: 0, lease_until: null }])
 })
