@@ -1,4 +1,4 @@
-import type { Core, DocumentTables } from '../../../core/core.ts'
+import type { Core, DocumentTables, TextItem } from '../../../core/core.ts'
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import type { IdentifierType, Tables } from '../schema/tables.ts'
@@ -36,7 +36,7 @@ export const readStatements = (core: Core) => async (scoped: Scoped<Tables & Doc
     .execute()
   for (const capture of waiting) {
     const file = await core.document(scoped, capture.document_id!)
-    const reading = file?.state === 'open' && file.pages ? readCas(file.pages) : undefined
+    const reading = file?.state === 'open' && file.pages ? safely(file.pages) : undefined
     await scoped.transaction(async (write) => {
       const still = await write.selectFrom('capture').select('status').where('id', '=', capture.id).executeTakeFirst()
       if (still?.status !== 'new') return
@@ -48,6 +48,15 @@ export const readStatements = (core: Core) => async (scoped: Scoped<Tables & Doc
       await write.insert('review_item', { id: newId(), capture_id: capture.id, person_id: scoped.viewer.personId, kind: STATEMENT_UNREAD })
       await write.update('capture', capture.id, { status: 'review' })
     })
+  }
+}
+
+/** A statement is untrusted: should a reader fail on one in a way it did not foresee, that one goes to Review, and the job goes on. */
+function safely(pages: TextItem[][]) {
+  try {
+    return readCas(pages)
+  } catch {
+    return undefined
   }
 }
 

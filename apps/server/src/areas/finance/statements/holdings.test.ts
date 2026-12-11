@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
-import { madeUpPdf, startSignedIn, type Cipher } from '../../../test-support.ts'
+import { inflatingPdf, madeUpPdf, startSignedIn, type Cipher } from '../../../test-support.ts'
 import { cdslCasPages } from './cdsl-cas.fixture.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
@@ -129,3 +129,14 @@ test.each<Cipher>(['RC4', 'AES-128', 'AES-256'])('a CAS locked with %s is read o
   await s.read()
   expect((await s.holdings(s.signedIn)).groups[0]!.holdings[0]!.onDate).toBe('2026-11-30')
 })
+
+test('a hostile PDF fails cleanly into Review: one too large to open, and one dressed as a CAS that is not one (HLD-10, CAP-30)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, inflatingPdf(600))
+  const forged = [[...cdslCasPages[0]!, ...Array.from({ length: 2_000 }, (_, i) => ({ x: 20, y: 800 - (i % 700), text: i % 2 ? 'DP Name :' : 'Grand Total 1.00 2.00' }))]]
+  await s.upload(s.signedIn, await madeUpPdf(forged))
+  await s.read()
+  expect((await s.review(s.signedIn)).items.map((item) => item.kind).sort()).toEqual(['document.unreadable', 'finance.statement-unread'])
+  expect((await s.holdings(s.signedIn)).groups).toEqual([])
+  expect((await s.app.request('/api/finance/holdings', s.signedIn())).status).toBe(200)
+}, 60_000)
