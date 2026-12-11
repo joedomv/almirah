@@ -355,3 +355,39 @@ test('spending in a foreign currency is counted in the Home currency at its own 
   const spending: { totalMinor: number; unconverted: unknown[] } = await (await s.app.request('/api/finance/spending?month=2026-12', s.signedIn())).json()
   expect(spending).toMatchObject({ totalMinor: 880_00, unconverted: [] })
 })
+
+test('when RBI does not answer, the rate is FBIL\'s; when FBIL does not either, the ECB\'s (HLD-15)', async () => {
+  const s = await start()
+  await s.account({ owner: s.asha, kind: 'savings', currency: 'USD', name: 'Made-up USD savings', balance: ['2026-12-01', 100_00] })
+  s.market.rate('2026-12-08', '88.0000', 'rbi')
+  s.market.rate('2026-12-08', '87.0000', 'fbil')
+  s.market.rate('2026-12-08', '86.0000', 'ecb')
+  s.market.down('rbi')
+  await s.tick()
+  expect((await s.netWorth(s.signedIn)).totalMinor).toBe(8_700_00)
+  const sources = async () => (await s.finance.selectFrom('fx_rate').select(['on_date', 'source']).orderBy('on_date').execute()).map((rate) => `${rate.on_date} ${rate.source}`)
+  expect(await sources()).toEqual(['2026-12-08 fbil'])
+
+  s.market.down('fbil')
+  s.market.rate('2026-12-10', '85.5000', 'ecb')
+  await s.later(1)
+  expect(await sources()).toEqual(['2026-12-08 fbil', '2026-12-10 ecb'])
+  expect((await s.netWorth(s.signedIn)).totalMinor).toBe(8_550_00)
+})
+
+test('an Overdraft loan counts what is owed as debt: its Balance snapshot, plus what was drawn less what was paid in since; a snapshot added for a past day changes the stored days from it on (HLD-18, HLD-32)', async () => {
+  const s = await start()
+  const loan = await s.account({ owner: s.asha, kind: 'overdraft_loan', name: 'Made-up overdraft loan', balance: ['2026-12-01', 50_000_00] })
+  const moved = (day: string, direction: 'debit' | 'credit', minor: number) =>
+    s.finance.insertInto('transaction').values({ id: newId(), account_id: loan, on_date: day, amount_minor: minor, currency: 'INR', direction, description: 'MADE-UP', status: 'confirmed' }).execute()
+  await moved('2026-12-03', 'debit', 5_000_00)
+  await moved('2026-12-05', 'credit', 20_000_00)
+  await s.tick()
+  expect((await s.netWorth(s.signedIn)).totalMinor).toBe(-35_000_00)
+  expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')).toMatchObject({ '2026-12-02': -50_000_00, '2026-12-03': -55_000_00, '2026-12-05': -35_000_00, '2026-12-09': -35_000_00 })
+
+  // The lender's statement for 4 December says 60,000 was owed that day.
+  await s.snapshot(loan, '2026-12-04', 60_000_00)
+  await s.hour()
+  expect(byDay(await s.netWorth(s.signedIn), '2026-12-10')).toMatchObject({ '2026-12-03': -55_000_00, '2026-12-04': -60_000_00, '2026-12-05': -40_000_00, '2026-12-09': -40_000_00 })
+})
