@@ -353,7 +353,7 @@ test('a statement email is set aside by rule even when a model had said to read 
   const model = fakeModel({ verdict: 'read', extraction: {} })
   const s = await start({ model })
   const subject = 'ICICI Bank Statement from October 01, 2026 to October 31, 2026 for XXXXXXXX4321'
-  await (s.db as any).insertInto('subject_verdict').values({ id: 'made-up-verdict', sender: 'estatement@icici.bank.in', subject: normalised(subject, []), verdict: 'read', decided_by: 'model' }).execute()
+  await s.db.insertInto('subject_verdict').values({ id: 'made-up-verdict', sender: 'estatement@icici.bank.in', subject: normalised(subject, []), verdict: 'read', decided_by: 'model' }).execute()
   s.google.deliver('asha@example.test', { from: 'estatement@icici.bank.in', subject, text: 'Dear Customer, your account statement is attached. Made-up covering note.', date: s.clock.now - 60_000 })
   s.clock.now += 5 * 60_000
   for (let i = 0; i < 5; i++) await s.jobs.tick()
@@ -361,7 +361,7 @@ test('a statement email is set aside by rule even when a model had said to read 
   expect(model.prompts).toEqual([])
   expect(await s.db.selectFrom('capture').select('status').where('kind', '=', 'unmatched').execute()).toEqual([{ status: 'ignored' }])
   // Had a Member said "read", it would be read: the rule never overrides them.
-  await (s.db as any).updateTable('subject_verdict').set({ verdict: 'read', decided_by: 'member' }).where('id', '=', 'made-up-verdict').execute()
+  await s.db.updateTable('subject_verdict').set({ verdict: 'read', decided_by: 'member' }).where('id', '=', 'made-up-verdict').execute()
   s.google.deliver('asha@example.test', { from: 'estatement@icici.bank.in', subject, text: 'Dear Customer, another made-up covering note.', date: s.clock.now - 60_000 })
   s.clock.now += 5 * 60_000
   for (let i = 0; i < 5; i++) await s.jobs.tick()

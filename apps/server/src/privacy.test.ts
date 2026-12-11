@@ -217,8 +217,9 @@ async function world(privateIds?: Record<string, string>) {
   }
   // On both servers, an Almirah Account everyone sees (TXN-25, review finding 1).
   const shared = newId()
-  await (s.db as Kysely<any>).insertInto('account').values({ id: shared, name: 'Made-up shared savings', kind: 'savings', institution: 'HDFC Bank', currency: 'INR', owner_id: null, private: 0, in_totals: 1, proposed_for: null }).execute()
-  await (s.db as Kysely<any>).insertInto('account_identifier').values({ id: newId(), account_id: shared, type: 'account', value: '9922', holder_id: null }).execute()
+  const finances: Kysely<any> = s.db // Finance's tables are not in the core's type
+  await finances.insertInto('account').values({ id: shared, name: 'Made-up shared savings', kind: 'savings', institution: 'HDFC Bank', currency: 'INR', owner_id: null, private: 0, in_totals: 1, proposed_for: null }).execute()
+  await finances.insertInto('account_identifier').values({ id: newId(), account_id: shared, type: 'account', value: '9922', holder_id: null }).execute()
   // On the second only: three Private statements of Asha's, read as her (TXN-25, TXN-27): one no rule reads, which raises an
   // item for her alone; one for an account no one has, which proposes an Account held for her, with its confirmed rows; and
   // one for the shared Account, which is held for her and writes nothing anyone else could see.
