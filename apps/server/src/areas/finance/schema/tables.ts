@@ -89,10 +89,15 @@ export interface FinanceTables {
   /** HLD-1: a stock, an ETF, a mutual fund scheme or a bond, by its ISIN (or ticker and exchange). Not family data. */
   instrument: { id: string; isin: string | null; ticker: string | null; exchange: string | null; name: string; asset_class: AssetClass; currency: string }
   /**
-   * HLD-2: the units of one Instrument in one Account on one date, exactly as the statement prints them; a folio's number;
-   * the value the statement states (HLD-30), and for a folio what it says was invested.
+   * HLD-4: one statement's Holdings in one Account on one day, with the value it states; the Balance snapshot it wrote, the
+   * Document it came from, the depository's statement id and the file's hash (#56 review findings 3, 7, 9).
    */
-  holding: { id: string; account_id: string; instrument_id: string; on_date: string; units: string; folio: string | null; value_minor: number | null; invested_minor: number | null }
+  holding_set: { id: string; account_id: string; on_date: string; value_minor: number; snapshot_id: string | null; document_id: string | null; statement_key: string | null; content_hash: string }
+  /**
+   * HLD-2: the units of one Instrument in a set, exactly as the statement prints them, and the statement's own label for it;
+   * a folio's number; the value the statement states (HLD-30), and for a folio what it says was invested.
+   */
+  holding: { id: string; set_id: string; instrument_id: string; label: string; units: string; folio: string | null; value_minor: number | null; invested_minor: number | null }
   /** CAT-16: an expected recurring payment, about one Account: the one it is paid from, or the card or loan it pays (CAT-20, CAT-29). */
   bill: {
     id: string
@@ -149,7 +154,7 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   balance_snapshot: {
     inherits: 'account',
     via: 'account_id',
-    example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'statement' },
+    example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
   // A Payee, and an alias, is seen through the Transactions the Viewer sees that it names (spec, Data). A Private Account's
@@ -191,7 +196,8 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   // it: an Instrument is shown only through the Holdings a Viewer sees.
   instrument: { owner: null, everyMember: true, example: { isin: 'INE9MU101018', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR' } },
   // Seen exactly as the Account it is in (spec, Data).
-  holding: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', units: '150.000', value_minor: 18_517_500 } },
+  holding_set: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 18_517_500, content_hash: 'made-up content hash' } },
+  holding: { inherits: 'holding_set', via: 'set_id', example: { label: 'MADE-UP INDUSTRIES LIMITED', units: '150.000', value_minor: 18_517_500 } },
   // Due the day after the privacy suite's clock, so it shows as due wherever the Bill is seen.
   cycle: { inherits: 'bill', via: 'bill_id', example: { due_on: '2026-03-05', scheduled_on: '2026-03-05', expected_minor: 49_900, status: 'open' } },
 }

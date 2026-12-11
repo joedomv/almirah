@@ -301,18 +301,35 @@ const m0030: Migration = {
       currency text not null,
       check (isin is not null or (ticker is not null and exchange is not null))
     )`.execute(db)
-    // HLD-2: units exactly as the statement prints them; the value it states (HLD-30), and for a folio what it says was invested.
-    await sql`create table holding (
+    // HLD-4: one statement's Holdings in one Account on one day, and where they came from (#56 review findings 3, 7, 9): the
+    // Document, the depository's statement id, and the file's hash, so the same statement is never read twice; and the
+    // Balance snapshot it wrote, the only one it ever replaces.
+    await sql`create table holding_set (
       id text not null primary key,
       account_id text not null references account (id),
-      instrument_id text not null references instrument (id),
       on_date text not null,
+      value_minor integer not null,
+      snapshot_id text references balance_snapshot (id),
+      document_id text references document (id) on delete set null,
+      statement_key text,
+      content_hash text not null
+    )`.execute(db)
+    await sql`create index holding_set_account_idx on holding_set (account_id, on_date)`.execute(db)
+    await sql`create index holding_set_statement_idx on holding_set (statement_key)`.execute(db)
+    await sql`create index holding_set_hash_idx on holding_set (content_hash)`.execute(db)
+    // HLD-2: units exactly as the statement prints them, and its own label for the Instrument (#56 review finding 2); the value
+    // it states (HLD-30), and for a folio what it says was invested.
+    await sql`create table holding (
+      id text not null primary key,
+      set_id text not null references holding_set (id),
+      instrument_id text not null references instrument (id),
+      label text not null,
       units text not null,
       folio text,
       value_minor integer,
       invested_minor integer
     )`.execute(db)
-    await sql`create index holding_account_idx on holding (account_id, on_date)`.execute(db)
+    await sql`create index holding_set_idx on holding (set_id)`.execute(db)
   },
 }
 

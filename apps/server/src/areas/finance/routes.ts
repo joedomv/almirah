@@ -13,6 +13,7 @@ import { proposal, settle } from './proposed.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { holdingsOf } from './statements/holdings.ts'
+import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
 import { groupings, spendingOf, type Grouping } from './spending.ts'
 import { linkByMember, unlink, type Linker } from './transfers.ts'
@@ -596,6 +597,21 @@ export function routes(core: Core) {
       async (c) => {
         const { on, persons } = c.req.valid('query')
         return c.json(await holdingsOf(c.var.scoped, { on, persons: persons?.split(',').filter(Boolean) }), 200)
+      },
+    )
+    // HLD-10, #56 review findings 1, 3, 7, 11: the Owner's decision on a statement's Review item: place it anyway, or read it again.
+    .post(
+      '/statements/review/:id',
+      validator('json', (body: unknown, c) => {
+        const sent = typeof body === 'object' && body !== null ? { ...body } : {}
+        const choice = 'choice' in sent ? sent.choice : undefined
+        return choice === 'place' || choice === 'retry' ? { choice } : c.json({ error: 'Say place or retry, as { choice }.' }, 400)
+      }),
+      async (c) => {
+        const outcome = await decided(core, c.var.scoped, c.req.param('id'), c.req.valid('json').choice)
+        if (outcome === undefined) return c.json({ error: 'There is no statement of yours waiting with that id.' }, 404)
+        if (outcome === 'refused') return c.json({ error: 'That is not how this item is answered.' }, 400)
+        return c.json({ outcome }, 200)
       },
     )
     // HLD-19: what the Viewer's Accounts are worth, one total per currency.

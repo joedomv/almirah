@@ -40,11 +40,11 @@ export interface CasReader {
 }
 
 // A function, as `cdsl-cas.ts` imports this module's helpers.
-const readers = (): CasReader[] => [cdslCas]
+export const casReaders = (): CasReader[] => [cdslCas]
 
 /** The first reader that knows the statement reads it (HLD-8); undefined when it is no CAS a reader knows. */
 export function readCas(pages: TextItem[][]): Reading | undefined {
-  return readers().find((reader) => reader.recognises(pages))?.read(pages)
+  return casReaders().find((reader) => reader.recognises(pages))?.read(pages)
 }
 
 /** Whether an ISIN's last digit checks out (ISO 6166): a misread or cut ISIN fails it. */

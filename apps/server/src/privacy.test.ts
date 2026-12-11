@@ -11,7 +11,7 @@ import { shifted } from './areas/finance/parsers/alert.ts'
 import { addressOf } from './core/sources/capturing.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
+import { cdslCasPages, createFakeGoogle, fakeAsker, jsonInit, madeUpPdf, startSignedIn, startWithAlerts } from './test-support.ts'
 
 // The privacy suite (HH-25, acceptance 5). It finds every table and every endpoint by itself, and FAILS when it meets
 // one it has not been told how to test. A later ticket therefore cannot add a table or a route that it silently skips:
@@ -58,7 +58,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[] }; billed: string | undefined }
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -82,6 +82,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'GET /api/finance/review/:id/questions': { path: (here: Here) => `/api/finance/review/${here.asked}/questions`, body: undefined },
   'POST /api/finance/review/:id': { path: (here: Here) => `/api/finance/review/${here.reviews[0]}`, body: (here: Here) => ({ accountId: here.named ?? 'made-up-account' }) },
   'DELETE /api/review/:id': { path: (here: Here) => `/api/review/${here.reviews[1]}`, body: {} },
+  // A CAS of Asha's that does not add up, on both servers: read again, it is still unread, and nothing shared changes (HLD-10).
+  'POST /api/finance/statements/review/:id': { path: (here: Here) => `/api/finance/statements/review/${here.unread ?? 'made-up-item'}`, body: { choice: 'retry' } },
   'PATCH /api/finance/transactions/:id': { body: { notes: 'Made-up note' } },
   // The Transaction of Asha's proposal, which her first alert, arriving twice, made from two Captures (TXN-15).
   'POST /api/finance/transactions/:id/unmerge': { path: (here: Here) => `/api/finance/transactions/${here.merged?.transaction}/unmerge`, body: (here: Here) => ({ captureId: here.merged?.capture ?? 'made-up-capture' }) },
@@ -153,6 +155,8 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
 // Made once, so both servers get the same bytes: each new one is encrypted with fresh random keys.
 const uploadedPdf = await madeUpPdf('Made-up uploaded statement')
 const lockedPdf = await madeUpPdf('Made-up locked statement', { password: 'made-up-pass', cipher: 'AES-256' })
+const casPdf = await madeUpPdf(cdslCasPages)
+const unreadableCasPdf = await madeUpPdf(cdslCasPages.map((page) => page.map((item) => (item.text === '54,660.00' ? { ...item, text: '54,600.00' } : item))))
 
 /** A form that uploads one file (CAP-29). */
 const upload = (bytes: Uint8Array, name: string) => {
@@ -213,6 +217,21 @@ async function world(privateIds?: Record<string, string>) {
   for (const from of ['statements@samplecard.example', ...(privateIds ? ['alerts@samplewallet.example'] : [])]) {
     google.deliver('asha@example.test', { from, subject: 'Your statement for February-2026 is ready', text: 'Made-up body', date: Date.parse('2026-03-04T09:59:00Z') })
   }
+  // Asha's shared demat Account, on both servers. On the second her Private CAS for it arrives: read by the first tick, it
+  // waits for her decision and puts nothing on the Account, so Ravi sees the same on both (ADR 0003, #56 review finding 1).
+  const shared: Kysely<any> = s.db // Finance's tables are not in the core's type
+  const ashaId = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
+  const demat = newId()
+  await shared.insertInto('account').values({ id: demat, name: 'Made-up shared demat', kind: 'investment', institution: 'EXAMPLE BROKING LIMITED', currency: 'INR', owner_id: ashaId, private: 0, in_totals: 1 }).execute()
+  await shared.insertInto('account_identifier').values({ id: newId(), account_id: demat, type: 'demat', value: '1200000000000002' }).execute()
+  const unreadable = upload(unreadableCasPdf, 'made-up-unreadable-cas.pdf')
+  unreadable.set('private', 'true')
+  await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: unreadable }))
+  if (privateIds) {
+    const form = upload(casPdf, 'made-up-cas.pdf')
+    form.set('private', 'true')
+    await s.app.request('/api/documents', s.signedIn({ method: 'POST', body: form }))
+  }
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   // Alive for /healthz, and never ticking on its own: the suite's answers must not depend on timing.
   s.jobs.start(24 * 60 * 60_000)
@@ -221,7 +240,6 @@ async function world(privateIds?: Record<string, string>) {
   // Suspected duplicates (TXN-12), each reviewed as ADR 0003 says. A made-up Capture of Asha's, routed as the fetch job
   // routes one: first one with a reference, then one with none, which its Transaction cannot be told apart from.
   const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
-  const ashaId = (await s.db.selectFrom('member').select('personId').where('email', '=', 'asha@example.test').executeTakeFirstOrThrow()).personId
   const asAsha = s.visibility.scoped<any>({ personId: ashaId, role: 'full', guardianOf: [] })
   const routed = async (account: string, reference: string | null, amountMinor = 31_400, description = alert.fields.description, date = alert.fields.date) => {
     const id = newId()
@@ -397,7 +415,9 @@ async function world(privateIds?: Record<string, string>) {
   const seen = (await db.selectFrom('subject_seen').select('verdict_id').where('person_id', '=', asha.personId).executeTakeFirst())?.verdict_id
   const suggested = items.find((item) => item.kind === 'sources.new-sender' && item.person_id === asha.personId)?.id
   const asked = items.find((item) => item.kind === 'finance.payee-question' && item.person_id === asha.personId)?.id
-  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked }, apart, clinic, bills, neighbour }
+  const statement = items.find((item) => item.kind === 'finance.statement-private' && item.person_id === asha.personId)?.id
+  const unread = items.find((item) => item.kind === 'finance.statement-unread' && item.person_id === asha.personId)?.id
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread }, apart, clinic, bills, neighbour }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -668,6 +688,9 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   // The example Holding is in each example Account's statement set: Asha has both, Ravi only the open one (HLD-2, HLD-4).
   const holdings = (answer: { raw: string }): number => JSON.parse(answer.raw).groups.flatMap((group: { holdings: unknown[] }) => group.holdings).length
   expect([holdings(ashas['GET /api/finance/holdings']!), holdings(ravis.with['GET /api/finance/holdings']!), holdings(ravis.without['GET /api/finance/holdings']!)]).toEqual([2, 1, 1])
+  // Her Private CAS for her shared demat Account waited for her, and put nothing on it, until her decision came last (#56 review finding 1).
+  expect(withPrivate.here.statement).toEqual(expect.any(String))
+  expect(without.here.statement).toBeUndefined()
 })
 
 test("a Private payment's Payee, alias and rule reach nobody else, by any route, list, search or count, though the shared side has a Payee of the same name; the two never merge (CAT-1, open question 3)", async () => {

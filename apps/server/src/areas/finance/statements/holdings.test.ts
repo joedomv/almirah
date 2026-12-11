@@ -1,3 +1,5 @@
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
 import { inflatingPdf, madeUpPdf, startSignedIn, type Cipher } from '../../../test-support.ts'
@@ -23,7 +25,7 @@ async function start() {
     form.set('file', new File([new Uint8Array(pdf)], 'cas.pdf', { type: 'application/pdf' }))
     form.set('private', String(isPrivate))
     const res = await s.app.request('/api/documents', as({ method: 'POST', body: form }))
-    expect(res.status).toBe(201)
+    expect([200, 201]).toContain(res.status)
   }
   /** The statements job's next run, five minutes on. */
   const read = async () => {
@@ -32,8 +34,12 @@ async function start() {
   }
   const holdings = async (as: As, query = ''): Promise<Holdings> => (await s.app.request(`/api/finance/holdings${query}`, as())).json()
   const accounts = async (as: As): Promise<{ accounts: { id: string; name: string; kind: string; institution: string | null; balanceMinor: number | null; private: boolean }[] }> => (await s.app.request('/api/finance/accounts', as())).json()
-  const review = async (as: As): Promise<{ items: { kind: string }[] }> => (await s.app.request('/api/review', as())).json()
-  return { ...s, asRavi, upload, read, holdings, accounts, review }
+  const review = async (as: As): Promise<{ items: { id: string; kind: string }[] }> => (await s.app.request('/api/review', as())).json()
+  /** A Member's decision on a statement's Review item: `place` it anyway, or `retry` reading it. */
+  const decide = (as: As, id: string, choice: 'place' | 'retry') => s.app.request(`/api/finance/statements/review/${id}`, as({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ choice }) }))
+  /** Each Document Capture's status, oldest first. */
+  const captures = async () => (await s.db.selectFrom('capture').select('status').where('kind', '=', 'document').orderBy('id').execute()).map((capture) => capture.status)
+  return { ...s, asRavi, upload, read, holdings, accounts, review, decide, captures }
 }
 
 const october = [
@@ -99,20 +105,27 @@ test("what a Private CAS gives is its Owner's alone: Private Accounts, seen by n
   expect(await s.holdings(s.asRavi)).toEqual({ onDate: null, groups: [], asVisibleToYou: true })
 })
 
-test('a statement no reader can read is kept as a Document and raises a Review item for its Owner, and makes no Holdings (HLD-10)', async () => {
+test('a statement a reader knows but cannot read is kept as a Document and raises a Review item for its Owner, who can have it read again; a PDF no reader knows is left as it was, for a reader added later (HLD-10, #56 review findings 10, 11)', async () => {
   const s = await start()
   // A CAS whose holdings do not add up, and a PDF that is no statement any reader knows.
   await s.upload(s.signedIn, await madeUpPdf(changed(/^54,660\.00$/, '54,600.00')))
   await s.upload(s.signedIn, await madeUpPdf('Made-up letter about nothing'))
   await s.read()
-  expect((await s.review(s.signedIn)).items).toEqual([{ id: expect.any(String), kind: 'finance.statement-unread' }, { id: expect.any(String), kind: 'finance.statement-unread' }])
+  const [item] = (await s.review(s.signedIn)).items
+  expect((await s.review(s.signedIn)).items).toEqual([{ id: expect.any(String), kind: 'finance.statement-unread' }])
+  expect(await s.captures()).toEqual(['review', 'new'])
   expect((await s.review(s.asRavi)).items).toEqual([])
   expect((await s.holdings(s.signedIn)).groups).toEqual([])
   const documents: { documents: unknown[] } = await (await s.app.request('/api/documents', s.signedIn())).json()
   expect(documents.documents).toHaveLength(2)
   // Read once: the next run leaves them be.
   await s.read()
-  expect((await s.review(s.signedIn)).items).toHaveLength(2)
+  expect((await s.review(s.signedIn)).items).toHaveLength(1)
+  // Its Owner asks for it to be read again; it is still unread, so it is asked about again. Nobody else may.
+  expect((await s.decide(s.asRavi, item!.id, 'retry')).status).toBe(404)
+  const retried = await s.decide(s.signedIn, item!.id, 'retry')
+  expect(await retried.json()).toEqual({ outcome: 'review' })
+  expect((await s.review(s.signedIn)).items).toEqual([{ id: expect.not.stringMatching(item!.id), kind: 'finance.statement-unread' }])
 })
 
 test.each<Cipher>(['RC4', 'AES-128', 'AES-256'])('a CAS locked with %s is read once its Owner gives the password, which is kept for the next (acceptance 3)', async (cipher) => {
@@ -140,3 +153,107 @@ test('a hostile PDF fails cleanly into Review: one too large to open, and one dr
   expect((await s.holdings(s.signedIn)).groups).toEqual([])
   expect((await s.app.request('/api/finance/holdings', s.signedIn())).status).toBe(200)
 }, 60_000)
+
+/** The CAS with its holder's name or its CAS ID changed, or its mutual funds taken out. */
+const named = (holder: string) => changed(/ASHA EXAMPLE/, holder)
+const reissued = changed(/AB00000001/, 'AB00000002')
+const noFunds = cdslCasPages.slice(0, 5).map((page) => page.map((item) => (item.text === '4,77,558.63' ? { ...item, text: '4,01,169.50' } : item)))
+const novemberNoFunds = noFunds.map((page) => page.map((item) => ({ ...item, text: item.text.replace(/31-10-2026/g, '30-11-2026').replace('to 31-Oct-2026', 'to 30-Nov-2026').replace('01-Oct-2026', '01-Nov-2026') })))
+const onDates = (holdings: Holdings) => holdings.groups.flatMap((group) => group.holdings.map((holding) => holding.onDate))
+
+test('a Private CAS for an Account others see is not placed: its Owner is asked, and may place it there anyway (#56 review finding 1; ADR 0003)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  await s.read()
+  // A month later the CAS arrives Private, as a Gmail attachment would: its Accounts are shared ones.
+  await s.upload(s.signedIn, await madeUpPdf(november), true)
+  await s.read()
+  expect(onDates(await s.holdings(s.asRavi))).toEqual(Array(6).fill('2026-10-31'))
+  expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
+  const items = (await s.review(s.signedIn)).items
+  expect(items).toEqual([{ id: expect.any(String), kind: 'finance.statement-private' }])
+  expect((await s.review(s.asRavi)).items).toEqual([])
+  // Asha places it on the shared Accounts: her decision, so Ravi sees November now.
+  expect((await s.decide(s.asRavi, items[0]!.id, 'place')).status).toBe(404)
+  expect(await (await s.decide(s.signedIn, items[0]!.id, 'place')).json()).toEqual({ outcome: 'merged' })
+  expect(onDates(await s.holdings(s.asRavi))).toEqual(Array(6).fill('2026-11-30'))
+  expect((await s.review(s.signedIn)).items).toEqual([])
+})
+
+test('a CAS uploaded by hand that names someone else is not read until its uploader says it is theirs (#56 review finding 3)', async () => {
+  const s = await start()
+  await s.upload(s.asRavi, await madeUpPdf(cdslCasPages))
+  await s.read()
+  expect((await s.holdings(s.asRavi)).groups).toEqual([])
+  const [item] = (await s.review(s.asRavi)).items
+  expect(item).toEqual({ id: expect.any(String), kind: 'finance.statement-holder' })
+  expect(await (await s.decide(s.asRavi, item!.id, 'place')).json()).toEqual({ outcome: 'merged' })
+  expect(onDates(await s.holdings(s.asRavi))).toEqual(Array(6).fill('2026-10-31'))
+})
+
+test('a statement already read is not read again, by anyone, from the same file or another copy of it (#56 review finding 3)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  await s.read()
+  // The same file from Ravi, whose Accounts are not hers; and the same statement locked, from Asha.
+  await s.upload(s.asRavi, await madeUpPdf(named('RAVI EXAMPLE')))
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages, { password: 'made-up-pass', cipher: 'AES-128' }))
+  await s.app.request('/api/documents/passwords', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'made-up-pass' }) }))
+  await s.read()
+  expect(await s.captures()).toEqual(['merged', 'ignored', 'ignored'])
+  expect((await s.holdings(s.asRavi)).groups.flatMap((group) => group.holdings)).toHaveLength(6)
+  expect((await s.accounts(s.signedIn)).accounts.filter((account) => account.kind === 'investment')).toHaveLength(2)
+  expect((await s.review(s.asRavi)).items).toEqual([])
+})
+
+test('another statement for a day already read is not put over it unasked; placed, it replaces that day\'s set and leaves every other Balance snapshot (#56 review findings 7, 9)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  await s.read()
+  const demat = (await s.accounts(s.signedIn)).accounts.find((account) => account.name === 'EXAMPLE BROKING LIMITED demat')!
+  // A bank statement's Balance snapshot on that day, and one a day later, as another reader would write them.
+  await s.db.insertInto('balance_snapshot').values([{ id: 'made-up-snapshot-1', account_id: demat.id, on_date: '2026-10-31', amount_minor: 1, source: 'statement' }, { id: 'made-up-snapshot-2', account_id: demat.id, on_date: '2026-11-01', amount_minor: 2, source: 'statement' }]).execute()
+  expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
+  await s.upload(s.signedIn, await madeUpPdf(reissued))
+  await s.read()
+  const [item] = (await s.review(s.signedIn)).items
+  expect(item).toEqual({ id: expect.any(String), kind: 'finance.statement-conflict' })
+  expect(await (await s.decide(s.signedIn, item!.id, 'place')).json()).toEqual({ outcome: 'merged' })
+  expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
+  expect(await s.db.selectFrom('balance_snapshot').select('id').where('id', 'like', 'made-up-snapshot-%').orderBy('id').execute()).toEqual([{ id: 'made-up-snapshot-1' }, { id: 'made-up-snapshot-2' }])
+})
+
+test('a CAS with no folios makes no mutual fund Account; a later one with none left records the Account empty that day (#56 review finding 8)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(noFunds))
+  await s.read()
+  expect((await s.accounts(s.signedIn)).accounts.map((account) => account.name)).toEqual(['EXAMPLE BROKING LIMITED demat'])
+  await s.upload(s.signedIn, await madeUpPdf(reissued.map((page) => page.map((item) => ({ ...item, text: item.text.replace(/31-10-2026/g, '30-09-2026').replace('to 31-Oct-2026', 'to 30-Sep-2026').replace('01-Oct-2026', '01-Sep-2026') })))))
+  await s.upload(s.signedIn, await madeUpPdf(novemberNoFunds))
+  await s.read()
+  const funds = (await s.accounts(s.signedIn)).accounts.find((account) => account.name === 'Mutual funds')!
+  expect(funds.balanceMinor).toBe(0)
+  expect((await s.holdings(s.signedIn)).groups.flatMap((group) => group.holdings).filter((holding) => holding.account === 'Mutual funds')).toEqual([])
+})
+
+test('each Holding keeps its own statement\'s label: another Member\'s CAS never names it (#56 review finding 2)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  await s.read()
+  const ravis = changed(/^1200000000000002$/, '1200000000000003').map((page) => page.map((item) => ({ ...item, text: item.text.replace('ASHA EXAMPLE', 'RAVI EXAMPLE').replace('AB00000001', 'AB00000003').replace('MADE-UP INDUSTRIES', 'MADE-UP INDUSTRIES LTD') })))
+  await s.upload(s.asRavi, await madeUpPdf(ravis), true)
+  await s.read()
+  expect((await s.holdings(s.signedIn)).groups[0]!.holdings.map((holding) => holding.name)).toContain('MADE-UP INDUSTRIES LIMITED')
+  expect((await s.holdings(s.asRavi)).groups[0]!.holdings.map((holding) => holding.name)).toContain('MADE-UP INDUSTRIES LTD LIMITED')
+})
+
+test('a Document whose file is gone does not stop the others being read (#56 review finding 11)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf('Made-up note whose file goes missing'))
+  const lost = await s.db.selectFrom('document').select('hash').executeTakeFirstOrThrow()
+  rmSync(join(s.dataDir, 'documents', lost.hash.slice(0, 2), lost.hash))
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  await s.read()
+  expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
+  expect(await s.captures()).toEqual(['new', 'merged'])
+})

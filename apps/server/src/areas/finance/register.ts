@@ -5,7 +5,8 @@ import { categoriseRun } from './categorise-job.ts'
 import { capturing, confirmAccounts } from './proposed.ts'
 import { questioned } from './questions.ts'
 import { routes } from './routes.ts'
-import { readStatements, STATEMENTS_EVERY_MS } from './statements/holdings.ts'
+import { casStatements } from './statements/holdings.ts'
+import { readStatements, registerStatementReader, STATEMENTS_EVERY_MS } from './statements/statements.ts'
 import { tables } from './schema/tables.ts'
 
 export { migrations } from './schema/migrations.ts'
@@ -19,7 +20,8 @@ export function register(core: Core) {
   core.modelJob('categorise', categoriseRun(core.today))
   // CAT-17, CAT-18, CAT-20, CAT-29: suggesting Bills and starting their next Cycles, daily, as each Member.
   core.memberJob('bills-daily', BILLS_EVERY_MS, billsDaily(core.today))
-  // HLD-8, HLD-10: each new PDF Document read once, as its Owner: a CAS gives Holdings, anything unread goes to Review.
+  // HLD-8, HLD-10: the one statements job: each new PDF Document, as its Owner, offered to each kind of statement in turn.
+  registerStatementReader(casStatements)
   core.memberJob('statements', STATEMENTS_EVERY_MS, readStatements(core))
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.
   core.ask(asking(core))
