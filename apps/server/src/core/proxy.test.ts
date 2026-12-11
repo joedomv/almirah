@@ -89,3 +89,16 @@ test('TRUSTED_PROXY takes addresses and ranges, and refuses to start on anything
     expect(() => trustedProxies(bad)).toThrow('TRUSTED_PROXY must list IP addresses or ranges')
   }
 })
+
+test('session cookies are Secure exactly when PUBLIC_URL is https, so a home network over plain HTTP keeps its session (OPS-6, #64 review finding 5)', async () => {
+  const cookieFor = async (publicUrl?: string) => {
+    const s = await startFresh({ publicUrl })
+    const at = publicUrl ?? 'http://192.168.1.20:8080'
+    const unlocked = await (await s.app.request(`${at}/setup`, { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
+    const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
+    const made = await s.app.request(`${at}/setup`, { method: 'POST', body: new URLSearchParams({ token, almirahName: 'The Example Family', name: 'Asha Example', email: 'asha@example.test', password: 'made-up horse battery' }) })
+    return made.headers.getSetCookie().find((cookie) => cookie.includes('session_token'))!
+  }
+  expect(await cookieFor('https://almirah.example.ts.net')).toMatch(/^__Secure-.*; Secure/)
+  for (const publicUrl of ['http://192.168.1.20:8080', undefined]) expect(await cookieFor(publicUrl)).not.toMatch(/Secure/)
+})

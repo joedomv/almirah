@@ -61,7 +61,9 @@ export async function createAuth(db: Db, secrets: Secrets, now: () => number = D
     // HH-9: one long-lived session per device, renewed while the device keeps being used.
     session: { expiresIn: 365 * 24 * 60 * 60 },
     // OPS-7: the client's address as `proxyHeaders` decided it, never a header a client could set itself.
-    advanced: { database: { generateId: () => newId() }, ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS] } },
+    // Session cookies are Secure exactly when PUBLIC_URL is https: a browser drops a Secure cookie on a plain-HTTP home
+    // network address, so without PUBLIC_URL, or with an http one, they are not (OPS-6, #64 review finding 5).
+    advanced: { database: { generateId: () => newId() }, ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS] }, useSecureCookies: baseURL?.startsWith('https:') ?? false },
     verification: { storeIdentifier: { default: 'plain', overrides: { [RESET]: { hash: async (id) => storedResetIdentifier(id) } } } },
     // HH-27: a Member who left is given no session, however they came by a way to sign in.
     databaseHooks: {

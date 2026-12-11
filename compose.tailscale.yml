@@ -9,8 +9,11 @@ services:
     hostname: ${TS_HOSTNAME:-almirah}
     restart: unless-stopped
     environment:
-      # A secret: it lives in .env only. containerboot does not print it.
-      TS_AUTHKEY: ${TS_AUTHKEY:?Set TS_AUTHKEY in .env to a Tailscale or Headscale auth key}
+      # A secret: it lives in .env only. containerboot does not print it. Needed for the first login only: the node's
+      # identity is then kept in ./tailscale, and a spent one-off key may be removed from .env.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      # Log in with the key only when the node has no identity yet, never again on a restart.
+      TS_AUTH_ONCE: "true"
       # Headscale, or another control server (OPS-3). Empty: Tailscale's own.
       TS_EXTRA_ARGS: --login-server=${TS_LOGIN_SERVER:-https://controlplane.tailscale.com}
       TS_STATE_DIR: /var/lib/tailscale
