@@ -21,6 +21,7 @@ const quiet: StatusAnswer = {
   connections: [],
   failedJobs: [],
   latestPrices: null,
+  demo: null,
 }
 
 const target = { id: 't1', name: 'Made-up USB disk', folder: '/made-up/almirah', lastSnapshotAt: null, lastCopyAt: null, failingSince: null, failing: false, checkedAt: null, missing: null }
@@ -104,4 +105,10 @@ test('Status says so when it cannot be loaded', async () => {
   render(<Status load={vi.fn().mockRejectedValue(new Error())} />)
   await settled()
   expect(screen.getByRole('alert').textContent).toBe('Not done: Status could not be loaded. Try again.')
+})
+
+test('Status says when the Almirah is a demo (review finding 1)', async () => {
+  render(<Status load={vi.fn().mockResolvedValue({ ...quiet, demo: 'Demo data: made-up family' } satisfies StatusAnswer)} />)
+  await settled()
+  expect(screen.getByText('Demo data: made-up family. Its people and money are made up; for real data, start a fresh Almirah.')).toBeTruthy()
 })

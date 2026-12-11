@@ -37,7 +37,7 @@ test('GET /healthz returns 503 when the database is closed (OPS-34)', async () =
 test('GET /api/version returns the version stored in the database', async () => {
   const db = await openDatabase({ dataDir: tempDir(), version: '1.2.3' })
   const res = await (await createApp({ db, documentsDir: tempDir(), secrets: createSecrets({ db, masterKey: randomBytes(32) }) })).request('/api/version')
-  expect(await res.json()).toEqual({ version: '1.2.3' })
+  expect(await res.json()).toEqual({ version: '1.2.3', demo: false })
 })
 
 test('the server serves the built web app', async () => {

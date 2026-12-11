@@ -21,6 +21,7 @@ import { createFakeGoogle } from './core/sources/fake-google.ts'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createModels, type Provider } from './core/ai/models.ts'
 import type { Outbound } from './core/outbound.ts'
+import { loadSynthetic, seed as syntheticSeed } from './eval/synthetic.ts'
 
 /** A request's init, with its headers as a plain record so a test can read them back. */
 type Signed = RequestInit & { headers: Record<string, string> }
@@ -234,6 +235,17 @@ export async function startWithAlerts({ model, asker, local }: { model?: ReturnT
   return { ...s, clock, google, asRavi, connect, arrives, get, ashaPerson, raviPerson, seen, hourly }
 }
 
+
+/**
+ * The synthetic Almirah (`eval/almirah.json`) on a fresh server whose clock stands at 10:00 on the file's `today` in the
+ * Almirah's zone, with Ask's model `asker`. `as.asha`, `as.ravi` sign requests in; `persons` are their Person ids.
+ */
+export async function startSynthetic(asker: ReturnType<typeof fakeAsker>) {
+  const s = await startFresh({ now: () => Date.parse(`${syntheticSeed.today}T04:30:00Z`), providers: { asker: asker.provider } })
+  await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
+  const { sessions, persons } = await loadSynthetic(s, SETUP_PASSWORD)
+  return { ...s, as: sessions, persons }
+}
 
 /** For tests: the files in a tar archive, by name. Reads ustar headers only, which is all the leaving archive writes. */
 export function untar(tar: Uint8Array): Record<string, Buffer> {

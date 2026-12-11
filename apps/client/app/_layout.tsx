@@ -2,7 +2,8 @@ import { Slot } from 'expo-router'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { acceptInvite, changesServer, contactsRegained, finishSignOut, onOffline, onSessionEnd, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
+import { acceptInvite, changesServer, contactsRegained, finishSignOut, onOffline, onSessionEnd, chooseServer, leaveInvite, leaveServer, loadServer, me, openedInvite, serverDemo, setUp, signIn, signInWithCode, signInWithPasskey, type Me } from '../core/api'
+import { DemoNotice } from '../core/shell/DemoNotice'
 import { BillReminders } from '../areas/finance/BillReminders'
 import { Bar } from '../core/shell/Bar'
 import { OfflineNotice } from '../core/shell/Offline'
@@ -26,11 +27,14 @@ export default function Root() {
   const regained = useSyncExternalStore(onOffline, contactsRegained)
   // What a session that just ended on this device leaves to say, such as an offline sign-out's (#63 review finding 4).
   const [notice, setNotice] = useState<string | null>(null)
+  // Review finding 1: a demo Almirah says so on every screen, signed in or not. Not known offline: then /api/me says it.
+  const [demo, setDemo] = useState(false)
 
   // Works out where this device stands: no server yet, not signed in, or signed in. A server that does not answer is said.
   const refresh = (): void => {
     const where = async (): Promise<State> => {
       if (!(await loadServer())) return { at: 'connect' }
+      serverDemo().then(setDemo, () => {})
       // An invite link opened in the browser goes to the join screen, until it has been used here (HH-15).
       const invite = openedInvite()
       if (invite) return { at: 'invite', token: invite }
@@ -111,12 +115,14 @@ export default function Root() {
             {/* CAT-27: the phone reminds the Member of what is due, again on every move between sections. */}
             <BillReminders />
             <View style={{ flex: 1 }}>
+              {(demo || state.me.demo) && <DemoNotice />}
               {/* APP-19, APP-20: offline, how old the copy is and why nothing can be changed. */}
               <OfflineNotice onRetry={refresh} />
               <Slot />
             </View>
           </SessionProvider>
         )}
+        {demo && state.at !== 'home' && <DemoNotice />}
         {notice && state.at !== 'home' && (
           <View role="status" style={{ padding: 16, alignSelf: 'center', maxWidth: 480 }}>
             <Body>{notice}</Body>

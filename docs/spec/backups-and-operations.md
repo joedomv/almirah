@@ -103,7 +103,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 | `GET /api/secrets` | The names of the secrets that are set, never a value |
 | `PUT /api/secrets/:name` | Set a secret; nothing reads one back |
 
-Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-member`.
+Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-member`, and `almirah demo` (#61: loads the Synthetic Almirah into a fresh server, marked as a demo for good; see *Ask*, ASK-26).
 
 ## Screens
 

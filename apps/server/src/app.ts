@@ -1,3 +1,4 @@
+import { isDemo } from './core/demo.ts'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { sql } from 'kysely'
@@ -97,6 +98,8 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
   core.declare(onboardingTables)
   // APP-26: whether a Full Member has chosen a backup target or "later": no Source is connected, nothing uploaded, before.
   const backupsChosen = async () => (await backups.state()) !== 'none'
+  // Review finding 1: whether this is a demo Almirah, read at each request; only `almirah demo` sets it, with the server stopped.
+  const demo = () => isDemo(db)
   await scheduleBackups(jobs, backups)
   // CAP-21: the mail no rule read, once an hour.
   await hourlyJob({ db, visibility, capturing, models, jobs, log, now })
@@ -120,10 +123,10 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
         return c.text('unavailable', 503)
       }
     })
-    .get('/api/version', anyone, (c) => c.json({ version }))
+    .get('/api/version', anyone, async (c) => c.json({ version, demo: await demo() }))
     .route('/', await createSetup({ db, auth, secrets, publicUrl, setupPassword, log, now }))
     .on(['GET', 'POST'], '/api/auth/*', signInGate(auth), (c) => auth.handler(c.req.raw))
-    .route('/api/me', meRoutes(core, auth))
+    .route('/api/me', meRoutes(core, auth, demo))
     .route('/', resetRoutes({ db, auth, publicUrl, now }))
     .route('/api/devices', devicesRoutes(db, auth))
     .route('/api/secrets', secretsRoutes(secrets, auth))
@@ -132,12 +135,12 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/members', membersRoutes(core))
     .route('/api/members', leaveRoutes({ core, db, visibility, documents }))
     .route('/api/review', reviewRoutes(core))
-    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen }))
+    .route('/api/sources', await sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen, demo }))
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
-    .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen }))
+    .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen, demo }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
     .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
-    .route('/api/status', statusRoutes({ core, jobs, backups, version, dataDir: dirname(documentsDir), release, latestPrices: async (scoped) => (prices.read ? prices.read(scoped) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
+    .route('/api/status', statusRoutes({ core, jobs, backups, version, demo, dataDir: dirname(documentsDir), release, latestPrices: async (scoped) => (prices.read ? prices.read(scoped) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
     .route('/api/finance', financeRoutes)
 

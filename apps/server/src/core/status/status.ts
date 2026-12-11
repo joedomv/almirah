@@ -1,3 +1,4 @@
+import { DEMO_LINE } from '../demo.ts'
 import { statfs } from 'node:fs/promises'
 import { Hono } from 'hono'
 import { sql } from 'kysely'
@@ -121,6 +122,7 @@ export function statusRoutes({
   jobs,
   backups,
   version,
+  demo,
   dataDir,
   latestPrices,
   release,
@@ -130,6 +132,8 @@ export function statusRoutes({
   jobs: Jobs
   backups: Backups
   version: string
+  /** Whether this is a demo Almirah: Status says so (review finding 1). */
+  demo: () => Promise<boolean>
   /** Where the database and Documents are kept: its disk's free space is shown. */
   dataDir: string
   /** The day of the newest price of anything this Viewer sees held, `YYYY-MM-DD`, or null while there is none. */
@@ -166,6 +170,6 @@ export function statusRoutes({
       .orderBy('person.name')
       .execute()
     const disk = await statfs(dataDir)
-    return c.json({ version, ...(await release(version)), freeBytes: disk.bavail * disk.bsize, timeZone, jobsRunning: jobs.alive(), targets, connections, failedJobs, latestPrices: await latestPrices(c.var.scoped) }, 200)
+    return c.json({ version, demo: (await demo()) ? DEMO_LINE : null, ...(await release(version)), freeBytes: disk.bavail * disk.bsize, timeZone, jobsRunning: jobs.alive(), targets, connections, failedJobs, latestPrices: await latestPrices(c.var.scoped) }, 200)
   })
 }

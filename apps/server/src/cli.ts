@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import pkg from '../package.json' with { type: 'json' }
@@ -9,6 +9,8 @@ import { openDatabase } from './core/db/open.ts'
 import { createResetLink } from './core/people/reset-link.ts'
 import { safeMessage } from './core/safe-error.ts'
 import { loadMasterKey } from './core/secrets/master-key.ts'
+import { loadDemo } from './eval/demo.ts'
+import { seed, type Seed } from './eval/synthetic.ts'
 
 // The operator's commands, run on the server itself: `almirah <command>` in the container.
 const fail = (message: string): never => {
@@ -19,7 +21,8 @@ const fail = (message: string): never => {
 const USAGE = `Usage:
   almirah reset-password <email>
   almirah key
-  almirah restore --from <remote:folder> [--config <rclone.conf>] [--date YYYY-MM-DD] [--force]`
+  almirah restore --from <remote:folder> [--config <rclone.conf>] [--date YYYY-MM-DD] [--force]
+  almirah demo [<file>]`
 
 const [command, ...rest] = process.argv.slice(2)
 const dataDir = process.env.DATA_DIR ?? 'data'
@@ -63,6 +66,19 @@ if (command === 'reset-password') {
   } catch (e) {
     // Restore says itself whether anything was changed.
     fail(safeMessage(e))
+  }
+} else if (command === 'demo') {
+  // ASK-26, review findings 1 and 4: the Synthetic Almirah (`eval/almirah.json`, or a file of the same shape), to show the
+  // app with no real data. Run with the server stopped: `docker compose run --rm keys almirah demo`. Refused once the
+  // Almirah has a Member. `loadDemo` has released the data folder's lock before anything here ends the process.
+  try {
+    const data: Seed = rest[0] ? JSON.parse(readFileSync(rest[0], 'utf8')) : seed
+    const { passwords, people } = await loadDemo({ dataDir, keysDir: process.env.KEYS_DIR ?? 'keys', data })
+    console.log(`Loaded "${data.almirah.name}", a made-up family, as a demo: every screen says so, and no real Source can be connected.`)
+    console.log('Each Member\'s password, made for this load and shown only now:')
+    for (const person of people) console.log(`  ${person.email}  ${passwords[person.key]}`)
+  } catch (e) {
+    fail(`${safeMessage(e).replace(/\.$/, '')}. The demo was not loaded, and nothing was changed.`)
   }
 } else {
   fail(USAGE)

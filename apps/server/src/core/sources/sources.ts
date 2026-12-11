@@ -1,3 +1,4 @@
+import { DEMO_REFUSED } from '../demo.ts'
 import { randomBytes } from 'node:crypto'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
@@ -119,6 +120,8 @@ export interface SourcesOptions {
   now: () => number
   /** Whether a Full Member has chosen a backup target or "later": no Source is connected before (APP-26). */
   backupsChosen: () => Promise<boolean>
+  /** Whether this is a demo Almirah, which connects no real mailbox (review finding 1). */
+  demo: () => Promise<boolean>
 }
 
 /**
@@ -126,7 +129,7 @@ export interface SourcesOptions {
  * Routes and jobs read and write records through a Viewer's scope: the fetch job acts as the Member whose inbox it reads.
  * The database is used directly only for the fetch job's own bookkeeping (`message_seen`) and to find active Members.
  */
-export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen }: SourcesOptions) {
+export async function sourcesRoutes({ db, core, capturing, visibility, secrets, jobs, documents, models, googleFetch, publicUrl, log, now, backupsChosen, demo }: SourcesOptions) {
   // Consent started, by OAuth `state`: which Person is connecting, and where Google sends them back.
   const started = new Map<string, { personId: string; redirectUri: string; until: number }>()
   // Consent given on Google, waiting for its Member to confirm the account in the app (CAP-1). Held in memory only.
@@ -388,6 +391,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       })
       // CAP-1: where to send the Member to agree. Google sends them back to the callback below.
       .post('/gmail/connect', core.signedIn<SourcesTables>(), async (c) => {
+        // Review finding 1: a demo Almirah connects no real mailbox.
+        if (await demo()) return c.json({ error: DEMO_REFUSED }, 409)
         if (!(await backupsChosen())) return c.json(backupsFirst, 409)
         const client = await googleClient()
         if (!client) return c.json({ error: 'Gmail cannot be connected yet: a Full Member must first follow the Google setup guide in Manage → Sources.' }, 409)
@@ -424,6 +429,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       })
       // CAP-1: the Member confirms the account waiting for them. Only this keeps the token and starts fetching.
       .post('/gmail/confirm', core.signedIn<SourcesTables>(), async (c) => {
+        if (await demo()) return c.json({ error: DEMO_REFUSED }, 409)
         const { viewer } = c.var
         if (!(await backupsChosen())) return c.json(backupsFirst, 409)
         const waiting = pendingFor(viewer.personId)

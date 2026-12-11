@@ -203,17 +203,17 @@ async function dropped(write: Writer<Tables>, set: { id: string; snapshot_id: st
   if (set.snapshot_id) await write.delete('balance_snapshot', set.snapshot_id)
 }
 
-/** HLD-4: an Account's Holdings on a day, with the statement's value as a Balance snapshot of its own (TXN-23), and where they came from. */
-async function setOf(write: Writer<Tables>, accountId: string, plan: Planned, source: StatementSource, key: string | null) {
+/** HLD-4: an Account's Holdings on a day, with the statement's value as a Balance snapshot of its own (TXN-23), and where they came from (the Synthetic Almirah's have no Document). */
+export async function setOf(write: Writer<Tables>, accountId: string, plan: Pick<Planned, 'onDate' | 'valueMinor' | 'holdings'> & Partial<Pick<Planned, 'from' | 'transactions'>>, source: { documentId: string | null; hash: string }, key: string | null) {
   const snapshotId = newId()
   await write.insert('balance_snapshot', { id: snapshotId, account_id: accountId, on_date: plan.onDate, amount_minor: plan.valueMinor, source: 'statement' })
   const setId = newId()
-  await write.insert('holding_set', { id: setId, account_id: accountId, on_date: plan.onDate, value_minor: plan.valueMinor, snapshot_id: snapshotId, document_id: source.documentId, statement_key: key, content_hash: source.hash, from_date: plan.from })
+  await write.insert('holding_set', { id: setId, account_id: accountId, on_date: plan.onDate, value_minor: plan.valueMinor, snapshot_id: snapshotId, document_id: source.documentId, statement_key: key, content_hash: source.hash, from_date: plan.from ?? null })
   for (const holding of plan.holdings) {
     await write.insert('holding', { id: newId(), set_id: setId, instrument_id: await instrumentOf(write, holding), label: masked(holding.name), units: holding.units, folio: holding.folio ?? null, value_minor: holding.valueMinor, invested_minor: holding.investedMinor ?? null })
   }
   // HLD-6: the statement's own transactions go with its set, and with it if another statement for its day replaces it.
-  for (const transaction of plan.transactions) {
+  for (const transaction of plan.transactions ?? []) {
     const named = plan.holdings.find((holding) => holding.isin === transaction.isin) ?? { isin: transaction.isin, name: transaction.isin, assetClass: assetClassOf(transaction.isin), units: '0', valueMinor: 0 }
     await write.insert('investment_transaction', {
       id: newId(),

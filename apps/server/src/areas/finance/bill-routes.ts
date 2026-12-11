@@ -117,7 +117,7 @@ async function payeeRefusal(write: Writer<Tables>, accountId: string, payeeId: s
  * The Bills the Viewer sees, but dismissed suggestions, each with its Cycles, oldest first, as they stand today. `persons`, a
  * scope of Person ids (APP-8), keeps only the Bills of their Accounts.
  */
-async function billsOf(scoped: Scoped<Tables>, today: string, persons?: string[]) {
+export async function billsOf(scoped: Pick<Scoped<Tables>, 'selectFrom'>, today: string, persons?: string[]) {
   const rows = await scoped
     .selectFrom('bill')
     .innerJoin('account', 'account.id', 'bill.account_id')
