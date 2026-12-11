@@ -1,6 +1,9 @@
 import type { Asking, Core, Link, ToolRun } from '../../core/core.ts'
 import type { Tables } from './schema/tables.ts'
-import { groupings, groupOf, noRates, spentIn, totalled, type Grouping, type SpentRow } from './spending.ts'
+import { netWorthOf } from './prices/net-worth.ts'
+import { ratesOf } from './prices/valuation.ts'
+import { groupings, groupOf, spentIn, totalled, type Grouping, type SpentRow } from './spending.ts'
+import { holdingsOf } from './statements/holdings.ts'
 
 // Finance's Ask tools (ASK-5). Every sum is worked out here, in code; every figure and name goes out through `run`, which
 // writes it as it may be sent and as the answer may use it (ASK-11, ASK-16).
@@ -61,11 +64,12 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
       if (as === 'spender') return { id: group.id, name: row.spender_id ? run.person(row.spender_id) : group.name }
       return { id: group.id, name: run.label(group.name) }
     }
-    // shortcut: no exchange rates until #57; a foreign amount is listed under `notConverted`, as Spending does.
+    // TXN-30: each foreign amount at its day's rate; one with no rate is listed under `notConverted`, as Spending does.
+    const home = await core.homeCurrency()
     const total = totalled(
       spent.map((row) => ({ amountMinor: row.amount_minor, currency: row.currency, date: row.on_date, group: label(row, grouping) })),
-      await core.homeCurrency(),
-      noRates,
+      home,
+      await ratesOf(run.read, home, to),
     )
     const listed = rows ? spent.slice(0, MAX_ROWS) : []
     const accounts = new Map(spent.map((row) => [row.account_id, row.account_name]))
@@ -95,9 +99,85 @@ const spendingSummary = (core: Core): Asking<Tables>['tools'][number] => ({
   },
 })
 
+/** HLD-29: what a total that includes Holdings without a current price says, in the result and in every answer. */
+const staleNote = (stale: number, run: ToolRun<Tables>) => (stale ? [`It includes ${run.count(stale)} holding${stale === 1 ? '' : 's'} without a current price.`] : [])
+
+/** The scope and day every value tool takes. */
+const valueInputs = {
+  scope: { description: 'Whose: "almirah" for the whole family, or a list of people by stand-in, such as ["Person A"].', anyOf: [{ const: 'almirah' }, { type: 'array', items: { type: 'string' }, minItems: 1 }] },
+  on: { type: 'string', description: 'The day, YYYY-MM-DD; today when left out.' },
+} satisfies NonNullable<Asking<Tables>['tools'][number]['inputSchema']['properties']>
+
+/** The scope's Persons and the day, checked (ASK-8); a string is the error to send back. */
+function scopeAndDay(input: Record<string, unknown>, run: ToolRun<Tables>) {
+  const { scope, on, ...extra } = input
+  if (Object.keys(extra).length > 0) return `Unknown inputs: ${Object.keys(extra).join(', ')}.`
+  if (on !== undefined && !isDay(on)) return 'on must be a day, written YYYY-MM-DD.'
+  if (typeof on === 'string' && on > run.today) return 'on must not be after today.'
+  const persons = run.persons(scope)
+  if (typeof persons === 'string') return persons
+  return { persons, on: typeof on === 'string' ? on : run.today }
+}
+
+const netWorth = (core: Core): Asking<Tables>['tools'][number] => ({
+  name: 'net_worth',
+  description: 'Net worth on a day: what the Accounts in scope are worth, debts taken off, in the Home currency, as worked out by the app. When the result has a note, the answer must say it.',
+  inputSchema: { type: 'object', properties: valueInputs, required: ['scope'], additionalProperties: false },
+  async run(input, run) {
+    const asked = scopeAndDay(input, run)
+    if (typeof asked === 'string') return { error: asked }
+    const worth = await netWorthOf(run.read, { persons: asked.persons, on: asked.on }, run.today, await core.homeCurrency())
+    const accounts = await run.read.selectFrom('account').select('id').where('proposed_for', 'is', null).where('in_totals', '=', 1).$if(asked.persons !== undefined, (q) => q.where('owner_id', 'in', asked.persons!.length ? asked.persons! : [''])).execute()
+    const notes = staleNote(worth.stale, run)
+    return {
+      result: { on: run.date(asked.on), total: run.amount(worth.totalMinor, worth.currency), ...(worth.unvalued > 0 && { notValued: run.count(worth.unvalued) }), ...(notes.length && { note: notes[0] }) },
+      links: [],
+      used: { account: accounts.map((account) => account.id) },
+      asVisibleToYou: worth.asVisibleToYou,
+      notes,
+    }
+  },
+})
+
+/** HLD-13, HLD-30: a tag in words. */
+const TAGS = { 'no-current-price': 'no current price', 'from-statement': 'valued from statement', 'not-valued': 'not valued' } as const
+
+const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
+  name: 'holdings',
+  description: 'The Holdings in scope on a day, by asset class, each with its value in the Home currency, the day its price or statement is from, and its tag when it has no current price, is valued from a statement, or is not valued. At most 50. When the result has a note, the answer must say it.',
+  inputSchema: { type: 'object', properties: valueInputs, required: ['scope'], additionalProperties: false },
+  async run(input, run) {
+    const asked = scopeAndDay(input, run)
+    if (typeof asked === 'string') return { error: asked }
+    const held = await holdingsOf(run.read, { on: asked.on, persons: asked.persons }, run.today, await core.homeCurrency())
+    const all = held.groups.flatMap((group) => group.holdings)
+    let listed = 0
+    const notes = staleNote(held.stale, run)
+    return {
+      result: {
+        on: run.date(asked.on),
+        total: run.amount(held.groups.reduce((sum, group) => sum + group.valueMinor, 0), held.currency),
+        groups: held.groups.map((group) => ({
+          assetClass: group.assetClass,
+          value: run.amount(group.valueMinor, held.currency),
+          holdings: group.holdings
+            .filter(() => listed++ < MAX_ROWS)
+            .map((holding) => ({ name: run.label(holding.name), account: run.label(holding.account), value: holding.valueMinor === null ? 'not valued' : run.amount(holding.valueMinor, held.currency), ...(holding.valuedOn && { valuedOn: run.date(holding.valuedOn) }), ...(holding.tag && { tag: TAGS[holding.tag] }) })),
+        })),
+        ...(all.length > MAX_ROWS && { notListed: `and ${run.count(all.length - MAX_ROWS)} more` }),
+        ...(notes.length && { note: notes[0] }),
+      },
+      links: [],
+      used: { holding: all.map((holding) => holding.id) },
+      asVisibleToYou: held.asVisibleToYou,
+      notes,
+    }
+  },
+})
+
 /** Finance's part of Ask: its tools, and Accounts and Transactions to ask about (ASK-2). */
 export const asking = (core: Core): Asking<Tables> => ({
-  tools: [spendingSummary(core)],
+  tools: [spendingSummary(core), netWorth(core), holdingsTool(core)],
   about: {
     account: async (id, run) => {
       const account = await run.read.selectFrom('account').select(['id', 'name', 'kind']).where('id', '=', id).where('proposed_for', 'is', null).executeTakeFirst()

@@ -175,8 +175,20 @@ const stranger: Viewer = { personId: 'made-up-stranger', role: 'limited', guardi
 /** One server, set up with Asha and Ravi and a public example record in every table that has one. */
 async function world(privateIds?: Record<string, string>) {
   const google = createFakeGoogle()
-  // Ask's model, the same on both servers: it sums the year by Account, listing the rows, then answers with no number.
-  const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'spending_summary', input: { scope: 'almirah', from: '2026-01-01', to: '2026-12-31', by: 'account', rows: true } }] } : { text: 'Made-up answer: the results show it.' }))
+  // Ask's model, the same on both servers: it sums the year by Account, listing the rows, asks net worth on a stored day and
+  // today, and the Holdings, then answers with no number (HLD-29).
+  const asker = fakeAsker(({ step }) =>
+    step === 1
+      ? {
+          calls: [
+            { name: 'spending_summary', input: { scope: 'almirah', from: '2026-01-01', to: '2026-12-31', by: 'account', rows: true } },
+            { name: 'net_worth', input: { scope: 'almirah', on: '2026-01-01' } },
+            { name: 'net_worth', input: { scope: 'almirah' } },
+            { name: 'holdings', input: { scope: 'almirah' } },
+          ],
+        }
+      : { text: 'Made-up answer: the results show it.' },
+  )
   const s = await startSignedIn(() => Date.parse('2026-03-04T10:00:00Z'), undefined, undefined, google.fetch, { asker: asker.provider })
   await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: null })
   const asRavi = await s.join()

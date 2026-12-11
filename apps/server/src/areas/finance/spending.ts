@@ -10,7 +10,7 @@ import type { Tables } from './schema/tables.ts'
  */
 export type Rates = (currency: string, date: string) => string | null
 
-// shortcut: no exchange rates exist until #57, so a foreign amount is listed as not converted; give `spendingOf` the real rates then.
+// No rates at all: each foreign amount is listed as not converted. The route gives the stored rates (`ratesOf`, #57).
 export const noRates: Rates = () => null
 
 /** What a total can be grouped by (TXN-31). */

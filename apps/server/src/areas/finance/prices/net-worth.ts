@@ -12,7 +12,7 @@ export const TREND_DAYS = 365
  * as it is read; a past day's, and each day of the trend, is the sum of the values stored for that day, so a recalculation
  * shows at once for everyone who sees the Account.
  */
-export async function netWorthOf(scoped: Scoped<Tables>, { persons, on, from }: { persons?: string[] | undefined; on?: string | undefined; from?: string | undefined }, today: string, home: string) {
+export async function netWorthOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hidesAny'>, { persons, on, from }: { persons?: string[] | undefined; on?: string | undefined; from?: string | undefined }, today: string, home: string) {
   const seen = await scoped.selectFrom('account').select(['id', 'owner_id', 'in_totals']).where('proposed_for', 'is', null).execute()
   const counted = seen.filter((account) => account.in_totals && (!persons || persons.includes(account.owner_id ?? ''))).map((account) => account.id)
   const stored = (since: string, until: string) =>

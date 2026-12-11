@@ -295,7 +295,7 @@ test('the model is offered only read-only tools and told it cannot recommend; wi
   const s = await startWithAlerts({ asker })
   await ask(s, 'Should I buy a made-up thing?')
   const [request] = asker.requests
-  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['spending_summary'])
+  expect(JSON.parse(request!).tools.map((tool: { name: string }) => tool.name)).toEqual(['spending_summary', 'net_worth', 'holdings'])
   expect(request).toContain('say that you cannot recommend')
   await s.models.set('ask', { model: 'nobody:model', localOnly: false, fallback: null })
   const down = await ask(s, 'How much did we spend?')
@@ -554,4 +554,41 @@ test("a Limited Member's tool call is checked like anyone's, and an unknown reco
   const { body } = await ask(s, 'What did I spend?', asKiran)
   expect(body.steps.map((step) => step.result)).toEqual([{ error: expect.stringContaining('scope') }, { error: expect.stringContaining('scope') }])
   for (const table of ['__proto__', 'constructor', 'toString']) expect((await ask(s, 'What is this?', s.signedIn, { about: { table, id: 'x' } })).status).toBe(404)
+})
+
+describe('net worth and Holdings (HLD-29)', () => {
+  /** Asha's demat Account, ten units priced on 2 November only: on Sunday 6 December that price is not current. */
+  async function stalePrice(s: World) {
+    const db: import('kysely').Kysely<any> = s.db // Finance's tables are not in the core's type
+    const id = (name: string) => `made-up-${name}`
+    await db.insertInto('account').values({ id: id('demat'), name: 'Made-up demat', kind: 'investment', institution: null, currency: 'INR', owner_id: s.ashaPerson, private: 0, in_totals: 1, proposed_for: null }).execute()
+    await db.insertInto('holding_set').values({ id: id('set'), account_id: id('demat'), on_date: '2026-10-31', value_minor: 0, content_hash: 'made-up' }).execute()
+    await db.insertInto('instrument').values({ id: id('instrument'), isin: 'INE9MU101018', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR', feed: 'nse', named_from: 'nse' }).execute()
+    await db.insertInto('holding').values({ id: id('holding'), set_id: id('set'), instrument_id: id('instrument'), label: 'MADE-UP IND', units: '10', value_minor: 900_00 }).execute()
+    await db.insertInto('price').values({ id: id('price'), instrument_id: id('instrument'), on_date: '2026-11-02', price: '100.00', source: 'nse' }).execute()
+  }
+  const note = 'It includes 1 holding without a current price.'
+
+  test('the net_worth tool works out the total in code and notes the Holdings without a current price; an answer that leaves the note out has it added', async () => {
+    const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'net_worth', input: { scope: 'almirah' } }] } : { text: 'Your net worth is ₹1,000.00.' }))
+    const s = await startWithAlerts({ asker })
+    await stalePrice(s)
+    const { body } = await ask(s, 'What are we worth?')
+    expect(body.steps[0]!.result).toEqual({ on: '2026-12-06', total: '₹1,000.00', note })
+    expect(body).toMatchObject({ answer: `Your net worth is ₹1,000.00.\n\n${note}`, verified: true })
+  })
+
+  test('the holdings tool lists each Holding\'s value and its tag, with the same note; an answer that repeats it is left as it is', async () => {
+    const asker = fakeAsker(({ step }) => (step === 1 ? { calls: [{ name: 'holdings', input: { scope: 'almirah' } }] } : { text: `You hold one share, worth ₹1,000.00. ${note}` }))
+    const s = await startWithAlerts({ asker })
+    await stalePrice(s)
+    const { body } = await ask(s, 'What do we hold?')
+    expect(body.steps[0]!.result).toEqual({
+      on: '2026-12-06',
+      total: '₹1,000.00',
+      groups: [{ assetClass: 'equity', value: '₹1,000.00', holdings: [{ name: 'MADE-UP INDUSTRIES LIMITED', account: 'Made-up demat', value: '₹1,000.00', valuedOn: '2026-11-02', tag: 'no current price' }] }],
+      note,
+    })
+    expect(body.answer).toBe(`You hold one share, worth ₹1,000.00. ${note}`)
+  })
 })

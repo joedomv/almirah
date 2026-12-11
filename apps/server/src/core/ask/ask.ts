@@ -63,7 +63,8 @@ export interface ToolRun<DB> {
 }
 
 /** A tool's answer: `result` is sent to the model as it is, built with `ToolRun`'s helpers. `asVisibleToYou` is the server's alone. */
-export type ToolResult = { result: Record<string, unknown>; links: Link[]; used: Used; asVisibleToYou: boolean } | { error: string }
+/** `notes`: words, built with `ToolRun`'s helpers, that an answer based on the result must carry; any the answer leaves out is added to it. */
+export type ToolResult = { result: Record<string, unknown>; links: Link[]; used: Used; asVisibleToYou: boolean; notes?: string[] } | { error: string }
 
 /** What a question is answered with: the answer and its links as the Member may read them now, and "How I got this". */
 export interface Answered {
@@ -312,6 +313,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
     }
     if (context) addUsed(context.used)
     let asVisibleToYou = false
+    const notes: string[] = []
     let said: string | undefined
     let late = false
     const until = core.now() + DEADLINE_MS
@@ -351,6 +353,7 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
             links.push(...answered.links)
             addUsed(answered.used)
             asVisibleToYou ||= answered.asVisibleToYou
+            notes.push(...(answered.notes ?? []))
           }
           steps.push({ tool: call.name, input, result: value })
           results.push({ type: 'tool-result' as const, toolCallId: call.id, toolName: call.name, output: { type: 'json' as const, value } })
@@ -368,7 +371,9 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
     // ASK-11: shown only when every figure in it is one a result declared.
     const text = said?.trim() ?? ''
     const verified = !late && text !== '' && unshown(text, figures, labels).length === 0
-    const kept = late ? TOO_LONG : text === '' ? NO_ANSWER : verified ? text : NOT_VERIFIED
+    // HLD-29: a note a result carries, such as Holdings without a current price, is in every answer based on it.
+    const noted = [text, ...[...new Set(notes)].filter((note) => !text.toLowerCase().includes(note.toLowerCase()))].join('\n\n')
+    const kept = late ? TOO_LONG : text === '' ? NO_ANSWER : verified ? noted : NOT_VERIFIED
     const unique = [...new Map(links.map((link) => [`${link.table}:${link.id}`, link])).values()]
     const row = { question, answer: kept, links: JSON.stringify(unique), used: JSON.stringify(used), withheld: JSON.stringify(ins.entries()), as_visible: asVisibleToYou ? 1 : 0, local: local ? 1 : 0 }
 

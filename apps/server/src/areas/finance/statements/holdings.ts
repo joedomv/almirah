@@ -159,7 +159,7 @@ const CLASSES = ['equity', 'mutual_fund', 'bond', 'other'] as const
  * is not current, when it is valued from its statement, or not at all (HLD-13, HLD-30); named as its feed names it, else
  * by its statement's label. `persons` counts only their Accounts (APP-8).
  */
-export async function holdingsOf(scoped: Scoped<Tables>, { on, persons }: { on?: string | undefined; persons?: string[] | undefined }, today: string, home: string) {
+export async function holdingsOf(scoped: Pick<Scoped<Tables>, 'selectFrom' | 'hidesAny'>, { on, persons }: { on?: string | undefined; persons?: string[] | undefined }, today: string, home: string) {
   const sets = await scoped
     .selectFrom('holding_set')
     .innerJoin('account', 'account.id', 'holding_set.account_id')

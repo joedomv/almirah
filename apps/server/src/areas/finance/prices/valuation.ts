@@ -2,7 +2,7 @@ import type { Writer } from '../../../core/visibility/visibility.ts'
 import type { AccountKind, Tables } from '../schema/tables.ts'
 import type { FeedName } from './feeds.ts'
 import { weekdayBefore, weekdayOnOrBefore } from './days.ts'
-import { converted } from '../spending.ts'
+import { converted, type Rates } from '../spending.ts'
 import { minorOf, product, quotient } from './decimal.ts'
 
 // What Holdings and Accounts are worth on a day (HLD-13, HLD-16, HLD-18, HLD-29, HLD-30), worked out in code from what the
@@ -51,6 +51,22 @@ const grouped = <T, K>(rows: readonly T[], key: (row: T) => K) => {
 }
 
 /**
+ * TXN-30, HLD-16: Home-currency units for one unit of a currency on a day: that day's rate, or on a day without one (a weekend,
+ * a holiday) the last one published before it; null with none. Rates are kept as INR for one unit of each currency.
+ */
+export async function ratesOf(read: Reader, home: string, to: string): Promise<Rates> {
+  const rates = await read.selectFrom('fx_rate').select(['currency', 'on_date as day', 'rate']).where('on_date', '<=', to).orderBy('on_date').execute()
+  const byCurrency = grouped(rates, (rate) => rate.currency)
+  return (currency, day) => {
+    if (currency === home) return '1'
+    const inr = (of: string) => (of === 'INR' ? '1' : (latest(byCurrency.get(of) ?? [], day)?.rate ?? null))
+    const [from, into] = [inr(currency), inr(home)]
+    if (!from || !into) return null
+    return into === '1' ? from : quotient(from, into, 8)
+  }
+}
+
+/**
  * Everything needed to value `accountIds` on any day up to `to`, read once. `today` decides what "current" means for a price:
  * on today, the last trading day's is current (today's file is published in the evening); on a past day, that day's own.
  */
@@ -73,8 +89,7 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
   const snapshots = await read.selectFrom('balance_snapshot').select(['account_id', 'on_date as day', 'amount_minor', 'id']).where('account_id', 'in', ids).where('on_date', '<=', to).orderBy('on_date').orderBy('id').execute()
   const overdrafts = accounts.filter((account) => account.kind === 'overdraft_loan').map((account) => account.id)
   const moves = overdrafts.length ? await read.selectFrom('transaction').select(['account_id', 'on_date as day', 'amount_minor', 'direction']).where('account_id', 'in', overdrafts).where('on_date', '<=', to).orderBy('on_date').execute() : []
-  const currencies = [...new Set([...accounts.map((account) => account.currency), ...holdings.map((holding) => holding.currency), home])].filter((currency) => currency !== 'INR')
-  const rates = currencies.length ? await read.selectFrom('fx_rate').select(['currency', 'on_date as day', 'rate']).where('currency', 'in', currencies).where('on_date', '<=', to).orderBy('on_date').execute() : []
+  const rateOn = await ratesOf(read, home, to)
 
   const setsOf = grouped(sets, (set) => set.account_id)
   const holdingsOf = grouped(holdings, (holding) => holding.set_id)
@@ -82,16 +97,6 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
   const closedOf = new Map([...grouped(closed, (day) => day.feed)].map(([feed, days]) => [feed, new Set(days.map((day) => day.on_date))]))
   const snapshotsOf = grouped(snapshots, (snapshot) => snapshot.account_id)
   const movesOf = grouped(moves, (move) => move.account_id)
-  const ratesOf = grouped(rates, (rate) => rate.currency)
-
-  /** Home-currency units for one unit of `currency` on `day`: the day's own rate, or the last one before it; null with none. */
-  const rateOn = (currency: string, day: string): string | null => {
-    if (currency === home) return '1'
-    const inr = (of: string) => (of === 'INR' ? '1' : (latest(ratesOf.get(of) ?? [], day)?.rate ?? null))
-    const [from, into] = [inr(currency), inr(home)]
-    if (!from || !into) return null
-    return into === '1' ? from : quotient(from, into, 8)
-  }
   /** HLD-13: the trading day a feed's price must be from to be current on `day`; a feed's holidays are skipped. */
   const required = (feed: FeedName, day: string) => {
     let wanted = day === today ? weekdayBefore(day) : weekdayOnOrBefore(day)

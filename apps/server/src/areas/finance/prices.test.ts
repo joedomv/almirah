@@ -329,3 +329,13 @@ test('with outside requests turned off (MARKET_DATA=off), no feed is ever asked 
   expect(await finance.selectFrom('price_feed').selectAll().execute()).toEqual([])
   expect(((await (await s.app.request('/api/finance/holdings', s.signedIn())).json()) as { groups: { holdings: Holding[] }[] }).groups[0]!.holdings[0]).toMatchObject({ valueMinor: 5_00, tag: 'from-statement' })
 })
+
+test('spending in a foreign currency is counted in the Home currency at its own day\'s rate, the last one published on a weekend (TXN-30)', async () => {
+  const s = await start()
+  s.market.rate('2026-12-04', '88.0000')
+  await s.tick()
+  const card = await s.account({ owner: s.asha, kind: 'credit_card', currency: 'USD', name: 'Made-up USD card' })
+  await s.finance.insertInto('transaction').values({ id: newId(), account_id: card, on_date: '2026-12-05', amount_minor: 10_00, currency: 'USD', direction: 'debit', description: 'MADE-UP SHOP', status: 'confirmed' }).execute()
+  const spending = (await (await s.app.request('/api/finance/spending?month=2026-12', s.signedIn())).json()) as { totalMinor: number; unconverted: unknown[] }
+  expect(spending).toMatchObject({ totalMinor: 880_00, unconverted: [] })
+})

@@ -15,6 +15,7 @@ import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { netWorthOf } from './prices/net-worth.ts'
+import { ratesOf } from './prices/valuation.ts'
 import { failingFeeds } from './prices/market.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
@@ -597,7 +598,8 @@ export function routes(core: Core) {
       async (c) => {
         const { month = core.today().slice(0, 7), ...rest } = c.req.valid('query')
         const period = { ...rest, ...monthOf(month) }
-        return c.json({ ...(await spendingOf(c.var.scoped, period, await core.homeCurrency())), month: period.month, from: period.from, to: period.to }, 200)
+        const home = await core.homeCurrency()
+        return c.json({ ...(await spendingOf(c.var.scoped, period, home, await ratesOf(c.var.scoped, home, period.to))), month: period.month, from: period.from, to: period.to }, 200)
       },
     )
     // HLD-2, HLD-4: Holdings by asset class, as of a day (`on`, YYYY-MM-DD) or their latest, for a scope of Persons (APP-8).
