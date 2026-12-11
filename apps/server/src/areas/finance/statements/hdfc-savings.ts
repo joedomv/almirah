@@ -36,8 +36,8 @@ const top = (account: string, from: string, to: string, opening: number): Placed
   { x: 473, y: 528, text: 'Closing Balance' },
 ]
 
-/** A made-up statement over pages of `perPage` rows; HDFC prints both amounts, 0.00 in the column not used. */
-function made(account: string, from: string, to: string, opening: number, rows: Made[], perPage: number): Placed[][] {
+/** A made-up statement over pages of `perPage` rows; HDFC prints both amounts, 0.00 in the column not used. For tests too. */
+export function madeUpHdfcStatement(account: string, from: string, to: string, opening: number, rows: Made[], perPage: number): Placed[][] {
   const pages: Placed[][] = []
   let balance = opening
   let [paidOut, paidIn] = [0, 0]
@@ -111,7 +111,7 @@ export const hdfcSavings: StatementRule = {
   fixtures: [
     {
       name: 'over two pages, with UPI, NEFT and salary rows',
-      pages: made(
+      pages: madeUpHdfcStatement(
         '50100098765432',
         '01/11/2026',
         '30/11/2026',

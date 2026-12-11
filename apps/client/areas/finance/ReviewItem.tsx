@@ -9,7 +9,8 @@ import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
   kind: string
-  fields: { institution: string; identifier: { type: string; value: string } | null; direction: string; amountMinor: number | null; currency: string; date: string | null; description: string | null }
+  /** What the alert or statement row read; null for an item about a whole statement. */
+  fields: { institution: string; identifier: { type: string; value: string } | null; direction: string; amountMinor: number | null; currency: string; date: string | null; description: string | null } | null
   accounts: { id: string; name: string }[]
   candidates: { id: string; accountId: string; accountName: string | null; date: string; amountMinor: number; currency: string; description: string | null }[]
   /** CAT-10: the Transaction whose Category was suggested, and the list. */
@@ -20,6 +21,11 @@ interface Loaded {
   /** CAT-15: a "what was this for?" item's date, and how many payments it asks about. */
   date?: string
   count?: number
+  /** TXN-27: the statement's Document, as far as the Viewer may see it, and why it could not be loaded. */
+  document?: { name: string } | null
+  reason?: string | null
+  /** TXN-24: the Account whose balance does not add up, and by how much. */
+  statement?: { accountName: string | null; to: string | null; closingMinor: number; expectedMinor: number; gapMinor: number; currency: string | null } | null
 }
 
 // "A payment of its own", among the Transactions a suspected duplicate may be; "Not a Transfer", among a Transfer's other sides.
@@ -65,6 +71,14 @@ export const FinanceReview: ReviewView = ({ item, onDecided }) => {
 
   if (!loaded) return <Problem>{problem}</Problem>
   const { fields, kind } = loaded
+  // TXN-24, TXN-27: about a whole statement; only read, then dismissed.
+  if (kind === 'finance.balance-gap' && loaded.statement) {
+    const { accountName, to, closingMinor, expectedMinor, gapMinor, currency } = loaded.statement
+    const inIts = (minor: number) => money(minor, currency ?? 'INR')
+    return <Body>{`${accountName ?? 'An Account'}: the balance doesn't add up. Its statement to ${to} closes at ${inIts(closingMinor)}; the last statement and the Transactions since make it ${inIts(expectedMinor)}, a gap of ${inIts(Math.abs(gapMinor))}.`}</Body>
+  }
+  if (kind === 'finance.statement-unreadable') return <Body>{`${loaded.document?.name ?? 'A Document'} could not be loaded as a statement: ${loaded.reason ?? ''} It is kept in Documents.`}</Body>
+  if (!fields) return <Problem>This item could not be shown.</Problem>
   if (kind === 'finance.payee-question' && loaded.date !== undefined) {
     // One person answered, the others still asked: the item stays, with what it still asks (CAT-15).
     const changed = () => {

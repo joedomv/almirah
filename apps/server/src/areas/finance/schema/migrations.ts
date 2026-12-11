@@ -274,6 +274,28 @@ const m0024: Migration = {
   },
 }
 
+const m0029: Migration = {
+  // TXN-25 to TXN-27: what Finance made of each Document it looked at, by the Document's Capture: a statement it read (its
+  // rule, Account, period, balances, and the gap its closing balance left, TXN-24, null until worked out), one it could not
+  // read and why, or no statement.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create table statement (
+      id text not null primary key,
+      capture_id text not null unique references capture (id) on delete cascade,
+      outcome text not null check (outcome in ('read', 'unreadable', 'not-a-statement')),
+      rule text,
+      reason text,
+      account_id text references account (id) on delete set null,
+      from_date text,
+      to_date text,
+      opening_minor integer,
+      closing_minor integer,
+      gap_minor integer
+    )`.execute(db)
+    await sql`create index statement_account_idx on statement (account_id)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -283,4 +305,5 @@ export const migrations: Record<string, Migration> = {
   '0018_finance_one_sided_transfers': m0018,
   '0021_finance_payees_and_categories': m0021,
   '0024_finance_bills': m0024,
+  '0029_finance_statements': m0029,
 }

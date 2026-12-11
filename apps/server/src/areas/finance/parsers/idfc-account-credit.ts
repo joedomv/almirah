@@ -1,5 +1,5 @@
 import type { Rule } from '../../../core/core.ts'
-import { dated, minorUnits, type AlertFields } from './alert.ts'
+import { balanceOf, dated, minorUnits, type AlertFields } from './alert.ts'
 import { IDFC, IDFC_GREETING } from './banks.ts'
 
 // The real wording and layout, seen 2026-12-06; every name, amount, account, date, reference, payer and balance here is made up.
@@ -18,6 +18,7 @@ const fields = (id: string, amountMinor: number, date: string, reference: string
   date,
   description,
   reference,
+  balanceMinor: 340_012_075,
 })
 
 /** IDFC FIRST Bank: money credited to a savings account. Its payment reference is its reference. */
@@ -29,7 +30,7 @@ export const idfcAccountCredit: Rule<AlertFields> = {
     [
       IDFC_GREETING + String.raw`Your A/C X{0,16}(?<account>\d{4}) has been credited with INR (?<amount>[\d,.]{1,20}) `,
       String.raw`on (?<day>\d{2})-(?<month>\d{2})-(?<year>\d{4}) \d{2}:\d{2}:\d{2} vide \w{1,20} payment reference (?<reference>\w{1,40}) received from (?<description>[^©]{1,100}?)\. `,
-      String.raw`New balance is INR [\d,.]{1,20}\. Always You First, IDFC FIRST Bank$`,
+      String.raw`New balance is INR (?<balance>[\d,.]{1,20})\. Always You First, IDFC FIRST Bank$`,
     ].join(''),
   ),
   fields: (g) => ({
@@ -42,6 +43,8 @@ export const idfcAccountCredit: Rule<AlertFields> = {
     date: dated(g.day!, g.month!, g.year!),
     description: g.description!,
     reference: g.reference!,
+    // TXN-23: the balance it states, kept as a Balance snapshot.
+    ...balanceOf(g.balance!),
   }),
   fixtures: [
     {

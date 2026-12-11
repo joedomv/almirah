@@ -1,4 +1,4 @@
-import type { Capturing, NewCapture, Step } from '../../core/core.ts'
+import type { Capturing, Step } from '../../core/core.ts'
 import { newId } from '../../core/db/id.ts'
 import type { Writer } from '../../core/visibility/visibility.ts'
 import { extraction } from './extraction.ts'
@@ -12,19 +12,18 @@ import type { Tables } from './schema/tables.ts'
  * TXN-6, TXN-7: a new Account for an institution and identifier the Member's Accounts do not have, held for that Member alone:
  * they own it, and it is Private, until they confirm it.
  */
-async function propose(capture: NewCapture<AlertFields & { identifier: Identifier }>, write: Writer<Tables>): Promise<Placed> {
-  const { institution, identifier, accountKind, currency } = capture.fields
+export async function propose(write: Writer<Tables>, personId: string, { institution, identifier, accountKind, currency }: Pick<AlertFields, 'institution' | 'accountKind' | 'currency'> & { identifier: Identifier }): Promise<Placed> {
   const id = newId()
-  await write.insert('account', { id, name: `${institution} ending ${identifier.value}`, kind: accountKind, institution, currency, owner_id: capture.personId, private: 1, in_totals: 1, proposed_for: capture.personId })
+  await write.insert('account', { id, name: `${institution} ending ${identifier.value}`, kind: accountKind, institution, currency, owner_id: personId, private: 1, in_totals: 1, proposed_for: personId })
   await write.insert('account_identifier', { id: newId(), account_id: id, type: identifier.type, value: identifier.value })
-  return { id, owner_id: capture.personId }
+  return { id, owner_id: personId }
 }
 
 /**
  * The Accounts an alert's identifier may name, among the inbox's Member's own and the Almirah's at its institution (TXN-8):
  * those with that identifier; for a partial one, those with an identifier of its type that ends with its digits (TXN-3).
  */
-const named = (write: Writer<Tables>, personId: string | null, institution: string, identifier: Identifier) =>
+export const named = (write: Writer<Tables>, personId: string | null, institution: string, identifier: Identifier) =>
   write
     .selectFrom('account_identifier')
     .innerJoin('account', 'account.id', 'account_identifier.account_id')
@@ -75,13 +74,21 @@ export const capturing: Capturing<AlertFields, Tables> = {
     // TXN-3: a few last digits may end several identifiers, so they never propose an Account; a Member picks one.
     if (identifier.partial) {
       const account = await remembered(write, capture.personId, fields.institution, identifier)
-      return account ? place(write, readable, account) : raise(write, capture, 'finance.no-account')
+      return account ? placed(write, readable, account) : raise(write, capture, 'finance.no-account')
     }
     const matches = await named(write, capture.personId, fields.institution, identifier)
     if (matches.length > 1) return raise(write, capture, 'finance.two-accounts')
-    const account = matches[0] ?? (await propose({ ...capture, fields: { ...fields, identifier } }, write))
-    return place(write, readable, account)
+    const account = matches[0] ?? (await propose(write, capture.personId, { ...fields, identifier }))
+    return placed(write, readable, account)
   },
+}
+
+/** An alert on its Account (TXN-10), and the balance it states kept as a Balance snapshot on its day (TXN-23). */
+async function placed(write: Writer<Tables>, capture: Readable, account: Placed) {
+  const status = await place(write, capture, account)
+  const { balanceMinor, date } = capture.fields
+  if (balanceMinor !== undefined) await write.insert('balance_snapshot', { id: newId(), account_id: account.id, on_date: date, amount_minor: balanceMinor, source: 'alert' })
+  return status
 }
 
 /**

@@ -1,0 +1,156 @@
+import { expect, test } from 'vitest'
+import type { Placed } from '../../core/core.ts'
+import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
+import { jsonInit, startWithAlerts } from '../../test-support.ts'
+import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
+import { idfcAccountCredit } from './parsers/idfc-account-credit.ts'
+import { madeUpHdfcStatement } from './statements/hdfc-savings.ts'
+import { statementRules } from './statements/index.ts'
+
+// Bank and card statements (TXN-23 to TXN-28): a Document read by its rule, row by row, into confirmed Transactions, its
+// closing balance kept and checked.
+
+type As = Awaited<ReturnType<typeof startWithAlerts>>['signedIn']
+type Transaction = { id: string; date: string; amountMinor: number; direction: string; status: string; captures: string[] }
+
+async function start() {
+  const s = await startWithAlerts()
+  /** Asha (unless named) uploads a PDF, and the jobs run until nothing is due: statements are read every five minutes. */
+  const uploads = async (pdf: Uint8Array, as: As = s.signedIn, name = 'statement.pdf') => {
+    const form = new FormData()
+    form.set('file', new File([new Uint8Array(pdf)], name, { type: 'application/pdf' }))
+    form.set('private', 'false')
+    const res = await s.app.request('/api/documents', as({ method: 'POST', body: form }))
+    expect(res.status).toBe(201)
+    s.clock.now += 5 * 60_000
+    for (let i = 0; i < 5; i++) await s.jobs.tick()
+    return ((await res.json()) as { id: string }).id
+  }
+  /** Asha confirms her one proposed Account as an open one of hers. */
+  const confirm = async () => {
+    const { proposed } = await s.get<{ proposed: { id: string }[] }>('/api/finance/accounts/proposed')
+    expect(proposed).toHaveLength(1)
+    const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up savings', ownerId: s.ashaPerson, private: false })))
+    expect(res.status).toBe(200)
+    return proposed[0]!.id
+  }
+  const transactions = async (accountId: string) => (await s.get<{ transactions: Transaction[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
+  // "What was this for?" (CAT-13) is asked of any payment to a name not known yet, a statement row's too: left out here.
+  const review = async (as: As = s.signedIn) => (await s.get<{ items: { id: string; kind: string }[] }>('/api/review', as)).items.filter((item) => item.kind !== 'finance.payee-question')
+  return { ...s, uploads, confirm, transactions, review }
+}
+
+const hdfc = (opening: number, rows: Parameters<typeof madeUpHdfcStatement>[4], from = '01/12/2026', to = '31/12/2026') => madeUpPdf(madeUpHdfcStatement('50100000009914', from, to, opening, rows, 10))
+
+test('an uploaded statement for an Account with no alerts loads its rows as confirmed Transactions, each Capture pointing to the Document, and its closing balance as a snapshot (TXN-25, TXN-28)', async () => {
+  const s = await start()
+  const fixture = statementRules.find((rule) => rule.id === 'hdfc.savings-statement')!.fixtures[0]!
+  const documentId = await s.uploads(await madeUpPdf(fixture.pages))
+  const accountId = await s.confirm()
+  const made = await s.transactions(accountId)
+  expect(made.map(({ date, amountMinor, direction, status }) => ({ date, amountMinor, direction, status }))).toEqual(
+    fixture.read.rows.map(({ date, amountMinor, direction }) => ({ date, amountMinor, direction, status: 'confirmed' })).sort((a, b) => b.date.localeCompare(a.date)),
+  )
+  const captures = await s.db.selectFrom('capture').select(['kind', 'document_id', 'produced_by']).where('id', 'in', made.flatMap((t) => t.captures)).execute()
+  expect(captures).toHaveLength(4)
+  for (const capture of captures) expect(capture).toEqual({ kind: 'finance.statement.hdfc.savings', document_id: documentId, produced_by: 'rule:hdfc.savings-statement' })
+  const { accounts } = await s.get<{ accounts: { id: string; balanceMinor: number | null; balanceOn: string | null }[] }>('/api/finance/accounts')
+  expect(accounts.find((a) => a.id === accountId)).toMatchObject({ balanceMinor: fixture.read.closingMinor, balanceOn: '2026-11-30' })
+  // It added up, so nothing waits in Review.
+  expect(await s.review()).toEqual([])
+})
+
+test('an alert followed by its statement row is one confirmed Transaction carrying the statement\'s amount and date (acceptance 2, TXN-13)', async () => {
+  const s = await start()
+  // The alert: ₹200.00 from account ending 9914 on 5 December, reference 100000000001.
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm()
+  const [alerted] = await s.transactions(accountId)
+  expect(alerted).toMatchObject({ date: '2026-12-05', amountMinor: 20_000, status: 'provisional' })
+  // The statement books it a day later, under the same reference.
+  await s.uploads(await hdfc(10_000_00, [{ date: '06/12/2026', narration: ['UPI-RAVI KUMAR-1234@ibl-HDFC0001234-', '100000000001-UPI', 'Value Dt 06/12/2026 Ref 100000000001'], minor: 200_00, out: true }]))
+  const after = await s.transactions(accountId)
+  expect(after).toHaveLength(1)
+  expect(after[0]).toMatchObject({ id: alerted!.id, date: '2026-12-06', amountMinor: 20_000, status: 'confirmed' })
+  expect(after[0]!.captures).toHaveLength(2)
+})
+
+test('a statement row with no reference confirms the one alert it can be, when no other row of the statement could be it (TXN-10, TXN-13)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm()
+  // Two rows of the same amount: neither may claim the alert by itself, so each waits in Review.
+  await s.uploads(
+    await hdfc(10_000_00, [
+      { date: '05/12/2026', narration: ['MADE-UP CHARGE ONE'], minor: 200_00, out: true },
+      { date: '06/12/2026', narration: ['MADE-UP CHARGE TWO'], minor: 200_00, out: true },
+    ]),
+  )
+  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.duplicate', 'finance.duplicate'])
+  expect(await s.transactions(accountId)).toHaveLength(1)
+})
+
+test('a statement row no alert matches, among rows already confirmed, is a Transaction of its own (TXN-28)', async () => {
+  const s = await start()
+  const rows = [
+    { date: '05/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true },
+    { date: '05/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true },
+  ]
+  await s.uploads(await hdfc(10_000_00, rows))
+  const accountId = await s.confirm()
+  // Two equal payments on one day are two Transactions, not one suspected duplicate.
+  expect((await s.transactions(accountId)).map((t) => t.status)).toEqual(['confirmed', 'confirmed'])
+  expect(await s.review()).toEqual([])
+})
+
+test('a statement whose closing balance does not follow from the last one and the Transactions since raises "balance doesn\'t add up" with the gap (acceptance 10, TXN-24)', async () => {
+  const s = await start()
+  await s.uploads(await hdfc(10_000_00, [{ date: '05/11/2026', narration: ['MADE-UP CHARGE'], minor: 1_000_00, out: true }], '01/11/2026', '30/11/2026'), s.signedIn, 'november.pdf')
+  const accountId = await s.confirm()
+  // November closed at ₹9,000.00; December says it opened at ₹9,250.00: ₹250.00 is not accounted for.
+  await s.uploads(await hdfc(9_250_00, [{ date: '10/12/2026', narration: ['MADE-UP SHOP'], minor: 500_00, out: true }]), s.signedIn, 'december.pdf')
+  const items = await s.review()
+  expect(items.map((item) => item.kind)).toEqual(['finance.balance-gap'])
+  const view = await s.get<{ kind: string; statement: unknown }>(`/api/finance/review/${items[0]!.id}`)
+  expect(view).toMatchObject({ kind: 'finance.balance-gap', statement: { accountId, accountName: 'Made-up savings', to: '2026-12-31', closingMinor: 875_000, expectedMinor: 850_000, gapMinor: 25_000, currency: 'INR' } })
+  // Dismissing it is all there is to do.
+  expect((await s.app.request(`/api/review/${items[0]!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+})
+
+test('a statement that follows on from the last one raises nothing (TXN-24)', async () => {
+  const s = await start()
+  await s.uploads(await hdfc(10_000_00, [{ date: '05/11/2026', narration: ['MADE-UP CHARGE'], minor: 1_000_00, out: true }], '01/11/2026', '30/11/2026'), s.signedIn, 'november.pdf')
+  await s.confirm()
+  await s.uploads(await hdfc(9_000_00, [{ date: '10/12/2026', narration: ['MADE-UP SHOP'], minor: 500_00, out: true }]), s.signedIn, 'december.pdf')
+  expect(await s.review()).toEqual([])
+})
+
+test('a statement no rule can read is kept as a Document and raises a Review item saying so; a PDF that is no statement raises nothing (TXN-27)', async () => {
+  const s = await start()
+  await s.uploads(await madeUpPdf('Made-up Bank savings account statement for November 2026'), s.signedIn, 'unknown-bank.pdf')
+  await s.uploads(await madeUpPdf('Made-up lab report: haemoglobin 13.5'), s.signedIn, 'lab.pdf')
+  const items = await s.review()
+  expect(items.map((item) => item.kind)).toEqual(['finance.statement-unreadable'])
+  expect(await s.get(`/api/finance/review/${items[0]!.id}`)).toMatchObject({ kind: 'finance.statement-unreadable', document: { name: 'unknown-bank.pdf' } })
+  expect((await s.get<{ documents: unknown[] }>('/api/documents')).documents).toHaveLength(2)
+  // Ravi sees neither the Document nor the item.
+  expect(await s.review(s.asRavi)).toEqual([])
+})
+
+test('a statement its rule recognises but whose rows do not add up is not loaded, and waits in Review as unreadable (TXN-26, TXN-27)', async () => {
+  const s = await start()
+  const pages: Placed[][] = madeUpHdfcStatement('50100000009914', '01/12/2026', '31/12/2026', 10_000_00, [{ date: '05/12/2026', narration: ['MADE-UP CHARGE'], minor: 1_000_00, out: true }], 10)
+  // A closing balance that the row does not lead to, as a misread row would leave.
+  const tampered = pages.map((page) => page.map((word) => (word.text === '9,000.00' && word.y === 308 ? { ...word, text: '9,100.00' } : word)))
+  await s.uploads(await madeUpPdf(tampered))
+  expect((await s.review()).map((item) => item.kind)).toEqual(['finance.statement-unreadable'])
+  expect((await s.get<{ proposed: unknown[] }>('/api/finance/accounts/proposed')).proposed).toEqual([])
+})
+
+test('an alert that states a balance leaves a Balance snapshot (TXN-23)', async () => {
+  const s = await start()
+  await s.arrives(idfcAccountCredit.fixtures[0])
+  const accountId = await s.confirm()
+  const { accounts } = await s.get<{ accounts: { id: string; balanceMinor: number | null }[] }>('/api/finance/accounts')
+  expect(accounts.find((a) => a.id === accountId)?.balanceMinor).toBe(340_012_075)
+})

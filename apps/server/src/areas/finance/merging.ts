@@ -14,9 +14,9 @@ import { pair, reopened, transferOf } from './transfers.ts'
  * Accounts it names (TXN-8); which Transaction a suspected duplicate is (TXN-12); which Transaction is the other side of a
  * Transfer, when more than one could be (TXN-18); which purchase a credit refunds, when that is not clear (TXN-22); whether a
  * large Transaction's suggested Category is right (CAT-10); what payments to people were for (CAT-13); which Bill's Cycle a payment paid, when it could be several (CAT-24); or only to look at an alert whose amount
- * or date could not be read.
+ * or date could not be read, a statement that could not be loaded (TXN-27), or an Account whose balance does not add up (TXN-24).
  */
-export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.payee-question', 'finance.unreadable'] as const
+export const reviewKinds = ['finance.no-account', 'finance.two-accounts', 'finance.duplicate', 'finance.transfer', 'finance.refund', 'finance.category', 'finance.bill-payment', 'finance.payee-question', 'finance.unreadable', 'finance.statement-unreadable', 'finance.balance-gap'] as const
 export type ReviewKind = (typeof reviewKinds)[number]
 
 /** An Account as merging needs it: its Owner, a Person's id or null for the Almirah. */
@@ -80,7 +80,7 @@ export async function candidates(write: Writer<Tables>, accountId: string, { amo
   const ours = sameReference(reference)
   const all = await write
     .selectFrom('transaction')
-    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'refund_of', 'payee_id', 'category_id', 'member_set'])
+    .select(['id', 'account_id', 'on_date', 'amount_minor', 'currency', 'direction', 'description', 'reference', 'spender_id', 'notes', 'refund_of', 'payee_id', 'category_id', 'member_set', 'status'])
     .where('account_id', '=', accountId)
     .where('amount_minor', '=', amountMinor)
     .where('direction', '=', direction)
@@ -117,7 +117,9 @@ export async function join(write: Writer<Tables>, capture: Readable, account: Pl
   const holder = await holderOf(write, account.id, capture.fields)
   const memberSet: string[] = JSON.parse(transaction.member_set)
   const changes = { ...(transaction.reference === null && reference !== null && { reference }), ...(holder !== null && !memberSet.includes('spender_id') && { spender_id: holder }) }
-  if (Object.keys(changes).length) await write.update('transaction', transactionId, changes)
+  // TXN-13: a statement row confirms it, and its amount and date replace the alert's.
+  const confirmed = capture.fields.statement && { status: 'confirmed' as const, on_date: capture.fields.date, amount_minor: capture.fields.amountMinor }
+  if (Object.keys(changes).length || confirmed) await write.update('transaction', transactionId, { ...changes, ...confirmed })
   await link(write, capture.id, transactionId)
   // This Capture's Member may see an Account the Transaction's first Member could not: they may pair it (TXN-18).
   return classify(write, transactionId, capture)
@@ -167,7 +169,7 @@ async function ask(write: Writer<Tables>, capture: { id: string; personId: strin
 
 export const link = (write: Writer<Tables>, captureId: string, transactionId: string) => write.insert('transaction_capture', { id: newId(), transaction_id: transactionId, capture_id: captureId })
 
-/** A new provisional Transaction from a Capture (TXN-13, TXN-16): returns its id. */
+/** A new Transaction from a Capture (TXN-13, TXN-16): provisional from an alert, confirmed from a statement row. Returns its id. */
 export async function made(write: Writer<Tables>, capture: Readable, account: Placed) {
   const { fields } = capture
   const id = newId()
@@ -181,7 +183,8 @@ export async function made(write: Writer<Tables>, capture: Readable, account: Pl
     description: fields.description,
     reference: sameReference(fields.reference),
     spender_id: await spenderFor(write, account, capture),
-    status: 'provisional',
+    // TXN-28: a statement row with no alert before it is confirmed at once.
+    status: fields.statement ? 'confirmed' : 'provisional',
   })
   return id
 }
@@ -216,7 +219,8 @@ const readable = (fields: AlertFields): Readable['fields'] | null => {
  */
 async function rederive(write: Writer<Tables>, transactionId: string, account: Placed) {
   const behind = await capturesBehind(write, transactionId)
-  const first = behind.find((capture) => capture.fields !== null)
+  // A statement row still behind it wins on amount and date, and keeps it confirmed (TXN-13).
+  const first = behind.find((capture) => capture.fields?.statement) ?? behind.find((capture) => capture.fields !== null)
   if (!first?.fields) return
   const { fields } = first
   const reference = behind.map((capture) => sameReference(capture.fields?.reference ?? null)).find((r) => r !== null) ?? null
@@ -229,6 +233,7 @@ async function rederive(write: Writer<Tables>, transactionId: string, account: P
     direction: fields.direction,
     description: fields.description,
     reference,
+    status: fields.statement ? 'confirmed' : 'provisional',
     ...(!keepSpender && { spender_id: await spenderFor(write, account, { personId: first.personId, fields }) }),
     // Its other side may have changed: its Payee is found again when it is classified (CAT-2), unless a Member set it.
     ...(!set.includes('payee_id') && { payee_id: null }),

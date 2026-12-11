@@ -9,6 +9,7 @@ import { rememberPartial } from './proposed.ts'
 import { askedAbout, dayOf, questionsOf, summaryOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
+import { rowDecided } from './statements/reading.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
@@ -62,6 +63,8 @@ const accountOf = (write: Writer<Tables>, id: string | null) => write.selectFrom
  * a suspected duplicate, the Transactions on its Account it may be (TXN-12).
  */
 export async function reviewView(write: Writer<Tables>, id: string, today: string) {
+  const about = await statementOf(write, id)
+  if (about) return about
   const item = await itemOf(write, id)
   if (!item) return undefined
   const { kind, fields, readable } = item
@@ -96,6 +99,32 @@ export async function reviewView(write: Writer<Tables>, id: string, today: strin
   }
 }
 
+/** The kinds about a statement as a whole, which a Member only reads and dismisses (TXN-24, TXN-27). */
+const STATEMENT_KINDS = ['finance.statement-unreadable', 'finance.balance-gap'] as const
+
+/**
+ * A statement item as its Member sees it: the Document, as far as they may see it, and why it could not be loaded (TXN-27);
+ * or the Account whose balance does not add up, the statement's closing balance, what the Transactions make it, and the gap (TXN-24).
+ */
+async function statementOf(write: Writer<Tables>, id: string) {
+  const item = await write
+    .selectFrom('review_item')
+    .innerJoin('statement', 'statement.capture_id', 'review_item.capture_id')
+    .innerJoin('capture', 'capture.id', 'review_item.capture_id')
+    .leftJoin('document', 'document.id', 'capture.document_id')
+    .leftJoin('account', 'account.id', 'statement.account_id')
+    .select(['review_item.id', 'review_item.kind', 'document.name as document_name', 'statement.reason', 'statement.from_date', 'statement.to_date', 'statement.closing_minor', 'statement.gap_minor', 'account.id as account_id', 'account.name as account_name', 'account.currency'])
+    .where('review_item.id', '=', id)
+    .where('review_item.kind', 'in', STATEMENT_KINDS)
+    .executeTakeFirst()
+  if (!item) return undefined
+  const gap =
+    item.kind === 'finance.balance-gap' && item.account_id && item.closing_minor !== null && item.gap_minor !== null
+      ? { accountId: item.account_id, accountName: item.account_name, from: item.from_date, to: item.to_date, closingMinor: item.closing_minor, expectedMinor: item.closing_minor - item.gap_minor, gapMinor: item.gap_minor, currency: item.currency }
+      : null
+  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: item.reason, statement: gap, accounts: [], cycles: [], candidates: [] }
+}
+
 /** CAT-13: an opened question item: each person paid that date, their payments and the likeliest Categories; and the list. */
 export async function questionsView(write: Writer<Tables>, id: string, today: string) {
   const day = await dayOf(write, id)
@@ -114,6 +143,7 @@ type Outcome = { refused: 400 | 403 | 404 | 409; error: string } | { ok: 'merged
 
 /** Carries out a Member's decision on a Finance Review item. Choosing an Account may raise a new item, for a suspected duplicate there. */
 export async function decide(write: Writer<Tables>, id: string, decision: Decision, linker: Linker, today: string): Promise<Outcome> {
+  if (await statementOf(write, id)) return { refused: 400, error: 'This item only tells you something: dismiss it once you have looked.' }
   const item = await itemOf(write, id)
   if (!item) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const { readable } = item
@@ -159,6 +189,8 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   await write.delete('capture_account', item.about)
   // The Capture keeps the status its new placement gave it: 'review' when a new item now waits for it.
   await settled(write, item, status)
+  // A statement row placed: its statement's balance is checked once none of its rows waits (TXN-24).
+  if (readable.fields.statement) await rowDecided(write, readable.id)
   return { ok: status }
 }
 

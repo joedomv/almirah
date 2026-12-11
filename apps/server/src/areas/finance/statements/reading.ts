@@ -1,0 +1,186 @@
+import type { Core, DocumentFile, DocumentTables } from '../../../core/core.ts'
+import { newId } from '../../../core/db/id.ts'
+import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
+import { candidates, classify, join, link, made, raise, type Placed, type Readable } from '../merging.ts'
+import { shifted } from '../parsers/alert.ts'
+import { named, propose } from '../proposed.ts'
+import { questioned } from '../questions.ts'
+import type { Tables } from '../schema/tables.ts'
+import { statementRules } from './index.ts'
+import { addsUp, isDebt, looksLikeStatement, ruleFor, type Statement, type StatementRule } from './statement.ts'
+
+// Bank and card statements (TXN-23 to TXN-28): each new Document of a Member's is read, as them, by the rule for its
+// format; its rows become Captures on the one Account it names, its closing balance a Balance snapshot, checked.
+
+type StatementTables = Tables & DocumentTables
+
+/** Statements are looked for every five minutes, a few Documents a Member at a time: each is read in its own child process. */
+export const STATEMENTS_EVERY_MS = 5 * 60_000
+const PAGE = 10
+
+/** What a Document turned out to be. */
+type Examined = { outcome: 'not-a-statement' } | { outcome: 'unreadable'; rule?: StatementRule; reason: string } | { outcome: 'read'; rule: StatementRule; statement: Statement }
+
+/** The words a Member is shown for a statement that could not be loaded (TXN-27). */
+const NO_RULE = 'No rule reads this statement\'s format yet.'
+const NOT_READ = 'Its rule could not read every row and its balances.'
+const NOT_ADDING_UP = 'Its rows do not take its opening balance to its closing one, so none was loaded.'
+const TWO_ACCOUNTS = 'More than one of your Accounts has the account or card it names.'
+
+/** Which rule reads a Document, and what it read. Never throws: a hostile PDF is at worst unreadable. */
+function examined(file: DocumentFile): Examined {
+  if (file.state !== 'open' || !file.pages) return { outcome: 'not-a-statement' }
+  try {
+    const rule = ruleFor(statementRules, file.pages)
+    if (!rule) return looksLikeStatement(file.text ?? '') ? { outcome: 'unreadable', reason: NO_RULE } : { outcome: 'not-a-statement' }
+    const read = rule.read(file.pages)
+    if (typeof read === 'string') return { outcome: 'unreadable', rule, reason: NOT_READ }
+    if (!addsUp(read)) return { outcome: 'unreadable', rule, reason: NOT_ADDING_UP }
+    return { outcome: 'read', rule, statement: read }
+  } catch {
+    return { outcome: 'unreadable', reason: NOT_READ }
+  }
+}
+
+/**
+ * Finance's statement job, for one Member as them (`core.memberJob`): their own Documents not yet looked at are read outside
+ * any transaction, then recorded in one, checked again inside it. A Document that is no statement is left `new`, for other Areas.
+ */
+export const readStatements = (core: Core) => async (scoped: Scoped<StatementTables>) => {
+  const waiting = await scoped
+    .selectFrom('capture')
+    .select(['id', 'document_id', 'source'])
+    .where('kind', '=', 'document')
+    .where('status', '=', 'new')
+    .where('person_id', '=', scoped.viewer.personId)
+    .where('document_id', 'is not', null)
+    .where((eb) => eb.not(eb.exists(eb.selectFrom('statement').select('statement.id').whereRef('statement.capture_id', '=', 'capture.id'))))
+    .orderBy('id')
+    .limit(PAGE)
+    .execute()
+  for (const capture of waiting) {
+    const file = await core.document(scoped, capture.document_id!, { layout: true })
+    if (!file) continue
+    const found = examined(file)
+    await scoped.transaction(async (write) => {
+      const still = await write.selectFrom('capture').select('status').where('id', '=', capture.id).executeTakeFirst()
+      const seen = await write.selectFrom('statement').select('id').where('capture_id', '=', capture.id).executeTakeFirst()
+      if (still?.status !== 'new' || seen) return
+      await recorded(write, { id: capture.id, personId: scoped.viewer.personId, documentId: capture.document_id!, source: capture.source }, found)
+      // CAT-13: what the Member is asked about the payments it made, as after any batch of Captures.
+      await questioned(write, core.today())
+    })
+  }
+}
+
+type DocumentCapture = { id: string; personId: string; documentId: string; source: string }
+
+async function recorded(write: Writer<StatementTables>, document: DocumentCapture, found: Examined) {
+  const id = newId()
+  if (found.outcome !== 'read') {
+    await write.insert('statement', { id, capture_id: document.id, outcome: found.outcome, rule: found.outcome === 'unreadable' ? (found.rule?.id ?? null) : null, reason: found.outcome === 'unreadable' ? found.reason : null })
+    // TXN-27: kept as a Document; its Owner is told in Review.
+    if (found.outcome === 'unreadable') await raise(write, document, 'finance.statement-unreadable')
+    return
+  }
+  const { rule, statement } = found
+  // TXN-8: the one Account of the Member's own or the Almirah's that its institution and identifier name; none proposes one.
+  const matches = await named(write, document.personId, statement.institution, statement.identifier)
+  if (matches.length > 1) {
+    await write.insert('statement', { id, capture_id: document.id, outcome: 'unreadable', rule: rule.id, reason: TWO_ACCOUNTS })
+    await raise(write, document, 'finance.statement-unreadable')
+    return
+  }
+  const account = matches[0] ?? (await propose(write, document.personId, statement))
+  await write.insert('statement', { id, capture_id: document.id, outcome: 'read', rule: rule.id, account_id: account.id, from_date: statement.from, to_date: statement.to, opening_minor: statement.openingMinor, closing_minor: statement.closingMinor })
+  const rows: Readable[] = []
+  for (const row of statement.rows) {
+    const fields = { institution: statement.institution, identifier: statement.identifier, accountKind: statement.accountKind, currency: statement.currency, ...row, statement: true as const }
+    const capture = { id: newId(), personId: document.personId, fields }
+    // Each row a Capture of the Document's Owner, Private, until its Transaction's Account shows it (TXN-25, APP-32).
+    await write.insert('capture', {
+      id: capture.id,
+      kind: rule.kind,
+      person_id: document.personId,
+      private: 1,
+      source: document.source,
+      raw_text: [row.date, row.description ?? '', row.direction, String(row.amountMinor)].join(' '),
+      fields: JSON.stringify(fields),
+      produced_by: `rule:${rule.id}`,
+      document_id: document.documentId,
+    })
+    rows.push(capture)
+  }
+  const statuses = await placedRows(write, account, rows)
+  for (const [n, row] of rows.entries()) await write.update('capture', row.id, { status: statuses[n]! })
+  // TXN-25: its closing balance is a Balance snapshot on its last day.
+  await write.insert('balance_snapshot', { id: newId(), account_id: account.id, on_date: statement.to, amount_minor: statement.closingMinor, source: 'statement' })
+  await write.update('capture', document.id, { status: 'merged' })
+  await checked(write, id)
+}
+
+/**
+ * TXN-10 to TXN-13, TXN-28: a statement's rows on its Account. A row joins the one Transaction with its reference; or, with
+ * no reference to settle it, the one provisional Transaction it can be, when no other row of the statement could be that one
+ * too; any other match waits in Review as a suspected duplicate; no match is a confirmed Transaction of its own. What a row
+ * joins or makes is no candidate for the rows after it, so two equal payments in one statement are two Transactions.
+ */
+async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly Readable[]) {
+  const claims = new Map<string, number>()
+  for (const row of rows) for (const t of (await candidates(write, account.id, row.fields)).all) claims.set(t.id, (claims.get(t.id) ?? 0) + 1)
+  const taken: string[] = []
+  const statuses: ('merged' | 'review')[] = []
+  for (const row of rows) {
+    const { all, strong } = await candidates(write, account.id, row.fields, taken)
+    const only = all.length === 1 && all[0]!.status === 'provisional' && claims.get(all[0]!.id) === 1 ? all[0] : undefined
+    const into = strong.length === 1 ? strong[0] : only
+    if (into) {
+      taken.push(into.id)
+      statuses.push(await join(write, row, account, into.id))
+    } else if (all.length > 0) statuses.push(await raise(write, row, 'finance.duplicate', account))
+    else {
+      const id = await made(write, row, account)
+      taken.push(id)
+      await link(write, row.id, id)
+      statuses.push(await classify(write, id, row))
+    }
+  }
+  return statuses
+}
+
+/**
+ * TXN-24: once none of its rows waits in Review, a statement's closing balance is checked against the last statement's
+ * before it (or its own opening balance, for the first) plus the Transactions on the Account since. A gap is kept on the
+ * statement and raised for whoever reviews the Account: "balance doesn't add up".
+ */
+export async function checked(write: Writer<Tables>, statementId: string) {
+  const statement = await write.selectFrom('statement').select(['id', 'capture_id', 'account_id', 'from_date', 'to_date', 'opening_minor', 'closing_minor', 'gap_minor']).where('id', '=', statementId).executeTakeFirst()
+  const account = statement?.account_id ? await write.selectFrom('account').select(['id', 'owner_id', 'kind']).where('id', '=', statement.account_id).executeTakeFirst() : undefined
+  if (!statement || !account || statement.gap_minor !== null) return
+  const capture = await write.selectFrom('capture').select(['document_id', 'person_id']).where('id', '=', statement.capture_id).executeTakeFirstOrThrow()
+  const waiting = await write.selectFrom('capture').select('id').where('document_id', '=', capture.document_id).where('kind', 'like', 'finance.statement.%').where('status', '=', 'review').executeTakeFirst()
+  if (waiting) return
+  const [from, to, closing] = [statement.from_date!, statement.to_date!, statement.closing_minor!]
+  const last = await write.selectFrom('balance_snapshot').select(['on_date', 'amount_minor']).where('account_id', '=', account.id).where('source', '=', 'statement').where('on_date', '<', to).orderBy('on_date', 'desc').orderBy('id', 'desc').executeTakeFirst()
+  const base = last ?? { on_date: shifted(from, -1), amount_minor: statement.opening_minor! }
+  const since = await write.selectFrom('transaction').select(['direction', 'amount_minor']).where('account_id', '=', account.id).where('on_date', '>', base.on_date).where('on_date', '<=', to).execute()
+  // A debt grows with debits; anything else with credits.
+  const sign = isDebt(account.kind) ? -1 : 1
+  const gap = closing - since.reduce((sum, t) => sum + (t.direction === 'credit' ? sign : -sign) * t.amount_minor, base.amount_minor)
+  await write.update('statement', statement.id, { gap_minor: gap })
+  if (gap !== 0) await raise(write, { id: statement.capture_id, personId: capture.person_id }, 'finance.balance-gap', account)
+}
+
+/** A statement row's Review item was decided: its statement is checked once none of its rows waits any more (TXN-24). */
+export async function rowDecided(write: Writer<Tables>, rowCaptureId: string) {
+  const statement = await write
+    .selectFrom('capture as row')
+    .innerJoin('capture as document', 'document.document_id', 'row.document_id')
+    .innerJoin('statement', 'statement.capture_id', 'document.id')
+    .select('statement.id')
+    .where('row.id', '=', rowCaptureId)
+    .where('document.kind', '=', 'document')
+    .where('statement.outcome', '=', 'read')
+    .executeTakeFirst()
+  if (statement) await checked(write, statement.id)
+}

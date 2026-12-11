@@ -1,5 +1,5 @@
 import type { Generated } from 'kysely'
-import type { ReviewTables } from '../../../core/core.ts'
+import type { DocumentTables, ReviewTables } from '../../../core/core.ts'
 import type { Declaration } from '../../../core/visibility/visibility.ts'
 
 // TXN-2
@@ -26,6 +26,22 @@ export interface FinanceTables {
     proposed_for: string | null
   }
   balance_snapshot: { id: string; account_id: string; on_date: string; amount_minor: number; source: string }
+  /** TXN-25 to TXN-27: what Finance made of a Document, by its Capture; for a statement read, its Account and balances, and the gap its closing balance left (TXN-24). */
+  statement: {
+    id: string
+    capture_id: string
+    outcome: 'read' | 'unreadable' | 'not-a-statement'
+    rule: string | null
+    /** Why it could not be read, in words for its Member (TXN-27). */
+    reason: string | null
+    account_id: string | null
+    from_date: string | null
+    to_date: string | null
+    opening_minor: number | null
+    closing_minor: number | null
+    /** Its closing balance less what the last statement's and the Transactions since make it; null until worked out (TXN-24). */
+    gap_minor: number | null
+  }
   account_identifier: { id: string; account_id: string; type: IdentifierType; value: string; holder_id: string | null }
   transaction: {
     id: string
@@ -127,7 +143,7 @@ export type Every = (typeof everies)[number]
 export type BillStatus = 'suggested' | 'confirmed' | 'paused' | 'dismissed'
 
 // Finance's tables, the People it names, and the Captures and Review items it reads and raises.
-export type Tables = FinanceTables & ReviewTables & { person: { id: string; name: string } }
+export type Tables = FinanceTables & ReviewTables & Pick<DocumentTables, 'document'> & { person: { id: string; name: string } }
 
 /** How Finance's tables are seen (ADR 0003): visibility lives on the Account, and everything else inherits it. */
 export const tables: Record<keyof FinanceTables, Declaration> = {
@@ -144,6 +160,8 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
+  // Seen as the Document's Capture is: its Owner's alone, Private, until a gap Review item links it to its Account (TXN-24).
+  statement: { inherits: 'capture', via: 'capture_id', example: { outcome: 'not-a-statement' } },
   // A Payee, and an alias, is seen through the Transactions the Viewer sees that it names (spec, Data). A Private Account's
   // Transactions use their Owner's Private Payees, so nothing of them reaches the shared side (open question 3).
   transaction: {

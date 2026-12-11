@@ -219,3 +219,20 @@ test('a credit that may be a refund: the Member picks the purchase it refunds, o
   await settled()
   expect(calls).toEqual(['/api/finance/review/r9 {"transactionId":null}'])
 })
+
+test('a statement whose balance does not add up says which Account, what the statement and the Transactions make it, and the gap; one that could not be loaded says why (TXN-24, TXN-27)', async () => {
+  const statementViews: Record<string, object> = {
+    g1: { id: 'g1', kind: 'finance.balance-gap', fields: null, document: { name: 'december.pdf' }, reason: null, statement: { accountId: 'a1', accountName: 'Made-up savings', from: '2026-12-01', to: '2026-12-31', closingMinor: 875_000, expectedMinor: 850_000, gapMinor: 25_000, currency: 'INR' }, accounts: [], cycles: [], candidates: [] },
+    u1: { id: 'u1', kind: 'finance.statement-unreadable', fields: null, document: { name: 'unknown-bank.pdf' }, reason: "No rule reads this statement's format yet.", statement: null, accounts: [], cycles: [], candidates: [] },
+  }
+  fakeFetch(async (input: RequestInfo | URL) => Response.json(statementViews[String(input instanceof Request ? input.url : input).split('/').pop() ?? '']))
+  show(<FinanceReview item={{ id: 'g1', kind: 'finance.balance-gap' }} onDecided={() => {}} />)
+  await settled()
+  expect(screen.getByText("Made-up savings: the balance doesn't add up. Its statement to 2026-12-31 closes at INR 8,750.00; the last statement and the Transactions since make it INR 8,500.00, a gap of INR 250.00.")).toBeTruthy()
+  // Only dismissed: nothing to choose.
+  expect(screen.queryByRole('radiogroup')).toBeNull()
+  cleanup()
+  show(<FinanceReview item={{ id: 'u1', kind: 'finance.statement-unreadable' }} onDecided={() => {}} />)
+  await settled()
+  expect(screen.getByText("unknown-bank.pdf could not be loaded as a statement: No rule reads this statement's format yet. It is kept in Documents.")).toBeTruthy()
+})

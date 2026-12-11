@@ -36,6 +36,10 @@ export interface AlertFields {
   upi?: true
   /** The UPI handle the money went to, as the bank shows it: a merchant's says so (CAT-3). */
   vpa?: string
+  /** The balance the alert states after it, in minor units: a Balance snapshot (TXN-23). */
+  balanceMinor?: number
+  /** A statement row's, not an alert's: it confirms the Transaction it joins or makes, and wins on amount and date (TXN-13, TXN-28). */
+  statement?: true
 }
 
 // Digits grouped the Indian way (1,23,456), the Western way (123,456), or not at all; then up to two decimals.
@@ -50,6 +54,15 @@ export function minorUnits(amount: string): number | null {
   if (!match) return null
   const minor = Number(match[1]!.replace(/,/g, '') + (match[2] ?? '').padEnd(2, '0'))
   return Number.isSafeInteger(minor) && minor > 0 ? minor : null
+}
+
+/**
+ * A balance an alert states (TXN-23), as a field to spread into its fields: none when it cannot be read, so the alert still
+ * makes its Transaction. Zero is a balance, unlike an amount.
+ */
+export function balanceOf(text: string): { balanceMinor?: number } {
+  const minor = text === '0.00' ? 0 : minorUnits(text)
+  return minor === null ? {} : { balanceMinor: minor }
 }
 
 /** A day written day first with a two-digit year, as Indian banks do: `05-12-26` is 2026-12-05. Null for a day that does not exist. */
