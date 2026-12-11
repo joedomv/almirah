@@ -40,6 +40,11 @@ export interface AlertFields {
   balanceMinor?: number
   /** A statement row's, not an alert's: it confirms the Transaction it joins or makes, and wins on amount and date (TXN-13, TXN-28). */
   statement?: true
+  /**
+   * A statement row's identity: its day, direction, amount, words, and which of the statement's identical rows it is. The
+   * same row in an overlapping statement has the same identity, and is known as the row already loaded (#48, review finding 5).
+   */
+  statementRow?: string
 }
 
 // Digits grouped the Indian way (1,23,456), the Western way (123,456), or not at all; then up to two decimals.

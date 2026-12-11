@@ -9,7 +9,7 @@ import { rememberPartial } from './proposed.ts'
 import { askedAbout, dayOf, questionsOf, summaryOf } from './questions.ts'
 import { purchasesFor, refunds } from './refunds.ts'
 import type { Tables } from './schema/tables.ts'
-import { placeHeld, rowDecided } from './statements/reading.ts'
+import { placeHeld, rowDecided, siblingsTaken } from './statements/reading.ts'
 import { intoAccounts, linkByMember, otherSides, ruledOut, sideOf, type Linker } from './transfers.ts'
 
 // Finance's Review items (APP-14): the view a Member decides one from, and their decision.
@@ -69,7 +69,7 @@ export async function reviewView(write: Writer<Tables>, id: string, today: strin
   if (!item) return undefined
   const { kind, fields, readable } = item
   const accounts = kind === 'finance.no-account' || kind === 'finance.two-accounts' ? await eligible(write, item.person_id, fields).execute() : []
-  const found = kind === 'finance.duplicate' && readable && item.account_id ? (await candidates(write, item.account_id, readable.fields, item.behind ? [item.behind] : [])).all : []
+  const found = kind === 'finance.duplicate' && readable && item.account_id ? (await candidates(write, item.account_id, readable.fields, [...(item.behind ? [item.behind] : []), ...(await siblingsTaken(write, item.capture_id))])).all : []
   const side = kind === 'finance.transfer' && item.behind ? await sideOf(write, item.behind) : undefined
   const credit = kind === 'finance.refund' && item.behind ? await creditOf(write, item.behind) : undefined
   const purchases = credit ? await purchasesFor(write, credit) : []
@@ -180,7 +180,7 @@ export async function decide(write: Writer<Tables>, id: string, decision: Decisi
   const account = await accountOf(write, item.account_id)
   if (!account || !item.about) return { refused: 404, error: 'There is no Review item of yours with that id.' }
   const { transactionId } = decision
-  const { all } = await candidates(write, account.id, readable.fields, item.behind ? [item.behind] : [])
+  const { all } = await candidates(write, account.id, readable.fields, [...(item.behind ? [item.behind] : []), ...(await siblingsTaken(write, item.capture_id))])
   const chosen = all.find((t) => t.id === transactionId)
   if (transactionId !== null && !chosen) return { refused: 400, error: 'That Transaction is not one this alert could be.' }
   let status: 'merged' | 'review' = 'merged'

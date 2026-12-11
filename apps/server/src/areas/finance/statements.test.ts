@@ -241,3 +241,36 @@ test('a statement row with no reference two days from the alert is not merged by
   expect((await s.review()).map((item) => item.kind)).toEqual(['finance.duplicate'])
   expect((await s.transactions(accountId)).map((t) => t.status)).toEqual(['provisional'])
 })
+
+test('a statement overlapping one already loaded knows the rows it shares with it, reference or not, and adds only the new ones (TXN-25, review finding 5)', async () => {
+  const s = await start()
+  const shared = { date: '05/12/2026', narration: ['MADE-UP CHARGE'], minor: 200_00, out: true }
+  // Mid-month, then the whole month: one row in both.
+  await s.uploads(await hdfc(10_000_00, [shared], '01/12/2026', '15/12/2026'), s.signedIn, 'mid-month.pdf')
+  const accountId = await s.confirm()
+  await s.uploads(await hdfc(10_000_00, [shared, { date: '20/12/2026', narration: ['MADE-UP LATER'], minor: 300_00, out: true }]), s.signedIn, 'month.pdf')
+  expect(await s.review()).toEqual([])
+  const made = await s.transactions(accountId)
+  expect(made.map((t) => [t.date, t.amountMinor, t.captures.length])).toEqual([
+    ['2026-12-20', 30_000, 1],
+    ['2026-12-05', 20_000, 2],
+  ])
+})
+
+test('in Review, a statement row is never offered the Transaction another row of its statement already is (TXN-12, review finding 5)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm()
+  await s.uploads(
+    await hdfc(10_000_00, [
+      { date: '05/12/2026', narration: ['MADE-UP CHARGE ONE'], minor: 200_00, out: true },
+      { date: '06/12/2026', narration: ['MADE-UP CHARGE TWO'], minor: 200_00, out: true },
+    ]),
+  )
+  const [first, second] = await s.review()
+  const [alerted] = await s.transactions(accountId)
+  expect((await s.app.request(`/api/finance/review/${first!.id}`, s.signedIn(jsonInit('POST', { transactionId: alerted!.id })))).status).toBe(200)
+  const view = await s.get<{ candidates: { id: string }[] }>(`/api/finance/review/${second!.id}`)
+  expect(view.candidates.map((c) => c.id)).not.toContain(alerted!.id)
+  expect((await s.app.request(`/api/finance/review/${second!.id}`, s.signedIn(jsonInit('POST', { transactionId: alerted!.id })))).status).toBe(400)
+})

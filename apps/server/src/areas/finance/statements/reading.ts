@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import type { Core, DocumentFile, DocumentTables } from '../../../core/core.ts'
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
@@ -107,8 +108,12 @@ async function recorded(write: Writer<StatementTables>, document: DocumentCaptur
 /** A statement's rows as Captures on its Account, placed; its closing balance kept; its balance checked (TXN-24, TXN-25). */
 async function loaded(write: Writer<Tables>, document: DocumentCapture, id: string, rule: Pick<StatementRule, 'id' | 'kind'>, statement: Statement, account: Placed) {
   const rows: Readable[] = []
+  const seen = new Map<string, number>()
   for (const row of statement.rows) {
-    const fields = { institution: statement.institution, identifier: statement.identifier, accountKind: statement.accountKind, currency: statement.currency, ...row, statement: true as const }
+    const same = [row.date, row.direction, row.amountMinor, (row.description ?? '').replace(/\s+/g, ' ').trim().toUpperCase()].join('|')
+    const nth = seen.get(same) ?? 0
+    seen.set(same, nth + 1)
+    const fields = { institution: statement.institution, identifier: statement.identifier, accountKind: statement.accountKind, currency: statement.currency, ...row, statement: true as const, statementRow: `${same}|${nth}` }
     const capture = { id: newId(), personId: document.personId, fields }
     // Each row a Capture of the Document's Owner, Private, until its Transaction's Account shows it (TXN-25, APP-32).
     await write.insert('capture', {
@@ -154,6 +159,39 @@ export async function placeHeld(write: Writer<Tables>, captureId: string, place:
   return now?.status === 'review' && (await write.selectFrom('review_item').select('id').where('capture_id', '=', captureId).where('kind', '=', 'finance.balance-gap').executeTakeFirst()) ? ('review' as const) : ('merged' as const)
 }
 
+/** The Transaction on the Account a statement row with this identity is already behind, if any. */
+async function loadedRow(write: Writer<Tables>, accountId: string, identity: string, except: readonly string[]) {
+  const row = await write
+    .selectFrom('transaction_capture')
+    .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+    .innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id')
+    .select('transaction.id')
+    .where('transaction.account_id', '=', accountId)
+    .where('capture.kind', 'like', 'finance.statement.%')
+    .where(sql<string>`json_extract(capture.fields, '$.statementRow')`, '=', identity)
+    .$if(except.length > 0, (query) => query.where('transaction.id', 'not in', except))
+    .executeTakeFirst()
+  return row?.id
+}
+
+/**
+ * The Transactions the other rows of a statement row's statement are behind: never a choice for it in Review, since one
+ * row of a statement is never the same payment as another (review finding 5).
+ */
+export async function siblingsTaken(write: Writer<Tables>, captureId: string): Promise<string[]> {
+  const row = await write.selectFrom('capture').select(['document_id', 'kind']).where('id', '=', captureId).executeTakeFirst()
+  if (!row?.document_id || !row.kind.startsWith('finance.statement.')) return []
+  const taken = await write
+    .selectFrom('transaction_capture')
+    .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
+    .select('transaction_capture.transaction_id')
+    .where('capture.document_id', '=', row.document_id)
+    .where('capture.kind', '=', row.kind)
+    .where('capture.id', '!=', captureId)
+    .execute()
+  return taken.map((t) => t.transaction_id)
+}
+
 /** Days between two `YYYY-MM-DD` days, either way round. */
 const daysApart = (one: string, other: string) => Math.abs(Date.parse(one) - Date.parse(other)) / 86_400_000
 
@@ -191,6 +229,12 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
     statuses.push(await join(write, row, account, id))
   }
   for (const row of rows) {
+    // The same row of an overlapping statement, already loaded, is that Transaction (review finding 5).
+    const again = await loadedRow(write, account.id, row.fields.statementRow ?? '', taken)
+    if (again) {
+      await joined(row, again)
+      continue
+    }
     const byReference = await referenced(write, account.id, row.fields, taken)
     if (byReference.length === 1) {
       await joined(row, byReference[0]!.id)
