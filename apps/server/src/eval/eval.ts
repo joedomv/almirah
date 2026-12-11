@@ -168,6 +168,7 @@ export function scriptedModel() {
       return { content: [{ type: 'text', text: q.answer }], finishReason: { unified: 'stop', raw: undefined }, usage, warnings: [] }
     },
   })
-  const provider: Provider = { local: false, make: async () => ({ languageModel: () => model }) }
+  // In this process: priced as dear as anything, for when it stands for a cloud model in tests.
+  const provider: Provider = { local: false, price: { input: 10, output: 50 }, make: async () => ({ languageModel: () => model }) }
   return { provider, requests: state.requests, sentFor: (id: number) => state.byQuestion.get(id) ?? [], asking: (q: Question) => void (state.question = q) }
 }

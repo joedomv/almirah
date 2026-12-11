@@ -1,49 +1,61 @@
-import type { ModelSetting, Provider } from '../core/ai/models.ts'
+import type { Evaluate, Tried } from '../core/ai/settings.ts'
 import type { Spend } from '../core/ai/spend.ts'
-import { expectedResults, questions, runEval, scriptedModel, type Outcome } from './eval.ts'
+import { expectedResults, questions, runEval, scriptedModel } from './eval.ts'
 import { evalServer } from './server.ts'
 
-/** How an eval run from Manage ended (ASK-23): a score and what it cost, a failure in words, or cancelled. */
-export type Scored = { passed: number; total: number; costMicros: number } | { failed: string; costMicros: number } | { cancelled: true; costMicros: number }
-
 /**
- * Ask's eval against a model a Full Member chose, before it takes effect (ASK-23): the synthetic Almirah on a throwaway
- * server, so nothing of the family's is sent, asked through this server's own `providers` (its keys and OLLAMA_URL) and
- * counted in its `spend`, under the job `eval`, so the cap holds (ASK-24). `wanted()` is checked before each question:
- * false stops it. A model that cannot answer the first question was not reached, and is not scored.
+ * Ask's eval against one model a Full Member chose, with no fallback, before it takes effect (ASK-23; review finding 8):
+ * the synthetic Almirah on a throwaway server, so nothing of the family's is sent, asked through this server's own
+ * `providers` (its keys and OLLAMA_URL). Its calls are counted in this server's `spend` as the job `eval`, under the cap and
+ * within `allowanceMicros` (review finding 9), and every attempt obeys Ask's real setting as it stands then (review finding
+ * 6). `wanted()` is checked before each question: false stops it. A model that answered nothing was not reached.
  */
-export async function evalModel({ providers, spend, setting, wanted }: { providers: Readonly<Record<string, Provider>>; spend: Spend; setting: ModelSetting; wanted: () => Promise<boolean> }): Promise<Scored> {
+export const evalModel: Evaluate = async ({ providers, spend, setting, allowanceMicros, wanted, alsoLocalOnly }) => {
   let costMicros = 0
+  let committed = 0
+  let answers = 0
   const counted: Spend = {
     ...spend,
-    hold: async (model, input, output) => {
-      const settle = await spend.hold(model, input, output)
-      return (
-        settle &&
-        (async (_job, usage) => {
-          const cost = await settle('eval', usage)
+    hold: async (_job, model, input, output, own) => {
+      const held = await spend.hold('eval', model, input, output, own)
+      if ('refused' in held) return held
+      // Its own allowance: a call whose worst case would pass it is not sent.
+      if (committed + held.worst > allowanceMicros) {
+        await held.settle('unbilled')
+        return { refused: 'allowance' }
+      }
+      committed += held.worst
+      return {
+        worst: held.worst,
+        settle: async (outcome) => {
+          const cost = await held.settle(outcome)
+          committed += cost - held.worst
           costMicros += cost
           return cost
-        })
-      )
+        },
+      }
     },
   }
   const scripted = scriptedModel()
+  const result = (more: Partial<Tried> & { stopped?: boolean } = {}) => ({ model: setting.model, answered: answers > 0, passed: 0, total: 0, costMicros, ...more })
   // The scripted model runs in this process: nothing is sent, so nothing is counted against the cap.
-  const server = await evalServer({ providers: { ...providers, scripted: { ...scripted.provider, local: true } }, spend: counted })
+  const server = await evalServer({ providers: { ...providers, scripted: { ...scripted.provider, local: true } }, spend: counted, alsoLocalOnly, answered: (model) => void (model === setting.model && answers++) })
   try {
     // The scripted pass that judges a real model's calls asks no model and costs nothing.
     const expected = await expectedResults(server, scripted)
     await server.models.set('ask', setting)
-    const outcomes: Outcome[] = []
+    let passed = 0
+    let total = 0
     for (const question of questions) {
-      if (!(await wanted())) return { cancelled: true, costMicros }
+      if (!(await wanted())) return result({ stopped: true, passed, total })
       const [outcome] = await runEval({ app: server.app, sessions: server.sessions, exact: false, asking: scripted.asking, expected }, [question])
-      if (outcome?.status === 429) return { failed: `This month's spending cap for cloud models is reached, so ${setting.model} was not scored.`, costMicros }
-      if (outcome?.status === 503 && outcomes.length === 0) return { failed: `${setting.model} could not be reached, so it was not scored. Check its key or that it is running, and try again.`, costMicros }
-      if (outcome) outcomes.push(outcome)
+      // The cap, the allowance or a price stopped it: said as Ask said it, never scored as a miss (review finding 11).
+      if (outcome?.status === 429) return result({ passed, total, failed: outcome.answer })
+      total++
+      if (outcome?.pass) passed++
+      if (total === 1 && answers === 0 && question.calls.length > 0) return result({ failed: 'It could not be reached, so it was not scored. Check its key or that it is running, and try again.' })
     }
-    return { passed: outcomes.filter((outcome) => outcome.pass).length, total: outcomes.length, costMicros }
+    return answers === 0 ? result({ failed: 'It answered nothing, so it was not scored.' }) : result({ passed, total })
   } finally {
     await server.close()
   }

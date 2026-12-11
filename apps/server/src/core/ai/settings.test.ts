@@ -27,7 +27,15 @@ async function start() {
   const run = async () => {
     for (let i = 0; i < 3; i++) await s.jobs.tick()
   }
-  return { ...s, asker, local, candidate, ask, settings, trial, run }
+  /** Chooses a model for Ask; answers the trial's run. */
+  const choose = async (setting: { model: string; localOnly: boolean; fallback: string | null }) => {
+    const res = await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', setting)))
+    const body: { run?: string; error?: string } = await res.json()
+    return { status: res.status, run: body.run ?? '', error: body.error }
+  }
+  const confirm = (run: string) => s.app.request(`/api/settings/models/ask/trial?run=${run}`, s.signedIn(json('POST')))
+  const cancel = (run: string) => s.app.request(`/api/settings/models/ask/trial?run=${run}`, s.signedIn(json('DELETE')))
+  return { ...s, asker, local, candidate, ask, settings, trial, run, choose, confirm, cancel }
 }
 
 test('at 100% of the cap, Ask is refused with a clear message and sends nothing (acceptance 9, ASK-24)', async () => {
@@ -39,7 +47,8 @@ test('at 100% of the cap, Ask is refused with a clear message and sends nothing 
   expect(s.asker.requests).toEqual([])
 })
 
-type Trial = { model: string; localOnly: boolean; fallback: string | null; state: string; passed: number | null; total: number | null; costMicros: number; message: string | null }
+type Tried = { model: string; answered: boolean; passed: number; total: number; costMicros: number; failed?: string }
+type Trial = { run: string; model: string; localOnly: boolean; fallback: string | null; state: string; results: Tried[]; allowanceMicros: number; costMicros: number; message: string | null }
 type Settings = { jobs: { job: string; model: string; localOnly: boolean; fallback: string | null; localOrNothing: boolean; evaluated: boolean; trial: Trial | null }[]; providers: { name: string; local: boolean; keySet: boolean | null }[] }
 
 test('a Full Member sees every job with its model, and each provider with whether its key is set, never the key (ASK-20, ASK-25)', async () => {
@@ -122,79 +131,79 @@ const ASKER = { model: 'asker:model', localOnly: false, fallback: null }
 
 test('choosing a new model for Ask runs the eval first, as a job, and shows its score and cost; the change takes effect only when confirmed (acceptance 8, ASK-23)', async () => {
   const s = await start()
-  const res = await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
-  expect(res.status).toBe(202)
+  const { status, run } = await s.choose(CANDIDATE)
+  expect(status).toBe(202)
   // Nothing was asked inside the request, and nothing has changed yet.
   expect(s.candidate.requests).toEqual([])
-  expect(await s.trial()).toMatchObject({ ...CANDIDATE, state: 'running' })
+  expect(await s.trial()).toMatchObject({ ...CANDIDATE, run, state: 'running', allowanceMicros: 2_000_000 })
   expect(await s.models.settingOf('ask')).toEqual(ASKER)
   await s.run()
   // One request for each of the 22 questions but the two planning ones, which no model is asked (#61) and which pass on
   // their fixed answer; the made-up model answers none of the others right.
   expect(s.candidate.requests).toHaveLength(20)
   const scored = await s.trial()
-  expect(scored).toMatchObject({ ...CANDIDATE, state: 'scored', passed: 2, total: 22 })
+  expect(scored).toMatchObject({ ...CANDIDATE, state: 'scored', results: [{ model: 'candidate:model', answered: true, passed: 2, total: 22 }] })
   expect(scored?.costMicros).toBeGreaterThan(0)
   expect(await s.models.settingOf('ask')).toEqual(ASKER)
-  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(200)
+  expect((await s.confirm(run)).status).toBe(200)
   expect(await s.models.settingOf('ask')).toEqual(CANDIDATE)
   expect(await s.trial()).toBeNull()
 })
 
 test('the eval sends only the synthetic Almirah, and counts toward the cap as its own line (ASK-23, ASK-24)', async () => {
   const s = await start()
-  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.choose(CANDIDATE)
   await s.run()
   const sent = s.candidate.requests.join('\n')
   expect(sent).toContain('Person A')
   for (const ours of ['The Example Family', 'Asha Example', 'asha@example.test']) expect(sent).not.toContain(ours)
-  const usage: { byJob: Record<string, number> } = await (await s.app.request('/api/settings/usage', s.signedIn())).json()
-  // Counted only for the chosen model's 20 requests, at the unlisted price: the scripted pass that judges it sends nothing.
+  // Counted only for the chosen model's 20 requests, at its own price: the scripted pass that judges it sends nothing.
   const costMicros = (await s.trial())?.costMicros
-  expect(usage.byJob.eval).toBe(costMicros)
+  expect((await s.models.spend()).byJob.eval).toBe(costMicros)
   expect(costMicros).toBe(20 * (1 * 10 + 1 * 50))
 })
 
 test('cancelling leaves the old model in place, before the eval runs or while it runs (acceptance 8)', async () => {
   const s = await start()
-  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
-  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('DELETE')))).status).toBe(204)
+  const first = await s.choose(CANDIDATE)
+  expect((await s.cancel(first.run)).status).toBe(204)
   await s.run()
   expect(s.candidate.requests).toEqual([])
   expect(await s.trial()).toBeNull()
   expect(await s.models.settingOf('ask')).toEqual(ASKER)
   // Cancelled from the screen while the third question is being asked: no question after it is sent.
+  let run = ''
   s.candidate.script = async () => {
-    if (s.candidate.requests.length === 3) await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('DELETE')))
+    if (s.candidate.requests.length === 3) await s.cancel(run)
     return { text: 'I cannot tell from here.' }
   }
-  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  run = (await s.choose(CANDIDATE)).run
   await s.run()
   expect(s.candidate.requests).toHaveLength(3)
   expect(await s.trial()).toBeNull()
-  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(409)
+  expect((await s.confirm(run)).status).toBe(409)
   expect(await s.models.settingOf('ask')).toEqual(ASKER)
 })
 
 test('a model that cannot be reached shows a plain failure and changes nothing (ASK-23)', async () => {
   const s = await start()
   s.candidate.down = true
-  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  const { run } = await s.choose(CANDIDATE)
   await s.run()
   // It stops at the first question.
   expect(s.candidate.requests).toHaveLength(1)
-  expect(await s.trial()).toMatchObject({ state: 'failed', message: 'candidate:model could not be reached, so it was not scored. Check its key or that it is running, and try again.' })
-  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(409)
+  expect(await s.trial()).toMatchObject({ state: 'failed', message: 'candidate:model: It could not be reached, so it was not scored. Check its key or that it is running, and try again.', results: [{ model: 'candidate:model', answered: false }] })
+  expect((await s.confirm(run)).status).toBe(409)
   expect(await s.models.settingOf('ask')).toEqual(ASKER)
 })
 
 test('an eval stops at the cap like any other cloud call (ASK-24)', async () => {
   const s = await start()
   await s.app.request('/api/settings/usage', s.signedIn(json('PUT', { capUsd: 0 })))
-  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
+  await s.choose(CANDIDATE)
   await s.run()
   expect(s.candidate.requests).toEqual([])
-  expect(await s.trial()).toMatchObject({ state: 'failed', message: "This month's spending cap for cloud models is reached, so candidate:model was not scored." })
+  expect(await s.trial()).toMatchObject({ state: 'failed', message: "candidate:model: This month's spending cap for cloud models is reached, so Ask cannot use its model until next month or until a Full Member raises the cap." })
 })
 
 test("changing only whether Ask is local-only needs no eval: no new model is chosen (ASK-23)", async () => {
@@ -205,7 +214,7 @@ test("changing only whether Ask is local-only needs no eval: no new model is cho
   expect(await s.models.settingOf('ask')).toEqual({ model: 'local:model', localOnly: true, fallback: null })
 })
 
-test('a conversation already marked local-only stays so after the settings change: its next question goes to no cloud model (ASK-16, ASK-21)', async () => {
+test('a conversation already marked local-only stays so after the settings change, though the new model falls back to a local one (ASK-16, ASK-21, review finding 14)', async () => {
   const s = await start()
   await s.models.set('ask', { model: 'local:model', localOnly: false, fallback: null })
   // A question holding what looks like a code goes to the local model only, and marks its conversation.
@@ -213,12 +222,138 @@ test('a conversation already marked local-only stays so after the settings chang
   expect(first.status).toBe(200)
   const { conversationId }: { conversationId: string } = await first.json()
   expect(s.local.requests).toHaveLength(1)
-  // A Full Member then chooses a cloud model for Ask, and confirms it after its eval.
-  await s.app.request('/api/settings/models/ask', s.signedIn(json('PUT', CANDIDATE)))
-  await s.run()
-  expect((await s.app.request('/api/settings/models/ask/trial', s.signedIn(json('POST')))).status).toBe(200)
-  const sentBefore = s.candidate.requests.length
+  // Ask then gets a cloud model with the local one as its fallback, as a Full Member would set it.
+  await s.models.set('ask', { model: 'candidate:model', localOnly: false, fallback: 'local:model' })
   const next = await s.app.request('/api/ask', s.signedIn(json('POST', { question: 'And the one before it?', conversationId })))
-  expect(next.status).toBe(400)
-  expect(s.candidate.requests).toHaveLength(sentBefore)
+  expect(next.status).toBe(200)
+  expect(s.candidate.requests).toEqual([])
+  expect(s.local.requests).toHaveLength(2)
+})
+
+// The trial (review findings 6 to 9).
+
+test('confirming or cancelling acts only on the trial the Member was shown, by its run (review finding 7)', async () => {
+  const s = await start()
+  const a = await s.choose(CANDIDATE)
+  await s.run()
+  // Meanwhile another Full Member tries a different model.
+  const b = await s.choose({ model: 'local:model', localOnly: false, fallback: null })
+  await s.run()
+  expect((await s.confirm(a.run)).status).toBe(409)
+  expect((await s.cancel(a.run)).status).toBe(409)
+  expect(await s.models.settingOf('ask')).toEqual(ASKER)
+  expect((await s.confirm(b.run)).status).toBe(200)
+  expect(await s.models.settingOf('ask')).toEqual({ model: 'local:model', localOnly: false, fallback: null })
+})
+
+test('a trial expires after a day, and when the setting it was started against changes (review finding 7)', async () => {
+  const s = await start()
+  const late = await s.choose(CANDIDATE)
+  await s.run()
+  s.clock.now += 25 * 60 * 60_000
+  expect(await s.trial()).toMatchObject({ state: 'expired' })
+  expect((await s.confirm(late.run)).status).toBe(409)
+  const moved = await s.choose(CANDIDATE)
+  await s.run()
+  await s.models.set('ask', { model: 'asker:model', localOnly: false, fallback: 'local:model' })
+  expect((await s.confirm(moved.run)).status).toBe(409)
+  expect(await s.models.settingOf('ask')).toEqual({ model: 'asker:model', localOnly: false, fallback: 'local:model' })
+})
+
+test('each changed model is tried alone, with its own score, whether it answered, and its cost: a fallback never earns credit for the model (review finding 8)', async () => {
+  const s = await start()
+  const both = { model: 'candidate:model', localOnly: false, fallback: 'local:model' }
+  await s.choose(both)
+  await s.run()
+  const trial = await s.trial()
+  expect(trial).toMatchObject({ ...both, state: 'scored' })
+  expect(trial?.results.map(({ model, answered, total }) => ({ model, answered, total }))).toEqual([
+    { model: 'candidate:model', answered: true, total: 22 },
+    { model: 'local:model', answered: true, total: 22 },
+  ])
+  expect(trial?.results[1]?.costMicros).toBe(0)
+  // A model that cannot be reached is not scored, though its fallback would have answered for it.
+  const t = await start()
+  t.candidate.down = true
+  await t.choose(both)
+  await t.run()
+  expect(await t.trial()).toMatchObject({ state: 'failed', results: [{ model: 'candidate:model', answered: false }] })
+  expect(t.local.requests).toEqual([])
+})
+
+test("a trial has its own allowance, the lower of what is left under the cap and $2, and stops when it is spent (review finding 9)", async () => {
+  const s = await start()
+  // Each request now costs $0.50: 50,000 tokens in at $10 a million.
+  s.candidate.usage = { input: 50_000, output: 0 }
+  await s.choose(CANDIDATE)
+  await s.run()
+  const trial = await s.trial()
+  expect(trial).toMatchObject({ state: 'failed', message: 'candidate:model: The Model trial has spent its allowance, so this question was not answered.' })
+  expect(trial?.costMicros).toBeLessThanOrEqual(2_000_000)
+  expect(s.candidate.requests.length).toBeLessThan(20)
+  await s.app.request('/api/settings/usage', s.signedIn(json('PUT', { capUsd: (trial?.costMicros ?? 0) / 1_000_000 + 0.5 })))
+  await s.choose({ model: 'local:model', localOnly: false, fallback: null })
+  expect(await s.trial()).toMatchObject({ allowanceMicros: 500_000 })
+})
+
+test('a trial stops at its deadline, under the job runner\'s health limit, and one cut off is marked failed, never run again (review finding 9)', async () => {
+  const s = await start()
+  s.candidate.script = () => {
+    s.clock.now += 5 * 60_000
+    return { text: 'I cannot tell from here.' }
+  }
+  await s.choose(CANDIDATE)
+  await s.run()
+  expect(await s.trial()).toMatchObject({ state: 'failed', message: 'candidate:model: The eval ran out of time before it finished.' })
+  expect(s.candidate.requests).toHaveLength(2)
+  const cut = await s.choose(CANDIDATE)
+  await s.db.updateTable('model_trial').set({ attempted: 1 }).where('run', '=', cut.run).execute()
+  const sent = s.candidate.requests.length
+  await s.run()
+  expect(await s.trial()).toMatchObject({ state: 'failed', message: 'The eval was cut off before it finished. Try again.' })
+  expect(s.candidate.requests).toHaveLength(sent)
+})
+
+test('a cloud model is never tried while Ask is local-only: local-only is turned off first, as its own change; and made local-only during a trial, Ask sends the trial no further (review finding 6)', async () => {
+  const s = await start()
+  await s.models.set('ask', { model: 'local:model', localOnly: true, fallback: null })
+  expect(await s.choose(CANDIDATE)).toMatchObject({ status: 400, error: "Change whether Ask is local-only on its own first, then choose its model: a cloud model is never tried while Ask is local-only." })
+  await s.models.set('ask', ASKER)
+  s.candidate.script = async () => {
+    if (s.candidate.requests.length === 3) await s.models.set('ask', { model: 'local:model', localOnly: true, fallback: null })
+    return { text: 'I cannot tell from here.' }
+  }
+  await s.choose(CANDIDATE)
+  await s.run()
+  expect(s.candidate.requests).toHaveLength(3)
+})
+
+test('a cloud model not in the price table is refused until a Full Member says to count it at the dearest rate (review finding 5)', async () => {
+  const s = await start()
+  const res = await s.app.request('/api/settings/models/categorise', s.signedIn(json('PUT', { model: 'openai:gpt-6-luna', localOnly: false, fallback: null })))
+  expect(res.status).toBe(400)
+  expect(await errorOf(res)).toBe('openai:gpt-6-luna is not in the price table. Count it at the dearest rate first, or choose another model.')
+  expect((await s.app.request('/api/settings/prices/dearest', s.signedIn(json('POST', { model: 'openai:gpt-6-luna' })))).status).toBe(204)
+  expect((await s.app.request('/api/settings/models/categorise', s.signedIn(json('PUT', { model: 'openai:gpt-6-luna', localOnly: false, fallback: null })))).status).toBe(200)
+})
+
+test('a Limited Member is told only that Ask is not available, never why; a Full Member is told it is the cap, at any step (review finding 11)', async () => {
+  const s = await start()
+  const kavi = await s.join('Kavi Example', 'kavi@example.test', 'limited')
+  await s.models.setCap(0)
+  const res = await s.ask('What did I spend on books?', kavi)
+  expect(res.status).toBe(429)
+  expect(await errorOf(res)).toBe('Ask is not available right now.')
+  // The cap reached after a tool round is still the cap, not an ordinary answer that could not be given.
+  await s.models.setCap(10_000_000)
+  s.asker.script = async ({ step }) => {
+    if (step === 1) {
+      await s.models.setCap(0)
+      return { calls: [{ name: 'accounts', input: { scope: 'almirah' } }] }
+    }
+    return { text: 'Nothing to count here.' }
+  }
+  const later = await s.ask()
+  expect(later.status).toBe(429)
+  expect(await errorOf(later)).toMatch(/^This month's spending cap for cloud models is reached/)
 })

@@ -17,7 +17,7 @@ const ANSWER = { id: 'msg_made_up', type: 'message', role: 'assistant', model: '
 /** Where each made-up host name resolves: the Ollama on the home network, and one on the internet. */
 const DNS: Record<string, string[]> = { 'ollama.example.test': ['192.168.1.20'], 'public-ollama.example.test': ['203.0.113.7'], 'mixed.example.test': ['192.168.1.21', '203.0.113.8'] }
 
-async function start(answers: (url: string) => Response | Promise<Response> = () => Response.json(ANSWER), ollamaUrl = 'http://ollama.example.test:11434/v1', clock = { now: Date.parse('2026-12-11T06:00:00Z') }, dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))) {
+async function start(answers: (url: string) => Response | Promise<Response> = () => Response.json(ANSWER), ollamaUrl = 'http://ollama.example.test:11434/v1', clock = { now: Date.parse('2026-12-11T06:00:00Z') }, dataDir = mkdtempSync(join(tmpdir(), 'almirah-')), prices?: unknown) {
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const hosts: string[] = []
@@ -34,7 +34,7 @@ async function start(answers: (url: string) => Response | Promise<Response> = ()
     return res
   }
   const lookup = async (host: string) => DNS[host] ?? (/^[\d.]+$/.test(host) ? [host] : [])
-  const models = createModels({ db, secrets, fetch, lookup, ollamaUrl, now: () => clock.now, timeZone: 'Asia/Kolkata' })
+  const models = createModels({ db, secrets, fetch, lookup, ollamaUrl, now: () => clock.now, timeZone: 'Asia/Kolkata', prices })
   const ask = () => models.ask('parse-fallback', { system: 'Answer read or ignore.', prompt: 'From: alerts@bank.example\nSubject: made-up' })
   return { db, secrets, models, hosts, requests, ask, clock, dataDir }
 }
@@ -122,6 +122,7 @@ test("a cloud provider is pinned to its own API origin: an environment override 
 test('a request to OpenAI asks it not to store the response (review finding 3)', async () => {
   const s = await start(() => new Response('down', { status: 503 }))
   await s.secrets.set('openai-api-key', ALMIRAH, 'made-up-key')
+  await s.models.priceAtDearest('openai:gpt-6-luna')
   await s.models.set('parse-fallback', { model: 'openai:gpt-6-luna', localOnly: false, fallback: null })
   await expect(s.ask()).rejects.toThrow(Unavailable)
   expect(s.hosts).toEqual(['api.openai.com'])
@@ -149,11 +150,11 @@ test('a call whose usage is not reported is counted at its worst case: every byt
   const unreported = new MockLanguageModelV4({
     doGenerate: async () => ({ content: [{ type: 'text', text: 'read' }], finishReason: { unified: 'stop', raw: undefined }, usage: { inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } }, warnings: [] }),
   })
-  const models = createModels({ db, secrets: createSecrets({ db, masterKey: randomBytes(32) }), providers: { quiet: { local: false, make: async () => ({ languageModel: () => unreported }) } } })
+  const models = createModels({ db, secrets: createSecrets({ db, masterKey: randomBytes(32) }), providers: { quiet: { local: false, price: { input: 10, output: 50 }, make: async () => ({ languageModel: () => unreported }) } } })
   await models.set('parse-fallback', { model: 'quiet:model', localOnly: false, fallback: null })
   await models.ask('parse-fallback', { system: 'Answer read or ignore.', prompt: 'From: alerts@bank.example' })
   const { spentMicros } = await models.spend()
-  // An unlisted model, at the dearest price ($10 in, $50 out): the request is under a hundred bytes, so 1,000 to 1,100
+  // A made-up model priced by its provider at $10 in, $50 out: the request is under a hundred bytes, so 1,000 to 1,100
   // tokens in, and 1,000 out.
   expect(spentMicros).toBeGreaterThanOrEqual(1000 * 10 + 1000 * 50)
   expect(spentMicros).toBeLessThanOrEqual(1100 * 10 + 1000 * 50)
@@ -263,4 +264,93 @@ test('a cloud attempt refused at the cap does not use up the call a local fallba
   await s.models.setCap(0)
   await s.models.set('parse-fallback', { model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: 'ollama:qwen3' })
   expect(await s.models.ask('parse-fallback', { system: 'x', prompt: 'y' }, { budget: { calls: 1 } })).toMatchObject({ text: 'ignore', model: 'ollama:qwen3' })
+})
+
+// The cap must hold (review findings 3, 4, 5): reservations are stored with the month they were made in, an outcome that
+// is not known is counted at its worst case, and prices and usage are checked.
+
+const haiku = { input: 1000, output: 200 }
+/** A hold of 1,000 tokens in and 1,000 out at Haiku 5.5's rates. */
+const WORST = 1000 * 0.1 + 1000 * 0.5
+
+test('a reservation is stored: a server that stops before a call is counted still counts it at its worst case (review finding 3)', async () => {
+  const s = await start()
+  expect(await s.models.meter.hold('parse-fallback', 'anthropic:claude-haiku-5-5', 1000, 1000)).toHaveProperty('settle')
+  await s.db.destroy()
+  const again = await start(undefined, undefined, s.clock, s.dataDir)
+  expect((await again.models.spend()).spentMicros).toBe(WORST)
+})
+
+test("a call held in one month is counted in that month, and never against the next (review finding 3)", async () => {
+  const s = await start(undefined, undefined, { now: Date.parse('2026-11-30T18:00:00Z') })
+  await s.models.setCap(WORST)
+  const held = await s.models.meter.hold('parse-fallback', 'anthropic:claude-haiku-5-5', 1000, 1000)
+  s.clock.now = Date.parse('2026-11-30T20:00:00Z')
+  // December has room for a call of its own while November's is still out.
+  expect(await s.models.meter.hold('parse-fallback', 'anthropic:claude-haiku-5-5', 1000, 1000)).toHaveProperty('settle')
+  if (!('settle' in held)) throw new Error('not held')
+  await held.settle({ inputTokens: haiku.input, outputTokens: haiku.output })
+  expect((await s.models.spend()).spentMicros).toBe(WORST)
+  s.clock.now = Date.parse('2026-11-30T18:00:00Z')
+  expect((await s.models.spend()).spentMicros).toBe(200)
+})
+
+test('a reply the provider sent but that cannot be read is counted at its worst case, not as unsent (review finding 4)', async () => {
+  for (const reply of [() => new Response('{"id": "msg_made_up", "content": [', { status: 200, headers: { 'content-type': 'application/json' } }), () => Response.json({ ...ANSWER, content: [{ type: 'text', text: 'read '.repeat(100_000) }] })]) {
+    const s = await start(reply)
+    await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+    await expect(s.ask()).rejects.toThrow(Unavailable)
+    expect((await s.models.spend()).spentMicros).toBeGreaterThanOrEqual(WORST)
+  }
+})
+
+test('a definite refusal, or a provider that cannot be reached, is counted at nothing (review finding 4)', async () => {
+  const refused = await start(() => Response.json({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, { status: 529 }))
+  await refused.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await expect(refused.ask()).rejects.toThrow(Unavailable)
+  expect((await refused.models.spend()).spentMicros).toBe(0)
+  const unreachable = await start(() => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) })))
+  await unreachable.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await expect(unreachable.ask()).rejects.toThrow(Unavailable)
+  expect((await unreachable.models.spend()).spentMicros).toBe(0)
+})
+
+test('a price table with a rate that is not a number, or an unlisted rate below a listed one, refuses every cloud call and says why (review finding 5)', async () => {
+  for (const prices of [
+    { updated: '2026-11-03', models: { 'anthropic:claude-haiku-5-5': { input: 'cheap', output: 0.5 } }, unlisted: { input: 10, output: 50 } },
+    { updated: '2026-11-03', models: { 'anthropic:claude-haiku-5-5': { input: 0.1, output: 0.5 } }, unlisted: { input: 0.01, output: 50 } },
+    { updated: '2026-11-03', models: {} },
+  ]) {
+    const s = await start(undefined, undefined, undefined, undefined, prices)
+    await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+    await expect(s.ask()).rejects.toThrow(OverCap)
+    expect(s.hosts).toEqual([])
+    expect((await s.models.spend()).problem).toMatch(/^The price table could not be used, so no cloud model is asked: /)
+  }
+})
+
+test('usage that is negative or not a whole number is counted at the worst case, so spend never goes down (review finding 5)', async () => {
+  for (const usage of [{ input_tokens: -100_000, output_tokens: 200 }, { input_tokens: 1000, output_tokens: 1.5 }]) {
+    const s = await start(() => Response.json({ ...ANSWER, usage }))
+    await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+    await s.ask()
+    expect((await s.models.spend()).spentMicros).toBeGreaterThan(0)
+  }
+  const s = await start(() => Response.json({ ...ANSWER, usage: { input_tokens: -100_000, output_tokens: 200 } }))
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.ask()
+  // The request's own bytes and 1,000 tokens in, 200 out.
+  expect((await s.models.spend()).spentMicros).toBeGreaterThanOrEqual(1000 * 0.1 + 200 * 0.5)
+})
+
+test('a cloud model not in the price table is asked only once a Full Member has said to count it at the dearest rate (review finding 5)', async () => {
+  const s = await start(() => Response.json({ id: 'x', object: 'response', created_at: 0, status: 'completed', model: 'gpt-6-luna', output: [{ type: 'message', id: 'm', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: 'read', annotations: [] }] }], usage: { input_tokens: 1000, output_tokens: 200, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } }))
+  await s.secrets.set('openai-api-key', ALMIRAH, 'made-up-key')
+  await s.models.set('parse-fallback', { model: 'openai:gpt-6-luna', localOnly: false, fallback: null })
+  await expect(s.ask()).rejects.toThrow(OverCap)
+  expect(s.hosts).toEqual([])
+  await s.models.priceAtDearest('openai:gpt-6-luna')
+  expect(await s.ask()).toMatchObject({ text: 'read' })
+  // $10 in and $50 out a million tokens.
+  expect((await s.models.spend()).spentMicros).toBe(1000 * 10 + 200 * 50)
 })
