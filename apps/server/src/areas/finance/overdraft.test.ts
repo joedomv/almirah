@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
-import { jsonInit, startWithAlerts } from '../../test-support.ts'
+import { fakeModel, jsonInit, startWithAlerts } from '../../test-support.ts'
 import { madeUpHdfcStatement } from './statements/hdfc-savings.ts'
 import { iciciOverdraft, madeUpIciciOverdraft } from './statements/icici-overdraft.ts'
 
@@ -13,8 +13,8 @@ type Account = { id: string; kind: string; balanceMinor: number | null; balanceO
 
 const [november, december] = iciciOverdraft.fixtures
 
-async function start() {
-  const s = await startWithAlerts()
+async function start(options: Parameters<typeof startWithAlerts>[0] = {}) {
+  const s = await startWithAlerts(options)
   /** Asha (unless named) uploads a PDF, and the jobs run until nothing is due: statements are read every five minutes. */
   const uploads = async (pages: Parameters<typeof madeUpPdf>[0], as: As = s.signedIn, isPrivate = false) => {
     const form = new FormData()
@@ -203,4 +203,32 @@ test('paying ₹5,00,000 into an Overdraft loan and drawing it out a month later
   // Owed ₹20,00,000 with ₹5,00,000 in savings after paying in; owed ₹25,00,000 with ₹10,00,000 less the interest after drawing it out.
   expect(await worth('2026-11-30')).toBe(-1_500_000_00)
   expect(await worth('2026-12-31')).toBe(-1_500_000_00 - 14_000_00)
+})
+
+test('the bank\'s statement email, from either of its addresses, is set aside with no model asked; its PDF, locked with the account number, is read once Asha gives that password (TXN-37, CAP-21, CAP-31)', async () => {
+  const model = fakeModel({ verdict: 'read', extraction: {} })
+  const s = await start({ model })
+  // The real statement is AES-128 encrypted, its password the 12-digit account number.
+  const bytes = await madeUpPdf(november!.pages, { password: '000000007702', cipher: 'AES-128' })
+  for (const [n, from] of ['mortgageservice@icicibank.com', 'mortgageservice@icici.bank.in'].entries()) {
+    s.google.deliver('asha@example.test', {
+      from,
+      // As ICICI masks it, with a made-up account ending and day.
+      subject: `ICICI Bank Money Saver Account XXXXXXXX7702 Statement as on 0${n + 1}/12/2026`,
+      text: 'Dear Customer, your Money Saver account statement is attached. Made-up covering note.',
+      attachments: [{ name: 'statement.pdf', type: 'application/pdf', bytes }],
+      date: s.clock.now - 60_000,
+    })
+  }
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  await s.hourly()
+  expect(model.prompts).toEqual([])
+  expect(await s.db.selectFrom('capture').select('status').where('kind', '=', 'unmatched').execute()).toEqual([{ status: 'ignored' }, { status: 'ignored' }])
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toEqual(['document.needs-password'])
+  expect((await s.app.request('/api/documents/passwords', s.signedIn(jsonInit('POST', { password: '000000007702' })))).status).toBe(200)
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  const { proposed } = await s.get<{ proposed: { name: string; kind: string; transactions: number }[] }>('/api/finance/accounts/proposed')
+  expect(proposed).toEqual([expect.objectContaining({ name: 'ICICI Bank ending 7702', kind: 'overdraft_loan', transactions: 5 })])
 })
