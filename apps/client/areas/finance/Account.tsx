@@ -2,17 +2,34 @@ import { Link } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
-import { Body, Button, Lock, Problem, Screen, size, useNewest, useSubmit } from '../../core/ui'
+import { Body, Button, Field, Lock, Problem, Screen, size, useNewest, useSubmit } from '../../core/ui'
 import { CategoryPicker, type Category } from './CategoryPicker'
-import { money } from './money'
+import { money, toMinor } from './money'
 import { identifierText } from './ProposedAccounts'
 
 interface Loaded {
-  account: { name: string; private: boolean; currency: string; balanceMinor: number | null; identifiers: { type: string; value: string }[]; statementsAlways?: { id: string; says: string }[] } | undefined
+  account: { name: string; kind: string; private: boolean; currency: string; balanceMinor: number | null; balanceOn: string | null; identifiers: { type: string; value: string }[]; statementsAlways?: { id: string; says: string }[]; overdraft?: Overdraft | null } | undefined
   people: { id: string; name: string }[]
   transactions: { id: string; date: string; amountMinor: number; currency: string; direction: string; description: string | null; spenderId: string | null; status: string; captures: string[]; transfer: { id: string; otherId: string | null; toAccountId: string } | null; refundOf: string | null; payee: { name: string } | null; category: { id: string; name: string; suggested: boolean } | null }[]
   categories: Category[]
 }
+
+/** TXN-33, TXN-38: an Overdraft loan's limit, what is owed and what is available to withdraw, as the server works them out today. */
+interface Overdraft {
+  limitMinor: number
+  limitOn: string
+  owedMinor: number
+  availableMinor: number
+  rateBp: number | null
+  interestMinor: number | null
+  interestSavedMinor: number | null
+}
+
+/** A rate in basis points, as a percentage with two decimals (850: "8.50%"). */
+const percent = (bp: number) => `${Math.floor(bp / 100)}.${String(bp % 100).padStart(2, '0')}%`
+
+/** What an Account's balance is called: an other asset's is its value (TXN-39), a loan's what is owed. */
+const balanceWord = (kind: string) => (kind === 'other_asset' ? 'Value' : kind === 'overdraft_loan' || kind === 'loan' || kind === 'credit_card' ? 'Owed' : 'Balance')
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -69,6 +86,20 @@ export function Account({ id, transaction }: { id: string; transaction?: string 
       return null
     })
 
+  // TXN-39, TXN-36: a value on a day, by hand; for an Overdraft loan, what is owed and perhaps its limit.
+  const [value, setValue] = useState({ amount: '', day: '', limit: '' })
+  const saveValue = () =>
+    submit(async () => {
+      const amountMinor = toMinor(value.amount)
+      const limitMinor = value.limit.trim() ? toMinor(value.limit) : undefined
+      if (amountMinor === null || limitMinor === null) return 'Type an amount, such as 1,25,000.50.'
+      const res = await api().api.finance.accounts[':id'].snapshots.$post({ param: { id }, json: { onDate: value.day.trim(), amountMinor, ...(limitMinor !== undefined && { limitMinor }) } })
+      if (!res.ok) return (await refusal(res)) ?? 'The value could not be saved. Try again.'
+      setValue({ amount: '', day: '', limit: '' })
+      setVersion((was) => was + 1)
+      return null
+    })
+
   // CAT-9: a Member's Category, perhaps always for its Payee.
   const categorise = async (transactionId: string, categoryId: string, always: boolean) => {
     const res = await api().api.finance.transactions[':id'].$patch({ param: { id: transactionId }, json: { categoryId, always } })
@@ -83,8 +114,30 @@ export function Account({ id, transaction }: { id: string; transaction?: string 
       {account && (
         <Body>
           {account.private && <Lock />}
-          {account.balanceMinor === null ? 'No balance yet' : `Balance ${money(account.balanceMinor, account.currency)}`}
+          {account.overdraft
+            ? `Owed ${money(account.overdraft.owedMinor, account.currency)}`
+            : account.balanceMinor === null
+              ? `No ${balanceWord(account.kind).toLowerCase()} yet`
+              : `${balanceWord(account.kind)} ${money(account.balanceMinor, account.currency)}${account.kind === 'other_asset' ? `, as on ${account.balanceOn}` : ''}`}
         </Body>
+      )}
+      {account?.overdraft && (
+        <View>
+          <Body>{`Limit ${money(account.overdraft.limitMinor, account.currency)}, as on ${account.overdraft.limitOn}`}</Body>
+          <Body>{`Available to withdraw ${money(account.overdraft.availableMinor, account.currency)}. It already lowers what is owed, so it is not added to net worth.`}</Body>
+          {account.overdraft.rateBp !== null && <Body>{`Interest rate ${percent(account.overdraft.rateBp)} a year`}</Body>}
+          {account.overdraft.interestMinor !== null && account.overdraft.interestSavedMinor !== null && (
+            <Body>{`Interest for the month ${money(account.overdraft.interestMinor, account.currency)}; interest saved by the surplus ${money(account.overdraft.interestSavedMinor, account.currency)}`}</Body>
+          )}
+        </View>
+      )}
+      {account && (
+        <View style={{ gap: 8 }}>
+          <Field label={account.kind === 'other_asset' ? `Value of ${account.name}` : account.kind === 'overdraft_loan' ? `What is owed on ${account.name}` : `Balance of ${account.name}`} value={value.amount} onChangeText={(amount) => setValue((was) => ({ ...was, amount }))} inputMode="decimal" />
+          <Field label="On the day, as YYYY-MM-DD" value={value.day} onChangeText={(day) => setValue((was) => ({ ...was, day }))} />
+          {account.kind === 'overdraft_loan' && <Field label={`Limit of ${account.name}, if it changed`} value={value.limit} onChangeText={(limit) => setValue((was) => ({ ...was, limit }))} inputMode="decimal" />}
+          <Button label="Save the value" onPress={saveValue} disabled={busy} />
+        </View>
       )}
       {account?.identifiers.map((identifier) => <Body key={`${identifier.type} ${identifier.value}`}>{capitalised(identifierText(identifier))}</Body>)}
       {account?.statementsAlways?.map((said) => (
