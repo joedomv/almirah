@@ -58,6 +58,13 @@ test('a proposed Account says where it came from and how many emails and Transac
   expect(screen.getByText('HDFC Bank account ending 9914, found in 3 emails in your Gmail, with 2 Transactions. Only you can see it until you confirm it.')).toBeTruthy()
 })
 
+test('one proposed from a statement alone says so, not that it came from no email (TXN-25, APP-29)', async () => {
+  server({ proposed: [{ ...proposal, transactions: 4, emails: 0 }] })
+  show(<ProposedAccounts />)
+  await settled()
+  expect(screen.getByText('HDFC Bank account ending 9914, found in a statement, with 4 Transactions. Only you can see it until you confirm it.')).toBeTruthy()
+})
+
 test('the Member confirms it with a name, an Owner and a Private setting, Private and their own unless they choose otherwise (TXN-8)', async () => {
   const calls = server()
   show(<ProposedAccounts />)

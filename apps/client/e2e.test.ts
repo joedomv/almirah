@@ -1,4 +1,4 @@
-import { createFakeGoogle, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
+import { createFakeGoogle, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
 import { JSDOM } from 'jsdom'
@@ -528,6 +528,35 @@ test('a Member drops a locked PDF, is asked for its password, gives it, and sees
   expect(document.textContent).toContain('Uploaded')
   await documents.see('Open made-up-locked.pdf')
 })
+
+test('a Member drops a bank statement: an Account it names is proposed to her with its rows, which show as confirmed once she confirms it (TXN-25, TXN-26, TXN-28)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const documents = await asha.open('/manage/documents')
+  await documents.heading('Documents')
+  const rows = [
+    { date: '03/12/2026', narration: ['MADE-UP BOOKSHOP'], minor: 150_00, out: true },
+    { date: '04/12/2026', narration: ['MADE-UP REFUND'], minor: 50_00, out: false },
+  ]
+  documents.drop(await madeUpPdf(madeUpHdfcStatement('50100000009920', '01/12/2026', '31/12/2026', 5_000_00, rows, 10)), 'made-up-statement.pdf')
+  await documents.page.findByRole('group', { name: 'made-up-statement.pdf' }, { timeout: 20_000 })
+  // Five minutes on, the statement job reads it as hers.
+  server.clock.now += 5 * 60_000
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  const notices = await asha.open('/notifications')
+  await notices.see('HDFC Bank account ending 9920, found in a statement, with 2 Transactions. Only you can see it until you confirm it.')
+  await notices.press('radio', 'A new Account')
+  await notices.type('Name for HDFC Bank ending 9920', 'Made-up statement savings')
+  await notices.press('button', 'Confirm HDFC Bank ending 9920')
+  const accounts = await asha.open('/manage/accounts')
+  const link = await accounts.page.findByRole('link', { name: 'Transactions of Made-up statement savings' }, { timeout: 20_000 })
+  const account = await asha.open(link.getAttribute('href') ?? '')
+  await account.heading('Made-up statement savings')
+  expect(await account.list('Transactions')).toEqual([
+    expect.stringContaining('2026-12-04. MADE-UP REFUND. Received INR 50.00. Spender: Asha Example. Confirmed by a statement.'),
+    expect.stringContaining('2026-12-03. MADE-UP BOOKSHOP. Paid INR 150.00. Spender: Asha Example. Confirmed by a statement.'),
+  ])
+}, 120_000)
 
 test('mail no rule reads waits for the hourly job; Asha sees its subject ignored in Manage → Sources, has it read, and the next run sends the model its body (CAP-21, CAP-24)', async () => {
   // Its own setup, so it runs alone too (review finding 14): the Google client, HDFC Tracked, and Asha's Gmail connected,

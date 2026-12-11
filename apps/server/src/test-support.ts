@@ -96,6 +96,7 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
 
 /** A one-page PDF with made-up text, locked when asked (CAP-31). */
 export { madeUpPdf } from './core/documents/made-up-pdf.ts'
+export { madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
 
 /** A fake Google (OAuth and Gmail) for tests: pass its `fetch` to `startSignedIn`. */
 export { createFakeGoogle }
