@@ -13,6 +13,7 @@ import { corrected, refusal, resided, setByMember, type CategoryEdit } from './p
 import { proposal, settle } from './proposed.ts'
 import { thenQuestioned } from './questions.ts'
 import { decide, questionsView, reviewView, type Decision } from './review.ts'
+import { overdraftOn } from './overdraft.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { decided } from './statements/statements.ts'
 import { accountKinds, type AccountKind, type Tables } from './schema/tables.ts'
@@ -243,7 +244,7 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
   const always = rows.length ? await scoped.selectFrom('statement_always').select(['id', 'account_id', 'reader']).where('account_id', 'in', rows.map((row) => row.id)).orderBy('id').execute() : []
   // The day ALERTS_MISSING_DAYS before today: an alert on it or before is that many days old or more.
   const quietSince = new Date(Date.parse(today) - ALERTS_MISSING_DAYS * 86_400_000).toISOString().slice(0, 10)
-  return rows.map((row) => ({
+  return Promise.all(rows.map(async (row) => ({
     id: row.id,
     name: row.name,
     kind: row.kind,
@@ -258,7 +259,9 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     statementsAlways: always.filter((said) => said.account_id === row.id).map((said) => ({ id: said.id, says: alwaysSays(said.reader) })),
     lastAlertOn: row.last_alert_on ?? null,
     alertsMissing: Boolean(row.has_statement_rows) && (row.last_alert_on ?? '') <= quietSince,
-  }))
+    // TXN-33, TXN-38: an Overdraft loan's limit, what is owed and "available to withdraw", today.
+    overdraft: row.kind === 'overdraft_loan' ? await overdraftOn(scoped, row.id, today) : null,
+  })))
 }
 
 /** TXN-3: the identifiers of some Accounts, by Account. */
@@ -405,6 +408,7 @@ export function routes(core: Core) {
             await attach(write, proposed.id, target)
             // Its statements and their balances go with its Transactions, so later ones are checked against them (TXN-24).
             for (const { id } of await write.selectFrom('balance_snapshot').select('id').where('account_id', '=', proposed.id).execute()) await write.update('balance_snapshot', id, { account_id: target.id })
+            for (const { id } of await write.selectFrom('account_limit').select('id').where('account_id', '=', proposed.id).execute()) await write.update('account_limit', id, { account_id: target.id })
             for (const { id } of await write.selectFrom('statement').select('id').where('account_id', '=', proposed.id).execute()) await write.update('statement', id, { account_id: target.id })
             await write.delete('account', proposed.id)
             return { id: target.id }

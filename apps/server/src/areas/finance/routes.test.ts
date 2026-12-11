@@ -44,6 +44,8 @@ test('a Member adds an Account by hand, with a kind, an Owner and a balance (TXN
       lastAlertOn: null,
       alertsMissing: false,
       statementsAlways: [],
+      // TXN-33: only an Overdraft loan has a limit and "available to withdraw".
+      overdraft: null,
     },
   ])
   expect(body.asVisibleToYou).toBe(false)

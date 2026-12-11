@@ -274,6 +274,25 @@ const m0024: Migration = {
   },
 }
 
+const m0032: Migration = {
+  // TXN-32, TXN-36, TXN-38: an Overdraft loan's limit on a day, from its statement or a Member: the principal outstanding,
+  // the surplus parked in it, its yearly rate, and the month's interest and interest saved, where the statement states them.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create table account_limit (
+      id text not null primary key,
+      account_id text not null references account (id) on delete cascade,
+      on_date text not null,
+      limit_minor integer not null,
+      surplus_minor integer,
+      rate_bp integer,
+      interest_minor integer,
+      interest_saved_minor integer,
+      source text not null check (source in ('statement', 'member'))
+    )`.execute(db)
+    await sql`create index account_limit_account_idx on account_limit (account_id, on_date)`.execute(db)
+  },
+}
+
 const m0031: Migration = {
   // TXN-25, TXN-24: each bank or card statement loaded, by its Document's Capture: its rule, Account, period, balances, and
   // the gap its closing balance left (null until worked out).
@@ -371,4 +390,5 @@ export const migrations: Record<string, Migration> = {
   '0024_finance_bills': m0024,
   '0030_finance_holdings': m0030,
   '0031_finance_statements': m0031,
+  '0032_finance_overdraft': m0032,
 }

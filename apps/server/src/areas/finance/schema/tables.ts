@@ -27,6 +27,18 @@ export interface FinanceTables {
     proposed_for: string | null
   }
   balance_snapshot: { id: string; account_id: string; on_date: string; amount_minor: number; source: string }
+  /** TXN-32, TXN-36, TXN-38: an Overdraft loan's limit on a day, with what its statement says beside it, or a Member's. */
+  account_limit: {
+    id: string
+    account_id: string
+    on_date: string
+    limit_minor: number
+    surplus_minor: number | null
+    rate_bp: number | null
+    interest_minor: number | null
+    interest_saved_minor: number | null
+    source: 'statement' | 'member'
+  }
   /** TXN-25 to TXN-27: what Finance made of a Document, by its Capture; for a statement read, its Account and balances, and the gap its closing balance left (TXN-24). */
   statement: {
     id: string
@@ -172,6 +184,7 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
     example: { on_date: '2026-01-01', amount_minor: 987_654, source: 'member' },
   },
   account_identifier: { inherits: 'account', via: 'account_id', example: { type: 'account', value: '4321' } },
+  account_limit: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-02', limit_minor: 2_000_000, surplus_minor: 500_000, rate_bp: 850, source: 'member' } },
   // Seen as the Document's Capture is: its Owner's alone, Private, until a gap Review item links it to its Account (TXN-24).
   statement: { inherits: 'capture', via: 'capture_id', example: { rule: 'made-up.statement', from_date: '2026-01-01', to_date: '2026-01-31', opening_minor: 100_000, closing_minor: 90_000 } },
   // TXN-25: held for the Person who said it, while they see the Account; no one else ever learns of it.

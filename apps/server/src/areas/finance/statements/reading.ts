@@ -2,6 +2,7 @@ import { sql } from 'kysely'
 import { settled } from '../../../core/core.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import { newId } from '../../../core/db/id.ts'
+import { estimated } from '../bills.ts'
 import { candidates, classify, join, link, made, raise, sameReference, type Placed, type Readable } from '../merging.ts'
 import { shifted } from '../parsers/alert.ts'
 import { named, propose } from '../proposed.ts'
@@ -47,7 +48,7 @@ async function noted(write: Writer<StatementTables>, source: StatementSource, no
 }
 
 /** What each reader's statements are called, for where "always" is said (TXN-25). */
-const TITLES: Record<string, string> = { 'hdfc.savings-statement': 'HDFC Bank savings statements', 'hdfc.card-statement': 'HDFC Bank credit card statements', 'icici.savings-statement': 'ICICI Bank savings statements', 'icici.card-statement': 'ICICI Bank credit card statements', 'idfc.savings-statement': 'IDFC FIRST Bank savings statements' }
+const TITLES: Record<string, string> = { 'hdfc.savings-statement': 'HDFC Bank savings statements', 'hdfc.card-statement': 'HDFC Bank credit card statements', 'icici.savings-statement': 'ICICI Bank savings statements', 'icici.card-statement': 'ICICI Bank credit card statements', 'idfc.savings-statement': 'IDFC FIRST Bank savings statements', 'icici.overdraft-statement': 'ICICI Bank Money Saver (Overdraft loan) statements' }
 
 /** TXN-25: "always for this Account", said in words where it is set and where it is turned off. */
 export const alwaysSays = (reader: string) => `Your Private ${TITLES[reader] ?? 'statements of this kind'} for this Account go on it by themselves, and everyone who sees it sees their rows.`
@@ -114,6 +115,13 @@ async function loaded(write: Writer<Tables>, source: StatementSource, id: string
   for (const [n, row] of rows.entries()) await write.update('capture', row.id, { status: statuses[n]! })
   // TXN-25: its closing balance is a Balance snapshot on its last day.
   await write.insert('balance_snapshot', { id: newId(), account_id: account.id, on_date: statement.to, amount_minor: statement.closingMinor, source: 'statement' })
+  // TXN-36, TXN-38: an Overdraft loan's limit and what its summary says, kept with the statement's day; the rate feeds the
+  // interest Bill's estimate, as what is owed does.
+  const overdraft = statement.overdraft
+  if (overdraft) {
+    await write.insert('account_limit', { id: newId(), account_id: account.id, on_date: statement.to, limit_minor: overdraft.limitMinor, surplus_minor: overdraft.surplusMinor, rate_bp: overdraft.rateBp, interest_minor: overdraft.interestMinor, interest_saved_minor: overdraft.interestSavedMinor, source: 'statement' })
+    await estimated(write, account.id)
+  }
   await checked(write, id)
 }
 
