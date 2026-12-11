@@ -75,3 +75,38 @@ test('list_transactions lists the Transactions matching its filters, largest fir
   expect((await called('list_transactions', { ...november, order: 'random' })).result).toEqual({ error: 'order must be newest or largest.' })
   expect((await called('list_transactions', { ...november, limit: 500 })).result).toEqual({ error: 'limit must be a whole number from 1 to 50.' })
 })
+
+test('bills lists the Bills in scope and their Cycles in a period, each Cycle\'s status worked out for today; a status narrows it (ASK-5, CAT-25)', async () => {
+  const { result, body } = await called('bills', { scope: 'almirah' }, { answer: 'The ICICI card Cycle of ₹26,804.40 due on 2026-12-08 is overdue.' })
+  expect(result).toEqual({
+    from: '2026-09-11',
+    to: '2027-02-08',
+    bills: [
+      { name: 'Made-up clinic visits', kind: 'payee', account: 'Made-up private savings', payee: 'MADE-UP CLINIC', every: 'month', expected: '₹3,210.98', fixed: true, cycles: [{ dueOn: '2026-12-04', expected: '₹3,210.98', status: 'paid' }, { dueOn: '2027-01-04', expected: '₹3,210.98', status: 'upcoming' }] },
+      { name: 'Made-up electricity', kind: 'payee', account: 'Made-up HDFC savings', payee: 'MADE-UP POWER', every: 'month', expected: '₹2,150.00', cycles: [{ dueOn: '2026-11-08', expected: '₹2,150.00', status: 'paid' }, { dueOn: '2026-12-08', expected: '₹2,150.00', status: 'paid' }, { dueOn: '2027-01-08', expected: '₹2,150.00', status: 'upcoming' }] },
+      {
+        name: 'Made-up ICICI card',
+        kind: 'card',
+        account: 'Made-up ICICI card',
+        every: 'month',
+        expected: '₹0.00',
+        cycles: [
+          { dueOn: '2026-10-08', expected: '₹2,252.75', status: 'paid' },
+          { dueOn: '2026-11-08', expected: '₹2,179.30', status: 'paid' },
+          { dueOn: '2026-12-08', expected: '₹26,804.40', status: 'overdue' },
+          { dueOn: '2027-01-08', expected: '₹0.00', status: 'upcoming' },
+        ],
+      },
+      { name: 'Made-up overdraft interest', kind: 'interest', account: 'Made-up home overdraft', every: 'month', expected: '₹2,651.24', cycles: [{ dueOn: '2026-11-30', expected: '₹2,651.24', status: 'paid' }, { dueOn: '2026-12-31', expected: '₹2,651.24', status: 'upcoming' }] },
+    ],
+  })
+  expect(body).toMatchObject({ verified: true })
+  expect(body.links.map((link) => link.table)).toEqual(['bill', 'bill', 'bill', 'bill'])
+
+  const overdue = await called('bills', { scope: 'almirah', status: 'overdue' })
+  expect(overdue.result).toMatchObject({ bills: [{ name: 'Made-up ICICI card', cycles: [{ dueOn: '2026-12-08', status: 'overdue' }] }] })
+  const ravi = await called('bills', { scope: 'almirah', from: '2026-12-01', to: '2026-12-31' }, { who: 'ravi', answer: 'Three Bills.' })
+  expect((ravi.result.bills as { name: string }[]).map((bill) => bill.name)).toEqual(['Made-up electricity', 'Made-up ICICI card', 'Made-up overdraft interest'])
+  expect(ravi.body.answer).toBe('Three Bills. As visible to you.')
+  expect((await called('bills', { scope: 'almirah', status: 'late' })).result).toEqual({ error: 'status must be one of: upcoming, due, overdue, paid, skipped.' })
+})

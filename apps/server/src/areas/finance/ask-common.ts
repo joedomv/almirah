@@ -30,7 +30,7 @@ export const transactionTitle = (row: { on_date: string; payee_name: string | nu
 export const staleNote = (stale: number, run: ToolRun<Tables>) => (stale ? [`It includes ${run.count(stale)} holding${stale === 1 ? '' : 's'} without a current price.`] : [])
 
 /** Every tool's scope (ASK-6), as the model is told of it. */
-export const scopeInput = { description: 'Whose: "almirah" for the whole family, or a list of people by stand-in, such as ["Person A"].', anyOf: [{ const: 'almirah' }, { type: 'array', items: { type: 'string' }, minItems: 1 }] }
+export const scopeInput: FinanceTool['inputSchema'] = { description: 'Whose: "almirah" for the whole family, or a list of people by stand-in, such as ["Person A"].', anyOf: [{ const: 'almirah' }, { type: 'array', items: { type: 'string' }, minItems: 1 }] }
 
 /** The scope and day every value tool takes. */
 export const valueInputs = {

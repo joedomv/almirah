@@ -1,6 +1,9 @@
 import type { Core } from '../../core/core.ts'
 import { accountPath, isDay, MAX_ROWS, payeeOf, scopeInput, staleNote, transactionTitle, unknownInputs, type FinanceTool } from './ask-common.ts'
 import { categoryName } from './catalogue.ts'
+import { billsOf } from './bill-routes.ts'
+import type { CycleStatus } from './bills.ts'
+import { addDays } from './prices/days.ts'
 import { valuer } from './prices/valuation.ts'
 
 // Finance's Ask tools that list records (ASK-5): Accounts, Transactions and Bills. Every figure goes out through `run`.
@@ -154,6 +157,68 @@ export const listTransactions: FinanceTool = {
       // Every Transaction that matched, and its Account: what "matched" counts.
       used: { account: [...new Set(matching.map(({ row }) => row.account_id))], transaction: matching.map(({ row }) => row.id) },
       asVisibleToYou: await run.read.hidesAny('account'),
+    }
+  },
+}
+
+const CYCLE_STATUSES: readonly CycleStatus[] = ['upcoming', 'due', 'overdue', 'paid', 'skipped']
+/** The period `bills` reads when none is asked for: Cycles due from 90 days ago to 60 days ahead. */
+const BILLS_BACK_DAYS = 90
+const BILLS_AHEAD_DAYS = 60
+
+/** ASK-5: Bills and their Cycles, by status and period, as the Bills screen works them out (`billsOf`). Scope: the Owner of each Bill's Account. */
+export const billsTool: FinanceTool = {
+  name: 'bills',
+  description: `Bills in scope (by the Owner of the Account each is about) and their Cycles due in a period, each Cycle with its due date, expected amount and status today (upcoming, due, overdue, paid, skipped). The period is from ${BILLS_BACK_DAYS} days ago to ${BILLS_AHEAD_DAYS} days ahead unless given; status keeps only Cycles of that status.`,
+  inputSchema: {
+    type: 'object',
+    properties: { scope: scopeInput, from: { type: 'string', description: 'First due date, YYYY-MM-DD.' }, to: { type: 'string', description: 'Last due date, YYYY-MM-DD.' }, status: { type: 'string', enum: [...CYCLE_STATUSES] } },
+    required: ['scope'],
+    additionalProperties: false,
+  },
+  async run(input, run) {
+    const { scope, from = addDays(run.today, -BILLS_BACK_DAYS), to = addDays(run.today, BILLS_AHEAD_DAYS), status, ...extra } = input
+    const unknown = unknownInputs(extra)
+    if (unknown) return { error: unknown }
+    if (!isDay(from) || !isDay(to)) return { error: 'from and to must be days, written YYYY-MM-DD.' }
+    if (from > to) return { error: 'from must not be after to.' }
+    if (status !== undefined && !CYCLE_STATUSES.some((known) => known === status)) return { error: `status must be one of: ${CYCLE_STATUSES.join(', ')}.` }
+    const persons = run.persons(scope)
+    if (typeof persons === 'string') return { error: persons }
+
+    const bills = (await billsOf(run.read, run.today, persons))
+      .map((bill) => ({ ...bill, cycles: bill.cycles.filter((cycle) => cycle.dueOn >= from && cycle.dueOn <= to && (status === undefined || cycle.status === status)) }))
+      // With no status asked for, a Bill with no Cycle in the period is still listed.
+      .filter((bill) => status === undefined || bill.cycles.length > 0)
+    const accountIds = [...new Set(bills.map((bill) => bill.accountId))]
+    const payeeIds = [...new Set(bills.flatMap((bill) => (bill.payeeId ? [bill.payeeId] : [])))]
+    const accounts = new Map(accountIds.length ? (await run.read.selectFrom('account').select(['id', 'name']).where('id', 'in', accountIds).execute()).map((row) => [row.id, row.name]) : [])
+    const payees = new Map(payeeIds.length ? (await run.read.selectFrom('payee').select(['id', 'name', 'kind']).where('id', 'in', payeeIds).execute()).map((row) => [row.id, row]) : [])
+    bills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    const listed = bills.slice(0, MAX_ROWS)
+    return {
+      result: {
+        from: run.date(from),
+        to: run.date(to),
+        bills: listed.map((bill) => {
+          const payee = bill.payeeId ? payees.get(bill.payeeId) : undefined
+          return {
+            name: run.label(bill.name),
+            kind: bill.kind,
+            account: run.label(accounts.get(bill.accountId) ?? ''),
+            ...(payee && { payee: payeeOf({ payee_id: payee.id, payee_name: payee.name, payee_kind: payee.kind }, run) }),
+            ...(bill.status !== 'confirmed' && { status: bill.status }),
+            every: bill.every === 'days' ? `every ${run.count(bill.everyDays ?? 0)} days` : bill.every,
+            expected: run.amount(bill.expectedMinor, bill.currency),
+            ...(bill.fixed && { fixed: true }),
+            cycles: bill.cycles.map((cycle) => ({ dueOn: run.date(cycle.dueOn), expected: run.amount(cycle.expectedMinor, bill.currency), status: cycle.status })),
+          }
+        }),
+        ...(bills.length > MAX_ROWS && { notListed: `and ${run.count(bills.length - MAX_ROWS)} more` }),
+      },
+      links: listed.map((bill) => ({ table: 'bill', id: bill.id, title: bill.name, path: '/bills' })),
+      used: { bill: bills.map((bill) => bill.id), cycle: bills.flatMap((bill) => bill.cycles.map((cycle) => cycle.id)), account: [...accounts.keys()] },
+      asVisibleToYou: await run.read.hidesAny('account', persons && { owner_id: persons }),
     }
   },
 }

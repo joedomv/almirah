@@ -74,7 +74,7 @@ async function finance(db: Kysely<FinanceTables>, data: Seed, personOf: Record<s
     const isPrivate = 'private' in account && account.private === true
     accounts.set(account.key, { id, owner, private: isPrivate })
     await db.insertInto('account').values({ id, name: account.name, kind: account.kind as FinanceTables['account']['kind'], institution: null, currency: 'INR', owner_id: owner, private: isPrivate ? 1 : 0, in_totals: 1, proposed_for: null }).execute()
-    if ('balance' in account) await db.insertInto('balance_snapshot').values({ id: newId(), account_id: id, on_date: account.balance[0]!, amount_minor: minorOf(account.balance[1]!), source: 'member' }).execute()
+    if (account.balance) await db.insertInto('balance_snapshot').values({ id: newId(), account_id: id, on_date: account.balance[0]!, amount_minor: minorOf(account.balance[1]!), source: 'member' }).execute()
   }
   const accountOf = (key: string) => accounts.get(key) ?? fail(`No account ${key}.`)
 
