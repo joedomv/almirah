@@ -17,7 +17,7 @@ const hashOf = (token: string) => createHash('sha256').update(token).digest('hex
 
 /**
  * Invites (HH-14 to HH-16, HH-20). An invite chooses the role, and may be bound to a Dependent, who then keeps their
- * Person. `publicUrl`, when set, is where invite links point, whatever address the inviting device sent (OPS-6).
+ * Person. `publicUrl`, when set, is where invite links point, else the address the request came in on (OPS-6).
  */
 export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth; publicUrl?: string; now: () => number }) {
   const fullMember = requireFullMember(auth)
@@ -85,10 +85,7 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
       .use(fullMember)
       .post(
         '/',
-        validator('json', (body: { server?: unknown; role?: unknown; guardians?: unknown; personId?: unknown }, c) => {
-          // The address the inviting device reaches the server on: behind a proxy the server cannot know it.
-          const server = typeof body?.server === 'string' ? URL.parse(body.server) : null
-          if (server?.protocol !== 'https:' && server?.protocol !== 'http:') return c.json({ error: 'Send {"server": "https://…"}.' }, 400)
+        validator('json', (body: { role?: unknown; guardians?: unknown; personId?: unknown }, c) => {
           const role = body.role === 'full' || body.role === 'limited' ? body.role : null
           if (!role) return c.json({ error: 'Choose the role the person joins as: "full" or "limited".' }, 400)
           const guardians = body.guardians ?? []
@@ -96,7 +93,7 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           if (role === 'full' && guardians.length) return c.json({ error: 'A Full Member has no Guardians.' }, 400)
           const personId = body.personId ?? null
           if (personId !== null && typeof personId !== 'string') return c.json({ error: 'Set personId to a Dependent, or leave it out.' }, 400)
-          return { server: server.origin, role, guardians: [...new Set(guardians)], personId }
+          return { role, guardians: [...new Set(guardians)], personId }
         }),
         async (c) => {
           const { guardians, personId } = c.req.valid('json')
@@ -111,7 +108,8 @@ export function invitesRoutes({ db, auth, publicUrl, now }: { db: Db; auth: Auth
           const token = randomBytes(16).toString('hex') // 128 bits
           const id = newId()
           const expiresAt = new Date(now() + LIFETIME_MS).toISOString()
-          const link = new URL('/invite', publicUrl ?? c.req.valid('json').server)
+          // OPS-6: PUBLIC_URL, else the address this request came in on (behind a TRUSTED_PROXY, the one it was sent to).
+          const link = new URL('/invite', publicUrl ?? c.req.url)
           link.searchParams.set('token', token)
           link.searchParams.set('key', public_key)
           // Made before the invite is saved, so a failure here leaves no invite that was never handed over.

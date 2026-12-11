@@ -412,9 +412,6 @@ export async function serverVersion(): Promise<string> {
   return (await res.json()).version
 }
 
-/** The address this device reaches its server on, which an invite carries to the next device (HH-14). */
-export const serverAddress = (): string => server || window.location.origin
-
 /** Accepts an invite (HH-15): makes this person a Member, then signs in. */
 export async function acceptInvite(token: string, fields: InviteFields): Promise<string | null> {
   const res = await api().api.invites.accept.$post({ json: { token, ...fields } })

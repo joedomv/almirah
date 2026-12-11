@@ -104,7 +104,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     // HH-32: first, so an endpoint that declares no role refuses every request.
     .use('*', rolesDeclared)
     // OPS-7: forwarded headers are believed from a TRUSTED_PROXY only, before any handler reads an address or builds a link.
-    .use('*', beforeEveryEndpoint(proxyHeaders(trusted)))
+    .use('*', beforeEveryEndpoint(proxyHeaders(trusted, publicUrl)))
     // OPS-34: no sign-in, and the body reveals nothing.
     .get('/healthz', anyone, async (c) => {
       if (!jobs.alive()) return c.text('unavailable', 503)

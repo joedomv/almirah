@@ -28,36 +28,49 @@ export function trustedProxies(value: string | undefined): BlockList | undefined
 
 /**
  * OPS-7: what every later handler sees as the request. From a trusted proxy, the client's address comes from
- * X-Forwarded-For and the request's origin from X-Forwarded-Proto and X-Forwarded-Host; from anyone else those headers
- * are dropped, and the client is the socket's peer. Either way the address is put in `CLIENT_ADDRESS`.
+ * X-Forwarded-For and, when PUBLIC_URL is not set, the request's origin from X-Forwarded-Proto and X-Forwarded-Host;
+ * from anyone else those headers are dropped, and the client is the socket's peer. Either way the address is put in
+ * `CLIENT_ADDRESS`. With PUBLIC_URL set, it is the request's origin, whatever any header says (OPS-6).
  */
-export function proxyHeaders(trusted: BlockList | undefined) {
+export function proxyHeaders(trusted: BlockList | undefined, publicUrl: string | undefined) {
   const isTrusted = (address: string) => trusted !== undefined && isIP(address) !== 0 && trusted.check(address, family(address))
   return createMiddleware(async (c, next) => {
     // Node's socket, as @hono/node-server passes it; absent when a test calls the app with no connection.
     const socketAddress: unknown = c.env?.incoming?.socket?.remoteAddress
     const peer = typeof socketAddress === 'string' ? plain(socketAddress) : undefined
     const headers = new Headers(c.req.raw.headers)
+    const { pathname, search, host } = new URL(c.req.url)
     let client = peer
-    let url = c.req.url
+    let origin = publicUrl
     if (peer !== undefined && isTrusted(peer)) {
-      // Read from the right: each proxy appends the address it was reached from, and only a trusted one's entry is believed.
-      const hops = (headers.get('x-forwarded-for') ?? '').split(',').map((hop) => plain(hop.trim())).filter((hop) => isIP(hop) !== 0)
-      client = hops.reverse().find((hop) => !isTrusted(hop)) ?? hops.at(-1) ?? peer
-      const proto = headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
-      const host = headers.get('x-forwarded-host')?.split(',')[0]?.trim()
-      const origin = proto === 'http' || proto === 'https' ? URL.parse(`${proto}://${host ?? new URL(url).host}`) : null
-      if (origin && origin.pathname === '/' && !origin.search && !origin.hash && !origin.username && !origin.password) {
-        const { pathname, search } = new URL(url)
-        url = origin.origin + pathname + search
-      }
+      client = forwardedClient(headers.get('x-forwarded-for'), isTrusted) ?? peer
+      origin ??= forwardedOrigin(headers.get('x-forwarded-proto'), headers.get('x-forwarded-host') ?? host)
     }
     for (const name of FORWARDED) headers.delete(name)
     if (client !== undefined) headers.set(CLIENT_ADDRESS, client)
     const raw = c.req.raw
     // Node needs `duplex` to send a body it reads as a stream; the DOM's RequestInit type does not list it.
     const init: RequestInit & { duplex: 'half' } = { method: raw.method, headers, body: raw.body, signal: raw.signal, duplex: 'half' }
-    c.req.raw = new Request(url, init)
+    c.req.raw = new Request(origin ? origin + pathname + search : c.req.url, init)
     await next()
   })
+}
+
+/**
+ * The client, read from the right: each proxy appends the address it was reached from, so the first hop that is not
+ * a trusted proxy is the client. Undefined when every hop is trusted, or one cannot be read: nothing left of it is believed.
+ */
+function forwardedClient(header: string | null, isTrusted: (address: string) => boolean): string | undefined {
+  for (const hop of (header ?? '').split(',').map((entry) => plain(entry.trim())).reverse()) {
+    if (isIP(hop) === 0) return undefined
+    if (!isTrusted(hop)) return hop
+  }
+  return undefined
+}
+
+/** The origin a trusted proxy says it was reached on; only from single values, which the proxy must set itself, not pass on. */
+function forwardedOrigin(proto: string | null, host: string): string | undefined {
+  if ((proto !== 'http' && proto !== 'https') || host.includes(',')) return undefined
+  const origin = URL.parse(`${proto}://${host}`)
+  return origin && origin.pathname === '/' && !origin.search && !origin.hash && !origin.username && !origin.password ? origin.origin : undefined
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Image, ScrollView, Text, View } from 'react-native'
-import { api, refusal, serverAddress } from '../api'
+import { api, refusal } from '../api'
 import { Body, Button, Choice, Field, Problem, Screen, size, Toggle, useNewest, useSubmit } from '../ui'
 
 interface Person {
@@ -110,7 +110,7 @@ export function People({ me, onLowered = () => {} }: { me: string; onLowered?: (
     change('The invite could not be made. Try again.', async () => {
       const personId = inviteFor === 'someone new' ? null : inviteFor
       const guardians = role === 'limited' ? inviteGuardians : []
-      const res = await api().api.invites.$post({ json: { server: serverAddress(), role, guardians, personId } })
+      const res = await api().api.invites.$post({ json: { role, guardians, personId } })
       if (res.status !== 201) return refusedOr(res)
       setMade(await res.json())
       return true

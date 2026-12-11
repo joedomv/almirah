@@ -65,8 +65,7 @@ test('a Member creates an invite and sees its QR code and link, both labelled (H
   expect(screen.getByRole('img', { name: /^Invite QR code/ })).toBeTruthy()
   expect(screen.getByLabelText('Invite link').textContent).toBe(link)
   expect(screen.getByText(/works once/)).toBeTruthy()
-  // The invite carries the address this device reaches the server on.
-  expect(calls).toContain(`POST /api/invites ${JSON.stringify({ server: window.location.origin, role: 'full', guardians: [], personId: null })}`)
+  expect(calls).toContain(`POST /api/invites ${JSON.stringify({ role: 'full', guardians: [], personId: null })}`)
   expect(within(screen.getByRole('list', { name: 'Open invites' })).getAllByRole('listitem')).toHaveLength(1)
 })
 
@@ -117,7 +116,7 @@ test('a Full Member invites a Limited Member and names a Guardian (HH-14)', asyn
   await press('Invite a Member')
   await settled()
   screen.getByLabelText('Invite link')
-  expect(calls).toContain(`POST /api/invites ${JSON.stringify({ server: window.location.origin, role: 'limited', guardians: ['p2'], personId: null })}`)
+  expect(calls).toContain(`POST /api/invites ${JSON.stringify({ role: 'limited', guardians: ['p2'], personId: null })}`)
 })
 
 test('an invite can be for a Dependent, who keeps their records (HH-20)', async () => {
@@ -128,7 +127,7 @@ test('an invite can be for a Dependent, who keeps their records (HH-20)', async 
   await press('Invite a Member')
   await settled()
   screen.getByLabelText('Invite link')
-  expect(calls).toContain(`POST /api/invites ${JSON.stringify({ server: window.location.origin, role: 'full', guardians: [], personId: 'p4' })}`)
+  expect(calls).toContain(`POST /api/invites ${JSON.stringify({ role: 'full', guardians: [], personId: 'p4' })}`)
 })
 
 test('Dependents are listed with their Guardians, in words (HH-17, HH-19)', async () => {
