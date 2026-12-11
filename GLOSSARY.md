@@ -192,6 +192,10 @@ _Avoid_: Trade, order, lot, Transaction (that is money on an Account)
 Units a Holding has that no Investment Transaction explains, because they were held before the oldest statement or email. Their cost is "not known" until a Member gives it, and no return is shown while any are held.
 _Avoid_: Legacy units, opening balance
 
+**Worked out from emails**:
+A Holding's units added up from INDmoney's trade emails rather than read from a statement. Said, as "not checked", on every figure that uses them until its Member (or the INDmoney Cross-check) confirms the units as of a day; until then no XIRR is shown for it.
+_Avoid_: Estimated, derived holding
+
 **Opening position**:
 US stock a Member says an Account held on a day before INDmoney's emails begin, with its cost if known, entered by hand.
 _Avoid_: Import, initial holding
