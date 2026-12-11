@@ -92,3 +92,15 @@ test("upgrading from #44's first build, a credit made from no alert for a Transf
   ])
   expect((await sql<{ id: string }>`select id from "transaction" order by id`.execute(db)).rows.map((row) => row.id)).toEqual(['bill', 'paid', 'sip'])
 })
+
+test('upgrading to Holdings, every Account identifier is kept, its card holder too, and the new kinds demat and folio are allowed (TXN-3, HLD-3)', async () => {
+  const db = await upgradedFrom0012(async (old) => {
+    await sql`insert into account_identifier (id, account_id, type, value, holder_id) values ('i1', 'a1', 'account', '9914', null), ('i2', 'a1', 'card', '4321', 'p1')`.execute(old)
+  })
+  expect((await sql`select id, account_id, type, value, holder_id from account_identifier order by id`.execute(db)).rows).toEqual([
+    { id: 'i1', account_id: 'a1', type: 'account', value: '9914', holder_id: null },
+    { id: 'i2', account_id: 'a1', type: 'card', value: '4321', holder_id: 'p1' },
+  ])
+  await sql`insert into account_identifier (id, account_id, type, value) values ('i3', 'a1', 'folio', '1234567/89')`.execute(db)
+  await expect(sql`insert into account_identifier (id, account_id, type, value) values ('i4', 'a1', 'made-up', 'x')`.execute(db)).rejects.toThrow(/CHECK/)
+})
