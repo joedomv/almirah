@@ -15,8 +15,11 @@ export interface ModelRun<DB> {
   names: string[]
   /** Whether the job's model setting is local-only (ASK-21). */
   localOnly: boolean
-  /** One request to the job's model, under the run's budget and deadline. Treat `complete: false` as no answer. */
-  ask(system: string, prompt: string): Promise<{ text: string; model: string; complete: boolean }>
+  /**
+   * One request to the job's model, under the run's budget and deadline. Treat `complete: false` as no answer. `local`: the
+   * prompt may hold a credential, so it goes to a local model only, whatever the setting is when it is sent (review finding 2).
+   */
+  ask(system: string, prompt: string, local?: boolean): Promise<{ text: string; model: string; complete: boolean }>
 }
 
 /** The keys an operator gives the Almirah for a public data service, which an Almirah job may read (HLD-14). */
@@ -84,11 +87,11 @@ export function createModelJobs({ db, visibility, models, jobs, log, now, secret
         // Once the model cannot be asked, every later ask in this run says so at once; each Member's work still runs, so what
         // it does without a model (an Area's rules, a catch-up) is never starved by what it asks (review finding 10).
         let over: RunOver | Unavailable | undefined
-        const ask = async (system: string, prompt: string) => {
+        const ask = async (system: string, prompt: string, local = false) => {
           if (!over && now() > until) over = new RunOver()
           if (over) throw over
           try {
-            return await models.ask(job, { system, prompt }, budget)
+            return await models.ask(job, { system, prompt }, { budget, local })
           } catch (e) {
             if (e instanceof Unavailable) over = e
             throw e

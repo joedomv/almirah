@@ -86,6 +86,8 @@ export interface ModelsOptions {
   ollamaUrl?: string
   /** More providers by name, such as a fake model in tests. */
   providers?: Record<string, Provider>
+  /** Whether a job must be treated as local-only besides its own setting: a Model trial's server follows the Almirah's real one. */
+  alsoLocalOnly?: (job: Job) => Promise<boolean>
   /** The Almirah's clock and time zone: spend is counted per calendar month there (ASK-24). */
   now?: () => number
   timeZone?: string
@@ -99,7 +101,7 @@ export interface ModelsOptions {
  * job falls back to its second model only when one is set.
  * shortcut: no other OpenAI-compatible service yet (it needs an address and key setting); add it with #62's settings screen.
  */
-export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {}, now = Date.now, timeZone = 'Asia/Kolkata' /* ALMIRAH_TIME_ZONE: core.ts imports this module */, spend = createSpend({ db, now, timeZone }) }: ModelsOptions) {
+export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {}, alsoLocalOnly, now = Date.now, timeZone = 'Asia/Kolkata' /* ALMIRAH_TIME_ZONE: core.ts imports this module */, spend = createSpend({ db, now, timeZone }) }: ModelsOptions) {
   /**
    * A cloud provider, made with its key only once a Full Member has set one, pinned to its own API origin: the address is
    * given here, so an environment override (ANTHROPIC_BASE_URL, OPENAI_BASE_URL) is never used, and the key goes nowhere else.
@@ -125,34 +127,53 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
     return row ? { model: row.model, localOnly: row.local_only === 1, fallback: row.fallback } : { model: DEFAULTS[job], localOnly: false, fallback: null }
   }
 
+  /** The provider a `provider:model` names, and the model id; undefined for a name no provider of this server's own has (review finding 12). */
+  const parsed = (name: string) => {
+    const [providerName = '', ...id] = name.split(':')
+    const provider = Object.hasOwn(providers, providerName) ? providers[providerName] : undefined
+    return provider && id.length > 0 ? { provider, id: id.join(':') } : undefined
+  }
+
   /**
-   * The job's model, else its fallback; the first that answers, with the `provider:model` that gave it. Each request, the
-   * fallback's too, takes one call from `budget` when given (review finding 10). Throws `Unavailable` when none may answer.
+   * The guard (ASK-16, ASK-21; review findings 1, 2, 6): whether a provider may be tried for the job now. Run before every
+   * attempt, with the setting as it is at that instant: a cloud provider is refused when the prompt must stay local, the
+   * job is local-only now, the job is Discovery (local or nothing), or `alsoLocalOnly` says so (a Model trial follows the
+   * job's real setting).
+   */
+  const mayTry = async (job: Job, provider: Provider, setting: ModelSetting, local: boolean) =>
+    provider.local || !(local || setting.localOnly || LOCAL_OR_NOTHING.includes(job) || (await alsoLocalOnly?.(job)))
+
+  /**
+   * The job's model, else its fallback; the first that answers, with the `provider:model` that gave it. The setting is read
+   * again before each attempt, so a fallback read earlier is never tried without passing the guard as things stand then.
+   * Each request sent, the fallback's too, takes one call from `budget` when given (review finding 10); an attempt refused
+   * before it is sent takes none (review finding 11). Throws `Unavailable` when none may answer.
    */
   const generated = async (job: Job, call: { system: string; tools?: ToolSet } & ({ prompt: string } | { messages: ModelMessage[] }), { budget, local = false, signal, before }: Attempts = {}) => {
-    const { model, localOnly, fallback } = await settingOf(job)
     let overCap = false
-    for (const name of fallback ? [model, fallback] : [model]) {
-      const [providerName = '', ...id] = name.split(':')
-      const provider = providers[providerName]
-      // ASK-21: the guarantee is here, at each call, the fallback's too, whatever the setting says.
-      if (!provider || ((localOnly || local) && !provider.local)) continue
-      const made = await provider.make()
+    for (const which of ['model', 'fallback'] as const) {
+      const setting = await settingOf(job)
+      const name = setting[which]
+      if (!name) break
+      const found = parsed(name)
+      if (!found || !(await mayTry(job, found.provider, setting, local))) continue
+      const made = await found.provider.make()
       if (!made) continue
-      if (budget && budget.calls-- <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
+      if (budget && budget.calls <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
       await before?.()
       // ASK-24: a cloud call is held against the cap before it is sent, and counted once it is over.
-      const settle = provider.local ? undefined : await spend.hold(name, Buffer.byteLength(JSON.stringify(call)) + WRAPPING_TOKENS, MAX_OUTPUT_TOKENS)
-      if (!provider.local && !settle) {
+      const settle = found.provider.local ? undefined : await spend.hold(name, Buffer.byteLength(JSON.stringify(call)) + WRAPPING_TOKENS, MAX_OUTPUT_TOKENS)
+      if (!found.provider.local && !settle) {
         overCap = true
         continue
       }
+      if (budget) budget.calls--
       let result
       try {
         // OpenAI keeps a response for later unless told not to (review finding 3).
         result = await generateText({
           ...call,
-          model: made.languageModel(id.join(':')),
+          model: made.languageModel(found.id),
           maxRetries: 0,
           maxOutputTokens: MAX_OUTPUT_TOKENS,
           abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS),
@@ -173,6 +194,8 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
 
   return {
     settingOf,
+    /** The provider and model id a `provider:model` names, or undefined: the one parser for saving and sending (review finding 12). */
+    parsed,
     /** The providers by name, as this server reaches them: the eval asks a model through these same ones (ASK-23). */
     providers,
     /** This month's spend against the cap (ASK-24). */
@@ -183,14 +206,14 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
     /** Whether every model the job may call runs on the family's own machines (ASK-21): local-only, or each provider local. */
     async local(job: Job) {
       const { model, localOnly, fallback } = await settingOf(job)
-      return localOnly || [model, ...(fallback ? [fallback] : [])].every((name) => providers[name.split(':')[0] ?? '']?.local === true)
+      return localOnly || [model, ...(fallback ? [fallback] : [])].every((name) => parsed(name)?.provider.local === true)
     },
     /** Whether the job's model or its fallback runs on the family's own machines: what a question holding a secret needs (ASK-16). */
     async hasLocal(job: Job) {
       const { model, fallback } = await settingOf(job)
-      return [model, ...(fallback ? [fallback] : [])].some((name) => providers[name.split(':')[0] ?? '']?.local === true)
+      return [model, ...(fallback ? [fallback] : [])].some((name) => parsed(name)?.provider.local === true)
     },
-    /** Sets a job's model. shortcut: no route yet; #62 adds Manage's settings, with the eval each change runs first (ASK-23). */
+    /** Sets a job's model (Manage → AI models, after a Model trial for Ask). Within `trx` when given (review finding 13). */
     async set(job: Job, setting: ModelSetting) {
       const row = { model: setting.model, local_only: setting.localOnly ? 1 : 0, fallback: setting.fallback }
       await db.insertInto('ai_job').values({ id: job, ...row }).onConflict((oc) => oc.column('id').doUpdateSet(row)).execute()
@@ -199,8 +222,8 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
      * One answer from the job's model, else its fallback (`generated`); `complete` is false when the reply was cut off
      * (treat it as no answer).
      */
-    async ask(job: Job, { system, prompt }: { system: string; prompt: string }, budget?: { calls: number }): Promise<{ text: string; model: string; complete: boolean }> {
-      const { result, model } = await generated(job, { system, prompt }, { budget })
+    async ask(job: Job, { system, prompt }: { system: string; prompt: string }, { budget, local }: Pick<Attempts, 'budget' | 'local'> = {}): Promise<{ text: string; model: string; complete: boolean }> {
+      const { result, model } = await generated(job, { system, prompt }, { budget, local })
       return { text: result.text, model, complete: result.finishReason === 'stop' }
     },
     /**

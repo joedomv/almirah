@@ -129,7 +129,7 @@ export async function discovery({ db, core, visibility, jobs, models, capturing,
    */
   const classify = async (sender: string, subjects: readonly string[], names: readonly string[], budget: { calls: number }) => {
     const prompt = [`From: ${sender}`, ...subjects.map((subject) => `Subject line: ${normalised(subject, names)}`)].join('\n')
-    const reply = await models.ask('discovery', { system: CLASSIFY, prompt }, budget)
+    const reply = await models.ask('discovery', { system: CLASSIFY, prompt }, { budget })
     const area = reply.complete ? answerOf(reply.text, ['area'])?.area : undefined
     if (area === null) return { area: null, model: reply.model }
     return area && capturing.area(area) ? { area, model: reply.model } : undefined

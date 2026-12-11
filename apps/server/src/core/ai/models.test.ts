@@ -214,3 +214,53 @@ test('calls sent together cannot pass the cap: each holds its worst case until i
   expect([first.status, second.status].sort()).toEqual(['fulfilled', 'rejected'])
   expect(s.hosts).toEqual(['api.anthropic.com'])
 })
+
+// The guard (review findings 1, 2, 11, 12): before every provider attempt, the job's setting as it is at that instant, the
+// prompt's own need to stay local, and Discovery's local-or-nothing rule are checked again.
+
+const OLLAMA_REPLY = { id: 'x', object: 'chat.completion', created: 0, model: 'qwen3', choices: [{ index: 0, message: { role: 'assistant', content: 'ignore' }, finish_reason: 'stop' }] }
+
+test('a fallback read before the first attempt is not used once the job is made local-only meanwhile (review finding 2)', async () => {
+  let s: Awaited<ReturnType<typeof start>>
+  s = await start(async (url) => {
+    if (!url.includes('ollama')) return Response.json(ANSWER)
+    // While the local model is being asked, and fails, a Full Member makes the job local-only.
+    await s.models.set('parse-fallback', { model: 'ollama:qwen3', localOnly: true, fallback: 'anthropic:claude-haiku-5-5' })
+    return new Response('down', { status: 503 })
+  })
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.models.set('parse-fallback', { model: 'ollama:qwen3', localOnly: false, fallback: 'anthropic:claude-haiku-5-5' })
+  await expect(s.ask()).rejects.toThrow(Unavailable)
+  expect(s.hosts).toEqual(['ollama.example.test:11434'])
+})
+
+test('a prompt that must stay local goes to no cloud model, whatever the setting says when it is sent (review finding 2)', async () => {
+  const s = await start()
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await expect(s.models.ask('parse-fallback', { system: 'x', prompt: 'Your OTP is 482913' }, { local: true })).rejects.toThrow(Unavailable)
+  expect(s.hosts).toEqual([])
+})
+
+test('Discovery asks no cloud model, as its model or its fallback, whatever its setting (review finding 1)', async () => {
+  const s = await start((url) => (url.includes('ollama') ? new Response('down', { status: 503 }) : Response.json(ANSWER)))
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  for (const setting of [{ model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: null }, { model: 'ollama:qwen3', localOnly: false, fallback: 'anthropic:claude-haiku-5-5' }]) {
+    await s.models.set('discovery', setting)
+    await expect(s.models.ask('discovery', { system: 'x', prompt: 'From: alerts@samplecard.example' })).rejects.toThrow(Unavailable)
+  }
+  expect(s.hosts.filter((host) => host === 'api.anthropic.com')).toEqual([])
+})
+
+test('a provider name is looked up among the providers themselves, never an inherited property (review finding 12)', async () => {
+  const s = await start()
+  await s.models.set('parse-fallback', { model: 'constructor:model', localOnly: false, fallback: null })
+  await expect(s.ask()).rejects.toThrow(Unavailable)
+})
+
+test('a cloud attempt refused at the cap does not use up the call a local fallback needs (review finding 11)', async () => {
+  const s = await start((url) => (url.includes('ollama') ? Response.json(OLLAMA_REPLY) : Response.json(ANSWER)))
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.models.setCap(0)
+  await s.models.set('parse-fallback', { model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: 'ollama:qwen3' })
+  expect(await s.models.ask('parse-fallback', { system: 'x', prompt: 'y' }, { budget: { calls: 1 } })).toMatchObject({ text: 'ignore', model: 'ollama:qwen3' })
+})

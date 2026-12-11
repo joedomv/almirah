@@ -48,7 +48,8 @@ export const categoriseRun = (today: () => string) => async ({ scoped, names, lo
       await scoped.update('payee_alias', alias.id, { waiting: null })
       let reply: Awaited<ReturnType<typeof ask>>
       try {
-        reply = await ask(SYSTEM, `Categories:\n${categories.map((category) => category.name).join('\n')}\n\nRaw name: ${masked(withoutNumbers(alias.raw), names)}`)
+        // A name admitted because the job was local-only stays local, whatever the setting is when it is sent.
+        reply = await ask(SYSTEM, `Categories:\n${categories.map((category) => category.name).join('\n')}\n\nRaw name: ${masked(withoutNumbers(alias.raw), names)}`, alias.waiting === 'local' || holdsSecret(alias.raw))
       } catch (e) {
         await scoped.update('payee_alias', alias.id, { waiting: alias.waiting })
         throw e

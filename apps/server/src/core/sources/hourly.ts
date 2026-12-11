@@ -182,9 +182,10 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     /** Subjects the model gave no verdict for in this run: not asked again until the next. */
     unclear: Set<string>
   }
-  const ask = (run: Run, system: string, prompt: string) => {
+  /** `local`: the prompt may hold a credential, so it stays on the family's machines whatever the setting is when it is sent. */
+  const ask = (run: Run, system: string, prompt: string, local = false) => {
     if (now() > run.until) throw new RunOver()
-    return models.ask('parse-fallback', { system, prompt }, run.budget)
+    return models.ask('parse-fallback', { system, prompt }, { budget: run.budget, local })
   }
 
   /** Takes a waiting Capture for this run; false when another run holds it or it no longer waits. */
@@ -236,7 +237,8 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
     // Step 4: the body alone, masked (ASK-16). One holding a code or a sign-in link goes only to a local-only job's model,
     // as its text never leaves the machine; otherwise it goes to Review unread (review finding 2).
     const { localOnly } = await models.settingOf('parse-fallback')
-    const reply = !localOnly && holdsSecret(mail.text) ? undefined : await ask(run, extraction.ask, masked(mail.text, names))
+    const secret = holdsSecret(mail.text)
+    const reply = !localOnly && secret ? undefined : await ask(run, extraction.ask, masked(mail.text, names), secret)
     const verdictId = verdict.id
     // CAP-24 counts only the readings of the verdict's own circle: a Limited Member's never moves a shared count.
     const counts = verdict.limited_to === circleOf(member)
