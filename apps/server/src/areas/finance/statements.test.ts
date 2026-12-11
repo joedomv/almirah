@@ -69,7 +69,7 @@ test('an alert followed by its statement row is one confirmed Transaction carryi
   const [alerted] = await s.transactions(accountId)
   expect(alerted).toMatchObject({ date: '2026-12-05', amountMinor: 20_000, status: 'provisional' })
   // The statement books it a day later, under the same reference.
-  await s.uploads(await hdfc(10_000_00, [{ date: '06/12/2026', narration: ['UPI-RAVI KUMAR-1234@ibl-HDFC0001234-', '100000000001-UPI', 'Value Dt 06/12/2026 Ref 100000000001'], minor: 200_00, out: true }]))
+  await s.uploads(await hdfc(10_000_00, [{ date: '06/12/2026', narration: ['UPI-RAVI EXAMPLE-ravi@madeup-MADE0000000-', '100000000001-UPI', 'Value Dt 06/12/2026 Ref 100000000001'], minor: 200_00, out: true }]))
   const after = await s.transactions(accountId)
   expect(after).toHaveLength(1)
   expect(after[0]).toMatchObject({ id: alerted!.id, date: '2026-12-06', amountMinor: 20_000, status: 'confirmed' })

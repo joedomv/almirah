@@ -17,7 +17,7 @@ function made(account: string, period: string, opening: number, rows: Made[]): P
   let balance = opening
   let [paidIn, paidOut] = [0, 0]
   const page: Placed[] = [
-    { x: 34, y: 717, text: 'MR.RAVI KUMAR' },
+    { x: 34, y: 717, text: 'MR.RAVI EXAMPLE' },
     { x: 34, y: 598, text: 'Here is your Statement summary for Customer ID XXXXX1234 as on November 30, 2026.' },
     { x: 34, y: 578, text: 'ACCOUNT DETAILS - INR' },
     { x: 37, y: 492, text: 'Statement of Transactions in Savings' },
@@ -45,7 +45,7 @@ function made(account: string, period: string, opening: number, rows: Made[]): P
   })
   const end = 430 - rows.length * 30
   page.push({ x: 141, y: end, text: 'Total:' }, { right: 407, y: end, text: amount(paidIn) }, { right: 486, y: end, text: amount(paidOut) }, { right: 559, y: end, text: amount(balance) })
-  page.push({ x: 33, y: 43, text: 'Registered Office: ICICI Bank Made-up House, Made-up Street, Made-up City 100001.' })
+  page.push({ x: 33, y: 43, text: 'Registered Office: ICICI Bank Made-up House, Made-up Street, Madeupnagar 100001.' })
   return [page]
 }
 
@@ -93,9 +93,9 @@ export const iciciSavings: StatementRule = {
     {
       name: 'a month of UPI, card and interest rows',
       pages: made('XXXXXXXX6789', 'November 01, 2026 - November 30, 2026', 54_321_00, [
-        { date: '03-11-2026', particulars: ['UPI/632100000301/Lunch/madeup@okbank/', 'MADE UP CAFE'], minor: 450_00, out: true },
+        { date: '03-11-2026', particulars: ['UPI/632100000301/Lunch/cafe@madeup/', 'MADE UP CAFE'], minor: 450_00, out: true },
         { date: '07-11-2026', particulars: ['NEFT-MADEUPCO0123-MADE UP EMPLOYER', 'LTD-SALARY'], minor: 60_000_00, out: false },
-        { date: '15-11-2026', particulars: ['UPI/632200000402/Rent/asha.s@okbank/', 'ASHA SAMPLE/ICIC0001234', 'Rent for November'], minor: 25_000_00, out: true },
+        { date: '15-11-2026', particulars: ['UPI/632200000402/Rent/asha.example@madeup/', 'ASHA EXAMPLE/MADE0000000', 'Rent for November'], minor: 25_000_00, out: true },
         { date: '30-11-2026', particulars: ['000101000001:Int.Pd:01-08-2026 to', '31-10-2026'], minor: 312_75, out: false },
       ]),
       read: {
@@ -108,9 +108,9 @@ export const iciciSavings: StatementRule = {
         openingMinor: 5_432_100,
         closingMinor: 8_918_375,
         rows: [
-          { date: '2026-11-03', direction: 'debit', amountMinor: 45_000, description: 'UPI/632100000301/Lunch/madeup@okbank/ MADE UP CAFE', reference: '632100000301' },
+          { date: '2026-11-03', direction: 'debit', amountMinor: 45_000, description: 'UPI/632100000301/Lunch/cafe@madeup/ MADE UP CAFE', reference: '632100000301' },
           { date: '2026-11-07', direction: 'credit', amountMinor: 6_000_000, description: 'NEFT-MADEUPCO0123-MADE UP EMPLOYER LTD-SALARY', reference: null },
-          { date: '2026-11-15', direction: 'debit', amountMinor: 2_500_000, description: 'UPI/632200000402/Rent/asha.s@okbank/ ASHA SAMPLE/ICIC0001234 Rent for November', reference: '632200000402' },
+          { date: '2026-11-15', direction: 'debit', amountMinor: 2_500_000, description: 'UPI/632200000402/Rent/asha.example@madeup/ ASHA EXAMPLE/MADE0000000 Rent for November', reference: '632200000402' },
           { date: '2026-11-30', direction: 'credit', amountMinor: 31_275, description: '000101000001:Int.Pd:01-08-2026 to 31-10-2026', reference: null },
         ],
       },

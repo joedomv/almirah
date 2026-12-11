@@ -42,7 +42,7 @@ function made(card: string, period: string, previous: number, rows: Made[], onFi
   const purchases = rows.filter((r) => !r.credit).reduce((sum, r) => sum + r.minor, 0)
   const first: Placed[] = [
     { x: 38, y: 786, text: 'CREDIT CARD STATEMENT' },
-    { x: 38, y: 747, text: 'Mr RAVI KUMAR' },
+    { x: 38, y: 747, text: 'Mr RAVI EXAMPLE' },
     { x: 79, y: 648, text: 'STATEMENT DATE' },
     { x: 69, y: 637, text: period.split(' to ')[1]! },
     { x: 205, y: 587, text: 'STATEMENT SUMMARY' },
@@ -105,15 +105,15 @@ export const iciciCard: StatementRule = {
     {
       name: 'over two pages, with a payment and a refund',
       pages: made(
-        '4111XXXXXXXX9876',
+        '0000XXXXXXXX9876',
         'November 6, 2026 to December 5, 2026',
         7_890_12,
         [
-          { date: '07/11/2026', serial: '12000000001', details: 'MADEUP BAZAAR MUMBAI IN', points: '24', minor: 1_249_00 },
+          { date: '07/11/2026', serial: '12000000001', details: 'MADEUP BAZAAR MADEUPNAGAR IN', points: '24', minor: 1_249_00 },
           { date: '12/11/2026', serial: '12000000002', details: 'BBPS Payment received', points: '0', minor: 7_890_12, credit: true },
-          { date: '20/11/2026', serial: '12000000003', details: 'MADEUP CINEMAS PUNE IN', points: '9', minor: 640_50 },
-          { date: '01/12/2026', serial: '12000000004', details: 'MADEUP BAZAAR MUMBAI IN', points: '-12', minor: 499_00, credit: true },
-          { date: '03/12/2026', serial: '12000000005', details: 'MADEUP PHARMACY THANE IN', points: '7', minor: 356_25 },
+          { date: '20/11/2026', serial: '12000000003', details: 'MADEUP CINEMAS MADEUPGAON IN', points: '9', minor: 640_50 },
+          { date: '01/12/2026', serial: '12000000004', details: 'MADEUP BAZAAR MADEUPNAGAR IN', points: '-12', minor: 499_00, credit: true },
+          { date: '03/12/2026', serial: '12000000005', details: 'MADEUP PHARMACY MADEUPPUR IN', points: '7', minor: 356_25 },
         ],
         3,
       ),
@@ -127,11 +127,11 @@ export const iciciCard: StatementRule = {
         openingMinor: 789_012,
         closingMinor: 174_675,
         rows: [
-          { date: '2026-11-07', direction: 'debit', amountMinor: 124_900, description: 'MADEUP BAZAAR MUMBAI IN', reference: null },
+          { date: '2026-11-07', direction: 'debit', amountMinor: 124_900, description: 'MADEUP BAZAAR MADEUPNAGAR IN', reference: null },
           { date: '2026-11-12', direction: 'credit', amountMinor: 789_012, description: 'BBPS Payment received', reference: null },
-          { date: '2026-11-20', direction: 'debit', amountMinor: 64_050, description: 'MADEUP CINEMAS PUNE IN', reference: null },
-          { date: '2026-12-01', direction: 'credit', amountMinor: 49_900, description: 'MADEUP BAZAAR MUMBAI IN', reference: null },
-          { date: '2026-12-03', direction: 'debit', amountMinor: 35_625, description: 'MADEUP PHARMACY THANE IN', reference: null },
+          { date: '2026-11-20', direction: 'debit', amountMinor: 64_050, description: 'MADEUP CINEMAS MADEUPGAON IN', reference: null },
+          { date: '2026-12-01', direction: 'credit', amountMinor: 49_900, description: 'MADEUP BAZAAR MADEUPNAGAR IN', reference: null },
+          { date: '2026-12-03', direction: 'debit', amountMinor: 35_625, description: 'MADEUP PHARMACY MADEUPPUR IN', reference: null },
         ],
       },
     },

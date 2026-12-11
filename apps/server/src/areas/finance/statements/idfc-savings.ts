@@ -20,7 +20,7 @@ const top = (period: string): Placed[] => [
   { x: 280, y: 783, text: ': 1234567' },
   { x: 163, y: 769, text: 'STATEMENT PERIOD' },
   { x: 280, y: 769, text: `: ${period}` },
-  { x: 69, y: 32, text: 'REGISTERED OFFICE: IDFC FIRST BANK LIMITED, Made-up House, No. 1, Made-up Street, Made-up City,' },
+  { x: 69, y: 32, text: 'REGISTERED OFFICE: IDFC FIRST BANK LIMITED, Made-up House, No. 1, Made-up Street, Madeupnagar,' },
 ]
 const tableHeader = (y: number): Placed[] => [
   { x: 57, y, text: 'Date and Time' },
@@ -42,7 +42,7 @@ function made(account: string, period: string, opening: number, rows: Made[], on
   const sum = (out: boolean) => rows.filter((r) => r.out === out).reduce((total, r) => total + r.minor, 0)
   const first: Placed[] = [
     ...top(period),
-    { x: 57, y: 719, text: 'Mr. Ravi Kumar' },
+    { x: 57, y: 719, text: 'Mr. Ravi Example' },
     { x: 53, y: 329, text: `SAVINGS ACCOUNT DETAILS FOR A/C : ${account}` },
     { x: 73, y: 319, text: 'Opening Balance' },
     { x: 169, y: 319, text: 'Number of' },
@@ -70,7 +70,7 @@ function made(account: string, period: string, opening: number, rows: Made[], on
     page.push({ x: 66, y: y + 5, text: row.date }, { x: 74, y: y - 5, text: row.time }, { x: 122, y, text: row.date }, { right: row.out ? 389 : 450, y, text: amount(row.minor) }, { right: 530, y, text: `${amount(balance)} CR` })
     row.details.forEach((text, n) => page.push({ x: 169, y: y + 5 - 10 * n, text }))
   })
-  second.push({ x: 60, y: 452 - 50 * (rows.length - onFirst), text: 'CUSTOMER NAME' }, { x: 143, y: 452 - 50 * (rows.length - onFirst), text: 'Mr. Ravi Kumar' })
+  second.push({ x: 60, y: 452 - 50 * (rows.length - onFirst), text: 'CUSTOMER NAME' }, { x: 143, y: 452 - 50 * (rows.length - onFirst), text: 'Mr. Ravi Example' })
   return [first, second]
 }
 
@@ -110,9 +110,9 @@ export const idfcSavings: StatementRule = {
         '01-NOV-2026 to 30-NOV-2026',
         1_234_567_89,
         [
-          { date: '02 Nov 26', time: '09:15', details: ['UPI/DR/633100000501/MADEUP', 'ST/YESB/madeup.st/UPI'], minor: 1_999_00, out: true },
-          { date: '04 Nov 26', time: '18:40', details: ['IMPS/P2A/633200000602/ASHA', 'SAMPLE/HDFC/Dinner'], minor: 5_000_00, out: false },
-          { date: '18 Nov 26', time: '11:02', details: ['UPI/DR/633300000703/RAVI', 'KUMAR/SBIN/ravi.k/UPI', 'Account'], minor: 75_50, out: true },
+          { date: '02 Nov 26', time: '09:15', details: ['UPI/DR/633100000501/MADEUP', 'ST/MADE/madeup.store/UPI'], minor: 1_999_00, out: true },
+          { date: '04 Nov 26', time: '18:40', details: ['IMPS/P2A/633200000602/ASHA', 'EXAMPLE/MADE/Dinner'], minor: 5_000_00, out: false },
+          { date: '18 Nov 26', time: '11:02', details: ['UPI/DR/633300000703/RAVI', 'EXAMPLE/MADE/ravi.example/UPI', 'Account'], minor: 75_50, out: true },
           { date: '30 Nov 26', time: '23:59', details: ['MONTHLY INTEREST', 'CREDIT'], minor: 10_288_06, out: false },
         ],
         2,
@@ -127,9 +127,9 @@ export const idfcSavings: StatementRule = {
         openingMinor: 123_456_789,
         closingMinor: 124_778_145,
         rows: [
-          { date: '2026-11-02', direction: 'debit', amountMinor: 199_900, description: 'UPI/DR/633100000501/MADEUP ST/YESB/madeup.st/UPI', reference: '633100000501' },
-          { date: '2026-11-04', direction: 'credit', amountMinor: 500_000, description: 'IMPS/P2A/633200000602/ASHA SAMPLE/HDFC/Dinner', reference: '633200000602' },
-          { date: '2026-11-18', direction: 'debit', amountMinor: 7_550, description: 'UPI/DR/633300000703/RAVI KUMAR/SBIN/ravi.k/UPI Account', reference: '633300000703' },
+          { date: '2026-11-02', direction: 'debit', amountMinor: 199_900, description: 'UPI/DR/633100000501/MADEUP ST/MADE/madeup.store/UPI', reference: '633100000501' },
+          { date: '2026-11-04', direction: 'credit', amountMinor: 500_000, description: 'IMPS/P2A/633200000602/ASHA EXAMPLE/MADE/Dinner', reference: '633200000602' },
+          { date: '2026-11-18', direction: 'debit', amountMinor: 7_550, description: 'UPI/DR/633300000703/RAVI EXAMPLE/MADE/ravi.example/UPI Account', reference: '633300000703' },
           { date: '2026-11-30', direction: 'credit', amountMinor: 1_028_806, description: 'MONTHLY INTEREST CREDIT', reference: null },
         ],
       },

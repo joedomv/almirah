@@ -42,7 +42,7 @@ function made(card: string, period: string, previous: number, domestic: Made[], 
   const due = Math.round((previous - credits + debits) / 100) * 100
   const first: Placed[] = [
     { x: 27, y: 778, text: 'Regalia Gold Credit Card Statement' },
-    { x: 27, y: 743, text: 'RAVI KUMAR' },
+    { x: 27, y: 743, text: 'RAVI EXAMPLE' },
     { x: 192, y: 744, text: 'Credit Card No.' },
     { right: 377, y: 744, text: card },
     { x: 192, y: 715, text: 'Statement Date' },
@@ -69,14 +69,14 @@ function made(card: string, period: string, previous: number, domestic: Made[], 
     { x: 458, y: 592, text: amount(due) },
     { x: 170, y: 143, text: 'Domestic Transactions' },
     ...header(128, 170),
-    { x: 251, y: 113, text: 'RAVI KUMAR' },
+    { x: 251, y: 113, text: 'RAVI EXAMPLE' },
     ...domestic.flatMap((made, i) => row(made, 98 - 14 * i, 170)),
   ]
   const second: Placed[] = [
     { x: 30, y: 806, text: 'Regalia Gold Credit Card Statement' },
     { x: 26, y: 515, text: 'International Transactions' },
     ...header(500, 26),
-    { x: 136, y: 486, text: 'RAVI KUMAR' },
+    { x: 136, y: 486, text: 'RAVI EXAMPLE' },
     ...international.flatMap((made, i) => row(made, 471 - 30 * i, 26)),
     { x: 26, y: 309, text: 'Reward Points Summary' },
     { x: 27, y: 18, text: 'Page 2 of 2' },
@@ -134,13 +134,13 @@ export const hdfcCard: StatementRule = {
   fixtures: [
     {
       name: 'domestic and international rows, a payment and a refund',
-      pages: made('411111XXXXXX4321', '14 Oct, 2026 - 13 Nov, 2026', 18_250_00, [
-        { at: '15/10/2026| 20:14', description: ['MADE UP SUPERMARKET BENGALURU'], minor: 2_345_60, points: '+ 46' },
+      pages: made('000000XXXXXX4321', '14 Oct, 2026 - 13 Nov, 2026', 18_250_00, [
+        { at: '15/10/2026| 20:14', description: ['MADE UP SUPERMARKET MADEUPNAGAR'], minor: 2_345_60, points: '+ 46' },
         { at: '20/10/2026| 10:02', description: ['NETBANKING TRANSFER (Ref# ST263000000000000000001)'], minor: 18_250_00, credit: true },
         { at: '02/11/2026| 13:45', description: ['MADEUP FUEL STATION'], minor: 3_000_00, points: '+ 60' },
-        { at: '05/11/2026| 19:20', description: ['MADE UP SUPERMARKET BENGALURU'], minor: 120_00, credit: true },
+        { at: '05/11/2026| 19:20', description: ['MADE UP SUPERMARKET MADEUPNAGAR'], minor: 120_00, credit: true },
       ], [
-        { at: '09/11/2026| 02:30', description: ['MADEUPCLOUD.EXAMPLE SINGAPORE', 'USD 12.00'], minor: 1_034_45, points: '+ 20' },
+        { at: '09/11/2026| 02:30', description: ['MADEUPCLOUD.EXAMPLE MADEUPPUR', 'USD 12.00'], minor: 1_034_45, points: '+ 20' },
       ]),
       read: {
         institution: 'HDFC Bank',
@@ -152,11 +152,11 @@ export const hdfcCard: StatementRule = {
         openingMinor: 1_825_000,
         closingMinor: 626_005,
         rows: [
-          { date: '2026-10-15', direction: 'debit', amountMinor: 234_560, description: 'MADE UP SUPERMARKET BENGALURU', reference: null },
+          { date: '2026-10-15', direction: 'debit', amountMinor: 234_560, description: 'MADE UP SUPERMARKET MADEUPNAGAR', reference: null },
           { date: '2026-10-20', direction: 'credit', amountMinor: 1_825_000, description: 'NETBANKING TRANSFER (Ref# ST263000000000000000001)', reference: null },
           { date: '2026-11-02', direction: 'debit', amountMinor: 300_000, description: 'MADEUP FUEL STATION', reference: null },
-          { date: '2026-11-05', direction: 'credit', amountMinor: 12_000, description: 'MADE UP SUPERMARKET BENGALURU', reference: null },
-          { date: '2026-11-09', direction: 'debit', amountMinor: 103_445, description: 'MADEUPCLOUD.EXAMPLE SINGAPORE USD 12.00', reference: null },
+          { date: '2026-11-05', direction: 'credit', amountMinor: 12_000, description: 'MADE UP SUPERMARKET MADEUPNAGAR', reference: null },
+          { date: '2026-11-09', direction: 'debit', amountMinor: 103_445, description: 'MADEUPCLOUD.EXAMPLE MADEUPPUR USD 12.00', reference: null },
         ],
       },
     },

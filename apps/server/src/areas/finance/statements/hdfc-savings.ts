@@ -5,6 +5,8 @@ import type { Statement, StatementRule } from './statement.ts'
 
 // HDFC Bank's combined email statement, its savings account pages: the layout and wording seen 2026-12-11. Every name,
 // number, amount, date and narration in the fixture is made up.
+// IFSCs: HDFC0000000 is HDFC's prefix with a branch part no branch has; MADE0000000 is a made-up bank code. UPI
+// handles are at the made-up provider @madeup.
 
 const HEADER = ['Txn Date', 'Narration', 'Withdrawals', 'Deposits', 'Closing Balance']
 
@@ -15,7 +17,7 @@ const amount = (minor: number) => `${Math.floor(minor / 100).toLocaleString('en-
 
 /** The page's top: the account's details and its opening balance, as each page repeats them. */
 const top = (account: string, from: string, to: string, opening: number): Placed[] => [
-  { x: 38, y: 753, text: 'MR RAVI KUMAR' },
+  { x: 38, y: 753, text: 'MR RAVI EXAMPLE' },
   { x: 38, y: 725, text: 'Account Number' },
   { x: 109, y: 725, text: `: ${account}` },
   { x: 38, y: 674, text: 'Account Type' },
@@ -25,7 +27,7 @@ const top = (account: string, from: string, to: string, opening: number): Placed
   { x: 38, y: 644, text: 'Currency' },
   { x: 109, y: 644, text: ': INR' },
   { x: 306, y: 629, text: 'RTGS/NEFT IFSC' },
-  { x: 376, y: 629, text: ': HDFC0001234' },
+  { x: 376, y: 629, text: ': HDFC0000000' },
   { x: 242, y: 591, text: 'Savings Account Details' },
   { x: 38, y: 569, text: 'Opening Balance' },
   { x: 110, y: 570, text: `: ${amount(opening)}` },
@@ -117,9 +119,9 @@ export const hdfcSavings: StatementRule = {
         '30/11/2026',
         12_345_00,
         [
-          { date: '02/11/2026', narration: ['UPI-MADE UP STORE-madeupstore@okbank-', 'HDFC0001234-631200000101-Groceries', 'Value Dt 02/11/2026 Ref', '631200000101'], minor: 1_250_00, out: true },
-          { date: '05/11/2026', narration: ['NEFT CR-ICIC0000123-ASHA SAMPLE', '-NETBANK-MUM-N309260000123-Rent share', 'Value Dt 05/11/2026'], minor: 20_000_00, out: false },
-          { date: '09/11/2026', narration: ['UPI-RAVI KUMAR-ravi.k@okbank-', 'SBIN0001234-631300000202-Tea', 'Value Dt 09/11/2026 Ref 631300000202'], minor: 40_00, out: true },
+          { date: '02/11/2026', narration: ['UPI-MADE UP STORE-madeupstore@madeup-', 'MADE0000000-631200000101-Groceries', 'Value Dt 02/11/2026 Ref', '631200000101'], minor: 1_250_00, out: true },
+          { date: '05/11/2026', narration: ['NEFT CR-MADE0000000-ASHA EXAMPLE', '-NETBANK-MUM-N309260000123-Rent share', 'Value Dt 05/11/2026'], minor: 20_000_00, out: false },
+          { date: '09/11/2026', narration: ['UPI-RAVI EXAMPLE-ravi.example@madeup-', 'MADE0000000-631300000202-Tea', 'Value Dt 09/11/2026 Ref 631300000202'], minor: 40_00, out: true },
           { date: '28/11/2026', narration: ['SALARY NOV 2026 MADE-UP EMPLOYER LTD', 'Value Dt 28/11/2026'], minor: 85_000_50, out: false },
         ],
         3,
@@ -134,9 +136,9 @@ export const hdfcSavings: StatementRule = {
         openingMinor: 1_234_500,
         closingMinor: 11_605_550,
         rows: [
-          { date: '2026-11-02', direction: 'debit', amountMinor: 125_000, description: 'UPI-MADE UP STORE-madeupstore@okbank- HDFC0001234-631200000101-Groceries', reference: '631200000101' },
-          { date: '2026-11-05', direction: 'credit', amountMinor: 2_000_000, description: 'NEFT CR-ICIC0000123-ASHA SAMPLE -NETBANK-MUM-N309260000123-Rent share', reference: null },
-          { date: '2026-11-09', direction: 'debit', amountMinor: 4_000, description: 'UPI-RAVI KUMAR-ravi.k@okbank- SBIN0001234-631300000202-Tea', reference: '631300000202' },
+          { date: '2026-11-02', direction: 'debit', amountMinor: 125_000, description: 'UPI-MADE UP STORE-madeupstore@madeup- MADE0000000-631200000101-Groceries', reference: '631200000101' },
+          { date: '2026-11-05', direction: 'credit', amountMinor: 2_000_000, description: 'NEFT CR-MADE0000000-ASHA EXAMPLE -NETBANK-MUM-N309260000123-Rent share', reference: null },
+          { date: '2026-11-09', direction: 'debit', amountMinor: 4_000, description: 'UPI-RAVI EXAMPLE-ravi.example@madeup- MADE0000000-631300000202-Tea', reference: '631300000202' },
           { date: '2026-11-28', direction: 'credit', amountMinor: 8_500_050, description: 'SALARY NOV 2026 MADE-UP EMPLOYER LTD', reference: null },
         ],
       },

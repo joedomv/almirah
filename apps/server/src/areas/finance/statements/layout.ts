@@ -163,5 +163,5 @@ export const textIn = (row: Row, from: number, to: number) =>
 /** The UPI, IMPS or NEFT reference a narration carries: a run of exactly twelve digits. */
 export const twelveDigits = (text: string) => /(?<!\d)\d{12}(?!\d)/.exec(text)?.[0] ?? null
 
-/** The last four digits of a masked account or card number, such as `XXXXXXXX1234` or `4111XXXXXXXX1234`. */
+/** The last four digits of a masked account or card number, such as `XXXXXXXX1234` or `0000XXXXXXXX1234`. */
 export const lastFour = (text: string) => /(\d{4})\D*$/.exec(text)?.[1]
