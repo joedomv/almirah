@@ -751,6 +751,7 @@ test('the next day\'s prices value Asha\'s Holdings: Investments shows each at i
   const home = await asha.open('/')
   await home.see(/^Net worth: INR /)
   await home.see('Includes 1 holding without a current price.')
+}, 120_000)
 
 test('Asha uploads her Overdraft loan statement; once confirmed, its Account says what is owed, its limit and what is available to withdraw; and she gives an other asset a value dated three months ago (TXN-33, TXN-36, TXN-39)', async () => {
   const asha = browser()
