@@ -1,16 +1,17 @@
 import { dated, minorUnits } from './alert.ts'
-import { INDMONEY, inIndmoneyLayout, LEAD, TAIL, type UsStockFields, type UsStockRule } from './indmoney.ts'
+import { INDMONEY, inIndmoneyLayout, inIndmoneyTradeLayout, LEAD, TAIL, type UsStockFields, type UsStockRule } from './indmoney.ts'
 
-// The labels are INDmoney's, as noted from real mail. It states the rupees paid and the shares, never a dollar price
+// INDmoney's wording, seen on a whole real email. It states the rupees paid and the shares, never a dollar price
 // (HLD-17: the dollar cost is worked out at the day's rate). The ticker, amounts, day and order id here are made up.
 const instalment = (ticker: string, amount: string, quantity: string, day: string, order: string) =>
-  inIndmoneyLayout(
-    `SIP instalment of ₹${amount} in ${ticker} is successful`,
+  inIndmoneyTradeLayout(
+    `₹${amount} worth of ${ticker} has been added to your portfolio . Your SIP details are as follows:`,
     `| Stock name | ${ticker} |
 | SIP amount | ₹${amount} |
 | Quantity | ${quantity} |
 | SIP Instalment date | ${day} |
 | SIP order id | ${order} |`,
+    'Check US Portfolio',
   )
 
 const fields = (ticker: string, amountMinor: number, units: string, date: string, reference: string): UsStockFields => ({ what: 'sip', amountMinor, currency: 'INR', ticker, units, date, reference })
@@ -27,8 +28,8 @@ export const indmoneyUsSip: UsStockRule = {
   ),
   fields: (g) => ({ what: 'sip', amountMinor: minorUnits(g.amount!), currency: 'INR', ticker: g.ticker!, units: g.quantity!, date: dated(g.day!, g.month!, g.year!), reference: g.order! }),
   fixtures: [
-    { from: 'INDmoney <transactions@transactions.indmoney.com>', subject: 'Your US Stocks a/c | SIP instalment of ₹2,000 in MUPX is successful', text: instalment('MUPX', '2,000', '0.112947', '2026-03-02', 'SIPORD-7713'), fields: fields('MUPX', 200_000, '0.112947', '2026-03-02', 'SIPORD-7713') },
-    { from: 'transactions@transactions.indmoney.com', subject: 'Your US Stocks a/c | SIP instalment of ₹1,503.50 in EXSC is successful', text: instalment('EXSC', '1,503.50', '0.168231', '2026-04-01', 'SIPORD-8125'), fields: fields('EXSC', 150_350, '0.168231', '2026-04-01', 'SIPORD-8125') },
+    { from: 'INDmoney <transactions@transactions.indmoney.com>', subject: 'Your US Stocks a/c | SIP instalment of ₹2,000 in MUPX is successful', text: instalment('MUPX', '2000', '0.112947', '2026-03-02', 'IND-3-1077713-SIP'), fields: fields('MUPX', 200_000, '0.112947', '2026-03-02', 'IND-3-1077713-SIP') },
+    { from: 'transactions@transactions.indmoney.com', subject: 'Your US Stocks a/c | SIP instalment of ₹1,503.50 in EXSC is successful', text: instalment('EXSC', '1,503.50', '0.168231', '2026-04-01', 'IND-4-1078125-SIP'), fields: fields('EXSC', 150_350, '0.168231', '2026-04-01', 'IND-4-1078125-SIP') },
   ],
   mustNotRead: [
     {

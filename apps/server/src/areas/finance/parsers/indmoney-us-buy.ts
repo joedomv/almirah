@@ -1,18 +1,18 @@
 import { minorUnits } from './alert.ts'
-import { INDMONEY, inIndmoneyLayout, LEAD, TAIL, type UsStockFields, type UsStockRule } from './indmoney.ts'
+import { INDMONEY, inIndmoneyTradeLayout, LEAD, TAIL, type UsStockFields, type UsStockRule } from './indmoney.ts'
 
-// The labels are INDmoney's, as noted from real mail: "Ticker:" holds the company's NAME, never a ticker symbol. The company,
+// INDmoney's wording, seen on a whole real email: "Ticker:" holds the company's NAME, never a ticker symbol. The company,
 // amounts, shares and account here are made up.
 const order = (company: string, amount: string, price: string, shares: string, account: string) =>
-  inIndmoneyLayout(
-    `BUY order of ${company} for $${amount} is successful`,
-    `| Your order has been executed |
-| Ticker: | ${company} |
+  inIndmoneyTradeLayout(
+    `Your BUY order for ${company} is successful. Your order details are as follows:`,
+    `| Ticker: | ${company} |
 | Amount: | $${amount} |
 | Price: | $${price} |
 | Shares: | ${shares} |
 | Order Type: | Market |
 | US a/c no. : | XX${account} |`,
+    'Explore US Stock',
   )
 
 const fields = (company: string, amountMinor: number, price: string, units: string): UsStockFields => ({ what: 'buy', amountMinor, currency: 'USD', company, price, units })

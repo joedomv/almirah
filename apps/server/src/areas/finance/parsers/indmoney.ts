@@ -1,9 +1,9 @@
 import type { Rule } from '../../../core/core.ts'
 
-// INDmoney's US stock emails (HLD-7, ADR 0013): what they share. The frame (title, app line, footer) is INDmoney's wording as
-// seen on a real dividend summary; its registration numbers here are made up. The BUY, SIP and deposit emails' labels are
-// the real ones as noted from real mail; the words around their tables were not seen whole, so the patterns allow any short
-// text before the table and any text after it, never a forwarded or quoted copy.
+// INDmoney's US stock emails (HLD-7, ADR 0013): what they share. Each frame is INDmoney's wording as seen on whole real
+// emails (a dividend summary; a buy, an SIP instalment and a deposit); names, amounts, ids and registration numbers here are
+// made up. The patterns allow short text before a trade's table (its greeting names the Member and the company) and any text
+// after it, never a forwarded or quoted copy.
 
 /** INDmoney's transactional sender. */
 export const INDMONEY = /@transactions\.indmoney\.com$/
@@ -45,7 +45,26 @@ Investments in the securities market are subject to market risks, read all the r
 
 INDmoney - [Unsubscribe]`
 
-/** An INDmoney email as Gmail's text part gives it: a title twice, the content, the app line, the footer. */
+/** A trade or deposit email as Gmail renders its text: the title, a greeting sentence, the table, a button, the SIPC line. */
+export const inIndmoneyTradeLayout = (greeting: string, table: string, button: string) => ` Invest in US Stocks!
+
+| |
+| [] |
+
+| |
+| |
+| Hi Asha, ${greeting} |
+| |
+
+| |
+${table}
+
+| |
+| [${button}] |
+| Regulated by All funds deposited are insured up to $500K of which $250K may be in cash by SIPC. |
+`
+
+/** A dividend summary as Gmail's text part gives it: a title twice, the content, the app line, the footer. */
 export const inIndmoneyLayout = (title: string, content: string) => ` ${title}
 
 | |

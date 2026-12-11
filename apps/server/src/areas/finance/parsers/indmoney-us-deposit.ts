@@ -1,16 +1,17 @@
 import { minorUnits } from './alert.ts'
-import { INDMONEY, inIndmoneyLayout, LEAD, TAIL, type UsStockFields, type UsStockRule } from './indmoney.ts'
+import { INDMONEY, inIndmoneyTradeLayout, LEAD, TAIL, type UsStockFields, type UsStockRule } from './indmoney.ts'
 
-// The labels are INDmoney's, as noted from real mail: money moving from a savings account to the US wallet, both amounts
+// INDmoney's wording, seen on a whole real email: money moving from a savings account to the US wallet, both amounts
 // stated. Its PDF attachment (a remittance form) is not read. The amounts, ids and accounts here are made up.
 const deposit = (rupees: string, dollars: string, remittance: string, us: string, savings: string) =>
-  inIndmoneyLayout(
-    `Deposit of ₹${rupees} is being processed`,
+  inIndmoneyTradeLayout(
+    `Your US Stocks deposit of ₹${rupees} is received and is being processed. Once the regulatory checks are done, $${dollars} will be deposited to your INDmoney US Stocks a/c by 14-Mar-2026, 9:30 PM. Please find the remittance confirmation form for your US Stocks deposit attached for your reference. Your deposit details are as follows:`,
     `| Transfer amount: | ₹${rupees} |
 | Dollars: | $${dollars} |
 | Remittance id : | ${remittance} |
 | US a/c no. : | XX${us} |
-| Savings a/c no. : | XXXXXXXX${savings} |`,
+| Savings a/c no. : | XX${savings} |`,
+    'View details',
   )
 
 const fields = (amountMinor: number, dollarsMinor: number, reference: string, savings: string): UsStockFields => ({ what: 'deposit', amountMinor, currency: 'INR', dollarsMinor, reference, savings })
@@ -27,7 +28,7 @@ export const indmoneyUsDeposit: UsStockRule = {
   ),
   fields: (g) => ({ what: 'deposit', amountMinor: minorUnits(g.rupees!), currency: 'INR', dollarsMinor: minorUnits(g.dollars!), reference: g.remittance!, savings: g.savings! }),
   fixtures: [
-    { from: 'INDmoney <transactions@transactions.indmoney.com>', subject: 'Your US Stocks a/c XX4417 | Deposit of ₹25,017 is being processed', text: deposit('25,017', '281.63', 'REM-5531907', '4417', '9918'), fields: fields(2_501_700, 28_163, 'REM-5531907', '9918') },
-    { from: 'transactions@transactions.indmoney.com', subject: 'Your US Stocks a/c XX417 | Deposit of ₹3,107.50 is being processed', text: deposit('3,107.50', '34.91', 'REM-6620413', '417', '2287'), fields: fields(310_750, 3491, 'REM-6620413', '2287') },
+    { from: 'INDmoney <transactions@transactions.indmoney.com>', subject: 'Your US Stocks a/c XX4417 | Deposit of ₹25,017 is being processed', text: deposit('25017', '281.63', '5531907', '4417', '9918'), fields: fields(2_501_700, 28_163, '5531907', '9918') },
+    { from: 'transactions@transactions.indmoney.com', subject: 'Your US Stocks a/c XX417 | Deposit of ₹3,107.50 is being processed', text: deposit('3,107.50', '34.91', '6620413', '417', '2287'), fields: fields(310_750, 3491, '6620413', '2287') },
   ],
 }
