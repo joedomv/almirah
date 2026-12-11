@@ -689,11 +689,11 @@ test('Asha uploads her CDSL CAS in Documents; once it is read, Investments shows
 
   const page = await asha.open('/investments')
   await page.heading('Investments')
-  await page.see('Equity: INR 2,39,835.00')
-  expect(await page.list('Equity')).toEqual([
+  await page.see('Shares: INR 2,39,835.00')
+  expect(await page.list('Shares')).toEqual([
     'MADE-UP FOODS LIMITED: 1200.000 units in EXAMPLE BROKING LIMITED demat. INR 54,660.00, valued from the statement of 2026-10-31.',
     'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31.',
   ])
-  expect(await page.list('Mutual funds')).toHaveLength(3)
-  await page.see('Bonds: INR 61,234.50')
+  expect(await page.list('Funds and ETFs')).toHaveLength(3)
+  await page.see('Government bonds: INR 61,234.50')
 }, 120_000)
