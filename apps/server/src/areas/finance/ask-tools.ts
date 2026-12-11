@@ -5,6 +5,7 @@ import { ratesOf } from './prices/valuation.ts'
 import { groupings, groupOf, spentIn, totalled, type Grouping, type SpentRow } from './spending.ts'
 import { holdingsOf } from './statements/holdings.ts'
 import { accountsTool, billsTool, listTransactions } from './ask-records.ts'
+import { spendingAnomalies } from './ask-explain.ts'
 import { accountPath, MAX_GROUPS, MAX_ROWS, payeeOf, scopeAndDay, staleNote, transactionTitle, valueInputs, isDay } from './ask-common.ts'
 
 // Finance's Ask tools (ASK-5). Every sum is worked out here, in code; every figure and name goes out through `run`, which
@@ -146,7 +147,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
 
 /** Finance's part of Ask: its tools, and Accounts and Transactions to ask about (ASK-2). */
 export const asking = (core: Core): Asking<Tables> => ({
-  tools: [accountsTool(core), spendingSummary(core), listTransactions, netWorth(core), billsTool, holdingsTool(core)],
+  tools: [accountsTool(core), spendingSummary(core), listTransactions, netWorth(core), billsTool, holdingsTool(core), spendingAnomalies(core)],
   about: {
     account: async (id, run) => {
       const account = await run.read.selectFrom('account').select(['id', 'name', 'kind']).where('id', '=', id).where('proposed_for', 'is', null).executeTakeFirst()

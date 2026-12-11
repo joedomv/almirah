@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { fakeAsker, jsonInit, startSynthetic, type AskTurn } from '../../test-support.ts'
+import { anomalous } from './ask-explain.ts'
 
 // Finance's Ask tools after `spending_summary` (ASK-5, ASK-6, ASK-8 to ASK-11), each read on the synthetic Almirah
 // (`eval/almirah.json`, today 2026-12-10). Asha is Person A, Ravi Person B, to the model; "How I got this" shows their names.
@@ -109,4 +110,45 @@ test('bills lists the Bills in scope and their Cycles in a period, each Cycle\'s
   expect((ravi.result.bills as { name: string }[]).map((bill) => bill.name)).toEqual(['Made-up electricity', 'Made-up ICICI card', 'Made-up overdraft interest'])
   expect(ravi.body.answer).toBe('Three Bills. As visible to you.')
   expect((await called('bills', { scope: 'almirah', status: 'late' })).result).toEqual({ error: 'status must be one of: upcoming, due, overdue, paid, skipped.' })
+})
+
+test('spending_anomalies finds the Category far from its six-month median by a rule in code, states the rule, and names the Payees behind it (ASK-5, ASK-26)', async () => {
+  const { result, body } = await called('spending_anomalies', { scope: 'almirah', month: '2026-11' }, { answer: 'Shopping › Online shopping came to ₹30,656.90 against a median of ₹1,998.15, mostly MADE-UP BAZAAR.' })
+  expect(result).toEqual({
+    month: '2026-11',
+    from: '2026-11-01',
+    to: '2026-11-30',
+    comparedWith: { from: '2026-05-01', to: '2026-10-31' },
+    rule: 'A Category is an anomaly when its spending in the month is at least 50% above or below its median month of the six before, and differs from that median by at least ₹1,000.00.',
+    categoriesChecked: 9,
+    anomalies: [
+      {
+        category: 'Shopping › Online shopping',
+        spent: '₹30,656.90',
+        median: '₹1,998.15',
+        difference: '₹28,658.75',
+        change: '1434.3%',
+        payees: [
+          { payee: 'MADE-UP BAZAAR', spent: '₹20,780.75', median: '₹1,998.15', difference: '₹18,782.60' },
+          { payee: 'MADE-UP GADGETS', spent: '₹9,876.15', median: '₹0.00', difference: '₹9,876.15' },
+        ],
+      },
+    ],
+  })
+  expect(body).toMatchObject({ verified: true })
+  // Ravi's spending alone has none; asked by Ravi, the Private clinic is not among the Categories checked.
+  expect((await called('spending_anomalies', { scope: ['Person B'], month: '2026-11' })).result).toMatchObject({ categoriesChecked: 2, anomalies: [] })
+  const ravi = await called('spending_anomalies', { scope: 'almirah', month: '2026-11' }, { who: 'ravi', answer: 'Online shopping is the anomaly.' })
+  expect(ravi.result).toMatchObject({ categoriesChecked: 8 })
+  expect(ravi.body.answer).toBe('Online shopping is the anomaly. As visible to you.')
+  expect((await called('spending_anomalies', { scope: 'almirah', month: '2026-12' })).result).toEqual({ error: 'month must be a whole month before this one, written YYYY-MM.' })
+})
+
+test('the anomaly rule: at least 50% from the median and at least ₹1,000.00 from it, above or below (ASK-5)', () => {
+  expect(anomalous(1_500_00, 1_000_00)).toBe(false) // 50% above, but only ₹500.00
+  expect(anomalous(3_000_00, 2_000_00)).toBe(true)
+  expect(anomalous(2_999_00, 2_000_00)).toBe(false) // ₹999.00 above, under 50%
+  expect(anomalous(0, 2_000_00)).toBe(true) // nothing spent where ₹2,000.00 was usual
+  expect(anomalous(1_000_00, 0)).toBe(true)
+  expect(anomalous(999_99, 0)).toBe(false)
 })
