@@ -85,11 +85,11 @@ A job's model, written `provider:model`, whether it is local-only, and its fallb
 _Avoid_: Model config, AI preference
 
 **Model trial**:
-A model a Full Member chose for Ask, waiting on its eval: Ask's questions are asked of the Synthetic Almirah through it, as a job, and scored and priced. The old model stays until the Member confirms the new one; cancelling leaves it.
+A model a Full Member chose for Ask, waiting on its eval: each changed model is asked Ask's questions about the Synthetic Almirah alone, as a job, within an allowance, and scored and priced. The old model stays until the Member confirms that run; cancelling leaves it, and a trial expires after a day or when Ask's setting changes.
 _Avoid_: Test run, benchmark
 
 **Spending cap**:
-The most the Almirah spends on cloud models in a calendar month in its time zone, estimated from what each call's provider says it used and a dated price table. At 80% every Full Member is told; at the cap no cloud model is asked until next month or a higher cap, and local models keep working.
+The most the Almirah spends on cloud models in a calendar month in its time zone, estimated from what each call's provider says it used and a dated price table, each call's worst case held before it is sent. Full Members see spend in whole dollars to the end of yesterday. At 80% every Full Member is told; at the cap no cloud model is asked until next month or a higher cap, and local models keep working.
 _Avoid_: Budget, quota, limit
 
 **Stand-in**:
