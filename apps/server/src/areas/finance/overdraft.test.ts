@@ -1,3 +1,4 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
 import { fakeModel, jsonInit, startWithAlerts } from '../../test-support.ts'
@@ -348,4 +349,36 @@ test('an Overdraft loan statement naming an Account of another kind is not place
   await s.uploads(december!.pages)
   expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).toContain('finance.statement-unread')
   expect(await s.account(proposed[0]!.id)).toMatchObject({ balanceOn: '2026-12-02' })
+})
+
+test('a Member moves a value they entered to another day, or deletes it, and the days it covered follow; a statement\'s balance is not theirs to change (TXN-39, HLD-32, review finding 13)', async () => {
+  const s = await start()
+  const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up gold', kind: 'other_asset', ownerId: s.ashaPerson, currency: 'INR' })))).json()
+  const id = added.id
+  const on = async (day: string) => (await s.get<NetWorth>(`/api/finance/net-worth?on=${day}`)).totals.find((t) => t.currency === 'INR')?.amountMinor ?? 0
+  const made = await s.app.request(`/api/finance/accounts/${id}/snapshots`, s.signedIn(jsonInit('POST', { onDate: '2026-09-06', amountMinor: 1_023_456_78 })))
+  const { id: snapshot }: { id: string } = await made.json()
+  // It was meant for December.
+  expect((await s.app.request(`/api/finance/accounts/${id}/snapshots/${snapshot}`, s.signedIn(jsonInit('PATCH', { onDate: '2026-12-01', amountMinor: 1_034_567_89 })))).status).toBe(200)
+  expect([await on('2026-10-15'), await on('2026-12-01')]).toEqual([0, 1_034_567_89])
+  expect((await s.app.request(`/api/finance/accounts/${id}/snapshots/${snapshot}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await on('2026-12-06')).toBe(0)
+  expect((await s.app.request(`/api/finance/accounts/${id}/snapshots/${snapshot}`, s.signedIn({ method: 'DELETE' }))).status).toBe(404)
+  // A statement's closing balance stays as the statement gave it.
+  await s.uploads(november!.pages)
+  const loanId = await s.confirm()
+  const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+  const [stated]: { id: string }[] = await finance.selectFrom('balance_snapshot').select('id').where('account_id', '=', loanId).execute()
+  expect((await s.app.request(`/api/finance/accounts/${loanId}/snapshots/${stated!.id}`, s.signedIn(jsonInit('PATCH', { amountMinor: 1 })))).status).toBe(409)
+})
+
+test('an Overdraft loan\'s limit entered by hand moves and goes with the value it was entered with (TXN-36, review finding 13)', async () => {
+  const s = await start()
+  const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up loan', kind: 'overdraft_loan', ownerId: s.ashaPerson, currency: 'INR' })))).json()
+  const made = await s.app.request(`/api/finance/accounts/${added.id}/snapshots`, s.signedIn(jsonInit('POST', { onDate: '2026-11-01', amountMinor: 1_523_456_78, limitMinor: 2_045_678_90 })))
+  const { id: snapshot }: { id: string } = await made.json()
+  expect((await s.app.request(`/api/finance/accounts/${added.id}/snapshots/${snapshot}`, s.signedIn(jsonInit('PATCH', { onDate: '2026-11-20', limitMinor: 2_034_567_89 })))).status).toBe(200)
+  expect(await s.account(added.id)).toMatchObject({ overdraft: { limitMinor: 2_034_567_89, limitOn: '2026-11-20', owedMinor: 1_523_456_78, availableMinor: 511_111_11 } })
+  expect((await s.app.request(`/api/finance/accounts/${added.id}/snapshots/${snapshot}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await s.account(added.id)).toMatchObject({ balanceMinor: null, overdraft: null })
 })

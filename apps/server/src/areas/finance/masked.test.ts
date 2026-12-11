@@ -1,3 +1,4 @@
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import type { Placed, TextItem } from '../../core/core.ts'
 import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
@@ -23,14 +24,16 @@ async function start() {
     s.clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
   }
+  // Finance's tables are not in the core's type.
+  const finance: Kysely<any> = s.db
   /** What was kept from statements: every place a narration's words can land. */
   const kept = async () => [
-    ...(await s.db.selectFrom('capture').select(['fields', 'raw_text']).where('kind', 'like', 'finance.statement.%').execute()).flatMap((c) => [c.fields ?? '', c.raw_text]),
-    ...(await s.db.selectFrom('transaction').select(['description', 'reference']).execute()).flatMap((t) => [t.description ?? '', t.reference ?? '']),
-    ...(await s.db.selectFrom('payee_alias').select('raw').execute()).map((a) => a.raw),
-    ...(await s.db.selectFrom('holding').select('label').execute()).map((h) => h.label),
+    ...(await finance.selectFrom('capture').select(['fields', 'raw_text']).where('kind', 'like', 'finance.statement.%').execute()).flatMap((c: { fields: string | null; raw_text: string }) => [c.fields ?? '', c.raw_text]),
+    ...(await finance.selectFrom('transaction').select(['description', 'reference']).execute()).flatMap((t: { description: string | null; reference: string | null }) => [t.description ?? '', t.reference ?? '']),
+    ...(await finance.selectFrom('payee_alias').select('raw').execute()).map((a: { raw: string }) => a.raw),
+    ...(await finance.selectFrom('holding').select('label').execute()).map((h: { label: string }) => h.label),
   ]
-  return { ...s, uploads, kept }
+  return { ...s, uploads, kept, finance }
 }
 
 test('a savings statement row naming an account number keeps only its last four digits, and its reference too (TXN-25)', async () => {
@@ -62,7 +65,7 @@ test('a CAS Holding whose name carries a long number keeps only its last four di
   const s = await start()
   const pages = cdslCasPages.map((page) => page.map((item) => (item.text.includes('Growth Option') ? { ...item, text: item.text.replace('Growth Option', `Growth Option ${'98765' + '43210'}`) } : item)))
   await s.uploads(pages)
-  const labels = (await s.db.selectFrom('holding').select('label').execute()).map((h) => h.label)
+  const labels = (await s.finance.selectFrom('holding').select('label').execute()).map((h: { label: string }) => h.label)
   expect(labels.some((label) => label.includes('XXXXXX3210'))).toBe(true)
   expect(labels.filter((label) => LONG.test(label))).toEqual([])
 })

@@ -128,7 +128,7 @@ async function loaded(write: Writer<Tables>, source: StatementSource, id: string
   // interest Bill's estimate, as what is owed does.
   const overdraft = statement.overdraft
   if (overdraft) {
-    await write.insert('account_limit', { id: newId(), account_id: account.id, on_date: statement.to, limit_minor: overdraft.limitMinor, surplus_minor: overdraft.surplusMinor, rate_bp: overdraft.rateBp, interest_minor: overdraft.interestMinor, interest_saved_minor: overdraft.interestSavedMinor, source: 'statement' })
+    await write.insert('account_limit', { id: newId(), account_id: account.id, on_date: statement.to, limit_minor: overdraft.limitMinor, surplus_minor: overdraft.surplusMinor, rate_bp: overdraft.rateBp, interest_minor: overdraft.interestMinor, interest_saved_minor: overdraft.interestSavedMinor, source: 'statement', snapshot_id: null })
     await estimated(write, account.id)
   }
   await checked(write, id)

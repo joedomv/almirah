@@ -277,6 +277,7 @@ const m0024: Migration = {
 const m0032: Migration = {
   // TXN-32, TXN-36, TXN-38: an Overdraft loan's limit on a day, from its statement or a Member: the principal outstanding,
   // the surplus parked in it, its yearly rate, and the month's interest and interest saved, where the statement states them.
+  // A Member's limit names the value it was entered with (`snapshot_id`), so it moves and goes with it (review finding 13).
   up: async (db: Kysely<unknown>) => {
     await sql`create table account_limit (
       id text not null primary key,
@@ -287,7 +288,8 @@ const m0032: Migration = {
       rate_bp integer,
       interest_minor integer,
       interest_saved_minor integer,
-      source text not null check (source in ('statement', 'member'))
+      source text not null check (source in ('statement', 'member')),
+      snapshot_id text references balance_snapshot (id) on delete cascade
     )`.execute(db)
     await sql`create index account_limit_account_idx on account_limit (account_id, on_date)`.execute(db)
   },

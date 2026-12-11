@@ -38,6 +38,8 @@ export interface FinanceTables {
     interest_minor: number | null
     interest_saved_minor: number | null
     source: 'statement' | 'member'
+    /** A Member's limit: the value it was entered with. */
+    snapshot_id: string | null
   }
   /** TXN-25 to TXN-27: what Finance made of a Document, by its Capture; for a statement read, its Account and balances, and the gap its closing balance left (TXN-24). */
   statement: {

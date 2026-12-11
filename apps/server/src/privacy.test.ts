@@ -60,7 +60,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string } }
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string } }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -78,6 +78,9 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'PATCH /api/finance/accounts/:id': { body: { name: 'Made-up new name' } },
   // TXN-39: a value by hand for the open example Account, dated before today.
   'POST /api/finance/accounts/:id/snapshots': { body: { onDate: '2026-01-02', amountMinor: 12_345 }, ignore: ['id'] },
+  // Review finding 13: the open example value, entered by hand, corrected to what it was; a spare one deleted.
+  'PATCH /api/finance/accounts/:id/snapshots/:snapshotId': { path: (here: Here) => `/api/finance/accounts/${here.ids.account}/snapshots/${here.ids.balance_snapshot}`, body: { amountMinor: 987_654 } },
+  'DELETE /api/finance/accounts/:id/snapshots/:snapshotId': { path: (here: Here) => `/api/finance/accounts/${here.ids.account}/snapshots/${here.spares.snapshot.shift()}`, body: {} },
   // The Account proposed from the alert in Asha's inbox, on the server that has it (TXN-8).
   'POST /api/finance/accounts/:id/confirm': { path: (here: Here) => `/api/finance/accounts/${here.proposed}/confirm`, body: { name: 'Made-up confirmed savings', ownerId: null, private: false } },
   // Asha's two Review items, on the server that has them (APP-12): she decides one and dismisses the other.
@@ -371,8 +374,10 @@ async function world(privateIds?: Record<string, string>) {
   const unpaired = privateIds && { debit: newId(), credit }
   if (unpaired) await transaction(unpaired.debit, privateIds!.account!, 'debit')
   // Spares for the requests that delete a Category or merge a Payee away: one for each sender.
-  const spares = { category: [newId(), newId()], payee: [newId(), newId()], bill: [newId(), newId()], suggestion: [newId(), newId(), newId(), newId()] }
+  const spares = { category: [newId(), newId()], payee: [newId(), newId()], bill: [newId(), newId()], suggestion: [newId(), newId(), newId(), newId()], snapshot: [newId(), newId()] }
   for (const id of spares.category) await db.insertInto('category').values({ id, name: 'Made-up spare', parent_id: null, kind: 'expense', builtin: null }).execute()
+  // Values entered by hand on Asha's open example Account, older than its example balance, to delete: one for each sender.
+  for (const id of spares.snapshot) await db.insertInto('balance_snapshot').values({ id, account_id: ids.account, on_date: '2025-01-01', amount_minor: 1, source: 'member' }).execute()
   // On the example Payee's side, so merging one into it is allowed.
   // Bills on Asha's open example Account, to delete, and suggestions, to confirm and to dismiss: one of each for each sender.
   for (const id of [...spares.bill, ...spares.suggestion]) {

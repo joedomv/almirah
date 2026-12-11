@@ -117,6 +117,15 @@ function checkedValue(body: unknown, today: string): string | ValueInput {
   return { onDate: parts[0], amountMinor, ...(limitMinor !== undefined && { limitMinor }) }
 }
 
+/** Why a value cannot go on an Account of this kind (TXN-36, TXN-39, review finding 12); undefined when it can. */
+function refusedValue(kind: AccountKind, { amountMinor, limitMinor }: ValueInput) {
+  if (limitMinor !== undefined && kind !== 'overdraft_loan') return 'Only an Overdraft loan has a limit.'
+  // An asset valued by hand is worth nothing or more; a surplus is kept only when it is exact.
+  if (kind === 'other_asset' && amountMinor < 0) return 'A value cannot be below zero.'
+  if (limitMinor !== undefined && !Number.isSafeInteger(limitMinor - amountMinor)) return 'The limit less what is owed is too large to keep exactly.'
+  return undefined
+}
+
 /** TXN-8: what a Member sends to confirm a proposed Account: a name, an Owner and a Private setting; or an Account it belongs to. */
 type Confirmation = { accountId: string } | (AccountEdit & { name: string; ownerId: string | null; private: boolean })
 
@@ -296,6 +305,22 @@ async function identifiersOf(scoped: Scoped<Tables>, accountIds: string[]) {
   return (accountId: string) => rows.filter((row) => row.account_id === accountId).map(({ type, value, holder_id }) => ({ type, value, holderId: holder_id }))
 }
 
+/** A value a Member entered by hand on an Account they see, with its Account's kind and the limit entered with it (review finding 13). */
+async function byHand(scoped: Scoped<Tables>, accountId: string, snapshotId: string) {
+  const snapshot = await scoped
+    .selectFrom('balance_snapshot')
+    .innerJoin('account', 'account.id', 'balance_snapshot.account_id')
+    .select(['balance_snapshot.id', 'balance_snapshot.account_id', 'balance_snapshot.on_date', 'balance_snapshot.amount_minor', 'balance_snapshot.source', 'account.kind'])
+    .where('balance_snapshot.id', '=', snapshotId)
+    .where('balance_snapshot.account_id', '=', accountId)
+    .where('account.proposed_for', 'is', null)
+    .executeTakeFirst()
+  if (!snapshot) return { error: 'There is no such value on that Account.', status: 404 as const }
+  if (snapshot.source !== 'member') return { error: 'Only a value entered by hand can be changed; a statement or an alert gave this one.', status: 409 as const }
+  const limit = await scoped.selectFrom('account_limit').select(['id', 'limit_minor']).where('snapshot_id', '=', snapshot.id).executeTakeFirst()
+  return { snapshot, kind: snapshot.kind, limit }
+}
+
 /** Runs a write, turning what the visibility rules refuse into an answer for the Member. */
 async function written<T>(scoped: Scoped<Tables>, edit: AccountEdit, write: () => Promise<T>): Promise<{ ok: T } | { error: string; status: 400 | 403 }> {
   // A Person this Viewer cannot see is, to them, no Person at all.
@@ -390,17 +415,15 @@ export function routes(core: Core) {
         const accountId = c.req.param('id')
         const account = await c.var.scoped.selectFrom('account').select('kind').where('id', '=', accountId).where('proposed_for', 'is', null).executeTakeFirst()
         if (!account) return c.json({ error: 'There is no Account with that id.' }, 404)
-        if (limitMinor !== undefined && account.kind !== 'overdraft_loan') return c.json({ error: 'Only an Overdraft loan has a limit.' }, 400)
-        // Review finding 12: an asset valued by hand is worth nothing or more; a surplus is kept only when it is exact.
-        if (account.kind === 'other_asset' && amountMinor < 0) return c.json({ error: 'A value cannot be below zero.' }, 400)
-        if (limitMinor !== undefined && !Number.isSafeInteger(limitMinor - amountMinor)) return c.json({ error: 'The limit less what is owed is too large to keep exactly.' }, 400)
+        const refused = refusedValue(account.kind, { onDate, amountMinor, limitMinor })
+        if (refused) return c.json({ error: refused }, 400)
         const id = newId()
         const result = await written(c.var.scoped, {}, () =>
           c.var.scoped.transaction(
             thenQuestioned(core.today(), async (write) => {
               await write.insert('balance_snapshot', { id, account_id: accountId, on_date: onDate, amount_minor: amountMinor, source: 'member' })
               // TXN-36: what is owed and the limit, kept with the day, as a statement's are; the interest Bill follows what is owed.
-              if (limitMinor !== undefined) await write.insert('account_limit', { id: newId(), account_id: accountId, on_date: onDate, limit_minor: limitMinor, surplus_minor: limitMinor - amountMinor, rate_bp: null, interest_minor: null, interest_saved_minor: null, source: 'member' })
+              if (limitMinor !== undefined) await write.insert('account_limit', { id: newId(), account_id: accountId, on_date: onDate, limit_minor: limitMinor, surplus_minor: limitMinor - amountMinor, rate_bp: null, interest_minor: null, interest_saved_minor: null, source: 'member', snapshot_id: id })
               if (account.kind === 'overdraft_loan') await estimated(write, accountId)
             }),
           ),
@@ -408,6 +431,47 @@ export function routes(core: Core) {
         return 'error' in result ? c.json({ error: result.error }, result.status) : c.json({ id }, 201)
       },
     )
+    // Review finding 13: a Member moves, corrects or deletes a value entered by hand on an Account they see; the days it
+    // covered follow, since every total is worked out from the values as they are. A statement's or an alert's stays.
+    .patch(
+      '/accounts/:id/snapshots/:snapshotId',
+      validator('json', (body: unknown, c) => {
+        const sent = fieldsOf(body)
+        if (!sent || !['onDate', 'amountMinor', 'limitMinor'].some((key) => key in sent)) return c.json({ error: 'Send onDate, amountMinor or limitMinor.' }, 400)
+        return { ...('onDate' in sent && { onDate: sent.onDate }), ...('amountMinor' in sent && { amountMinor: sent.amountMinor }), ...('limitMinor' in sent && { limitMinor: sent.limitMinor }) }
+      }),
+      async (c) => {
+        const found = await byHand(c.var.scoped, c.req.param('id'), c.req.param('snapshotId'))
+        if ('error' in found) return c.json({ error: found.error }, found.status)
+        const { snapshot, kind, limit } = found
+        const input = checkedValue({ onDate: snapshot.on_date, amountMinor: snapshot.amount_minor, ...(limit && { limitMinor: limit.limit_minor }), ...c.req.valid('json') }, core.today())
+        const refused = typeof input === 'string' ? input : refusedValue(kind, input)
+        if (refused || typeof input === 'string') return c.json({ error: refused ?? 'That value cannot be kept.' }, 400)
+        await c.var.scoped.transaction(
+          thenQuestioned(core.today(), async (write) => {
+            await write.update('balance_snapshot', snapshot.id, { on_date: input.onDate, amount_minor: input.amountMinor })
+            const limitRow = { on_date: input.onDate, limit_minor: input.limitMinor ?? 0, surplus_minor: (input.limitMinor ?? 0) - input.amountMinor }
+            if (limit && input.limitMinor !== undefined) await write.update('account_limit', limit.id, limitRow)
+            else if (input.limitMinor !== undefined) await write.insert('account_limit', { id: newId(), account_id: snapshot.account_id, ...limitRow, rate_bp: null, interest_minor: null, interest_saved_minor: null, source: 'member', snapshot_id: snapshot.id })
+            if (kind === 'overdraft_loan') await estimated(write, snapshot.account_id)
+          }),
+        )
+        return c.json({ ok: true }, 200)
+      },
+    )
+    .delete('/accounts/:id/snapshots/:snapshotId', async (c) => {
+      const found = await byHand(c.var.scoped, c.req.param('id'), c.req.param('snapshotId'))
+      if ('error' in found) return c.json({ error: found.error }, found.status)
+      const { snapshot, kind, limit } = found
+      await c.var.scoped.transaction(
+        thenQuestioned(core.today(), async (write) => {
+          if (limit) await write.delete('account_limit', limit.id)
+          await write.delete('balance_snapshot', snapshot.id)
+          if (kind === 'overdraft_loan') await estimated(write, snapshot.account_id)
+        }),
+      )
+      return c.body(null, 204)
+    })
     // TXN-6, TXN-7: the Accounts proposed to this Member from their own inbox, waiting for them: held for them, so nobody else's show.
     .get('/accounts/proposed', async (c) => {
       const rows = await c.var.scoped
