@@ -10,15 +10,20 @@ const REFRESH_MS = 10_000
 const holding = {
   server: 'The Almirah is running on this data folder. Stop it first (docker compose stop almirah), then run this again.',
   restore: 'A restore is running on this data folder. Wait for it to finish; if none is, this clears itself within 30 seconds.',
+  key: 'The master key is being written for this data folder. Try again in a moment; if nothing is writing it, this clears itself within 30 seconds.',
 }
 
+/** Who holds a lock, from what it says; an unreadable one is taken to be the server. */
+const heldBy = (text: string): keyof typeof holding => (text.startsWith('restore') ? 'restore' : text.startsWith('key') ? 'key' : 'server')
+
 /**
- * `DATA_DIR/almirah.lock` (review finding 3): the server holds it while it runs and `almirah restore` while it works, so
- * the two never touch one data folder at once, even from two containers, which cannot see each other's processes. The
- * holder refreshes it every 10 seconds; one not refreshed for 30 is taken over. Two takers of one stale lock at the same
- * instant could both believe they hold it, so `held()` is checked again before anything is changed.
+ * `DATA_DIR/almirah.lock` (review finding 3): the server holds it while it runs, `almirah restore` while it works, and
+ * `almirah key` while it writes a key, so none of them touch one data folder at once, even from two containers, which
+ * cannot see each other's processes. The holder refreshes it every 10 seconds; one not refreshed for 30 is taken over.
+ * Two takers of one stale lock at the same instant could both believe they hold it, so `held()` is checked again before
+ * anything is changed.
  */
-export function holdDataLock(dataDir: string, holder: 'server' | 'restore') {
+export function holdDataLock(dataDir: string, holder: keyof typeof holding) {
   const file = join(dataDir, 'almirah.lock')
   const mine = `${holder} ${newId()}`
   const take = () => writeFileSync(file, mine, { flag: 'wx', mode: 0o600 })
@@ -26,7 +31,7 @@ export function holdDataLock(dataDir: string, holder: 'server' | 'restore') {
     take()
   } catch (e) {
     if (!(e instanceof Error && 'code' in e && e.code === 'EEXIST')) throw e
-    if (Date.now() - statSync(file).mtimeMs < FRESH_MS) throw new SafeError(readFileSync(file, 'utf8').startsWith('restore') ? holding.restore : holding.server)
+    if (Date.now() - statSync(file).mtimeMs < FRESH_MS) throw new SafeError(holding[heldBy(readFileSync(file, 'utf8'))])
     rmSync(file, { force: true })
     take()
   }

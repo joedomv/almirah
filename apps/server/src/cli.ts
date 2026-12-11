@@ -1,7 +1,10 @@
+import { existsSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import pkg from '../package.json' with { type: 'json' }
 import { migrations } from './app.ts'
 import { restore } from './core/backups/restore.ts'
+import { holdDataLock } from './core/db/lock.ts'
 import { openDatabase } from './core/db/open.ts'
 import { createResetLink } from './core/people/reset-link.ts'
 import { safeMessage } from './core/safe-error.ts'
@@ -31,9 +34,21 @@ if (command === 'reset-password') {
   console.log(`Add this to your server's address and open it. It works once, for one hour:\n${path}`)
 } else if (command === 'key') {
   // OPS-5, OPS-9: the one step that writes to keys/, run by compose's `keys` service before the server, which then
-  // mounts keys/ read-only. With a key already there it only reads it; beside a database with no key it refuses (OPS-13).
+  // mounts keys/ read-only. With a key already there it only reads it, and needs no lock: a running server holds it.
+  // A missing key is written under the data folder's lock, so never while a restore is putting one in place, and
+  // loadMasterKey checks again under it; beside a database with no key it refuses, as the server does (OPS-13).
+  const keysDir = process.env.KEYS_DIR ?? 'keys'
   try {
-    loadMasterKey({ keysDir: process.env.KEYS_DIR ?? 'keys', dataDir })
+    if (existsSync(join(keysDir, 'master.key'))) loadMasterKey({ keysDir, dataDir })
+    else {
+      mkdirSync(dataDir, { recursive: true })
+      const lock = holdDataLock(dataDir, 'key')
+      try {
+        loadMasterKey({ keysDir, dataDir })
+      } finally {
+        lock.release()
+      }
+    }
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e))
   }

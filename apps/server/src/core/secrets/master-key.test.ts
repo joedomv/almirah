@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { openDatabase } from '../db/open.ts'
+import { holdDataLock } from '../db/lock.ts'
 import { loadMasterKey } from './master-key.ts'
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'almirah-'))
@@ -73,4 +74,23 @@ test('`almirah key`, which compose runs before the server, writes the key once a
   expect(refused.status).toBe(1)
   expect(refused.stderr).toMatch(/master key.*missing/is)
   expect(readdirSync(emptyKeys)).toEqual([])
+})
+
+test('`almirah key` writes no key while a restore holds the data folder, and needs no lock when the key is there (OPS-5, #64 review finding 7)', () => {
+  const keysDir = tempDir()
+  const dataDir = tempDir()
+  const key = () => spawnSync(process.execPath, [join(import.meta.dirname, '../../cli.ts'), 'key'], { env: { ...process.env, DATA_DIR: dataDir, KEYS_DIR: keysDir }, encoding: 'utf8', timeout: 20_000 })
+
+  const restore = holdDataLock(dataDir, 'restore')
+  const refused = key()
+  expect(refused.status).toBe(1)
+  expect(refused.stderr).toContain('A restore is running on this data folder')
+  expect(readdirSync(keysDir)).toEqual([])
+  restore.release()
+
+  expect(key().status).toBe(0)
+  // A running server holds the lock; with the key in place, `docker compose up -d` must still pass this step.
+  const server = holdDataLock(dataDir, 'server')
+  expect(key().status).toBe(0)
+  server.release()
 })
