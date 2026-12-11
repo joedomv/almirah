@@ -194,7 +194,7 @@ export const tables: Record<keyof FinanceTables, Declaration> = {
   bill: { inherits: 'account', via: 'account_id', example: { kind: 'payee', name: 'Made-up bill', every: 'month', expected_minor: 49_900, fixed: 1, status: 'confirmed' } },
   // HLD-1, spec Data: not family data, so one list every Member reads, and adds to from their own statements. No route lists
   // it: an Instrument is shown only through the Holdings a Viewer sees.
-  instrument: { owner: null, everyMember: true, example: { isin: 'INE9MU101018', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR' } },
+  instrument: { owner: null, everyMember: true, example: { isin: 'INE9MU990012', name: 'MADE-UP INDUSTRIES LIMITED', asset_class: 'equity', currency: 'INR' } },
   // Seen exactly as the Account it is in (spec, Data).
   holding_set: { inherits: 'account', via: 'account_id', example: { on_date: '2026-01-01', value_minor: 18_517_500, content_hash: 'made-up content hash' } },
   holding: { inherits: 'holding_set', via: 'set_id', example: { label: 'MADE-UP INDUSTRIES LIMITED', units: '150.000', value_minor: 18_517_500 } },
