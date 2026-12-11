@@ -6,7 +6,7 @@ import { anomalous } from './ask-explain.ts'
 // (`eval/almirah.json`, today 2026-12-10). Asha is Person A, Ravi Person B, to the model; "How I got this" shows their names.
 // Every name and amount is made up.
 
-type Answer = { answer: string; verified: boolean; links: { table: string; id: string; title: string }[]; steps: { tool: string; input: unknown; result: unknown }[]; asVisibleToYou: boolean }
+type Answer = { answer: string; verified: boolean; links: { table: string; id: string; title: string }[]; steps: { tool: string; input: unknown; result: Record<string, unknown> }[]; asVisibleToYou: boolean }
 
 /** Asks `question` as `who`, the model calling `name` with `input` once, then answering `answer`; returns the answer and the call's result. */
 async function called(name: string, input: unknown, { who = 'asha', answer = 'Made-up answer.' }: { who?: 'asha' | 'ravi'; answer?: string } = {}) {
@@ -14,7 +14,7 @@ async function called(name: string, input: unknown, { who = 'asha', answer = 'Ma
   const s = await startSynthetic(asker)
   const res = await s.app.request('/api/ask', s.as[who]!(jsonInit('POST', { question: 'A made-up question?' })))
   const body: Answer = await res.json()
-  return { body, result: body.steps[0]!.result as Record<string, unknown>, asker, s }
+  return { body, result: body.steps[0]!.result, asker, s }
 }
 
 test('accounts lists the Accounts in scope with kind, Owner and value today, debts below zero; asked by Ravi, the Private one is left out (ASK-5, ASK-6, ASK-10)', async () => {
@@ -40,7 +40,7 @@ test('accounts lists the Accounts in scope with kind, Owner and value today, deb
   expect(ravi.body.answer).toBe('You see five Accounts. As visible to you.')
   // A scope of one Person is the Accounts they own: the Almirah's own are only in the Almirah's scope.
   const own = await called('accounts', { scope: ['Person B'] })
-  expect((own.result.accounts as { name: string }[]).map((a) => a.name)).toEqual(['Made-up demat', 'Made-up IDFC savings'])
+  expect(own.result).toMatchObject({ accounts: [{ name: 'Made-up demat' }, { name: 'Made-up IDFC savings' }] })
 })
 
 test('list_transactions lists the Transactions matching its filters, largest first when asked, up to its limit; a Private Account\'s are only for who sees it (ASK-5, ASK-9)', async () => {
@@ -107,7 +107,7 @@ test('bills lists the Bills in scope and their Cycles in a period, each Cycle\'s
   const overdue = await called('bills', { scope: 'almirah', status: 'overdue' })
   expect(overdue.result).toMatchObject({ bills: [{ name: 'Made-up ICICI card', cycles: [{ dueOn: '2026-12-08', status: 'overdue' }] }] })
   const ravi = await called('bills', { scope: 'almirah', from: '2026-12-01', to: '2026-12-31' }, { who: 'ravi', answer: 'Three Bills.' })
-  expect((ravi.result.bills as { name: string }[]).map((bill) => bill.name)).toEqual(['Made-up electricity', 'Made-up ICICI card', 'Made-up overdraft interest'])
+  expect(ravi.result).toMatchObject({ bills: [{ name: 'Made-up electricity' }, { name: 'Made-up ICICI card' }, { name: 'Made-up overdraft interest' }] })
   expect(ravi.body.answer).toBe('Three Bills. As visible to you.')
   expect((await called('bills', { scope: 'almirah', status: 'late' })).result).toEqual({ error: 'status must be one of: upcoming, due, overdue, paid, skipped.' })
 })

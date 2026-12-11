@@ -15,7 +15,8 @@
     "secrets-scan": "node scripts/secrets-scan.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm import-rule && pnpm secrets-scan",
     "build": "pnpm --filter @almirah/client build",
-    "start": "pnpm --filter @almirah/server start"
+    "start": "pnpm --filter @almirah/server start",
+    "eval": "node apps/server/src/eval/run.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

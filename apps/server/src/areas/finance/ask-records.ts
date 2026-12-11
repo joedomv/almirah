@@ -89,7 +89,8 @@ export const listTransactions: FinanceTool = {
     if (unknown) return { error: unknown }
     if (!isDay(from) || !isDay(to)) return { error: 'from and to must be days, written YYYY-MM-DD.' }
     if (from > to) return { error: 'from must not be after to.' }
-    if (direction !== undefined && direction !== 'debit' && direction !== 'credit') return { error: 'direction must be debit or credit.' }
+    const wanted = direction === 'debit' || direction === 'credit' ? direction : undefined
+    if (direction !== undefined && wanted === undefined) return { error: 'direction must be debit or credit.' }
     for (const [key, value] of Object.entries({ category, payee, account })) if (value !== undefined && (typeof value !== 'string' || !value.trim())) return { error: `${key} must be a name.` }
     if (!ORDERS.some((known) => known === order)) return { error: 'order must be newest or largest.' }
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_ROWS) return { error: `limit must be a whole number from 1 to ${MAX_ROWS}.` }
@@ -122,7 +123,7 @@ export const listTransactions: FinanceTool = {
       .where('account.proposed_for', 'is', null)
       .where('transaction.on_date', '>=', from)
       .where('transaction.on_date', '<=', to)
-      .$if(direction !== undefined, (q) => q.where('transaction.direction', '=', direction as 'debit' | 'credit'))
+      .$if(wanted !== undefined, (q) => q.where('transaction.direction', '=', wanted!))
       .execute()
     const named = (row: (typeof rows)[number]) => ({
       payee: payeeOf(row, run),
