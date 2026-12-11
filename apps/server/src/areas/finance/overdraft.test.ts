@@ -115,8 +115,12 @@ test('a Private statement for the Almirah\'s joint Overdraft loan waits for its 
   const items = (await s.get<{ items: { id: string; kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.statement-private')
   expect(items).toHaveLength(1)
   expect(await s.account(id, s.asRavi)).toMatchObject({ overdraft: { limitOn: '2026-12-02' } })
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review', s.asRavi)).items.filter((item) => item.kind.startsWith('finance.statement'))).toEqual([])
   expect((await s.app.request(`/api/finance/statements/review/${items[0]!.id}`, s.signedIn(jsonInit('POST', { choice: 'place', always: true })))).status).toBe(200)
   expect(await s.account(id, s.asRavi)).toMatchObject({ balanceOn: '2027-01-02', overdraft: { limitOn: '2027-01-02', interestMinor: 13_456_20 } })
+  // December's statement repeats November's last interest pair: still one Transaction for each leg.
+  const listed = (await s.get<{ transactions: { date: string; direction: string }[] }>(`/api/finance/transactions?accountId=${id}`, s.asRavi)).transactions
+  expect(listed.filter((t) => t.date === '2026-12-02').map((t) => t.direction).sort()).toEqual(['credit', 'debit'])
   // The next month's, Private too, goes on by itself: the limit stepped down.
   s.clock.now = Date.parse('2027-02-10T10:00:00Z')
   const interest = '000000007702:Transfer Int.Coll:01-01-2027 to 31-0'
@@ -191,7 +195,14 @@ test('paying a sum into an Overdraft loan and drawing it out a month later leave
     { date: '10/12/2026', narration: ['NEFT-MADE-UP TRANSFER BACK'], minor: 512_345_67, out: false },
   ]))
   await s.uploads(loan('02/01/2027', 0, [{ date: '10-12-2026', remarks: 'INF/INFT/041100000079/Self', minor: 512_345_67, out: true }]))
-  // Nothing corroborates the two moves by itself, so Asha says each is a Transfer.
+  // Nothing corroborates the two moves by itself: each waits in Transfer Review, offering the other side, and neither month
+  // counts either move as spending meanwhile.
+  const asked = (await s.get<{ items: { id: string; kind: string }[] }>('/api/review')).items.filter((item) => item.kind === 'finance.transfer')
+  expect(asked).toHaveLength(2)
+  for (const item of asked) expect((await s.get<{ candidates: { amountMinor: number }[] }>(`/api/finance/review/${item.id}`)).candidates).toEqual([expect.objectContaining({ amountMinor: 512_345_67 })])
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 0 })
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-12')).toMatchObject({ totalMinor: 14_123_45 })
+  // Asha says each is a Transfer.
   const transactions = async (accountId: string) => (await s.get<{ transactions: Listed[] }>(`/api/finance/transactions?accountId=${accountId}`)).transactions
   const moves = [...(await transactions(savingsId)), ...(await transactions(loanId))].filter((t) => t.amountMinor === 512_345_67)
   for (const month of ['2026-11', '2026-12']) {
