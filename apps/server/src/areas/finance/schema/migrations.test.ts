@@ -101,6 +101,6 @@ test('upgrading to Holdings, every Account identifier is kept, its card holder t
     { id: 'i1', account_id: 'a1', type: 'account', value: '9914', holder_id: null },
     { id: 'i2', account_id: 'a1', type: 'card', value: '4321', holder_id: 'p1' },
   ])
-  await sql`insert into account_identifier (id, account_id, type, value) values ('i3', 'a1', 'folio', '1234567/89')`.execute(db)
+  await sql`insert into account_identifier (id, account_id, type, value) values ('i3', 'a1', 'folio', '1234567/89'), ('i5', 'a1', 'demat', '1200000000000002')`.execute(db)
   await expect(sql`insert into account_identifier (id, account_id, type, value) values ('i4', 'a1', 'made-up', 'x')`.execute(db)).rejects.toThrow(/CHECK/)
 })
