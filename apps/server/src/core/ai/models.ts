@@ -5,6 +5,7 @@ import { generateText, jsonSchema, type LanguageModel, type ModelMessage, type T
 import type { Db } from '../db/open.ts'
 import { SafeError } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
+import { createSpend, type Spend } from './spend.ts'
 import { localOnly, pinned, type Fetch, type Lookup } from './transport.ts'
 
 /** The AI jobs (ASK-20). */
@@ -59,6 +60,15 @@ export interface Attempts {
 /** No model the job may use answered. Its work waits for the next run (CAP-25, ASK-21). */
 export class Unavailable extends SafeError {}
 
+/** This month's spend cap is reached, so no cloud model may be asked; a local one still may (ASK-24). */
+export class OverCap extends Unavailable {}
+
+/**
+ * A call's worst case when its provider does not report what it used (ASK-24): every byte of the request a token, plus
+ * this many for the provider's own wrapping, and the longest reply a call may have.
+ */
+export const WRAPPING_TOKENS = 1000
+
 export interface ModelsOptions {
   db: Db
   secrets: Secrets
@@ -70,6 +80,11 @@ export interface ModelsOptions {
   ollamaUrl?: string
   /** More providers by name, such as a fake model in tests. */
   providers?: Record<string, Provider>
+  /** The Almirah's clock and time zone: spend is counted per calendar month there (ASK-24). */
+  now?: () => number
+  timeZone?: string
+  /** Where cloud calls are counted and capped; this server's own unless given, as the eval's throwaway server is (ASK-24). */
+  spend?: Spend
 }
 
 /**
@@ -78,7 +93,7 @@ export interface ModelsOptions {
  * job falls back to its second model only when one is set.
  * shortcut: no other OpenAI-compatible service yet (it needs an address and key setting); add it with #62's settings screen.
  */
-export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {} }: ModelsOptions) {
+export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {}, now = Date.now, timeZone = 'Asia/Kolkata' /* ALMIRAH_TIME_ZONE: core.ts imports this module */, spend = createSpend({ db, now, timeZone }) }: ModelsOptions) {
   /**
    * A cloud provider, made with its key only once a Full Member has set one, pinned to its own API origin: the address is
    * given here, so an environment override (ANTHROPIC_BASE_URL, OPENAI_BASE_URL) is never used, and the key goes nowhere else.
@@ -109,6 +124,7 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
    */
   const generated = async (job: Job, call: { system: string; tools?: ToolSet } & ({ prompt: string } | { messages: ModelMessage[] }), { budget, local = false, signal, before }: Attempts = {}) => {
     const { model, localOnly, fallback } = await settingOf(job)
+    let overCap = false
     for (const name of fallback ? [model, fallback] : [model]) {
       const [providerName = '', ...id] = name.split(':')
       const provider = providers[providerName]
@@ -118,9 +134,16 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
       if (!made) continue
       if (budget && budget.calls-- <= 0) throw new Unavailable(`The ${job} job has made all the model calls one run may.`)
       await before?.()
+      // ASK-24: a cloud call is held against the cap before it is sent, and counted once it is over.
+      const settle = provider.local ? undefined : await spend.hold(name, Buffer.byteLength(JSON.stringify(call)) + WRAPPING_TOKENS, MAX_OUTPUT_TOKENS)
+      if (!provider.local && !settle) {
+        overCap = true
+        continue
+      }
+      let result
       try {
         // OpenAI keeps a response for later unless told not to (review finding 3).
-        const result = await generateText({
+        result = await generateText({
           ...call,
           model: made.languageModel(id.join(':')),
           maxRetries: 0,
@@ -128,16 +151,24 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
           abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS),
           providerOptions: { openai: { store: false } },
         })
-        return { result, model: name }
-      } catch {
+      } catch (e) {
+        // Cut off at its deadline, it may have been worked on and billed: counted at its worst case. Refused or unreachable: nothing.
+        await settle?.(job, e instanceof Error && (e.name === 'AbortError' || e.name === 'TimeoutError') ? {} : 'not sent')
         // Down, refused or over its limits: the next model, if any.
+        continue
       }
+      await settle?.(job, result.usage)
+      return { result, model: name }
     }
+    if (overCap) throw new OverCap(`This month's spending cap for cloud models is reached, so the ${job} job asked none.`)
     throw new Unavailable(`No model for the ${job} job answered.`)
   }
 
   return {
     settingOf,
+    /** This month's spend against the cap (ASK-24). */
+    spend: spend.spend,
+    setCap: spend.setCap,
     /** Whether every model the job may call runs on the family's own machines (ASK-21): local-only, or each provider local. */
     async local(job: Job) {
       const { model, localOnly, fallback } = await settingOf(job)

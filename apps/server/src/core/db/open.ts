@@ -76,6 +76,7 @@ export interface Database {
   subject_seen: { id: string; verdict_id: string; person_id: string | null }
   /** The model an AI job uses, by the job's name (ASK-20 to ASK-22). */
   ai_job: { id: string; model: string; local_only: number; fallback: string | null }
+  model_usage: { id: string; job: string; month: string; calls: number; input_tokens: number; output_tokens: number; cost_micros: number }
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }

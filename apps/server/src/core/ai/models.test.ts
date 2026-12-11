@@ -2,12 +2,13 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MockLanguageModelV4 } from 'ai/test'
 import { expect, test } from 'vitest'
 import pkg from '../../../package.json' with { type: 'json' }
 import { migrations } from '../../app.ts'
 import { openDatabase } from '../db/open.ts'
 import { ALMIRAH, createSecrets } from '../secrets/secrets.ts'
-import { createModels, Unavailable } from './models.ts'
+import { createModels, OverCap, Unavailable } from './models.ts'
 
 // A model per job (ASK-20 to ASK-22, ASK-25). No real model is reached: every provider's requests go to a recording fetch.
 
@@ -16,8 +17,8 @@ const ANSWER = { id: 'msg_made_up', type: 'message', role: 'assistant', model: '
 /** Where each made-up host name resolves: the Ollama on the home network, and one on the internet. */
 const DNS: Record<string, string[]> = { 'ollama.example.test': ['192.168.1.20'], 'public-ollama.example.test': ['203.0.113.7'], 'mixed.example.test': ['192.168.1.21', '203.0.113.8'] }
 
-async function start(answers: (url: string) => Response = () => Response.json(ANSWER), ollamaUrl = 'http://ollama.example.test:11434/v1') {
-  const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: pkg.version, migrations })
+async function start(answers: (url: string) => Response | Promise<Response> = () => Response.json(ANSWER), ollamaUrl = 'http://ollama.example.test:11434/v1', clock = { now: Date.parse('2026-12-11T06:00:00Z') }, dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))) {
+  const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const secrets = createSecrets({ db, masterKey: randomBytes(32) })
   const hosts: string[] = []
   const requests: { url: string; headers: Headers; body: string }[] = []
@@ -26,16 +27,16 @@ async function start(answers: (url: string) => Response = () => Response.json(AN
     const url = String(input instanceof Request ? input.url : input)
     hosts.push(new URL(url).host)
     requests.push({ url, headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? init.body : '' })
-    const res = answers(url)
+    const res = await answers(url)
     const location = res.headers.get('location')
     if (res.status >= 300 && res.status < 400 && location && init?.redirect !== 'manual' && init?.redirect !== 'error') return fetch(location, init)
     if (res.status >= 300 && res.status < 400 && init?.redirect === 'error') throw new TypeError('redirect')
     return res
   }
   const lookup = async (host: string) => DNS[host] ?? (/^[\d.]+$/.test(host) ? [host] : [])
-  const models = createModels({ db, secrets, fetch, lookup, ollamaUrl })
+  const models = createModels({ db, secrets, fetch, lookup, ollamaUrl, now: () => clock.now, timeZone: 'Asia/Kolkata' })
   const ask = () => models.ask('parse-fallback', { system: 'Answer read or ignore.', prompt: 'From: alerts@bank.example\nSubject: made-up' })
-  return { db, secrets, models, hosts, requests, ask }
+  return { db, secrets, models, hosts, requests, ask, clock, dataDir }
 }
 const LOCAL_ONLY = { model: 'ollama:qwen3', localOnly: true, fallback: null }
 
@@ -131,4 +132,85 @@ test('a reply larger than any answer needs is refused before it is parsed (revie
   const s = await start(() => Response.json({ ...ANSWER, content: [{ type: 'text', text: 'read '.repeat(100_000) }] }))
   await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
   await expect(s.ask()).rejects.toThrow(Unavailable)
+})
+
+// The monthly spend cap (ASK-24): each cloud call is priced from the usage its provider reports, at the price table's rates.
+
+test('a cloud call is counted from the usage its provider reports, priced from the price table, for its job and this month (ASK-24)', async () => {
+  const s = await start(() => Response.json({ ...ANSWER, usage: { input_tokens: 1000, output_tokens: 200 } }))
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.ask()
+  // Haiku 5.5 at $0.10 in and $0.50 out a million tokens: 1,000 in and 200 out are 100 + 100 millionths of a dollar.
+  expect(await s.models.spend()).toMatchObject({ month: '2026-12', spentMicros: 200, byJob: { 'parse-fallback': 200 } })
+})
+
+test('a call whose usage is not reported is counted at its worst case: every byte of the request a token, plus 1,000, and the longest reply (ASK-24)', async () => {
+  const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: pkg.version, migrations })
+  const unreported = new MockLanguageModelV4({
+    doGenerate: async () => ({ content: [{ type: 'text', text: 'read' }], finishReason: { unified: 'stop', raw: undefined }, usage: { inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } }, warnings: [] }),
+  })
+  const models = createModels({ db, secrets: createSecrets({ db, masterKey: randomBytes(32) }), providers: { quiet: { local: false, make: async () => ({ languageModel: () => unreported }) } } })
+  await models.set('parse-fallback', { model: 'quiet:model', localOnly: false, fallback: null })
+  await models.ask('parse-fallback', { system: 'Answer read or ignore.', prompt: 'From: alerts@bank.example' })
+  const { spentMicros } = await models.spend()
+  // An unlisted model, at the dearest price ($10 in, $50 out): the request is under a hundred bytes, so 1,000 to 1,100
+  // tokens in, and 1,000 out.
+  expect(spentMicros).toBeGreaterThanOrEqual(1000 * 10 + 1000 * 50)
+  expect(spentMicros).toBeLessThanOrEqual(1100 * 10 + 1000 * 50)
+})
+
+test('at the cap no cloud call is sent, for any job, and the job is unavailable as with no model; a local model still answers (ASK-24)', async () => {
+  const s = await start((url) =>
+    url.includes('ollama') ? Response.json({ id: 'x', object: 'chat.completion', created: 0, model: 'qwen3', choices: [{ index: 0, message: { role: 'assistant', content: 'ignore' }, finish_reason: 'stop' }] }) : Response.json({ ...ANSWER, usage: { input_tokens: 1000, output_tokens: 200 } }),
+  )
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  // Room for one call's worst case (about 600 here: a few hundred bytes and 1,000 tokens in, 1,000 out), not two.
+  await s.models.setCap(700)
+  await s.ask()
+  expect(s.hosts).toEqual(['api.anthropic.com'])
+  // 200 spent: the next call's worst case would pass the cap.
+  await expect(s.ask()).rejects.toThrow(OverCap)
+  await expect(s.models.ask('categorise', { system: 'x', prompt: 'y' })).rejects.toThrow(OverCap)
+  expect(s.hosts).toEqual(['api.anthropic.com'])
+  await s.models.set('parse-fallback', { model: 'ollama:qwen3', localOnly: false, fallback: null })
+  expect(await s.ask()).toMatchObject({ text: 'ignore' })
+  expect((await s.models.spend()).spentMicros).toBe(200)
+})
+
+test('spend is kept: a restarted server counts what was spent before it (ASK-24)', async () => {
+  const s = await start(() => Response.json({ ...ANSWER, usage: { input_tokens: 1000, output_tokens: 200 } }))
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.models.setCap(1500)
+  await s.ask()
+  await s.db.destroy()
+  const again = await start(undefined, undefined, s.clock, s.dataDir)
+  expect(await again.models.spend()).toMatchObject({ spentMicros: 200, capMicros: 1500 })
+})
+
+test("spend is counted per calendar month in the Almirah's time zone (ASK-24)", async () => {
+  // 20:00 UTC on 30 November is 01:30 on 1 December in India.
+  const s = await start(() => Response.json({ ...ANSWER, usage: { input_tokens: 1000, output_tokens: 200 } }), undefined, { now: Date.parse('2026-11-30T18:00:00Z') })
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.ask()
+  expect(await s.models.spend()).toMatchObject({ month: '2026-11', spentMicros: 200 })
+  s.clock.now = Date.parse('2026-11-30T20:00:00Z')
+  expect(await s.models.spend()).toMatchObject({ month: '2026-12', spentMicros: 0 })
+})
+
+test('calls sent together cannot pass the cap: each holds its worst case until it is counted (ASK-24)', async () => {
+  let release = () => {}
+  const waiting = new Promise<void>((resolve) => (release = resolve))
+  const s = await start(async () => {
+    await waiting
+    return Response.json({ ...ANSWER, usage: { input_tokens: 1000, output_tokens: 200 } })
+  })
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  // Room for one worst case (about 600), not two.
+  await s.models.setCap(1000)
+  const both = Promise.allSettled([s.ask(), s.ask()])
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  release()
+  const [first, second] = await both
+  expect([first.status, second.status].sort()).toEqual(['fulfilled', 'rejected'])
+  expect(s.hosts).toEqual(['api.anthropic.com'])
 })

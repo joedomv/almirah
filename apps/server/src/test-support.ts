@@ -52,7 +52,7 @@ export async function startFresh({ now, clientDir, publicUrl, trustedProxy, goog
   const log = (line: string) => void logs.push(line)
   const jobs = createJobs({ db, now: time, log })
   // No real model is ever reached from a test: a cloud or Ollama request fails as if the network were down.
-  const models = createModels({ db, secrets, providers, fetch: async () => Promise.reject(new Error('No network in tests.')) })
+  const models = createModels({ db, secrets, providers, fetch: async () => Promise.reject(new Error('No network in tests.')), now: time })
   // rclone is the pinned test copy when a test has fetched it (`testRclone()`), else one that is not there: every backup fails.
   // The keys stay in memory in tests; this folder only stands where KEYS_DIR would be.
   const keysDir = mkdtempSync(join(tmpdir(), 'almirah-keys-'))

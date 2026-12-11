@@ -63,8 +63,8 @@ try {
   // An empty SETUP_PASSWORD, as compose passes when .env has none, means none (HH-2).
   const jobs = (running.jobs = createJobs({ db, now: Date.now, log: console.log }))
   // OLLAMA_URL: a local model's OpenAI-compatible address, such as http://host.docker.internal:11434/v1 (ASK-20).
-  const models = createModels({ db, secrets, ollamaUrl: process.env.OLLAMA_URL || undefined })
   const timeZone = process.env.TZ || undefined
+  const models = createModels({ db, secrets, ollamaUrl: process.env.OLLAMA_URL || undefined, timeZone })
   // rclone is in the image (ADR 0001); RCLONE names another binary.
   const backups = (running.backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: process.env.RCLONE || 'rclone', timeZone, now: Date.now, log: console.log }))
   // MARKET_DATA=off: the daily market data requests (HLD-11) are never made; the README lists every host they go to.
