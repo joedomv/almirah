@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
-import { addressOf } from './capturing.ts'
-import { indmoneyUsDeposit } from '../../areas/finance/parsers/indmoney-us-deposit.ts'
-import { hdfcUpiDebit } from '../../areas/finance/parsers/hdfc-upi-debit.ts'
+import { addressOf } from '../../core/sources/capturing.ts'
+import { indmoneyUsDeposit } from './parsers/indmoney-us-deposit.ts'
+import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { jsonInit, madeUpPdf, startWithAlerts } from '../../test-support.ts'
 
 // ADR 0013, review finding 8: a Tracked sender's email is read by a rule only when Gmail's own Authentication-Results header
