@@ -605,7 +605,9 @@ export function routes(core: Core) {
       validator('json', (body: unknown, c) => {
         const sent = typeof body === 'object' && body !== null ? { ...body } : {}
         const choice = 'choice' in sent ? sent.choice : undefined
-        return choice === 'place' || choice === 'retry' ? { choice } : c.json({ error: 'Say place or retry, as { choice }.' }, 400)
+        if (choice === 'place') return { choice: 'place' as const }
+        if (choice === 'retry') return { choice: 'retry' as const }
+        return c.json({ error: 'Say place or retry, as { choice }.' }, 400)
       }),
       async (c) => {
         const outcome = await decided(core, c.var.scoped, c.req.param('id'), c.req.valid('json').choice)

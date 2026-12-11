@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
 import { inflatingPdf, madeUpPdf, startSignedIn, type Cipher } from '../../../test-support.ts'
@@ -212,7 +213,8 @@ test('another statement for a day already read is not put over it unasked; place
   await s.read()
   const demat = (await s.accounts(s.signedIn)).accounts.find((account) => account.name === 'EXAMPLE BROKING LIMITED demat')!
   // A bank statement's Balance snapshot on that day, and one a day later, as another reader would write them.
-  await s.db.insertInto('balance_snapshot').values([{ id: 'made-up-snapshot-1', account_id: demat.id, on_date: '2026-10-31', amount_minor: 1, source: 'statement' }, { id: 'made-up-snapshot-2', account_id: demat.id, on_date: '2026-11-01', amount_minor: 2, source: 'statement' }]).execute()
+  const finance: Kysely<any> = s.db // Finance's tables are not in the core's type
+  await finance.insertInto('balance_snapshot').values([{ id: 'made-up-snapshot-1', account_id: demat.id, on_date: '2026-10-31', amount_minor: 1, source: 'statement' }, { id: 'made-up-snapshot-2', account_id: demat.id, on_date: '2026-11-01', amount_minor: 2, source: 'statement' }]).execute()
   expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
   await s.upload(s.signedIn, await madeUpPdf(reissued))
   await s.read()
@@ -220,7 +222,7 @@ test('another statement for a day already read is not put over it unasked; place
   expect(item).toEqual({ id: expect.any(String), kind: 'finance.statement-conflict' })
   expect(await (await s.decide(s.signedIn, item!.id, 'place')).json()).toEqual({ outcome: 'merged' })
   expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
-  expect(await s.db.selectFrom('balance_snapshot').select('id').where('id', 'like', 'made-up-snapshot-%').orderBy('id').execute()).toEqual([{ id: 'made-up-snapshot-1' }, { id: 'made-up-snapshot-2' }])
+  expect(await finance.selectFrom('balance_snapshot').select('id').where('id', 'like', 'made-up-snapshot-%').orderBy('id').execute()).toEqual([{ id: 'made-up-snapshot-1' }, { id: 'made-up-snapshot-2' }])
 })
 
 test('a CAS with no folios makes no mutual fund Account; a later one with none left records the Account empty that day (#56 review finding 8)', async () => {
