@@ -13,6 +13,10 @@ export type Job = 'parse-fallback' | 'categorise' | 'discovery' | 'ask'
 
 /** ASK-25: Sonnet 5.5 for Ask, Haiku 5.5 for every other job. */
 const DEFAULTS: Record<Job, string> = { 'parse-fallback': 'anthropic:claude-haiku-5-5', categorise: 'anthropic:claude-haiku-5-5', discovery: 'anthropic:claude-haiku-5-5', ask: 'anthropic:claude-sonnet-5-5' }
+/** Every job, each with a row on Manage → AI models. */
+export const JOBS = Object.keys(DEFAULTS).filter((job): job is Job => job in DEFAULTS)
+/** Jobs that read personal mail and so call a model only when every model they may call is local (#46). */
+export const LOCAL_OR_NOTHING: readonly Job[] = ['discovery']
 
 /** A tool a model may be offered (ASK-5): its name, what it does, and its input's JSON Schema. */
 export interface ToolDefinition {
@@ -38,6 +42,8 @@ export interface ModelSetting {
 /** A provider (ASK-20): whether it runs on the family's own machines, and how to reach it now (undefined: not set up, such as no key). */
 export interface Provider {
   local: boolean
+  /** The Almirah's secret holding its key, for a provider that needs one. */
+  secret?: string
   make(): Promise<{ languageModel(id: string): LanguageModel } | undefined>
 }
 
@@ -100,6 +106,7 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
    */
   const cloud = (secret: string, origin: string, create: (options: { apiKey: string; baseURL: string; fetch: Fetch }) => { languageModel(id: string): LanguageModel }): Provider => ({
     local: false,
+    secret,
     make: async () => {
       const apiKey = await secrets.get(secret, ALMIRAH)
       return apiKey ? create({ apiKey, baseURL: `${origin}/v1`, fetch: pinned(origin, fetch) }) : undefined
@@ -166,6 +173,8 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
 
   return {
     settingOf,
+    /** The providers by name, as this server reaches them: the eval asks a model through these same ones (ASK-23). */
+    providers,
     /** This month's spend against the cap (ASK-24). */
     spend: spend.spend,
     setCap: spend.setCap,

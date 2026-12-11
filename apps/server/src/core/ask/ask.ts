@@ -1,7 +1,7 @@
 import type { JSONValue, ModelMessage } from 'ai'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
-import { Unavailable, type Models, type ToolDefinition } from '../ai/models.ts'
+import { OverCap, Unavailable, type Models, type ToolDefinition } from '../ai/models.ts'
 import type { Core } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database } from '../db/open.ts'
@@ -135,6 +135,8 @@ export const NOT_VERIFIED = 'This answer could not be verified: it had a figure 
 export const NO_ANSWER = `I could not answer this in ${STEPS} steps. Try asking a narrower question.`
 export const TOO_LONG = 'I could not answer this in time. Try asking a narrower question.'
 export const GONE = 'This answer used records you can no longer see.'
+/** Acceptance 9: Ask at the monthly cap (ASK-24). */
+export const OVER_CAP = "This month's spending cap for cloud models is reached, so Ask cannot use its model until next month or until a Full Member raises the cap."
 const AS_VISIBLE = 'As visible to you.'
 const STOPPED = 'The question was stopped: AI was turned off, or its conversation deleted.'
 
@@ -386,7 +388,8 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
       if (e instanceof Stopped) return refused(409, STOPPED)
       if (e instanceof OutOfTime || deadline.aborted) late = true
       else if (!(e instanceof Unavailable)) throw e
-      // No model answered at all: say so. One that stopped part way, or used up the requests: no answer.
+      // No model answered at all: say so, and why when it is the cap. One that stopped part way, or used up the requests: no answer.
+      else if (steps.length === 0 && e instanceof OverCap) return refused(429, OVER_CAP)
       else if (steps.length === 0) return refused(503, 'No model could answer just now. Try again later.')
     }
 

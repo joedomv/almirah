@@ -30,6 +30,7 @@ import { dirname } from 'node:path'
 import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
+import { settingsRoutes } from './core/ai/settings.ts'
 import { askRoutes, askTables, createAskRegistry } from './core/ask/ask.ts'
 import { proxyHeaders, trustedProxies } from './core/proxy.ts'
 import { releaseOff, statusRoutes, type Release } from './core/status/status.ts'
@@ -139,6 +140,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen, demo }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
+    .route('/api/settings', settingsRoutes({ core, models, secrets }))
     .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
     .route('/api/status', statusRoutes({ core, jobs, backups, version, demo, dataDir: dirname(documentsDir), release, latestPrices: async (scoped) => (prices.read ? prices.read(scoped) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.
