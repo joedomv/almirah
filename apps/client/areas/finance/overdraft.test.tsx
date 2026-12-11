@@ -15,7 +15,7 @@ vi.mock('expo-router', () => ({
 
 const me = { member: { name: 'Asha Example', email: 'asha@example.test', role: 'full', personId: 'p1', totp: false, guardians: [] }, almirah: { name: 'The Example Family', homeCurrency: 'INR' } }
 const base = { institution: null, currency: 'INR', ownerId: 'p1', private: false, inTotals: true, identifiers: [], statementsAlways: [], lastAlertOn: null, alertsMissing: false }
-const loan = { ...base, id: 'a1', name: 'Made-up home loan', kind: 'overdraft_loan', balanceMinor: 1_900_000_00, balanceOn: '2026-12-02', overdraft: { limitMinor: 2_500_000_00, limitOn: '2026-12-02', owedMinor: 1_900_000_00, availableMinor: 600_000_00, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 } }
+const loan = { ...base, id: 'a1', name: 'Made-up home loan', kind: 'overdraft_loan', balanceMinor: 1_900_000_00, balanceOn: '2026-12-02', overdraft: { limitMinor: 2_512_345_67, limitOn: '2026-12-02', owedMinor: 1_900_000_00, availableMinor: 612_345_67, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 } }
 const gold = { ...base, id: 'a2', name: 'Made-up gold', kind: 'other_asset', balanceMinor: null, balanceOn: null, overdraft: null }
 
 /** A made-up server; a value it is sent becomes the Account's balance, as the real one's newest snapshot does. */
@@ -54,8 +54,8 @@ test('an Overdraft loan says in words what is owed, its limit and when it was st
   await settled()
   for (const words of [
     'Owed INR 19,00,000.00',
-    'Limit INR 25,00,000.00, as on 2026-12-02',
-    'Available to withdraw INR 6,00,000.00. It already lowers what is owed, so it is not added to net worth.',
+    'Limit INR 25,12,345.67, as on 2026-12-02',
+    'Available to withdraw INR 6,12,345.67. It already lowers what is owed, so it is not added to net worth.',
     'Interest rate 8.50% a year',
     'Interest for the month INR 13,273.97; interest saved by the surplus INR 2,873.42',
   ])
@@ -67,12 +67,12 @@ test('a Member gives an other asset a value on a day, and the Account shows it (
   show(<Account id="a2" />)
   await settled()
   expect(screen.getByText('No value yet')).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('Value of Made-up gold'), { target: { value: '10,00,000' } })
+  fireEvent.change(screen.getByLabelText('Value of Made-up gold'), { target: { value: '10,23,456.78' } })
   fireEvent.change(screen.getByLabelText('On the day, as YYYY-MM-DD'), { target: { value: '2026-09-06' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save the value' }))
   await settled()
-  expect(calls).toContain(`POST /api/finance/accounts/a2/snapshots ${JSON.stringify({ onDate: '2026-09-06', amountMinor: 10_00_000_00 })}`)
-  expect(screen.getByText('Value INR 10,00,000.00, as on 2026-09-06')).toBeTruthy()
+  expect(calls).toContain(`POST /api/finance/accounts/a2/snapshots ${JSON.stringify({ onDate: '2026-09-06', amountMinor: 10_23_456_78 })}`)
+  expect(screen.getByText('Value INR 10,23,456.78, as on 2026-09-06')).toBeTruthy()
 })
 
 test('a Member sets an Overdraft loan\'s limit beside what is owed; a value the server refuses is said in its words, and one that is no amount is never sent (TXN-36)', async () => {
