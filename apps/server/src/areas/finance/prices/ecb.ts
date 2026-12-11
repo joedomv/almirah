@@ -13,11 +13,11 @@ export const ecb: RateFeed = {
     const rows: Rate[] = []
     let skipped = 0
     // Each day: <Cube time='YYYY-MM-DD'> then one <Cube currency='…' rate='…'/> per currency, then </Cube>.
-    for (const [, time, cubes] of xml.matchAll(/<Cube time='([^']{0,20})'>([\s\S]{0,4000}?)<\/Cube>/g)) {
+    for (const [, time, cubes] of xml.matchAll(/<Cube time=['"]([^'"]{0,20})['"]>([\s\S]{0,4000}?)<\/Cube>/g)) {
       const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(time!)
       const day = date && dayOf(date[1]!, Number(date[2]), date[3]!)
       if (day && (day < from || day > to)) continue
-      const rateOf = (currency: string) => priceOf(new RegExp(`<Cube currency='${currency}' rate='([^']{0,20})'/>`).exec(cubes!)?.[1])
+      const rateOf = (currency: string) => priceOf(new RegExp(`<Cube currency=['"]${currency}['"] rate=['"]([^'"]{0,20})['"]/>`).exec(cubes!)?.[1])
       const usd = rateOf('USD')
       const inr = rateOf('INR')
       if (!day || !usd || !inr) {
