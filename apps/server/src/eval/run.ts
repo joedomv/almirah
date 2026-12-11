@@ -32,7 +32,7 @@ const counting: typeof fetch = async (input, init) => {
 }
 
 const scripted = scriptedModel()
-const server = await evalServer({ providers: { scripted: scripted.provider }, fetch: counting })
+const server = await evalServer({ providers: { scripted: scripted.provider }, fetch: counting, ollamaUrl: process.env.OLLAMA_URL || undefined })
 try {
   for (const [secret, value] of [['anthropic-api-key', process.env.ANTHROPIC_API_KEY], ['openai-api-key', process.env.OPENAI_API_KEY]] as const) if (value) await server.secrets.set(secret, ALMIRAH, value)
   await server.models.set('ask', { model: model === 'scripted' ? 'scripted:model' : model, localOnly: false, fallback: null })
