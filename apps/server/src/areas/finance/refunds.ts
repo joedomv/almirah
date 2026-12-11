@@ -36,6 +36,8 @@ export async function purchasesFor(write: Writer<Tables>, credit: { account_id: 
 export async function refund(write: Writer<Tables>, transactionId: string): Promise<'refund' | 'review' | 'none'> {
   const credit = await write.selectFrom('transaction').select(['id', 'account_id', 'direction', 'amount_minor', 'on_date', 'payee_id', 'member_set']).where('id', '=', transactionId).executeTakeFirst()
   if (!credit || credit.direction !== 'credit' || JSON.parse(credit.member_set).includes('refund_of') || (await transferOf(write, credit.id))) return 'none'
+  // TXN-34: money paid into a loan is never a refund, though it names what was charged (an Overdraft loan's interest collection).
+  if (await write.selectFrom('account').select('id').where('id', '=', credit.account_id).where('kind', 'in', ['loan', 'overdraft_loan']).executeTakeFirst()) return 'none'
   const [latest] = await purchasesFor(write, credit)
   if (!latest) return 'none'
   if (latest.on_date < shifted(credit.on_date, -REFUND_DAYS) || credit.amount_minor > latest.amount_minor) return 'review'

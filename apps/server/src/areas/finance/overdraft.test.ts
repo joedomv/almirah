@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { madeUpPdf } from '../../core/documents/made-up-pdf.ts'
 import { jsonInit, startWithAlerts } from '../../test-support.ts'
+import { madeUpHdfcStatement } from './statements/hdfc-savings.ts'
 import { iciciOverdraft } from './statements/icici-overdraft.ts'
 
 // Overdraft loans (TXN-32 to TXN-38): read from their monthly statement, owed as debt, "available to withdraw" shown, and
@@ -24,11 +25,11 @@ async function start() {
     s.clock.now += 5 * 60_000
     for (let i = 0; i < 5; i++) await s.jobs.tick()
   }
-  /** Asha confirms her one proposed Account as an open one of hers. */
-  const confirm = async () => {
+  /** Asha confirms her one proposed Account, of this kind, as an open one of hers. */
+  const confirm = async (kind = 'overdraft_loan') => {
     const { proposed } = await s.get<{ proposed: { id: string; kind: string }[] }>('/api/finance/accounts/proposed')
-    expect(proposed).toMatchObject([{ kind: 'overdraft_loan' }])
-    const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: 'Made-up home loan', ownerId: s.ashaPerson, private: false })))
+    expect(proposed).toMatchObject([{ kind }])
+    const res = await s.app.request(`/api/finance/accounts/${proposed[0]!.id}/confirm`, s.signedIn(jsonInit('POST', { name: `Made-up ${kind}`, ownerId: s.ashaPerson, private: false })))
     expect(res.status).toBe(200)
     return proposed[0]!.id
   }
@@ -46,4 +47,27 @@ test('an Overdraft loan statement keeps what is owed as the balance and its summ
     balanceOn: '2026-12-02',
     overdraft: { limitMinor: 2_500_000_00, limitOn: '2026-12-02', owedMinor: 1_900_000_00, availableMinor: 600_000_00, rateBp: 850, interestMinor: 13_273_97, interestSavedMinor: 2_873_42 },
   })
+})
+
+type Spending = { totalMinor: number; groups: { name: string; amountMinor: number }[] }
+
+test('each interest entry on an Overdraft loan is spending under "Loan EMIs & interest", and its collection paid in is no refund of it; money paid in is no spending (TXN-34, TXN-35, acceptance 13)', async () => {
+  const s = await start()
+  await s.uploads(november!.pages)
+  await s.confirm()
+  // November's statement charges October's interest on 2 November and November's on 2 December, each collected the same day.
+  const inNovember = await s.get<Spending>('/api/finance/spending?month=2026-11&by=category')
+  expect(inNovember).toMatchObject({ totalMinor: 15_321_09, groups: [{ name: 'Money & Taxes › Loan EMIs & interest', amountMinor: 15_321_09 }] })
+  const inDecember = await s.get<Spending>('/api/finance/spending?month=2026-12&by=category')
+  expect(inDecember).toMatchObject({ totalMinor: 13_273_97, groups: [{ name: 'Money & Taxes › Loan EMIs & interest', amountMinor: 13_273_97 }] })
+})
+
+test('the savings account\'s interest collection, naming the Overdraft loan\'s account number, pairs with the collection paid into the loan as a Transfer, so the interest counts once (TXN-18, TXN-34)', async () => {
+  const s = await start()
+  await s.uploads(november!.pages)
+  await s.confirm()
+  await s.uploads(madeUpHdfcStatement('50100000009914', '01/11/2026', '30/11/2026', 100_000_00, [{ date: '02/11/2026', narration: ['000000007702:Int.Coll:01-10-2026 to 31-10-2026'], minor: 15_321_09, out: true }], 10))
+  await s.confirm('savings')
+  expect((await s.get<{ items: { kind: string }[] }>('/api/review')).items.map((item) => item.kind)).not.toContain('finance.transfer')
+  expect(await s.get<Spending>('/api/finance/spending?month=2026-11')).toMatchObject({ totalMinor: 15_321_09 })
 })

@@ -146,7 +146,12 @@ async function names(write: Writer<Tables>, description: string | null, accountI
   const said = counterpartyOf(description)
   if (!said) return false
   const identifiers = await write.selectFrom('account_identifier').select('value').where('account_id', '=', accountId).execute()
-  if (identifiers.some(({ value }) => new RegExp(`(^|[^0-9A-Z])${value.toUpperCase().replace(/[^0-9A-Z]/g, '')}($|[^0-9A-Z])`).test(said))) return true
+  const named = (value: string) => {
+    const id = value.toUpperCase().replace(/[^0-9A-Z]/g, '')
+    // Or a whole account number opening the line, as ICICI names the loan it collects interest for (`<account>:Int.Coll:…`).
+    return new RegExp(`(^|[^0-9A-Z])${id}($|[^0-9A-Z])`).test(said) || (/^\d+$/.test(id) && new RegExp(`^\\d{5,14}${id}:`).test(said))
+  }
+  if (identifiers.some(({ value }) => named(value))) return true
   const owner = await write.selectFrom('account').innerJoin('person', 'person.id', 'account.owner_id').select('person.name').where('account.id', '=', accountId).executeTakeFirst()
   return owner !== undefined && counterpartyOf(owner.name) === said
 }

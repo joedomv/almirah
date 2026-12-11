@@ -171,6 +171,8 @@ function signal({ direction, description }: { direction: 'debit' | 'credit'; des
   if (direction === 'credit' && /\bSAL(?:ARY)?\b/.test(words)) return 'income.salary'
   if (direction === 'credit' && /\bINT(?:EREST)?\.? ?(?:PD|PAID|CR|CREDIT)\b|\bINTEREST\b/.test(words)) return 'income.interest'
   if (direction === 'debit' && /\bATM\b|\bCASH ?WDL\b|\bNWD\b/.test(words)) return 'money.cash'
+  // TXN-35: a loan's interest collected (ICICI's Overdraft loan charges it as `<account>:Transfer Int.Coll:<period>`).
+  if (direction === 'debit' && /\bINT\.? ?COLL\b/.test(words)) return 'money.emi'
   return undefined
 }
 
