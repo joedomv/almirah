@@ -10,6 +10,7 @@ import { readStatements, registerStatementReader, STATEMENTS_EVERY_MS } from './
 import { BALANCE_CHECKS_EVERY_MS, balanceChecks, bankStatementReaders } from './statements/reading.ts'
 import { tables, type Tables } from './schema/tables.ts'
 import { MARKET_EVERY_MS, marketRun } from './prices/market.ts'
+import { storedValues, VALUES_EVERY_MS } from './prices/values-job.ts'
 
 export { migrations } from './schema/migrations.ts'
 
@@ -31,6 +32,8 @@ export function register(core: Core) {
   core.memberJob('statements', STATEMENTS_EVERY_MS, readStatements(core))
   // HLD-11 to HLD-15, HLD-33: the day's prices and rates, once a day, for the Instruments held; then their history.
   core.almirahJob<Tables>('market-prices', MARKET_EVERY_MS, marketRun(core.today))
+  // HLD-22, HLD-32: each Account's value for each day, stored, and worked out again from any day a fact behind it changed.
+  core.memberJob('account-values', VALUES_EVERY_MS, storedValues(core.today, core.homeCurrency))
   // OPS-35: Status shows the day of the newest price.
   core.latestPrices<Tables>(async (shared) => (await shared.selectFrom('price').select((eb) => eb.fn.max('on_date').as('day')).executeTakeFirst())?.day ?? null)
   // ASK-5: the spending tool Ask may call, and the records Ask about this starts from.

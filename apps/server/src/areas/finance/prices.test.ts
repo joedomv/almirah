@@ -65,9 +65,14 @@ async function start(at = '2026-12-10T06:30:00Z') {
     clock.now += days * DAY
     await tick()
   }
+  /** An hour on: the hourly job that stores each day's values runs again. */
+  const hour = async () => {
+    clock.now += 60 * 60_000
+    await tick()
+  }
   const holdingsOf = async (as: As, query = ''): Promise<Holding[]> => ((await (await s.app.request(`/api/finance/holdings${query}`, as())).json()) as { groups: { holdings: Holding[] }[] }).groups.flatMap((group) => group.holdings)
   const netWorth = async (as: As, query = ''): Promise<NetWorth> => (await s.app.request(`/api/finance/net-worth${query}`, as())).json()
-  return { ...s, market, clock, finance, asRavi, asha, ravi, account, snapshot, holds, tick, later, holdingsOf, netWorth }
+  return { ...s, market, clock, finance, asRavi, asha, ravi, account, snapshot, holds, tick, later, hour, holdingsOf, netWorth }
 }
 
 test('once a day the held Instruments\' prices are fetched from whole public files, and only theirs are kept, each Instrument named as its feed names it (HLD-11, HLD-12)', async () => {
@@ -168,4 +173,80 @@ test('without a Tiingo key, US Holdings are valued at their last statement\'s va
   // USD 1,800.00 at 88: ₹1,58,400.
   expect(await s.holdingsOf(s.signedIn)).toMatchObject([{ valueMinor: 15_840_000, valuedOn: '2026-12-01', tag: 'from-statement' }])
   expect(s.market.asked.filter((request) => request.url.startsWith('https://api.tiingo.com/'))).toEqual([])
+})
+
+/** The stored trend as `{ day: value }`, today's live total left out. */
+const byDay = (worth: NetWorth, today: string) => Object.fromEntries(worth.trend.filter((point) => point.day < today).map((point) => [point.day, point.valueMinor]))
+
+test('yesterday\'s stored net worth does not change when today\'s prices arrive; a day stored with a missing price is corrected when that day\'s price arrives (acceptance 6; HLD-22, HLD-32)', async () => {
+  const s = await start('2026-12-09T06:30:00Z') // a Wednesday
+  s.market.price('nse', '2026-12-07', 'INE9MU101018', '100.00')
+  s.market.price('nse', '2026-12-08', 'INE9MU101018', '101.00')
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-12-07', [{ isin: 'INE9MU101018', units: '10', valueMinor: 990_00 }])
+  await s.tick()
+  expect(await s.netWorth(s.signedIn, '?on=2026-12-08')).toMatchObject({ totalMinor: 1_010_00, stale: 0 })
+
+  // Thursday: Wednesday's file cannot be had, so Wednesday is stored at Tuesday's price, tagged.
+  s.market.down('nse')
+  await s.later(1)
+  expect(await s.netWorth(s.signedIn, '?on=2026-12-09')).toMatchObject({ totalMinor: 1_010_00, stale: 1 })
+  // Friday: the feed is back; Wednesday's and Thursday's prices arrive. Wednesday is corrected; Tuesday stays.
+  s.market.up('nse')
+  s.market.price('nse', '2026-12-09', 'INE9MU101018', '102.00')
+  s.market.price('nse', '2026-12-10', 'INE9MU101018', '103.00')
+  await s.later(1)
+  expect(await s.netWorth(s.signedIn, '?on=2026-12-09')).toMatchObject({ totalMinor: 1_020_00, stale: 0 })
+  // Saturday: Friday's price arrives; Thursday's stored value does not change.
+  s.market.price('nse', '2026-12-11', 'INE9MU101018', '150.00')
+  await s.later(1)
+  const worth = await s.netWorth(s.signedIn)
+  expect(byDay(worth, '2026-12-12')).toEqual({ '2026-12-07': 1_000_00, '2026-12-08': 1_010_00, '2026-12-09': 1_020_00, '2026-12-10': 1_030_00, '2026-12-11': 1_500_00 })
+  expect(worth).toMatchObject({ totalMinor: 1_500_00, stale: 0 })
+})
+
+test('a Holding added with a date six months back raises net worth on every day since, each at its own day\'s price, and leaves earlier days as they were (acceptance 13; HLD-32, HLD-33)', async () => {
+  const s = await start()
+  const savings = await s.account({ owner: s.asha, kind: 'savings', name: 'Made-up savings', balance: ['2026-05-01', 1_000_00] })
+  // A price for every weekday from June on: 100 plus the day of the month.
+  for (let day = '2026-06-01'; day <= '2026-12-09'; day = new Date(Date.parse(day) + DAY).toISOString().slice(0, 10)) {
+    if (![0, 6].includes(new Date(day).getUTCDay())) s.market.price('nse', day, 'INE9MU101018', `${100 + Number(day.slice(8))}.00`)
+  }
+  await s.tick()
+  const before = byDay(await s.netWorth(s.signedIn), '2026-12-10')
+  expect(Object.values(before).every((value) => value === 1_000_00)).toBe(true)
+
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-06-10', [{ isin: 'INE9MU101018', units: '1', valueMinor: 109_00 }])
+  // The next day's fetch finds the new Instrument in its feed and fetches its history, a bounded stretch a run.
+  await s.later(1)
+  for (let run = 0; run < 3; run++) await s.hour()
+  const after = byDay(await s.netWorth(s.signedIn), '2026-12-11')
+  // Earlier days are as they were.
+  expect(Object.entries(after).filter(([day]) => day < '2026-06-10')).toEqual(Object.entries(before).filter(([day]) => day < '2026-06-10'))
+  // Each day since at its own price; a weekend at Friday's.
+  expect(after['2026-06-10']).toBe(1_000_00 + 110_00)
+  expect(after['2026-09-15']).toBe(1_000_00 + 115_00)
+  expect(after['2026-09-19']).toBe(1_000_00 + 118_00)
+  expect(after['2026-12-09']).toBe(1_000_00 + 109_00)
+  expect(after['2026-12-10']).toBe(1_000_00 + 109_00)
+  expect(Object.keys(after).filter((day) => day >= '2026-06-10')).toHaveLength(184)
+  // Only whole days' files were asked for the history, never the Instrument.
+  expect(s.market.asked.filter((request) => request.url.includes('INE9MU'))).toEqual([])
+})
+
+test('a statement that arrives late changes the stored values from its date on only (acceptance 14; HLD-32)', async () => {
+  const s = await start()
+  for (const day of ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09']) s.market.price('nse', day, 'INE9MU101018', '100.00')
+  const demat = await s.account({ owner: s.asha })
+  await s.holds(demat, '2026-12-01', [{ isin: 'INE9MU101018', units: '10', valueMinor: 1_000_00 }])
+  await s.tick()
+  const before = byDay(await s.netWorth(s.signedIn), '2026-12-10')
+  // The statement for 4 December comes now: twenty units since then.
+  await s.holds(demat, '2026-12-04', [{ isin: 'INE9MU101018', units: '20', valueMinor: 2_000_00 }])
+  await s.hour()
+  const after = byDay(await s.netWorth(s.signedIn), '2026-12-10')
+  expect(Object.fromEntries(Object.entries(after).filter(([day]) => day < '2026-12-04'))).toEqual(Object.fromEntries(Object.entries(before).filter(([day]) => day < '2026-12-04')))
+  expect(Object.entries(after).filter(([day]) => day >= '2026-12-04').every(([, value]) => value === 2_000_00)).toBe(true)
+  expect(before['2026-12-05']).toBe(1_000_00)
 })
