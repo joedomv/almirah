@@ -59,6 +59,7 @@ export const NEVER_KEPT: Readonly<Record<string, string>> = {
   '/api/finance/accounts/proposed': 'Review: Proposed Accounts are decided online',
   '/api/finance/review/:id': 'Review item details',
   '/api/finance/review/:id/questions': 'Review item details',
+  '/api/finance/investments/review/:id': 'Review item details',
   '/api/documents/:id/file': "a Document's file: kept apart, and only when pinned or recently opened (APP-21)",
 }
 

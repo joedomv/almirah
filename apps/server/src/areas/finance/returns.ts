@@ -34,14 +34,14 @@ export interface Returns {
 const SCALE = 8
 
 /** An exact decimal as an integer at SCALE places; units finer than that are refused. */
-function scaled(text: string): bigint {
+export function scaled(text: string): bigint {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(text.replaceAll(',', ''))
   if (!match || (match[2] ?? '').length > SCALE) throw new Error('Not a number of units.')
   return BigInt(match[1]! + (match[2] ?? '').padEnd(SCALE, '0'))
 }
 
 /** An integer at SCALE places written back as the shortest exact decimal. */
-function decimal(n: bigint): string {
+export function decimal(n: bigint): string {
   const text = n.toString().padStart(SCALE + 1, '0')
   const fraction = text.slice(-SCALE).replace(/0+$/, '')
   return fraction ? `${text.slice(0, -SCALE)}.${fraction}` : text.slice(0, -SCALE)

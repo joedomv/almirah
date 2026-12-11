@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import { isOneTimePassword, oneTimePasswords, read } from '../../../core/sources/capturing.ts'
-import { rules } from './index.ts'
+import type { Rule } from '../../../core/core.ts'
+import { rules as alertRules, usStockRules } from './index.ts'
+
+// Every rule of the Area, whatever fields it gives: a fixture must be read by its own rule and no other.
+const rules: readonly Rule<unknown>[] = [...alertRules, ...usStockRules]
 
 // CAP-20: every rule has a made-up fixture in the real wording, and the suite runs every one of them.
 describe.each(rules.map((rule) => [rule.id, rule] as const))('rule %s', (_id, rule) => {
