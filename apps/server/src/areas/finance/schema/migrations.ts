@@ -603,6 +603,16 @@ const m0039: Migration = {
   },
 }
 
+const m0040: Migration = {
+  // Final review, privacy 10: an Instrument no Holding holds any more is wanted from no day, so its ticker is sent to no feed.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create trigger instrument_no_longer_held after delete on holding when not exists (select 1 from holding where instrument_id = old.instrument_id) begin
+      update instrument set wanted_from = null where id = old.instrument_id;
+    end`.execute(db)
+    await sql`update instrument set wanted_from = null where not exists (select 1 from holding where holding.instrument_id = instrument.id)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -621,4 +631,5 @@ export const migrations: Record<string, Migration> = {
   '0037_finance_cross_check': m0037,
   '0038_finance_masked_numbers': m0038,
   '0039_finance_transfer_waiting': m0039,
+  '0040_finance_instrument_no_longer_held': m0040,
 }

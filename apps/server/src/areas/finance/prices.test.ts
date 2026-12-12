@@ -741,3 +741,17 @@ test('AMFI\'s web page for today, whose report is not out yet, is no failure; fo
   await s.later(1)
   expect(await amfiState()).toMatchObject({ failed_days: 1 })
 })
+
+test('a ticker is no longer sent to Tiingo once no Holding of it remains (final review, privacy 10)', async () => {
+  const s = await start()
+  await s.secrets.set('tiingo-api-key', 'almirah', 'made-up-key')
+  await s.holds(await s.account({ owner: s.asha }), '2026-11-03', [{ ticker: 'MADE', exchange: 'NASDAQ', currency: 'USD', units: '1' }])
+  await s.tick()
+  const tiingo = () => s.market.asked.filter((request) => request.url.includes('api.tiingo.com')).length
+  expect(tiingo()).toBe(1)
+  // The last Holding of it goes, as when its Private Account's Member leaves.
+  await s.finance.deleteFrom('holding').execute()
+  await s.later(1)
+  await s.later(1)
+  expect(tiingo()).toBe(1)
+})
