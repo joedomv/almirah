@@ -189,7 +189,7 @@ const holdingsTool = (core: Core): Asking<Tables>['tools'][number] => ({
   },
 })
 
-/** Finance's part of Ask: its tools, and Accounts and Transactions to ask about (ASK-2). */
+/** Finance's part of Ask: its tools, and Accounts, Transactions, Bills and Holdings to ask about (ASK-2). */
 export const asking = (core: Core): Asking<Tables> => ({
   tools: [accountsTool(core), spendingSummary(core), listTransactions, netWorth(core), billsTool, holdingsTool(core), spendingAnomalies(core), explainCardCycle(core)],
   about: {
@@ -213,6 +213,40 @@ export const asking = (core: Core): Asking<Tables> => ({
         link: { table: 'transaction', id: t.id, title: transactionTitle(t), path: accountPath(t.account_id, t.id) },
         used: { account: [t.account_id], transaction: [t.id] },
       }
+    },
+    bill: async (id, run) => {
+      const bill = await run.read
+        .selectFrom('bill')
+        .innerJoin('account', 'account.id', 'bill.account_id')
+        .select(['bill.id', 'bill.name', 'bill.every', 'bill.every_days', 'bill.expected_minor', 'account.id as account_id', 'account.name as account_name', 'account.currency'])
+        .where('bill.id', '=', id)
+        .where('account.proposed_for', 'is', null)
+        .executeTakeFirst()
+      if (!bill) return undefined
+      const every = bill.every === 'days' ? `every ${run.count(bill.every_days ?? 1)} days` : `each ${bill.every}`
+      return {
+        text: `the Bill "${run.label(bill.name)}" on the Account "${run.label(bill.account_name)}", expecting ${run.amount(bill.expected_minor, bill.currency)} ${every}.`,
+        link: { table: 'bill', id: bill.id, title: bill.name, path: '/bills' },
+        used: { account: [bill.account_id], bill: [bill.id] },
+      }
+    },
+    holding: async (id, run) => {
+      const holding = await run.read
+        .selectFrom('holding')
+        .innerJoin('holding_set', 'holding_set.id', 'holding.set_id')
+        .innerJoin('account', 'account.id', 'holding_set.account_id')
+        .innerJoin('instrument', 'instrument.id', 'holding.instrument_id')
+        .select(['holding.id', 'instrument.name', 'instrument.asset_class', 'account.id as account_id', 'account.name as account_name'])
+        .where('holding.id', '=', id)
+        .where('account.proposed_for', 'is', null)
+        .executeTakeFirst()
+      return (
+        holding && {
+          text: `the Holding "${run.label(holding.name)}", ${holding.asset_class}, in the Account "${run.label(holding.account_name)}".`,
+          link: { table: 'holding', id: holding.id, title: holding.name, path: '/investments' },
+          used: { account: [holding.account_id], holding: [holding.id] },
+        }
+      )
     },
   },
 })

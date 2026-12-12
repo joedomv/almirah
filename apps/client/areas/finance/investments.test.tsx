@@ -20,6 +20,15 @@ function server(answer: () => Response) {
   return asked
 }
 
+vi.mock('expo-router', () => ({
+  // The href as a path, so a test can read where a link goes.
+  Link: ({ href, children, accessibilityLabel }: any) => (
+    <a href={typeof href === 'string' ? href : `${href.pathname}?${new URLSearchParams(href.params)}`} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -45,10 +54,10 @@ test('each asset class is a labelled list with its total; each Holding says its 
   expect(asked.sort()).toEqual(['/api/finance/accounts', '/api/finance/holdings'])
   expect(screen.getByText('Shares: INR 1,85,175.00')).toBeTruthy()
   expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31. Cost: INR 1,000.00.',
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,85,175.00, valued from the statement of 2026-10-31. Cost: INR 1,000.00.Ask about this',
   ])
   expect(within(screen.getByRole('list', { name: 'Funds and ETFs' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'Made-up Flexi Cap Fund - Direct Plan - Growth: 523.456 units in Mutual funds, folio 1234567/89. INR 51,699.13, valued from the statement of 2026-10-31. Invested: INR 43,210.00. Cost: INR 1,000.00.',
+    'Made-up Flexi Cap Fund - Direct Plan - Growth: 523.456 units in Mutual funds, folio 1234567/89. INR 51,699.13, valued from the statement of 2026-10-31. Invested: INR 43,210.00. Cost: INR 1,000.00.Ask about this',
   ])
   expect(screen.queryByText('As visible to you')).toBeNull()
 })
@@ -79,10 +88,10 @@ test('a Holding at the day\'s price says its day; one without a current price sa
   await settled()
   expect(screen.getByText('Includes 1 holding without a current price.')).toBeTruthy()
   expect(within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,86,000.00, at the price of 2026-12-09. Cost: INR 1,000.00.',
-    'MADE-UP FOODS LIMITED: 10 units in EXAMPLE BROKING LIMITED demat. No current price: INR 500.00 is its last known value, at the price of 2026-12-04, which is old. Cost: INR 1,000.00.',
-    'MADE-UP UNVALUED LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Not valued: left out of the totals. Cost: INR 1,000.00.',
-    'MADE-UP HUGE LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Too large to value exactly: left out of the totals. Cost: INR 1,000.00.',
+    'MADE-UP INDUSTRIES LIMITED: 150.000 units in EXAMPLE BROKING LIMITED demat. INR 1,86,000.00, at the price of 2026-12-09. Cost: INR 1,000.00.Ask about this',
+    'MADE-UP FOODS LIMITED: 10 units in EXAMPLE BROKING LIMITED demat. No current price: INR 500.00 is its last known value, at the price of 2026-12-04, which is old. Cost: INR 1,000.00.Ask about this',
+    'MADE-UP UNVALUED LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Not valued: left out of the totals. Cost: INR 1,000.00.Ask about this',
+    'MADE-UP HUGE LIMITED: 5 units in EXAMPLE BROKING LIMITED demat. Too large to value exactly: left out of the totals. Cost: INR 1,000.00.Ask about this',
   ])
 })
 
@@ -107,4 +116,11 @@ test('while the Holdings load, it says so in words (#56 review finding 14)', asy
   expect(screen.getByText('Loading Holdings…')).toBeTruthy()
   await settled()
   expect(screen.queryByText('Loading Holdings…')).toBeNull()
+})
+
+test('each Holding offers "Ask about this", opening Ask on that Holding (ASK-2)', async () => {
+  server(() => Response.json({ onDate: null, currency: 'INR', stale: 0, unvalued: 0, groups: [{ assetClass: 'equity', valueMinor: 18_517_500, holdings: [holding] }], asVisibleToYou: false }))
+  render(<Investments />)
+  await settled()
+  expect(screen.getByRole('link', { name: 'Ask about MADE-UP INDUSTRIES LIMITED' }).getAttribute('href')).toBe('/ask?table=holding&id=h1')
 })

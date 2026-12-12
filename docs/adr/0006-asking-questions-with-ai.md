@@ -31,7 +31,7 @@ Members ask questions about the family's money in plain language. The AI must ne
   - There's a cap of 5 tool steps per question, and a monthly cloud spend cap with a warning at 80%. Spend is an estimate: each call's reported usage at a dated price table kept in the repo. A call's worst case is stored before it is sent and stays counted unless the call surely cost nothing; a model the table does not list is used only once a Full Member says to count it at the dearest rate. Full Members see spend in whole dollars to the end of yesterday, so it never tells when anyone asked; the cap counts exactly (amended in #62, after review).
   - Local-only is checked before every attempt to reach a model, with the setting as it stands then and the prompt's own need to stay local; Discovery is local or nothing there, and a Model trial obeys Ask's real setting (amended in #62, after review).
   - Defaults: Sonnet 5.5 for Ask, Haiku 5.5 for Discovery and the Parse fallback.
-- **Where you ask:** one Ask screen on iOS and web, plus an "Ask about this" button on any record.
+- **Where you ask:** one Ask screen on iOS and web, plus an "Ask about this" button on an Account, a Transaction, a Bill and a Holding (amended 2026-12-12: those four are the records it is on in v1).
 
 ## Consequences
 

@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
@@ -230,6 +231,9 @@ function BillItem({ bill, onDone }: { bill: Bill; onDone: () => void }) {
         {bill.name}
       </Text>
       <Body>{`${amount}${bill.fixed ? ', fixed' : ''}, ${scheduleText(bill)}${paused ? '. Paused.' : '.'}`}</Body>
+      <Link href={{ pathname: '/ask', params: { table: 'bill', id: bill.id } }} accessibilityLabel={`Ask about ${bill.name}`}>
+        <Body>Ask about this</Body>
+      </Link>
       <View role="list" aria-label={`Cycles of ${bill.name}`} style={{ gap: 8 }}>
         {[...bill.cycles].reverse().map((cycle) => (
           <CycleItem key={cycle.id} bill={bill} cycle={cycle} onDone={onDone} payments={payments} />

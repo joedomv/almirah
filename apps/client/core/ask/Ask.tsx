@@ -25,7 +25,7 @@ interface Conversation {
 /** Questions to start from (ask.md, Screens). */
 const SUGGESTED = ['How much did we spend this month?', 'What did we spend most on this month?', 'Who spent the most last month?']
 
-const kinds: Record<string, string> = { account: 'Account', transaction: 'Transaction' }
+const kinds: Record<string, string> = { account: 'Account', transaction: 'Transaction', bill: 'Bill', holding: 'Holding' }
 
 /** "notListed" as words: "not listed". */
 const words = (key: string) => key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()

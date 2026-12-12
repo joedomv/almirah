@@ -1,3 +1,4 @@
+import { Link } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Text, View } from 'react-native'
 import { api, refusal } from '../../core/api'
@@ -160,6 +161,9 @@ export function Investments() {
               {group.holdings.map((holding) => (
                 <View role="listitem" key={holding.id} style={{ gap: 4 }}>
                   <Body>{said(holding, loaded.currency)}</Body>
+                  <Link href={{ pathname: '/ask', params: { table: 'holding', id: holding.id } }} accessibilityLabel={`Ask about ${holding.name}`}>
+                    <Body>Ask about this</Body>
+                  </Link>
                   {holding.returns.units === 'unchecked' && <Confirm holding={holding} onSaved={load} />}
                   {lotOf(holding) && costing !== holding.id && (
                     <Button label={`Give the cost of the ${lotOf(holding)!.units} units of ${holding.name} held before${lotOf(holding)!.before ? ` ${lotOf(holding)!.before}` : ''}`} onPress={() => setCosting(holding.id)} />

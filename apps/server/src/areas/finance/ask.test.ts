@@ -623,4 +623,28 @@ describe('net worth and Holdings (HLD-29)', () => {
     expect(body.steps[0]!.result).toMatchObject({ groups: [{ holdings: [{ return: { units: 'from a statement', cost: '₹800.00', gain: '₹200.00', gainIs: 'unrealised', xirr: '25%' } }] }] })
     expect(body).toMatchObject({ verified: true, answer: `Bought for ₹800.00, it has gained ₹200.00, 25% a year. ${note}` })
   })
+
+  test('"Ask about this" gives the model a Holding or a Bill, linked; one the Member cannot see is no record (ASK-2)', async () => {
+    const asker = fakeAsker(() => ({ text: 'That is one of yours.' }))
+    const sent = (text: string) => JSON.stringify(text).slice(1, -1) // as it is in the request's JSON
+    const s = await startWithAlerts({ asker })
+    await stalePrice(s)
+    const holding = await ask(s, 'What is this?', s.signedIn, { about: { table: 'holding', id: 'made-up-holding' } })
+    expect(holding.body.links).toEqual([expect.objectContaining({ table: 'holding', id: 'made-up-holding', path: '/investments' })])
+    expect(asker.requests.at(-1)).toContain(sent('the Holding "MADE-UP INDUSTRIES LIMITED", equity, in the Account "Made-up demat"'))
+    const made = await s.app.request('/api/finance/bills', s.signedIn(json('POST', { accountId: 'made-up-demat', name: 'Made-up broadband', every: 'month', expectedMinor: 99_900, fixed: false, dueOn: '2026-12-20' })))
+    const { id: billId }: { id: string } = await made.json()
+    const bill = await ask(s, 'What is this?', s.signedIn, { about: { table: 'bill', id: billId } })
+    expect(bill.body.links).toEqual([expect.objectContaining({ table: 'bill', id: billId, path: '/bills' })])
+    expect(asker.requests.at(-1)).toContain(sent('the Bill "Made-up broadband" on the Account "Made-up demat", expecting ₹999.00 each month'))
+    // Asha's Private Account, its Bill and a Holding on it: no record to Ravi, and nothing is sent.
+    const hidden = await accountWithSpend(s, s.signedIn, { name: 'Made-up hidden demat', ownerId: s.ashaPerson, isPrivate: true, amountMinor: 1_00 })
+    const db: import('kysely').Kysely<any> = s.db // Finance's tables are not in the core's type
+    await db.updateTable('holding_set').set({ account_id: hidden }).execute()
+    const hiddenBill: { id: string } = await (await s.app.request('/api/finance/bills', s.signedIn(json('POST', { accountId: hidden, name: 'Made-up hidden fee', every: 'month', expectedMinor: 1_00, fixed: false, dueOn: '2026-12-20' })))).json()
+    const before = asker.requests.length
+    expect((await ask(s, 'What is this?', s.asRavi, { about: { table: 'holding', id: 'made-up-holding' } })).status).toBe(404)
+    expect((await ask(s, 'What is this?', s.asRavi, { about: { table: 'bill', id: hiddenBill.id } })).status).toBe(404)
+    expect(asker.requests).toHaveLength(before)
+  })
 })

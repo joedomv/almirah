@@ -48,6 +48,15 @@ function server(bills: object[]) {
   return sent
 }
 
+vi.mock('expo-router', () => ({
+  // The href as a path, so a test can read where a link goes.
+  Link: ({ href, children, accessibilityLabel }: any) => (
+    <a href={typeof href === 'string' ? href : `${href.pathname}?${new URLSearchParams(href.params)}`} aria-label={accessibilityLabel}>
+      {children}
+    </a>
+  ),
+}))
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -156,4 +165,11 @@ test('a Cycle is linked to a payment near its due date, and a paid one is opened
   fireEvent.click(screen.getByRole('button', { name: 'Reopen Made-up fibre due 2026-11-17' }))
   await settled()
   expect(sent.at(-1)).toEqual({ method: 'PATCH', path: '/api/finance/cycles/c0', body: { status: 'open', transactionId: null } })
+})
+
+test('each Bill offers "Ask about this", opening Ask on that Bill (ASK-2)', async () => {
+  server([bill('b1', 'Made-up rent', 'confirmed', [cycle('c1', '2027-01-05', 'upcoming')])])
+  render(<Bills />)
+  await settled()
+  expect(screen.getByRole('link', { name: 'Ask about Made-up rent' }).getAttribute('href')).toBe('/ask?table=bill&id=b1')
 })

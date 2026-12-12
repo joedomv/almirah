@@ -16,7 +16,7 @@ Let a Member ask about the family's money in plain language and get an answer wh
 ### Asking
 
 - **ASK-1** A Member types a question on the Ask screen and receives an answer in text.
-- **ASK-2** "Ask about this" on an Account, Transaction, Bill or Holding opens Ask with that record given to the model as context. (Built as, #60: on an Account and on each Transaction; Bills and Holdings when they exist. The record is read as the Viewer, described in code, and linked; its numbers count as a tool result's for ASK-11.)
+- **ASK-2** "Ask about this" on an Account, Transaction, Bill or Holding opens Ask with that record given to the model as context. (Built as, #60: on an Account and on each Transaction; final review: on each Bill, on the Bills screen, and each Holding, on Investments. The record is read as the Viewer, described in code, and linked; its numbers count as a tool result's for ASK-11.)
 - **ASK-3** The model answers by calling tools, for at most five steps. If it has no answer by then, it says so. It never answers from memory of earlier chats' data. (Built as, #60: a step is one model request, and the five are counted across the job's model and its fallback together; one step may run at most five tool calls; a whole question has 90 seconds. After that the server, not the model, says it could not answer. A question is sent with the last ten turns of its own conversation only, within a size limit, and never a turn whose records the Member no longer sees. A Member has one question in flight at a time (a second is refused) and at most 100 a day.)
 - **ASK-4** In v1 the model cannot change anything. Every tool is read-only.
 
