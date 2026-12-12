@@ -15,7 +15,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, authenticated, isFrom, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
+import { addressOf, authenticated, isFrom, isOneTimePassword, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
 import { discovery } from './discovery.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
@@ -242,14 +242,17 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const html = textOf(message.payload, 'text/html')
     // The Capture keeps the body as it came: the text part, else the HTML one.
     const body = text ?? html
-    // ADR 0013, review finding 8: a Tracked sender's email is read only when Gmail's own header says that sender sent it.
+    // ADR 0013, review finding 8, final review privacy 2: an email is read only when Gmail's own header says its From domain
+    // sent it, whether a Tracked sender's or one the Member labelled Include.
     const from = addressOf(header(metadata.payload, 'From') ?? '')
     const results = (metadata.payload?.headers ?? []).filter((h) => h.name.toLowerCase() === 'authentication-results').map((h) => h.value)
-    const verified = !tracked.some((sender) => isFrom(from, sender)) || authenticated(results, from)
+    const verified = authenticated(results, from)
+    const mail = { from: header(message.payload, 'From') ?? '', text, html }
     // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database;
     // and before any attachment is fetched, so a rule can say its email's attachments are never fetched (review finding 10).
-    const reading = body === undefined || !verified ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })
-    const keepsAttachments = verified && !(reading && reading !== 'ignored' && reading.rule.attachments === 'ignore')
+    // CAP-18, final review privacy 3: a one-time password is kept nowhere, whatever the sender check said.
+    const reading = body === undefined ? undefined : isOneTimePassword(mail) ? 'ignored' : verified ? capturing.read(mail) : undefined
+    const keepsAttachments = verified && reading !== 'ignored' && reading?.rule.attachments !== 'ignore'
     // CAP-30: each attachment becomes a Document of the inbox's Person. Downloaded first; then checked and recorded under
     // the Person's lock, so a password they give meanwhile is not missed (review finding 10).
     const attached: { bytes: Uint8Array; name: string; type: string }[] = []
@@ -279,7 +282,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         for (const file of files) await documents.record(visibility.writerIn<DocumentTables>(viewer, trx), file, { ownerId: job.personId, isPrivate: true, source: 'gmail' }, now())
         // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.
         if (body === undefined || reading === 'ignored') return
-        const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
+        const heading = (names: string[]) => names.map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
         // A match is routed to its Area in this same transaction.
         const captureId = newId()
         // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
@@ -289,7 +292,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           person_id: job.personId,
           private: 1,
           source: 'gmail',
-          raw_text: `${heading}\n\n${body}`,
+          // Final review, privacy 3: an unconfirmed mail keeps only what its Review item shows.
+          raw_text: verified ? `${heading(['From', 'To', 'Subject', 'Date'])}\n\n${body}` : heading(['From', 'Subject', 'Date']),
           fields: reading ? JSON.stringify(reading.fields) : null,
           produced_by: reading ? `rule:${reading.rule.id}` : null,
           // The Include label overrides an "ignore" verdict in the hourly job (ADR 0013).
