@@ -41,7 +41,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test("the month's spending, by Account, for the Household: the server says which month this is (TXN-31, finding 11)", async () => {
+test("the month's spending, by Account, for the Almirah: the server says which month this is (TXN-31, finding 11)", async () => {
   const asked = server()
   render(<Spending />)
   expect(await rows()).toEqual(['Made-up savings: INR 650.00'])

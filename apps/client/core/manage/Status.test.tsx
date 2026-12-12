@@ -109,9 +109,9 @@ test('Status says so when it cannot be loaded', async () => {
 })
 
 test('Status says when the Almirah is a demo (review finding 1)', async () => {
-  render(<Status load={vi.fn().mockResolvedValue({ ...quiet, demo: 'Demo data: made-up family' } satisfies StatusAnswer)} />)
+  render(<Status load={vi.fn().mockResolvedValue({ ...quiet, demo: 'Demo Almirah: made-up family' } satisfies StatusAnswer)} />)
   await settled()
-  expect(screen.getByText('Demo data: made-up family. Its people and money are made up; for real data, start a fresh Almirah.')).toBeTruthy()
+  expect(screen.getByText('Demo Almirah: made-up family. Its people and money are made up; for real data, start a fresh Almirah.')).toBeTruthy()
 })
 
 test("Status shows the Member's own INDmoney connection in words, and nobody else's (OPS-35, HLD-23)", async () => {

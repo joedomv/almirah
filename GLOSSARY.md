@@ -205,8 +205,8 @@ What an Instrument invests in, for exposure: equity, debt, gold, and so on. v1 g
 _Avoid_: Category (that is a Transaction's), segment
 
 **Holding set**:
-One statement's Holdings in one investment Account on one day, with the value it states and the Document it came from. A newer set is the Account's Holdings from its day on; earlier ones are history.
-_Avoid_: Snapshot (that is a balance), import, batch
+An investment Account's Holdings on one day. From a statement, it carries the value the statement states and the Document it came from; from the investment Transactions of an Account no statement covers (US stocks, from INDmoney's emails or a Member), there is one for each day anything moved, with no stated value or Document. A newer set is the Account's Holdings from its day on; earlier ones are history.
+_Avoid_: Snapshot (that is a backup), Balance snapshot (that is a dated balance), import, batch
 
 **Investment Transaction**:
 Units of one Instrument bought, sold, or moved into or out of an investment Account on a day, or a dividend, with the amount where one is stated: from a CAS's own month of transactions, INDmoney's US stock emails, or a Member. Cost basis and XIRR are worked out from them.
@@ -275,7 +275,7 @@ The OAuth client a self-hoster makes once in their own Google Cloud project, so 
 _Avoid_: Google app, API key, credentials
 
 **Cross-check**:
-A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records. Agreement confirms units worked out from emails as of the day it was seen; a later disagreement, with no trade between, makes them read "INDmoney disagrees since" that day, and no XIRR is shown until they agree again.
+A comparison of the Almirah's own figures against an Aggregator's figures. Differences go to Review. The Aggregator never writes a Transaction or a Holding; its one write is an EPF, NPS or PPF value, kept as a Balance snapshot marked "from INDmoney" on the retirement Account it surely names (HLD-26). Agreement confirms units worked out from emails as of the day it was seen; a later disagreement, with no trade between, makes them read "INDmoney disagrees since" that day, and no XIRR is shown until they agree again.
 _Avoid_: Sync, reconciliation, validation
 
 **Capture**:

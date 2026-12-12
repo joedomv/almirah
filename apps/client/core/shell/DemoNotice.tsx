@@ -2,7 +2,7 @@ import { View } from 'react-native'
 import { Body } from '../ui'
 
 // Review finding 1: a demo Almirah says so on every screen, in words, for a screen reader too.
-export const DEMO_LINE = 'Demo data: made-up family'
+export const DEMO_LINE = 'Demo Almirah: made-up family'
 
 export function DemoNotice() {
   return (

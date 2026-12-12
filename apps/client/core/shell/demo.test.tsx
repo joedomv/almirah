@@ -38,11 +38,11 @@ async function shown(signedIn: boolean) {
 test('signed in, every screen says the data is a made-up demo', async () => {
   await shown(true)
   expect(screen.getByText('A signed-in screen')).toBeTruthy()
-  expect(screen.getByRole('note', { name: 'Demo data: made-up family' }).textContent).toBe('Demo data: made-up family')
+  expect(screen.getByRole('note', { name: 'Demo Almirah: made-up family' }).textContent).toBe('Demo Almirah: made-up family')
 })
 
 test('so does the sign-in screen', async () => {
   await shown(false)
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy()
-  expect(screen.getByRole('note', { name: 'Demo data: made-up family' })).toBeTruthy()
+  expect(screen.getByRole('note', { name: 'Demo Almirah: made-up family' })).toBeTruthy()
 })

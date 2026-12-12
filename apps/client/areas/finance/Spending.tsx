@@ -23,8 +23,8 @@ const groupings = [
 ] as const
 type Grouping = (typeof groupings)[number]['value']
 
-// The Household scope: every Person the Viewer can see anything of (APP-8).
-const HOUSEHOLD = 'household'
+// The Almirah scope: every Person the Viewer can see anything of (APP-8).
+const ALMIRAH = 'almirah'
 
 /** A month as `YYYY-MM`, moved by some months: counting months, never reading this device's clock. */
 const moved = (month: string, by: number) => {
@@ -34,14 +34,14 @@ const moved = (month: string, by: number) => {
 
 /**
  * Spending for a month (TXN-31): debits minus refunds, leaving out Transfers, over the Accounts the Viewer sees, for the
- * Household or one Person, by Account or by Spender. It opens on the month the server says it is, in the Almirah's time
+ * Almirah or one Person, by Account or by Spender. It opens on the month the server says it is, in the Almirah's time
  * zone, and shows a total only for what is chosen now. Every state is said in words (APP-23).
  */
 export function Spending() {
   // Undefined: this month, as the server counts it.
   const [month, setMonth] = useState<string>()
   const [by, setBy] = useState<Grouping>('account')
-  const [scope, setScope] = useState(HOUSEHOLD)
+  const [scope, setScope] = useState(ALMIRAH)
   const [people, setPeople] = useState<{ id: string; name: string }[]>([])
   const [loaded, setLoaded] = useState<Loaded>()
   const [problem, setProblem] = useState<string | null>(null)
@@ -61,7 +61,7 @@ export function Spending() {
     // What was shown is for another choice: it goes at once, and only this choice's answer, if it comes, is shown.
     setLoaded(undefined)
     setProblem(null)
-    const query = { ...(month !== undefined && { month }), by, ...(scope !== HOUSEHOLD && { persons: scope }) }
+    const query = { ...(month !== undefined && { month }), by, ...(scope !== ALMIRAH && { persons: scope }) }
     const answer = api()
       .api.finance.spending.$get({ query })
       .then(async (res) => {
@@ -71,7 +71,7 @@ export function Spending() {
     newest(answer, setLoaded, () => setProblem('Spending could not be loaded.'))
   }, [month, by, scope, newest])
 
-  const scopes = [{ value: HOUSEHOLD, label: 'Household' }, ...people.map((person) => ({ value: person.id, label: person.name }))]
+  const scopes = [{ value: ALMIRAH, label: 'Almirah' }, ...people.map((person) => ({ value: person.id, label: person.name }))]
   return (
     <Screen title="Spending">
       <Choice label="Whose spending" options={scopes} value={scope} onChange={setScope} />

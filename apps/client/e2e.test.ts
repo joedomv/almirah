@@ -386,7 +386,7 @@ test('a card bill payment, seen in a savings Account and on the card, is one Tra
     await notices.press('button', `Confirm ${proposed}`)
     await notices.see('Nothing is waiting for you.')
   }
-  /** The Household's spending in November 2026, from the Spending screen: it opens on the server's month, and goes back to November. */
+  /** The Almirah's spending in November 2026, from the Spending screen: it opens on the server's month, and goes back to November. */
   const november = async () => {
     const page = await asha.open('/spending')
     const find = { timeout: 20_000 }

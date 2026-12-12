@@ -117,7 +117,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 - **Finance → Accounts:** grouped by kind, with a lock on Private ones and each one's last alert date.
 - **Account:** balance, Transactions, identifiers, Owner and Private, "Ask about this". (Built as, #49: an other asset's balance is called its value, with its day; an Overdraft loan says what is owed, its limit and the day it was stated, available to withdraw and that it is not in net worth, its rate, and the month's interest and interest saved. Any Account takes a value on a day by hand; an Overdraft loan also its limit.)
 - **Transaction:** its fields, and "How we know": the Captures behind it, with undo merge.
-- **Spending:** by Category for a period, with the Household and Person chips. (Built so far, #44: a month at a time, by Account or Spender.)
+- **Spending:** by Category for a period, with the Almirah and Person chips. (Built so far, #44: a month at a time, by Account or Spender.)
 - **Notifications:** proposed Accounts, suspected duplicates, Captures with no account, balance gaps, unreadable statements.
 
 ## Acceptance

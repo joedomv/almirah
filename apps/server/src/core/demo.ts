@@ -5,7 +5,7 @@ import type { Db } from './db/open.ts'
 // data goes in a fresh Almirah.
 
 /** What every screen and Status say of a demo Almirah. */
-export const DEMO_LINE = 'Demo data: made-up family'
+export const DEMO_LINE = 'Demo Almirah: made-up family'
 /** Why a demo Almirah refuses a real Source. */
 export const DEMO_REFUSED = 'This Almirah is a demo with a made-up family, so no real Source can be connected to it. For real data, start a fresh Almirah.'
 
