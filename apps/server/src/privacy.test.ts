@@ -125,7 +125,7 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   'DELETE /api/sources/gmail': { body: {} },
   // HLD-23: each Member's own INDmoney; Asha has an account waiting for her confirm, as with Gmail.
   'POST /api/sources/indmoney/connect': { body: {}, ignore: ['url'] },
-  'POST /api/sources/indmoney/confirm': { body: {} },
+  'POST /api/sources/indmoney/confirm': { body: async (_here: Here, get: (path: string) => Promise<any>) => ({ attempt: (await get('/api/sources/indmoney')).pending }) },
   'DELETE /api/sources/indmoney/pending': { body: {} },
   'DELETE /api/sources/indmoney': { body: {} },
   // HLD-28: Asha's own finding, a fund INDmoney lists that she holds nowhere in the Almirah.
@@ -367,7 +367,7 @@ async function world(privateIds?: Record<string, string>) {
   // And an INDmoney sign-in of hers waiting for her confirm (HLD-23).
   const started: { url: string } = await (await s.app.request('/api/sources/indmoney/connect', s.signedIn({ method: 'POST' }))).json()
   const signedIn = indmoney.consent('asha', started.url)
-  await s.app.request(`/api/sources/indmoney/callback?${new URLSearchParams(signedIn)}`)
+  await s.app.request(`/api/sources/indmoney/callback?${new URLSearchParams(signedIn)}`, s.signedIn())
   const db: Kysely<any> = s.db // the suite walks every table by name
   const declared = s.visibility.declared()
   const personOf = async (email: string): Promise<string> => (await db.selectFrom('member').select('personId').where('email', '=', email).executeTakeFirstOrThrow()).personId

@@ -74,7 +74,7 @@ async function choicesFor(read: Reader, personId: string, today: string, home: s
 /** HLD-24: the daily comparison for one Member, as that Member, with what their INDmoney states today. */
 export const crossChecked =
   (core: Pick<Core, 'today' | 'homeCurrency'>) =>
-  async (scoped: Scoped<Tables>, fetched: AggregatorHolding[]): Promise<void> => {
+  async (scoped: Scoped<Tables>, fetched: AggregatorHolding[], still: (write: Writer<Tables>) => Promise<boolean> = async () => true): Promise<void> => {
     const personId = scoped.viewer.personId
     const today = core.today()
     const home = await core.homeCurrency()
@@ -106,6 +106,8 @@ export const crossChecked =
     }
 
     await scoped.transaction(async (write) => {
+      // #59 review finding 2: written only while the connection the check began with is still that one, connected.
+      if (!(await still(write))) return
       /** The Review item waiting on a row, if the Member has not dismissed or answered it. */
       const openItem = (captureId: string | null) => (captureId ? write.selectFrom('review_item').select(['id', 'capture_id']).where('capture_id', '=', captureId).executeTakeFirst() : undefined)
       const record = async (holding: AggregatorHolding, found: { status: Tables['cross_check']['status']; targetId: string | null; theirUnits: string | null; theirValueMinor: number; ourUnits: string | null; ourValueMinor: number | null }, raise?: string) => {

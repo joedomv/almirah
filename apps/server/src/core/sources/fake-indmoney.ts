@@ -53,6 +53,12 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
   const requests: SeenRequest[] = []
   /** Answers a request before the fake does, when it returns one: INDmoney misbehaving. */
   let intercept: (seen: SeenRequest) => Response | undefined = () => undefined
+  /** Fields of the authorization server's metadata a test changed. */
+  let changed: Record<string, string> = {}
+  /** Whether a refresh issues a new refresh token (OAuth 2.1 lets a server keep the old one). */
+  let rotate = true
+  /** Requests held back until a test lets them go, by path: each is held once. */
+  const paused = new Map<string, { reached: () => void; released: Promise<void> }>()
 
   const accountOf = (name: string) => {
     const found = accounts.get(name) ?? { holdings: new Map() }
@@ -61,12 +67,12 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
   }
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
   const token = () => randomBytes(12).toString('hex')
-  const issue = (account: string, scope: string) => {
+  const issue = (account: string, scope: string, keep?: string) => {
     const a = token()
-    const r = token()
+    const r = keep ?? token()
     access.set(a, account)
     refresh.set(r, account)
-    return json({ access_token: a, token_type: 'Bearer', expires_in: 3600, refresh_token: r, scope })
+    return json({ access_token: a, token_type: 'Bearer', expires_in: 3600, ...(keep === undefined && { refresh_token: r }), scope })
   }
 
   const mcp = (seen: SeenRequest) => {
@@ -102,11 +108,22 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
     const seen: SeenRequest = { method, path: url.pathname, params: { ...Object.fromEntries(url.searchParams), ...form }, ...(headers.get('content-type')?.includes('json') && body && { json: JSON.parse(body) }), ...(headers.get('authorization') && { authorization: headers.get('authorization')! }) }
     requests.push(seen)
     if (url.origin !== ORIGIN) throw new TypeError('fetch failed')
+    const pause = paused.get(url.pathname)
+    if (pause) {
+      paused.delete(url.pathname)
+      pause.reached()
+      // Held until released, or until the Almirah gives up on it, as a real request would be.
+      await new Promise<void>((resolve, reject) => {
+        pause.released.then(resolve, reject)
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+      })
+    }
+    if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError')
     const intercepted = intercept(seen)
     if (intercepted) return intercepted
     if (method === 'GET' && url.pathname === '/.well-known/oauth-protected-resource/mcp') return json({ resource: INDMONEY_MCP, authorization_servers: [ORIGIN] })
     if (method === 'GET' && url.pathname === '/.well-known/oauth-authorization-server')
-      return json({ issuer: ORIGIN, authorization_endpoint: `${ORIGIN}/authorize`, token_endpoint: `${ORIGIN}/token`, registration_endpoint: `${ORIGIN}/register`, scopes_supported: ['portfolio:read', 'market:read', 'insights:write'], code_challenge_methods_supported: ['S256'], response_types_supported: ['code'] })
+      return json({ issuer: ORIGIN, authorization_endpoint: `${ORIGIN}/authorize`, token_endpoint: `${ORIGIN}/token`, registration_endpoint: `${ORIGIN}/register`, scopes_supported: ['portfolio:read', 'market:read', 'insights:write'], code_challenge_methods_supported: ['S256'], response_types_supported: ['code'], ...changed })
     if (method === 'POST' && url.pathname === '/register') {
       const asked = seen.json ?? {}
       const id = `made-up-client-${clients.size + 1}`
@@ -128,6 +145,7 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
       if (p.grant_type === 'refresh_token') {
         const account = refresh.get(p.refresh_token ?? '')
         if (!account) return json({ error: 'invalid_grant' }, 400)
+        if (!rotate) return issue(account, 'portfolio:read market:read', p.refresh_token)
         refresh.delete(p.refresh_token!)
         return issue(account, 'portfolio:read market:read')
       }
@@ -166,6 +184,21 @@ export function createFakeIndmoney({ sse = false }: { sse?: boolean } = {}) {
       access.clear()
     },
     registrations: () => clients.size,
+    /** Changes the authorization server's metadata from now on, such as its token endpoint. */
+    metadata(fields: Record<string, string>) {
+      changed = { ...changed, ...fields }
+    },
+    set rotate(on: boolean) {
+      rotate = on
+    },
+    /** Holds the next request to `path`: `reached` resolves once it arrives; it is answered after `release()`. */
+    pause(path: string) {
+      let reached!: () => void
+      let release!: () => void
+      const arrived = new Promise<void>((resolve) => (reached = resolve))
+      paused.set(path, { reached: () => reached(), released: new Promise<void>((resolve) => (release = resolve)) })
+      return { reached: arrived, release: () => release() }
+    },
     set intercept(fn: (seen: SeenRequest) => Response | undefined) {
       intercept = fn
     },

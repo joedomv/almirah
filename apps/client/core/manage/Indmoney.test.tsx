@@ -24,25 +24,25 @@ afterEach(() => {
 const SHARES = 'Once a day the Almirah reads your INDmoney holdings (made-up words).'
 const consent = 'https://mcp.indmoney.com/authorize?state=made-up'
 
-function server(start: { connection: { status: string; checkedAt: number | null } | null; pending: boolean }) {
+function server(start: { connection: { status: string; checkedAt: number | null } | null; pending: string | null }) {
   let state = start
   const calls: string[] = []
   fakeFetch(async (input, init) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
     const path = new URL(request.url).pathname
-    calls.push(`${request.method} ${path}`)
+    calls.push(`${request.method} ${path}${request.method === 'POST' && path.endsWith('/confirm') ? ` ${await request.text()}` : ''}`)
     if (request.method === 'GET' && path === '/api/sources/indmoney') return Response.json({ ...state, shares: SHARES, redirectUri: 'https://almirah.example.test/api/sources/indmoney/callback' })
     if (path === '/api/sources/indmoney/connect') return Response.json({ url: consent })
     if (path === '/api/sources/indmoney/confirm') {
-      state = { connection: { status: 'connected', checkedAt: null }, pending: false }
+      state = { connection: { status: 'connected', checkedAt: null }, pending: null }
       return Response.json({ connected: true })
     }
     if (path === '/api/sources/indmoney/pending') {
-      state = { ...state, pending: false }
+      state = { ...state, pending: null }
       return new Response(null, { status: 204 })
     }
     if (request.method === 'DELETE' && path === '/api/sources/indmoney') {
-      state = { connection: { status: 'disconnected', checkedAt: null }, pending: false }
+      state = { connection: { status: 'disconnected', checkedAt: null }, pending: null }
       return new Response(null, { status: 204 })
     }
     return Response.json({ error: 'made-up server: no such route' }, { status: 404 })
@@ -51,7 +51,7 @@ function server(start: { connection: { status: string; checkedAt: number | null 
 }
 
 test('not connected: says it is optional, and connecting opens INDmoney\'s sign-in', async () => {
-  server({ connection: null, pending: false })
+  server({ connection: null, pending: null })
   const open = vi.fn()
   render(<Indmoney open={open} />)
   await settled()
@@ -62,14 +62,14 @@ test('not connected: says it is optional, and connecting opens INDmoney\'s sign-
 })
 
 test('back from INDmoney: the confirm step says what will be shared, and only confirming connects it', async () => {
-  const calls = server({ connection: null, pending: true })
+  const calls = server({ connection: null, pending: 'made-up-attempt' })
   render(<Indmoney open={vi.fn()} />)
   await settled()
   const waiting = screen.getByRole('group', { name: 'INDmoney sign-in waiting to be connected' })
   expect(waiting.textContent).toContain(SHARES)
   fireEvent.click(screen.getByRole('button', { name: 'Connect this INDmoney account' }))
   await settled()
-  expect(calls).toContain('POST /api/sources/indmoney/confirm')
+  expect(calls).toContain('POST /api/sources/indmoney/confirm {"attempt":"made-up-attempt"}')
   expect(screen.getByText('INDmoney: connected. Not checked yet.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Disconnect my INDmoney' }))
   await settled()
@@ -78,7 +78,7 @@ test('back from INDmoney: the confirm step says what will be shared, and only co
 })
 
 test('refused by INDmoney: says so in words and offers to reconnect (HLD-27)', async () => {
-  server({ connection: { status: 'rejected', checkedAt: null }, pending: false })
+  server({ connection: { status: 'rejected', checkedAt: null }, pending: null })
   render(<Indmoney open={vi.fn()} />)
   await settled()
   expect(screen.getByText('INDmoney no longer accepts this connection, so your holdings are not being checked. Reconnect INDmoney.')).toBeTruthy()
@@ -86,7 +86,7 @@ test('refused by INDmoney: says so in words and offers to reconnect (HLD-27)', a
 })
 
 test('a sign-in that failed says so', async () => {
-  server({ connection: null, pending: false })
+  server({ connection: null, pending: null })
   render(<Indmoney open={vi.fn()} outcome="failed" />)
   await settled()
   expect(screen.getByRole('alert').textContent).toBe('INDmoney could not be connected. Try again.')

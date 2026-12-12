@@ -16,6 +16,8 @@ export interface OutboundInit {
   method?: 'GET' | 'POST'
   headers?: Record<string, string>
   body?: string
+  /** Ends the request early when it aborts, as well as at the deadline. */
+  signal?: AbortSignal
 }
 /** One request for a public file: https only, a same-host redirect at most a few times, the reply read whole within its limits. */
 export type Outbound = (url: string, init?: OutboundInit) => Promise<Reply>
@@ -29,7 +31,7 @@ type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
 export function outbound(fetch: Fetch, { maxBytes = OUTBOUND_BYTES, timeoutMs = OUTBOUND_MS } = {}): Outbound {
   return async (address, init = {}) => {
-    const signal = AbortSignal.timeout(timeoutMs)
+    const signal = init.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), init.signal]) : AbortSignal.timeout(timeoutMs)
     let url = new URL(address)
     if (url.protocol !== 'https:') throw new OutboundRefused('Public data is asked for over https only.')
     for (let hop = 0; ; hop++) {

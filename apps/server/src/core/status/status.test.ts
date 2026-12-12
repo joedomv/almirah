@@ -262,7 +262,7 @@ test("a Member's INDmoney check failing, and their INDmoney connection, show to 
   const asha = await personOf(s)
   await s.db.insertInto('guardian').values({ id: newId(), person_id: asha, guardian_id: await personOf(s, ravi()) }).execute()
   await s.db.insertInto('job').values([failedJob('indmoney-check', { personId: asha }), failedJob('indmoney-check', { personId: kavi })]).execute()
-  await s.db.insertInto('indmoney_connection').values({ id: newId(), person_id: asha, status: 'connected', connected_at: 0, checked_at: null, rejected_at: null }).execute()
+  await s.db.insertInto('indmoney_connection').values({ id: newId(), person_id: asha, status: 'connected', connected_at: 0, checked_at: null, rejected_at: null, issuer: 'https://mcp.indmoney.com', token_endpoint: 'https://mcp.indmoney.com/token', client_id: 'made-up-client' }).execute()
   const mine = await statusOf(s)
   expect(mine.failedJobs).toEqual([{ job: 'Checking your holdings against INDmoney', reason: 'It failed on each of its 5 tries.', tries: 5 }])
   expect(mine.indmoney).toMatchObject({ status: 'connected' })

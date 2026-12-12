@@ -82,7 +82,7 @@ export interface Database {
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   /** A Member's own INDmoney connection (HLD-23, HLD-27); its tokens are secrets. */
-  indmoney_connection: { id: string; person_id: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; checked_at: number | null; rejected_at: number | null }
+  indmoney_connection: { id: string; person_id: string; status: 'connected' | 'rejected' | 'disconnected'; connected_at: number; checked_at: number | null; rejected_at: number | null; issuer: string; token_endpoint: string; client_id: string }
   document: { id: string; hash: string; type: string; name: string; owner_id: string | null; private: Generated<number>; source: 'upload' | 'gmail'; state: Generated<'open' | 'locked' | 'unreadable'>; added_at: number }
   /** Where backups go (OPS-14): an rclone remote, whose configuration is the secret `backup-target:<id>`. */
   backup_target: { id: string; name: string; folder: string; added_at: number; last_snapshot_at: number | null; last_copy_at: number | null; copy_failing_since: number | null; snapshot_failing_since: number | null; check_failing_since: number | null; prune_failing_since: number | null; checked_at: number | null; missing: number | null }

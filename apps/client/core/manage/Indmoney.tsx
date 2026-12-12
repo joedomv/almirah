@@ -5,7 +5,8 @@ import { Body, Button, Problem, size, useNewest, useSubmit } from '../ui'
 
 interface State {
   connection: { status: string; checkedAt: number | null } | null
-  pending: boolean
+  /** The sign-in waiting for this Member's confirm, by its attempt (#59 review finding 1). */
+  pending: string | null
   shares: string
 }
 
@@ -57,11 +58,12 @@ export function Indmoney({ open = Linking.openURL, outcome }: { open?: (url: str
       await open((await res.json()).url)
       return null
     })
-  const confirm = () => change(async () => ((await api().api.sources.indmoney.confirm.$post()).ok ? null : 'INDmoney could not be connected. Connect it again.'))
+  const confirm = (attempt: string) => change(async () => ((await api().api.sources.indmoney.confirm.$post({ json: { attempt } })).ok ? null : 'INDmoney could not be connected. Connect it again.'))
   const discard = () => change(async () => ((await api().api.sources.indmoney.pending.$delete()).ok ? null : 'The sign-in could not be discarded. Try again.'))
   const disconnect = () => change(async () => ((await api().api.sources.indmoney.$delete()).ok ? null : 'INDmoney could not be disconnected. Try again.'))
 
   const status = state?.connection?.status
+  const attempt = state?.pending
   return (
     <View style={{ gap: 8 }}>
       <Text accessibilityRole="header" aria-level={2} style={{ fontSize: size(1.25), fontWeight: 'bold' }}>
@@ -73,10 +75,10 @@ export function Indmoney({ open = Linking.openURL, outcome }: { open?: (url: str
         </Text>
       )}
       {state && <Body>{stateOf(state.connection)}</Body>}
-      {state?.pending && (
+      {state && attempt && (
         <View role="group" aria-label="INDmoney sign-in waiting to be connected" style={{ gap: 8 }}>
           <Body>{state.shares}</Body>
-          <Button label="Connect this INDmoney account" onPress={confirm} disabled={busy} />
+          <Button label="Connect this INDmoney account" onPress={() => confirm(attempt)} disabled={busy} />
           <Button label="Discard this sign-in" onPress={discard} disabled={busy} />
         </View>
       )}

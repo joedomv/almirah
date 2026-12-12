@@ -41,7 +41,7 @@ export const qrOf = (text: string): Promise<string> => QRCode.toString(text, { t
 export const SETUP_PASSWORD = 'made-up setup words'
 
 /** For tests: a server nobody has set up yet, with SETUP_PASSWORD. `publicUrl` is PUBLIC_URL, `trustedProxy` TRUSTED_PROXY. */
-export async function startFresh({ now, clientDir, publicUrl, trustedProxy, googleFetch, providers, market, indmoneyFetch }: { now?: () => number; clientDir?: string; publicUrl?: string; trustedProxy?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider>; market?: Outbound; indmoneyFetch?: typeof fetch } = {}) {
+export async function startFresh({ now, clientDir, publicUrl, trustedProxy, googleFetch, providers, market, indmoneyFetch, indmoneyCheckMs }: { now?: () => number; clientDir?: string; publicUrl?: string; trustedProxy?: string; googleFetch?: typeof fetch; providers?: Record<string, Provider>; market?: Outbound; indmoneyFetch?: typeof fetch; indmoneyCheckMs?: number } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
   const db = await openDatabase({ dataDir, version: pkg.version, migrations })
   const masterKey = randomBytes(32)
@@ -60,7 +60,7 @@ export async function startFresh({ now, clientDir, publicUrl, trustedProxy, goog
   // The keys stay in memory in tests; this folder only stands where KEYS_DIR would be.
   const keysDir = mkdtempSync(join(tmpdir(), 'almirah-keys-'))
   const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: rcloneForTests ?? join(dataDir, 'no-rclone'), timeoutMs: 20_000, now: time, log })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, evaluate: evalModel, backups, clientDir, publicUrl, trustedProxy, googleFetch, indmoneyFetch: indmoneyFetch ?? (async () => Promise.reject(new TypeError('No network in tests.'))), outbound: market ?? null, setupPassword: SETUP_PASSWORD, now: time, log })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, evaluate: evalModel, backups, clientDir, publicUrl, trustedProxy, googleFetch, indmoneyFetch: indmoneyFetch ?? (async () => Promise.reject(new TypeError('No network in tests.'))), indmoneyCheckMs, outbound: market ?? null, setupPassword: SETUP_PASSWORD, now: time, log })
   return { app, db, secrets, visibility, jobs, models, backups, dataDir, keysDir, masterKey, clock, logs }
 }
 
@@ -69,8 +69,8 @@ export async function startFresh({ now, clientDir, publicUrl, trustedProxy, goog
  * With `clientDir` it also serves the built web app, and `listen()` puts it on a real port for the end-to-end test. `publicUrl` is PUBLIC_URL.
  * `googleFetch` stands in for Google: pass a `createFakeGoogle()`'s `fetch`; `market` for the market data feeds: a `createFakeMarket()`'s `get`.
  */
-export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch, providers?: Record<string, Provider>, market?: Outbound, indmoneyFetch?: typeof fetch) {
-  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch, providers, market, indmoneyFetch })
+export async function startSignedIn(now?: () => number, clientDir?: string, publicUrl?: string, googleFetch?: typeof fetch, providers?: Record<string, Provider>, market?: Outbound, indmoneyFetch?: typeof fetch, { indmoneyCheckMs }: { indmoneyCheckMs?: number } = {}) {
+  const fresh = await startFresh({ now, clientDir, publicUrl, googleFetch, providers, market, indmoneyFetch, indmoneyCheckMs })
   const { app } = fresh
   const unlocked = await (await app.request('/setup', { method: 'POST', body: new URLSearchParams({ setupPassword: SETUP_PASSWORD }) })).text()
   const token = /name="token" value="([0-9a-f]{32})"/.exec(unlocked)![1]!
@@ -116,8 +116,10 @@ export async function connectIndmoney(app: { request: (path: string, init?: Requ
   if (started.status !== 200) throw new Error(`connect answered ${started.status}`)
   const { url }: { url: string } = await started.json()
   const { code, state } = indmoney.consent(account, url)
-  await app.request(`/api/sources/indmoney/callback?${new URLSearchParams({ code, state })}`)
-  const confirmed = await app.request('/api/sources/indmoney/confirm', as({ method: 'POST' }))
+  // Back in the same browser, signed in as the Member who started (review finding 1).
+  await app.request(`/api/sources/indmoney/callback?${new URLSearchParams({ code, state })}`, as())
+  const { pending }: { pending: string | null } = await (await app.request('/api/sources/indmoney', as())).json()
+  const confirmed = await app.request('/api/sources/indmoney/confirm', as(jsonInit('POST', { attempt: pending })))
   if (confirmed.status !== 200) throw new Error(`confirm answered ${confirmed.status}`)
 }
 
