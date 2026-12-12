@@ -18,9 +18,11 @@ import { viewerOf } from './core/people/viewer.ts'
 import { ALMIRAH } from './core/secrets/secrets.ts'
 import { addressOf, type Message } from './core/sources/capturing.ts'
 import { createFakeGoogle } from './core/sources/fake-google.ts'
+import { APICallError } from 'ai'
 import type { FakeIndmoney } from './core/sources/fake-indmoney.ts'
 import { MockLanguageModelV4 } from 'ai/test'
 import { createModels, type Provider } from './core/ai/models.ts'
+import { evalModel } from './eval/model-eval.ts'
 import type { Outbound } from './core/outbound.ts'
 import { loadSynthetic, seed as syntheticSeed } from './eval/synthetic.ts'
 
@@ -53,12 +55,12 @@ export async function startFresh({ now, clientDir, publicUrl, trustedProxy, goog
   const log = (line: string) => void logs.push(line)
   const jobs = createJobs({ db, now: time, log })
   // No real model is ever reached from a test: a cloud or Ollama request fails as if the network were down.
-  const models = createModels({ db, secrets, providers, fetch: async () => Promise.reject(new Error('No network in tests.')) })
+  const models = createModels({ db, secrets, providers, fetch: async () => Promise.reject(new Error('No network in tests.')), now: time })
   // rclone is the pinned test copy when a test has fetched it (`testRclone()`), else one that is not there: every backup fails.
   // The keys stay in memory in tests; this folder only stands where KEYS_DIR would be.
   const keysDir = mkdtempSync(join(tmpdir(), 'almirah-keys-'))
   const backups = createBackups({ db, secrets, dataDir, keysDir, masterKey, rclone: rcloneForTests ?? join(dataDir, 'no-rclone'), timeoutMs: 20_000, now: time, log })
-  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, backups, clientDir, publicUrl, trustedProxy, googleFetch, indmoneyFetch: indmoneyFetch ?? (async () => Promise.reject(new TypeError('No network in tests.'))), outbound: market ?? null, setupPassword: SETUP_PASSWORD, now: time, log })
+  const app = await createApp({ db, secrets, documentsDir: join(dataDir, 'documents'), visibility, jobs, models, evaluate: evalModel, backups, clientDir, publicUrl, trustedProxy, googleFetch, indmoneyFetch: indmoneyFetch ?? (async () => Promise.reject(new TypeError('No network in tests.'))), outbound: market ?? null, setupPassword: SETUP_PASSWORD, now: time, log })
   return { app, db, secrets, visibility, jobs, models, backups, dataDir, keysDir, masterKey, clock, logs }
 }
 
@@ -97,6 +99,9 @@ export async function startSignedIn(now?: () => number, clientDir?: string, publ
   return { ...fresh, signedIn, join: join_, listen }
 }
 
+/** Every AI job the server defines (ASK-20): a client test checks each has its row on Manage → AI models. */
+export { JOBS } from './core/ai/models.ts'
+
 /** A one-page PDF with made-up text, locked when asked (CAP-31). */
 export { madeUpHdfcStatement } from './areas/finance/statements/hdfc-savings.ts'
 export { iciciOverdraft } from './areas/finance/statements/icici-overdraft.ts'
@@ -131,6 +136,11 @@ export { cdslCasPages } from './areas/finance/statements/cdsl-cas.fixture.ts'
 /** A JSON request's init, for `app.request`. */
 export const jsonInit = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 
+/** A made-up model's own rates, as dear as the price table's `unlisted` (ASK-24). */
+const MADE_UP_PRICE = { input: 10, output: 50 }
+/** A made-up model that cannot answer: its provider says so with an error status, so the call costs nothing (review finding 4). */
+const down = (message: string) => new APICallError({ message, url: 'https://made-up-model.example.test', requestBodyValues: {}, statusCode: 503 })
+
 /**
  * A fake model, behind the AI SDK's own model interface, as the `fake:model` of a provider of that name. Asked for a verdict
  * (its prompt names a Subject) it answers `verdict`; asked to extract, `extraction` as JSON, or the text given. `prompts`
@@ -154,7 +164,7 @@ export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; 
     finish: 'stop',
     /** What it answers when asked to extract; a test may change it between runs. */
     extraction,
-    provider: { local, make: async () => ({ languageModel: () => model }) } satisfies Provider,
+    provider: { local, price: MADE_UP_PRICE, make: async () => ({ languageModel: () => model }) } satisfies Provider,
   }
   const model: MockLanguageModelV4 = new MockLanguageModelV4({
     doGenerate: async ({ prompt, maxOutputTokens, abortSignal }) => {
@@ -162,7 +172,7 @@ export function fakeModel({ verdict = 'read', extraction }: { verdict?: string; 
       fake.prompts.push(sent)
       fake.calls.push({ maxOutputTokens, abortSignal })
       await fake.during?.()
-      if (fake.down) throw new Error('The made-up model is down.')
+      if (fake.down) throw down('The made-up model is down.')
       const text: string = sent.includes('Subject: ') ? verdict : typeof fake.extraction === 'string' ? fake.extraction : JSON.stringify(fake.extraction)
       return { content: [{ type: 'text', text }], finishReason: { unified: fake.finish, raw: undefined }, usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }, warnings: [] }
     },
@@ -179,12 +189,14 @@ export type AskTurn = { text: string } | { calls: { name: string; input: unknown
  * the server (ASK-16). A cloud provider unless `local`.
  */
 export function fakeAsker(script: (sent: { messages: string; step: number; tools: string[] }) => AskTurn | Promise<AskTurn>, local = false) {
-  const fake: { requests: string[]; provider: Provider; script: typeof script; down: boolean } = {
+  const fake: { requests: string[]; provider: Provider; script: typeof script; down: boolean; usage: { input: number; output: number } } = {
     requests: [],
+    // Tokens each reply says it used.
+    usage: { input: 1, output: 1 },
     script,
     // Fails every request as a model that cannot be reached does; the request is still recorded, as it left the server.
     down: false,
-    provider: { local, make: async () => ({ languageModel: () => model }) },
+    provider: { local, price: MADE_UP_PRICE, make: async () => ({ languageModel: () => model }) },
   }
   const model: MockLanguageModelV4 = new MockLanguageModelV4({
     doGenerate: async ({ prompt, tools = [] }) => {
@@ -192,9 +204,9 @@ export function fakeAsker(script: (sent: { messages: string; step: number; tools
       fake.requests.push(JSON.stringify({ prompt, tools }))
       // The step of this question: each earlier step left the model's turn and the tool results after the question.
       const step = (prompt.length - 1 - prompt.findLastIndex((message) => message.role === 'user')) / 2 + 1
-      if (fake.down) throw new Error('The made-up Ask model is down.')
+      if (fake.down) throw down('The made-up Ask model is down.')
       const turn = await fake.script({ messages, step, tools: tools.map((tool) => tool.name) })
-      const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
+      const usage = { inputTokens: { total: fake.usage.input, noCache: fake.usage.input, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: fake.usage.output, text: fake.usage.output, reasoning: 0 } }
       if ('text' in turn) return { content: [{ type: 'text', text: turn.text }], finishReason: { unified: 'stop', raw: undefined }, usage, warnings: [] }
       const content = turn.calls.map((call, i) => ({ type: 'tool-call' as const, toolCallId: `made-up-call-${step}-${i}`, toolName: call.name, input: JSON.stringify(call.input) }))
       return { content, finishReason: { unified: 'tool-calls', raw: undefined }, usage, warnings: [] }

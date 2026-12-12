@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
-import { fakeModel, jsonInit as json, startWithAlerts } from '../../test-support.ts'
+import { fakeAsker, fakeModel, jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 import { hdfcCardDebit } from './parsers/hdfc-card-debit.ts'
 import { capturing } from './proposed.ts'
@@ -524,4 +524,21 @@ test("a name that may be a person's (unknown) reaches no model, a local one incl
   const after = await to(s, account, 'CLOUDHOST SERVICES C')
   expect(after.payee).toMatchObject({ name: 'Cloudhost Services C', kind: 'person' })
   expect(after.category).toMatchObject({ name: 'Uncategorised › People', suggested: false })
+})
+
+test('a name admitted because Categorise was local-only stays local: a switch to a cloud model during the run sends it nowhere (review finding 2)', async () => {
+  const model = fakeModel({ extraction: { payee: 'Made-up', category: null } })
+  const cloud = fakeAsker(() => ({ text: '{}' }))
+  const s = await startWithAlerts({ model, asker: cloud })
+  await settingOf(s, true)
+  await savings(s)
+  await s.arrives(paid({ to: 'SAMPLE STORES', reference: '100000000803' }))
+  await s.arrives(paid({ to: 'SAMPLE MART OTP IS 482913', reference: '100000000804' }))
+  // During the first name's request, a Full Member chooses a cloud model for Categorise.
+  model.during = async () => {
+    if (model.prompts.at(-1)?.includes('Raw name')) await s.models.set('categorise', { model: 'asker:model', localOnly: false, fallback: null })
+  }
+  await s.hourly()
+  expect(categorising(model)).toHaveLength(1)
+  expect(cloud.requests.join()).not.toContain('SAMPLE MART')
 })

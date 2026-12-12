@@ -31,6 +31,7 @@ import { dirname } from 'node:path'
 import { createModels, type Models } from './core/ai/models.ts'
 import { hourlyJob } from './core/sources/hourly.ts'
 import { createModelJobs } from './core/ai/model-job.ts'
+import { settingsRoutes, type Evaluate } from './core/ai/settings.ts'
 import { askRoutes, askTables, createAskRegistry } from './core/ask/ask.ts'
 import { proxyHeaders, trustedProxies } from './core/proxy.ts'
 import { releaseOff, statusRoutes, type Release } from './core/status/status.ts'
@@ -68,13 +69,15 @@ export interface AppOptions {
   backups?: Backups
   /** The model each AI job uses (ASK-20). Left out, the default providers, with Ollama on this machine. */
   models?: Models
+  /** Runs a Model trial's eval (ASK-23): `evalModel` from `eval/model-eval.ts`. Left out, a trial fails saying the server cannot run it. */
+  evaluate?: Evaluate
   /** Whether a newer release exists (OPS-30). Left out, checks are off and GitHub is never contacted. */
   release?: (version: string) => Promise<Release>
   /** The server's requests for public market data (HLD-11), or null: `MARKET_DATA=off`. Left out, none are made. */
   outbound?: Outbound | null
 }
 
-export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, trustedProxy, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, indmoneyFetch = fetch, models = createModels({ db, secrets }), release = releaseOff, outbound = null, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
+export async function createApp({ db, secrets, documentsDir, visibility = createVisibility(db), clientDir, publicUrl: given, trustedProxy, setupPassword, log = console.log, now = Date.now, timeZone, jobs = createJobs({ db, now, log }), googleFetch = fetch, indmoneyFetch = fetch, models = createModels({ db, secrets }), evaluate, release = releaseOff, outbound = null, backups = createBackups({ db, secrets, dataDir: dirname(documentsDir), keysDir: dirname(documentsDir), timeZone, now, log }) }: AppOptions) {
   const publicUrl = given === undefined ? undefined : originOf(given)
   const trusted = trustedProxies(trustedProxy)
   const auth = await createAuth(db, secrets, now, publicUrl)
@@ -146,6 +149,7 @@ export async function createApp({ db, secrets, documentsDir, visibility = create
     .route('/api/backups', backupsRoutes({ core, db, visibility, secrets, backups, timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     .route('/api/documents', documentsRoutes({ core, db, visibility, documents, secrets, backupsChosen, demo }))
     .route('/api/ask', askRoutes({ core, models, registry: asking }))
+    .route('/api/settings', settingsRoutes({ db, core, models, secrets, jobs, now, evaluate }))
     .route('/api/onboarding', onboardingRoutes({ core, passwordSet: () => backupPasswordSet(secrets), loadingHistory: historyLoading(jobs), areaSteps: steps }))
     .route('/api/status', statusRoutes({ core, jobs, backups, version, demo, dataDir: dirname(documentsDir), release, latestPrices: async (scoped) => (prices.read ? prices.read(scoped) : null), timeZone: timeZone ?? ALMIRAH_TIME_ZONE }))
     // The Areas (ADR 0009). This file and `main.ts` are the composition root: nothing else names an Area.

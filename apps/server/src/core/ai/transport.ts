@@ -12,6 +12,8 @@ export const systemLookup: Lookup = async (host) => (await dnsLookup(host, { all
 
 /** A model request went, or would have gone, somewhere it may not. */
 export class Refused extends SafeError {}
+/** A refusal that surely cost nothing: the request never went, or the answer was no model's reply (review finding 4). */
+export class Unbilled extends Refused {}
 
 /** The most of a reply read from a provider: a model's answer here is a few hundred bytes (review finding 9). */
 export const MAX_REPLY_BYTES = 256 * 1024
@@ -52,9 +54,9 @@ async function capped(res: Response): Promise<Response> {
 export const pinned =
   (origin: string, fetch: Fetch): Fetch =>
   async (input, init) => {
-    if (urlOf(input).origin !== origin) throw new Refused(`A request for ${origin} was addressed elsewhere.`)
+    if (urlOf(input).origin !== origin) throw new Unbilled(`A request for ${origin} was addressed elsewhere.`)
     const res = await fetch(input, { ...init, redirect: 'manual' })
-    if (redirected(res)) throw new Refused(`${origin} answered with a redirect, which is not followed.`)
+    if (redirected(res)) throw new Unbilled(`${origin} answered with a redirect, which is not followed.`)
     return capped(res)
   }
 
@@ -72,7 +74,7 @@ export const localOnly =
     for (let hops = 0; hops < 5; hops++) {
       const name = url.hostname.replace(/^\[|\]$/g, '')
       const addresses = isIP(name) ? [name] : await lookup(name).catch(() => [])
-      if (!addresses.length || !addresses.every(isLocalAddress)) throw new Refused('A local model may be reached only on this machine or the home network.')
+      if (!addresses.length || !addresses.every(isLocalAddress)) throw new Unbilled('A local model may be reached only on this machine or the home network.')
       const res = await fetch(url.href, { ...init, redirect: 'manual' })
       const location = res.headers.get('location')
       if (!redirected(res) || !location) return capped(res)

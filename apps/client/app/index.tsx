@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { ScrollView } from 'react-native'
 import { FinanceCard } from '../areas/finance/FinanceCard'
-import { backupCalls, onboardingCalls } from '../core/api'
+import { backupCalls, modelCalls, onboardingCalls } from '../core/api'
 import { BackupNotice } from '../core/manage/Backups'
+import { SpendNotice } from '../core/manage/AiModels'
 import { GetStarted } from '../core/shell/GetStarted'
 import { ScopeChips } from '../core/shell/ScopeChips'
 import { useMe } from '../core/shell/session'
@@ -20,6 +21,8 @@ export default function Home() {
       <Screen title={almirah.name || 'Almirah'}>
         {/* APP-26: the backup warning, for the Full Members who can act on it. */}
         {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
+        {/* ASK-24: AI spending at 80% of the cap, or at it, is every Full Member's to know. */}
+        {member.role === 'full' && <SpendNotice load={modelCalls.usage} />}
         {/* APP-24, APP-31: the Member's own checklist, until it is done or dismissed. */}
         <GetStarted calls={onboardingCalls} home />
         <ScopeChips value={scope} onChange={setScope} />

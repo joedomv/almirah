@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fakeModel, hdfcUpiDebit, jsonInit, startWithAlerts } from '../../test-support.ts'
+import { fakeAsker, fakeModel, hdfcUpiDebit, jsonInit, startWithAlerts } from '../../test-support.ts'
 import { masked, normalised } from './hourly.ts'
 
 // The hourly job for mail no rule read (CAP-21 to CAP-25, ADR 0013). Made-up values only.
@@ -522,4 +522,19 @@ test("a model's reading is placed through the same step as a rule's, so a credit
   const transactions = await s.seen(s.ashaPerson, 'transaction')
   const purchase = transactions.find((t) => t.direction === 'debit')
   expect(transactions.find((t) => t.direction === 'credit')).toMatchObject({ refund_of: purchase!.id })
+})
+
+test('mail admitted because the job was local-only stays local: a switch to a cloud model during the run sends it nowhere (review finding 2)', async () => {
+  const local = fakeModel({ extraction })
+  const cloud = fakeAsker(() => ({ text: '{}' }))
+  const t = await startWithAlerts({ model: local, asker: cloud })
+  await t.models.set('parse-fallback', { model: 'fake:model', localOnly: true, fallback: null })
+  await t.arrives()
+  // While the subject is being judged, a Full Member chooses a cloud model for the job.
+  local.during = async () => {
+    if (asksForVerdict(local.prompts.at(-1) ?? '')) await t.models.set('parse-fallback', { model: 'asker:model', localOnly: false, fallback: null })
+  }
+  await t.arrives({ ...unknownWording, text: `${unknownWording.text} Your OTP for login is 482913.` })
+  await t.hourly()
+  expect(cloud.requests).toEqual([])
 })

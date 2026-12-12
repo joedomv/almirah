@@ -802,6 +802,24 @@ test('Asha uploads her Overdraft loan statement; once confirmed, its Account say
   await gold.see(`Value INR 2,34,567.89, as on ${day}`)
 }, 120_000)
 
+test('a Full Member chooses a new model for Ask: it is tried on the eval first, its score and cost are shown, and keeping the old one leaves Ask as it was (acceptance 8, ASK-23, ASK-24)', async () => {
+  const asha = browser()
+  await signIn(asha, 'asha@example.test', 'made-up horse battery')
+  const models = await asha.open('/manage/ai-models')
+  await models.see(/^This month \(\d{4}-\d{2}\)(, to the end of \d{4}-\d{2}-\d{2}: about \$\d+ of the \$10\.00 cap\.| has just begun)/)
+  await models.see(/a price table last updated on 2026-11-03/)
+  await models.type('Ask: model, written provider:model', 'fake:model')
+  await models.press('button', 'Save Ask')
+  await models.see(/^Trying fake:model on the made-up family’s questions before it is used, spending up to \$\d+\.\d{2}\./)
+  expect(await server.models.settingOf('ask')).toEqual({ model: 'asker:model', localOnly: false, fallback: null })
+  for (let i = 0; i < 3; i++) await server.jobs.tick()
+  await models.press('button', 'Check again')
+  await models.see(/^fake:model: answered \d+ of 22 eval questions right\. Cost about \$0\.00\.$/)
+  await models.press('button', 'Keep asker:model')
+  await vi.waitFor(async () => expect(await server.db.selectFrom('model_trial').selectAll().execute()).toEqual([]))
+  expect(await server.models.settingOf('ask')).toEqual({ model: 'asker:model', localOnly: false, fallback: null })
+}, 60_000)
+
 test('Asha connects her INDmoney on Sources, confirms what it shares, and the next check finds her CAS Holding\'s units differ: Notifications shows both figures (HLD-23 to HLD-25, acceptance 9)', async () => {
   // Her INDmoney states 140 shares of a Holding her CAS (above) says is 150.
   indmoney.hold('asha', 'IND_STOCK', [{ investment_code: 'MADEUPIND', investment: 'Made-up Industries Ltd', asset_type: 'IND_STOCK', total_units: 140, market_value: 182_000 }])

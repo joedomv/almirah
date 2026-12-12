@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fakeModel, jsonInit, startWithAlerts } from '../../test-support.ts'
+import { fakeAsker, fakeModel, jsonInit, startWithAlerts } from '../../test-support.ts'
 
 // Sender discovery (CAP-26 to CAP-28, CAP-33, ADR 0005). Made-up senders and subjects that keep realistic wording.
 
@@ -444,4 +444,19 @@ test("every subject of a sender is checked, not only the first three; the ones t
   const shown = await s.get<{ subjects: string[] }>(`/api/sources/discovered/${item!.id}`)
   expect(shown.subjects[0]).toBe('Your statement for November-2026 is ready')
   expect(shown.subjects).toHaveLength(3)
+})
+
+test('Discovery switched to a cloud model during a scan sends the rest of the scan to no model (review finding 1)', async () => {
+  const model = fakeModel({ extraction: { area: 'finance' } })
+  const cloud = fakeAsker(() => ({ text: '{"area":"finance"}' }))
+  const s = await start({ model, asker: cloud })
+  await s.models.set('discovery', { model: 'fake:model', localOnly: true, fallback: null })
+  await s.daily()
+  s.lands({ from: 'alerts@samplecard.example', subject: 'Rs 1,250.00 debited from your card' })
+  s.lands({ from: 'alerts@samplepay.example', subject: 'Payment received for your order' })
+  // During the first sender's request, a Full Member chooses a cloud model for Discovery.
+  model.during = () => s.models.set('discovery', { model: 'asker:model', localOnly: false, fallback: null })
+  await s.daily()
+  expect(model.prompts).toHaveLength(1)
+  expect(cloud.requests).toEqual([])
 })

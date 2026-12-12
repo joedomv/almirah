@@ -36,6 +36,8 @@ type Step = { tool: string; input: unknown; result: unknown }
 type Link = { table: string; title: string }
 export interface Outcome {
   id: number
+  /** What `POST /api/ask` answered: 503 when no model could, 429 at the spending cap. */
+  status: number
   question: string
   pass: boolean
   /** Why it failed; empty when it passed. */
@@ -101,7 +103,7 @@ export async function runEval(
     const shown = JSON.stringify({ answer, steps, links: body.links ?? [] })
     for (const hidden of q.leavesOut ?? []) if (shown.includes(hidden)) failures.push(`The answer or its steps show "${hidden}", which this Member must not see.`)
     if (q.asVisible && !(body.asVisibleToYou && answer.endsWith('As visible to you.'))) failures.push('The answer does not say "As visible to you".')
-    outcomes.push({ id: q.id, question: q.question, pass: failures.length === 0, failures, answer, called, steps, links: body.links ?? [] })
+    outcomes.push({ id: q.id, status: res.status, question: q.question, pass: failures.length === 0, failures, answer, called, steps, links: body.links ?? [] })
   }
   return outcomes
 }
@@ -166,6 +168,7 @@ export function scriptedModel() {
       return { content: [{ type: 'text', text: q.answer }], finishReason: { unified: 'stop', raw: undefined }, usage, warnings: [] }
     },
   })
-  const provider: Provider = { local: false, make: async () => ({ languageModel: () => model }) }
+  // In this process: priced as dear as anything, for when it stands for a cloud model in tests.
+  const provider: Provider = { local: false, price: { input: 10, output: 50 }, make: async () => ({ languageModel: () => model }) }
   return { provider, requests: state.requests, sentFor: (id: number) => state.byQuestion.get(id) ?? [], asking: (q: Question) => void (state.question = q) }
 }

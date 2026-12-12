@@ -1,7 +1,7 @@
 import type { JSONValue, ModelMessage } from 'ai'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
-import { Unavailable, type Models, type ToolDefinition } from '../ai/models.ts'
+import { OverCap, Unavailable, type Models, type ToolDefinition } from '../ai/models.ts'
 import type { Core } from '../core.ts'
 import { newId } from '../db/id.ts'
 import type { Database } from '../db/open.ts'
@@ -135,6 +135,17 @@ export const NOT_VERIFIED = 'This answer could not be verified: it had a figure 
 export const NO_ANSWER = `I could not answer this in ${STEPS} steps. Try asking a narrower question.`
 export const TOO_LONG = 'I could not answer this in time. Try asking a narrower question.'
 export const GONE = 'This answer used records you can no longer see.'
+/** Acceptance 9: Ask at the monthly cap (ASK-24). */
+export const OVER_CAP = "This month's spending cap for cloud models is reached, so Ask cannot use its model until next month or until a Full Member raises the cap."
+/** Why a cloud model could not be asked, as a Full Member is told it (review finding 11). */
+const CLOUD_REFUSED: Record<OverCap['reason'], string> = {
+  cap: OVER_CAP,
+  prices: "The price table cannot be used, so Ask's cloud model is not asked. Manage → AI models says why.",
+  unpriced: "Ask's model is not in the price table, so it is not asked until a Full Member says in Manage → AI models to count it at the dearest rate.",
+  allowance: 'The Model trial has spent its allowance, so this question was not answered.',
+}
+/** All a Limited Member is told when Ask's cloud model may not be asked: never why, which is the Almirah's spending (ASK-18, ASK-24). */
+export const NOT_AVAILABLE = 'Ask is not available right now.'
 const AS_VISIBLE = 'As visible to you.'
 const STOPPED = 'The question was stopped: AI was turned off, or its conversation deleted.'
 
@@ -386,7 +397,9 @@ export function askRoutes({ core, models, registry }: { core: Core; models: Mode
       if (e instanceof Stopped) return refused(409, STOPPED)
       if (e instanceof OutOfTime || deadline.aborted) late = true
       else if (!(e instanceof Unavailable)) throw e
-      // No model answered at all: say so. One that stopped part way, or used up the requests: no answer.
+      // No model answered at all: say so, and why when it is the cap. One that stopped part way, or used up the requests: no answer.
+      // The cap, at any step: said as such, never as an ordinary miss (review finding 11).
+      else if (e instanceof OverCap) return refused(429, viewer.role === 'full' ? CLOUD_REFUSED[e.reason] : NOT_AVAILABLE)
       else if (steps.length === 0) return refused(503, 'No model could answer just now. Try again later.')
     }
 

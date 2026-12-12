@@ -76,6 +76,9 @@ export interface Database {
   subject_seen: { id: string; verdict_id: string; person_id: string | null }
   /** The model an AI job uses, by the job's name (ASK-20 to ASK-22). */
   ai_job: { id: string; model: string; local_only: number; fallback: string | null }
+  model_trial: { id: string; run: string; model: string; local_only: number; fallback: string | null; against: string; state: string; results: Generated<string>; allowance_micros: number; cost_micros: Generated<number>; attempted: Generated<number>; message: string | null; started_at: number }
+  model_usage: { id: string; job: string; day: string; month: string; calls: number; input_tokens: number; output_tokens: number; cost_micros: number }
+  model_hold: { id: string; job: string; model: string; day: string; month: string; worst_micros: number; held_at: number }
   /** A Capture that needs a decision (APP-11), held for the Member it is meant for. */
   review_item: { id: string; capture_id: string; person_id: string | null; kind: string }
   /** A Member's own INDmoney connection (HLD-23, HLD-27); its tokens are secrets. */

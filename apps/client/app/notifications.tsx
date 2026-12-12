@@ -4,8 +4,9 @@ import { ProposedAccounts } from '../areas/finance/ProposedAccounts'
 import { FinanceReview } from '../areas/finance/ReviewItem'
 import { DocumentReview } from '../core/manage/Documents'
 import { GmailNotice, SourcesReview } from '../core/manage/Sources'
-import { backupCalls } from '../core/api'
+import { backupCalls, modelCalls } from '../core/api'
 import { BackupNotice } from '../core/manage/Backups'
+import { SpendNotice } from '../core/manage/AiModels'
 import { Review } from '../core/review/Review'
 import { useMe } from '../core/shell/session'
 import { Screen } from '../core/ui'
@@ -17,6 +18,8 @@ export default function Notifications() {
     <Screen title="Notifications">
       {/* OPS-22, OPS-23: a target failing for a day, or Documents missing from one, is every Full Member's to know. */}
       {member.role === 'full' && <BackupNotice load={backupCalls.load} />}
+      {/* ASK-24: AI spending at 80% of the cap, or at it, is every Full Member's to know. */}
+      {member.role === 'full' && <SpendNotice load={modelCalls.usage} />}
       {/* HLD-31: a market data feed failing for three days is every Full Member's to know. */}
       {member.role === 'full' && <PriceFeedNotice />}
       <GmailNotice personId={member.personId} />

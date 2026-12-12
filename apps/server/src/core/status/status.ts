@@ -32,6 +32,7 @@ const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' | 'self' 
   ['statements', { words: 'Reading statements from Documents', of: 'almirah' }],
   ['account-values', { words: 'Working out what each Account was worth each day', of: 'almirah' }],
   ['market-prices', { words: 'Fetching the day\'s prices and exchange rates', of: 'almirah' }],
+  ['model-eval', { words: 'Trying a chosen model on the made-up family\'s questions', of: 'almirah' }],
   ['indmoney-check-all', { words: 'Starting the daily INDmoney checks', of: 'almirah' }],
   ['indmoney-check', { words: 'Checking your holdings against INDmoney', of: 'self' }],
 ])

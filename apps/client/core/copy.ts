@@ -59,6 +59,8 @@ export const NEVER_KEPT: Readonly<Record<string, string>> = {
   '/api/finance/holdings/:id/transactions': "a Holding's Transactions, read when a Member opens them",
   '/api/ask/ai': 'Ask',
   '/api/ask/conversations': 'Ask: conversations stay on the server',
+  '/api/settings/models': 'AI models: settings, changed online only',
+  '/api/settings/usage': 'AI spending: worth reading only as it stands now',
   '/api/finance/accounts/proposed': 'Review: Proposed Accounts are decided online',
   '/api/finance/review/:id': 'Review item details',
   '/api/finance/review/:id/questions': 'Review item details',

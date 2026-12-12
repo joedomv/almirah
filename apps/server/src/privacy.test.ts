@@ -40,6 +40,9 @@ const undeclaredOnPurpose: Record<string, string> = {
   job_schedule: 'the job runner\'s schedules',
   message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
   ai_job: 'the model each AI job uses (ASK-20): an Almirah-wide setting read by the server\'s jobs, not a record',
+  model_trial: 'a model a Full Member chose, waiting on its eval (ASK-23): an Almirah-wide setting, not a record',
+  model_usage: 'what cloud models cost each day, per job (ASK-24): Almirah-wide totals, not a record',
+  model_hold: 'cloud calls admitted under the cap and not yet counted (ASK-24): the cap\'s bookkeeping, not a record',
   document_copy: 'the backup jobs\' bookkeeping: which files each target already holds (OPS-17)',
 }
 
@@ -61,7 +64,7 @@ const exempt: Record<string, string> = {
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
 // each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; usAccount: string | undefined; crossCheck: string | undefined }
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[]; trial: string[]; untried: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; usAccount: string | undefined; crossCheck: string | undefined }
 const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
@@ -169,6 +172,13 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   // Ask (ASK-1, ASK-17, ASK-18): each world's fake model sums the year by Account, with rows, then answers in words.
   'POST /api/ask': { body: { question: 'Made-up question: what did we spend this year?' }, ignore: ['conversationId'] },
   'PUT /api/ask/ai': { body: { on: true } },
+  // Manage → AI models (ASK-20 to ASK-24): each sets what is already set. Spend is shown as of the end of yesterday in whole
+  // dollars, so Asha's questions today, on her Private records too, change nothing Ravi reads (review finding 10).
+  'PUT /api/settings/models/:job': { path: '/api/settings/models/categorise', body: { model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: null } },
+  'POST /api/settings/models/:job/trial': { path: (here: Here) => here.spares.trial.shift() ?? '', body: {} },
+  'DELETE /api/settings/models/:job/trial': { path: (here: Here) => here.spares.untried.shift() ?? '', body: {} },
+  'POST /api/settings/prices/dearest': { body: { model: 'openai:gpt-6-luna' } },
+  'PUT /api/settings/usage': { body: { capUsd: 10 } },
   'DELETE /api/ask/conversations/:id': { body: {} },
   'DELETE /api/ask/conversations': { body: {} },
   // Each Member's own card (APP-25): skipping a step every Member has.
@@ -435,7 +445,16 @@ async function world(privateIds?: Record<string, string>) {
   const unpaired = privateIds && { debit: newId(), credit }
   if (unpaired) await transaction(unpaired.debit, privateIds!.account!, 'debit')
   // Spares for the requests that delete a Category or merge a Payee away: one for each sender.
-  const spares = { category: [newId(), newId()], payee: [newId(), newId()], bill: [newId(), newId()], suggestion: [newId(), newId(), newId(), newId()], snapshot: [newId(), newId()] }
+  const spares = { category: [newId(), newId()], payee: [newId(), newId()], bill: [newId(), newId()], suggestion: [newId(), newId(), newId(), newId()], snapshot: [newId(), newId()], trial: [] as string[], untried: [] as string[] }
+  // A scored model for a job to confirm, and one to cancel, for each sender: the model each job already uses, started now
+  // against its setting as it stands, so confirming changes nothing else (review finding 7: each is named by its run).
+  const haiku = { model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: null }
+  for (const [job, list] of [['categorise', spares.trial], ['parse-fallback', spares.trial], ['discovery', spares.untried], ['ask', spares.untried]] as const) {
+    const setting = job === 'ask' ? { ...haiku, model: 'asker:model' } : haiku
+    const run = newId()
+    await db.insertInto('model_trial').values({ id: job, run, ...{ model: setting.model, local_only: 0, fallback: null }, against: JSON.stringify(setting), state: 'scored', results: '[]', allowance_micros: 0, message: null, started_at: Date.parse('2026-03-04T10:00:00Z') }).execute()
+    list.push(`/api/settings/models/${job}/trial?run=${run}`)
+  }
   for (const id of spares.category) await db.insertInto('category').values({ id, name: 'Made-up spare', parent_id: null, kind: 'expense', builtin: null }).execute()
   // Values entered by hand on Asha's open example Account, older than its example balance, to delete: one for each sender.
   for (const id of spares.snapshot) await db.insertInto('balance_snapshot').values({ id, account_id: ids.account, on_date: '2025-01-01', amount_minor: 1, source: 'member' }).execute()
