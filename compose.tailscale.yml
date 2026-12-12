@@ -1,0 +1,45 @@
+# The optional Tailscale sidecar (OPS-2, OPS-3, ADR 0010). It gives the Almirah an HTTPS address on your tailnet,
+# https://almirah.<your tailnet>.ts.net, and the Almirah then publishes no port on this host.
+# Turn it on with this line in .env, so `docker compose up -d` stays the one command:
+#   COMPOSE_FILE=compose.yml:compose.tailscale.yml
+# and set TS_AUTHKEY (and TS_LOGIN_SERVER for Headscale) in .env, never here.
+services:
+  tailscale:
+    image: tailscale/tailscale:v1.104
+    hostname: ${TS_HOSTNAME:-almirah}
+    restart: unless-stopped
+    environment:
+      # A secret: it lives in .env only. containerboot does not print it. Needed for the first login only: the node's
+      # identity is then kept in ./tailscale, and a spent one-off key may be removed from .env.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      # Log in with the key only when the node has no identity yet, never again on a restart.
+      TS_AUTH_ONCE: "true"
+      # Headscale, or another control server (OPS-3). Empty: Tailscale's own.
+      TS_EXTRA_ARGS: --login-server=${TS_LOGIN_SERVER:-https://controlplane.tailscale.com}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      # The node's identity, so a restart is the same machine on the tailnet.
+      - ./tailscale:/var/lib/tailscale
+    configs:
+      - source: serve
+        target: /config/serve.json
+
+  almirah:
+    # Shares the sidecar's network: the Almirah is reached only through it.
+    network_mode: service:tailscale
+    ports: !reset []
+    depends_on:
+      - tailscale
+    environment:
+      # Tailscale's HTTPS proxy connects from inside the shared network, and is the only thing that can.
+      TRUSTED_PROXY: 127.0.0.1
+
+configs:
+  serve:
+    # HTTPS on 443, with Tailscale's certificate, sent on to the server on its own port.
+    content: |
+      {
+        "TCP": { "443": { "HTTPS": true } },
+        "Web": { "$${TS_CERT_DOMAIN}:443": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:8080" } } } }
+      }

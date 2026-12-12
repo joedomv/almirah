@@ -1,0 +1,23 @@
+import { useState } from 'react'
+import type { SetupFields } from '../api'
+import { Button, Field, Problem, Screen, useSubmit } from '../ui'
+
+/** First run inside the app, after scanning the setup QR code (HH-6). The web does this on the server's own /setup page. */
+export function Setup({ onSetUp }: { onSetUp: (fields: SetupFields) => Promise<string | null> }) {
+  const [fields, setFields] = useState<SetupFields>({ almirahName: '', homeCurrency: 'INR', name: '', email: '', password: '' })
+  const set = (key: keyof SetupFields) => (value: string) => setFields((f) => ({ ...f, [key]: value }))
+
+  const { busy, problem, submit } = useSubmit()
+
+  return (
+    <Screen title="Set up Almirah">
+      <Field label="Name of your Almirah" value={fields.almirahName} onChangeText={set('almirahName')} />
+      <Field label="Home currency" value={fields.homeCurrency} onChangeText={set('homeCurrency')} autoCapitalize="characters" maxLength={3} />
+      <Field label="Your name" value={fields.name} onChangeText={set('name')} autoComplete="name" />
+      <Field label="Your email, to sign in with" value={fields.email} onChangeText={set('email')} autoCapitalize="none" autoComplete="username" keyboardType="email-address" />
+      <Field label="Password, at least 12 characters" value={fields.password} onChangeText={set('password')} secureTextEntry autoComplete="new-password" />
+      <Problem>{problem}</Problem>
+      <Button label={busy ? 'Creating…' : 'Create the Almirah'} onPress={() => submit(() => onSetUp(fields))} disabled={busy} />
+    </Screen>
+  )
+}

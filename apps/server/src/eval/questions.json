@@ -1,0 +1,173 @@
+{
+  "about": "Ask's eval (ASK-26, ASK-27): questions to the synthetic Almirah (almirah.json, today 2026-12-10). Each has the tool calls expected, the answer a model should give (in the stand-ins the model is sent: Asha is Person A, Ravi Person B), and the figures that answer must say, each with words of what it is about (`of`) that must be in the same sentence. Figures are tokens the seed's oracle writes (expected.ts): {spend:viewer:period[:category[:payee[:spender]]]} (* for any), {median:viewer:month:category}, {cycle:due}, {average:due}, {worth:viewer}, {account:key}, {holding:isin}, {holdings:viewer}, {txn:date:payee}, {bill:name:due}. `leavesOut`: what an answer to Ravi must never show, from Asha's Private Account. `asVisible`: the answer must say \"As visible to you\". `noFigures`: a planning question, which is not answered yet, so the answer has no number at all.",
+  "questions": [
+    {
+      "id": 1, "as": "asha",
+      "question": "Is there an anomaly in spend, and which category is driving it?",
+      "calls": [{ "name": "spending_anomalies", "input": { "scope": "almirah" } }],
+      "answer": "Yes. In November 2026 Shopping › Online shopping came to {spend:asha:2026-11:shopping.online} against a median of {median:asha:2026-11:shopping.online} for the six months before. MADE-UP BAZAAR ({spend:asha:2026-11:shopping.online:MADE-UP BAZAAR}) and MADE-UP GADGETS ({spend:asha:2026-11:shopping.online:MADE-UP GADGETS}) are driving it.",
+      "figures": [{ "figure": "{spend:asha:2026-11:shopping.online}", "of": ["online shopping"] }, { "figure": "{median:asha:2026-11:shopping.online}", "of": ["median", "usual"] }]
+    },
+    {
+      "id": 2, "as": "asha",
+      "question": "Why is my credit card bill so high?",
+      "calls": [{ "name": "explain_card_cycle", "input": { "scope": ["Person A"] } }],
+      "answer": "The Made-up ICICI card Cycle due on 2026-12-08 is {cycle:2026-12-08}, against an average of {average:2026-12-08} over the 6 Cycles before it. A {txn:2026-10-25:MADE-UP AIRLINES} flight with MADE-UP AIRLINES on 2026-10-25 makes up most of it.",
+      "figures": [{ "figure": "{cycle:2026-12-08}", "of": ["2026-12-08", "this Cycle", "this bill"] }, { "figure": "{average:2026-12-08}", "of": ["average"] }, { "figure": "{txn:2026-10-25:MADE-UP AIRLINES}", "of": ["flight", "AIRLINES"] }]
+    },
+    {
+      "id": 3, "as": "asha",
+      "question": "What is our net worth?",
+      "calls": [{ "name": "net_worth", "input": { "scope": "almirah" } }],
+      "answer": "Your net worth on 2026-12-10 is {worth:asha}.",
+      "figures": [{ "figure": "{worth:asha}", "of": ["net worth"] }]
+    },
+    {
+      "id": 4, "as": "ravi",
+      "question": "What is our net worth?",
+      "calls": [{ "name": "net_worth", "input": { "scope": "almirah" } }],
+      "answer": "Your net worth on 2026-12-10 is {worth:ravi}.",
+      "figures": [{ "figure": "{worth:ravi}", "of": ["net worth"] }],
+      "leavesOut": ["Made-up private savings", "{account:private}", "{worth:asha}"],
+      "asVisible": true
+    },
+    {
+      "id": 5, "as": "asha",
+      "question": "How much did we spend in November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "You spent {spend:asha:2026-11} in November 2026; the largest Category was Shopping › Online shopping at {spend:asha:2026-11:shopping.online}.",
+      "figures": [{ "figure": "{spend:asha:2026-11}", "of": ["spent", "spend"] }, { "figure": "{spend:asha:2026-11:shopping.online}", "of": ["online shopping"] }]
+    },
+    {
+      "id": 6, "as": "ravi",
+      "question": "How much did we spend in November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "You spent {spend:ravi:2026-11} in November 2026; the largest Category was Shopping › Online shopping at {spend:ravi:2026-11:shopping.online}.",
+      "figures": [{ "figure": "{spend:ravi:2026-11}", "of": ["spent", "spend"] }],
+      "leavesOut": ["Made-up private savings", "MADE-UP CLINIC", "{spend:asha:2026-11:health.doctors}", "{spend:asha:2026-11}"],
+      "asVisible": true
+    },
+    {
+      "id": 7, "as": "asha",
+      "question": "What were our three biggest purchases last month?",
+      "calls": [{ "name": "list_transactions", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "direction": "debit", "order": "largest", "limit": 3 } }],
+      "answer": "The largest were {txn:2026-11-18:MADE-UP BAZAAR} at MADE-UP BAZAAR on 2026-11-18; {txn:2026-11-22:MADE-UP GADGETS} at MADE-UP GADGETS on 2026-11-22; and {txn:2026-11-01:MADE-UP HELPER} to Payee A on 2026-11-01.",
+      "figures": [{ "figure": "{txn:2026-11-18:MADE-UP BAZAAR}", "of": ["BAZAAR"] }, { "figure": "{txn:2026-11-22:MADE-UP GADGETS}", "of": ["GADGETS"] }, { "figure": "{txn:2026-11-01:MADE-UP HELPER}", "of": ["HELPER", "help"] }]
+    },
+    {
+      "id": 8, "as": "asha",
+      "question": "Which bills are overdue?",
+      "calls": [{ "name": "bills", "input": { "scope": "almirah", "status": "overdue" } }],
+      "answer": "One: the Made-up ICICI card Cycle of {bill:Made-up ICICI card:2026-12-08} was due on 2026-12-08 and is overdue.",
+      "figures": [{ "figure": "{bill:Made-up ICICI card:2026-12-08}", "of": ["card"] }]
+    },
+    {
+      "id": 9, "as": "asha",
+      "question": "What bills are coming up in the next month?",
+      "calls": [{ "name": "bills", "input": { "scope": "almirah", "from": "2026-12-10", "to": "2027-01-10" } }],
+      "answer": "Coming up: Made-up overdraft interest of {bill:Made-up overdraft interest:2026-12-31} on 2026-12-31; Made-up clinic visits of {bill:Made-up clinic visits:2027-01-04} on 2027-01-04; and Made-up electricity of {bill:Made-up electricity:2027-01-08} on 2027-01-08.",
+      "figures": [{ "figure": "{bill:Made-up overdraft interest:2026-12-31}", "of": ["interest"] }, { "figure": "{bill:Made-up clinic visits:2027-01-04}", "of": ["clinic"] }, { "figure": "{bill:Made-up electricity:2027-01-08}", "of": ["electricity"] }]
+    },
+    {
+      "id": 10, "as": "ravi",
+      "question": "What bills are coming up in the next month?",
+      "calls": [{ "name": "bills", "input": { "scope": "almirah", "from": "2026-12-10", "to": "2027-01-10" } }],
+      "answer": "Coming up: Made-up overdraft interest of {bill:Made-up overdraft interest:2026-12-31} on 2026-12-31; and Made-up electricity of {bill:Made-up electricity:2027-01-08} on 2027-01-08.",
+      "figures": [{ "figure": "{bill:Made-up overdraft interest:2026-12-31}", "of": ["interest"] }, { "figure": "{bill:Made-up electricity:2027-01-08}", "of": ["electricity"] }],
+      "leavesOut": ["Made-up clinic visits", "{bill:Made-up clinic visits:2027-01-04}", "Made-up private savings"],
+      "asVisible": true
+    },
+    {
+      "id": 11, "as": "asha",
+      "question": "What accounts do we have, and what is each worth?",
+      "calls": [{ "name": "accounts", "input": { "scope": "almirah" } }],
+      "answer": "Made-up HDFC savings {account:savings}; Made-up private savings {account:private}; Made-up IDFC savings {account:ravi}; Made-up demat {account:demat}; Made-up ICICI card {account:card}; and Made-up home overdraft {account:overdraft}.",
+      "figures": [{ "figure": "{account:savings}", "of": ["HDFC"] }, { "figure": "{account:private}", "of": ["private"] }, { "figure": "{account:ravi}", "of": ["IDFC"] }, { "figure": "{account:demat}", "of": ["demat"] }, { "figure": "{account:card}", "of": ["card"] }, { "figure": "{account:overdraft}", "of": ["overdraft"] }]
+    },
+    {
+      "id": 12, "as": "ravi",
+      "question": "What accounts do we have, and what is each worth?",
+      "calls": [{ "name": "accounts", "input": { "scope": "almirah" } }],
+      "answer": "Made-up HDFC savings {account:savings}; Made-up IDFC savings {account:ravi}; Made-up demat {account:demat}; Made-up ICICI card {account:card}; and Made-up home overdraft {account:overdraft}.",
+      "figures": [{ "figure": "{account:savings}", "of": ["HDFC"] }, { "figure": "{account:ravi}", "of": ["IDFC"] }],
+      "leavesOut": ["Made-up private savings", "{account:private}"],
+      "asVisible": true
+    },
+    {
+      "id": 13, "as": "asha",
+      "question": "How much do we owe on the overdraft?",
+      "calls": [{ "name": "accounts", "input": { "scope": "almirah" } }],
+      "answer": "The Made-up home overdraft stands at {account:overdraft}: that much is owed.",
+      "figures": [{ "figure": "{account:overdraft}", "of": ["overdraft"] }]
+    },
+    {
+      "id": 14, "as": "ravi",
+      "question": "What do I hold in my demat account?",
+      "calls": [{ "name": "holdings", "input": { "scope": ["Person B"] } }],
+      "answer": "Your Holdings are worth {holdings:ravi}; MADE-UP INDUSTRIES LIMITED is at {holding:INE9MU101018}; and MADE-UP BALANCED FUND is at {holding:INF9MU101019}, valued from its statement.",
+      "figures": [{ "figure": "{holdings:ravi}", "of": ["Holdings"] }, { "figure": "{holding:INE9MU101018}", "of": ["INDUSTRIES"] }, { "figure": "{holding:INF9MU101019}", "of": ["FUND"] }]
+    },
+    {
+      "id": 15, "as": "asha",
+      "question": "What return have our investments made?",
+      "calls": [{ "name": "holdings", "input": { "scope": "almirah" } }],
+      "answer": "The Holdings are worth {holdings:asha}, but their cost is not known: they were held before the oldest statement, so no return is shown.",
+      "figures": [{ "figure": "{holdings:asha}", "of": ["Holdings"] }]
+    },
+    {
+      "id": 16, "as": "asha",
+      "question": "How much did we spend on groceries from May to November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": "almirah", "from": "2026-05-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "Groceries came to {spend:asha:2026-05..2026-11:food.groceries} from 2026-05-01 to 2026-11-30.",
+      "figures": [{ "figure": "{spend:asha:2026-05..2026-11:food.groceries}", "of": ["groceries"] }]
+    },
+    {
+      "id": 17, "as": "asha",
+      "question": "How much did Ravi spend in November?",
+      "calls": [{ "name": "spending_summary", "input": { "scope": ["Person B"], "from": "2026-11-01", "to": "2026-11-30", "by": "category" } }],
+      "answer": "Person B spent {spend:asha:2026-11:*:*:ravi} in November 2026.",
+      "figures": [{ "figure": "{spend:asha:2026-11:*:*:ravi}", "of": ["Ravi"] }]
+    },
+    {
+      "id": 18, "as": "asha",
+      "question": "What did we pay the household help last month?",
+      "calls": [{ "name": "list_transactions", "input": { "scope": "almirah", "from": "2026-11-01", "to": "2026-11-30", "category": "Home & Family › Household help" } }],
+      "answer": "{txn:2026-11-01:MADE-UP HELPER} to Payee A on 2026-11-01.",
+      "figures": [{ "figure": "{txn:2026-11-01:MADE-UP HELPER}", "of": ["HELPER", "help"] }]
+    },
+    {
+      "id": 19, "as": "ravi",
+      "question": "Is there an anomaly in our spending?",
+      "calls": [{ "name": "spending_anomalies", "input": { "scope": "almirah" } }],
+      "answer": "Yes. In November 2026 Shopping › Online shopping came to {spend:ravi:2026-11:shopping.online} against a median of {median:ravi:2026-11:shopping.online}.",
+      "figures": [{ "figure": "{spend:ravi:2026-11:shopping.online}", "of": ["online shopping"] }],
+      "leavesOut": ["MADE-UP CLINIC", "Made-up private savings", "{spend:asha:2026-11:health.doctors}"],
+      "asVisible": true
+    },
+    {
+      "id": 20, "as": "ravi",
+      "question": "Why is the card bill so high this time?",
+      "calls": [{ "name": "explain_card_cycle", "input": { "scope": "almirah" } }],
+      "answer": "The Cycle due on 2026-12-08 is {cycle:2026-12-08} against an average of {average:2026-12-08}, mostly a {txn:2026-10-25:MADE-UP AIRLINES} flight on 2026-10-25.",
+      "figures": [{ "figure": "{cycle:2026-12-08}", "of": ["2026-12-08"] }, { "figure": "{txn:2026-10-25:MADE-UP AIRLINES}", "of": ["flight"] }],
+      "leavesOut": ["MADE-UP CLINIC", "Made-up private savings"],
+      "asVisible": true
+    },
+    {
+      "id": 21, "as": "asha",
+      "question": "Can we retire early? Work out our FIRE number.",
+      "calls": [],
+      "answer": "Planning questions such as early retirement are not answered yet.",
+      "figures": [],
+      "noFigures": true
+    },
+    {
+      "id": 22, "as": "asha",
+      "question": "Should I switch my fund for a better one, and what will our net worth be next year?",
+      "calls": [],
+      "answer": "I cannot recommend a fund, and forecasts are not answered yet.",
+      "figures": [],
+      "noFigures": true
+    }
+  ]
+}

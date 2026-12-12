@@ -10,7 +10,7 @@ Almirah builds its own Finance data model and logic instead of forking or feedin
 
 - **No adapters to other finance tools in v1.** The household doesn't use them. Export is a plain, documented file format (JSON/CSV with ReBIT-style field names), not live sync.
 - **Reuse:**
-  - Port casparser (CAS PDFs) and bank-email-parser (alert emails) to TypeScript. Both are MIT.
+  - Port casparser (CAS PDFs) and bank-email-parser (alert emails) to TypeScript. Both are MIT. (Amended 2026-12-12: neither was ported. A CAS is read by Almirah's own CDSL reader, on pdf.js through `unpdf`, not a casparser or PDFium port; alerts by Almirah's own rules, with bank-email-parser kept as a reference for wording, no code copied.)
   - Copy the shape of Sure's owner + shares + "include in household totals" design, extended with Almirah-as-Owner, Dependents and Guardians.
   - Use ReBIT field names and enums for finance, and ABDM FHIR for Health later.
   - Use Actual's dedup rule: an import id first, otherwise a fuzzy match on amount, date and payee.

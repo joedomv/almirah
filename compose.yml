@@ -1,0 +1,53 @@
+# Copy .env.example to .env and set SETUP_PASSWORD and PUID, then: docker compose up -d, and open http://localhost:8080/setup
+# With Tailscale, also see compose.tailscale.yml.
+services:
+  # Runs once before every start, and exits: writes the master key on the first start (OPS-9), and is the one
+  # service that may write keys/, so the server can mount it read-only (OPS-5). Restore runs here too (OPS-24):
+  # docker compose run --rm -i keys almirah restore --from <remote:folder> --config /data/rclone.conf
+  keys:
+    image: ${ALMIRAH_IMAGE:-ghcr.io/joedomv/almirah:latest}
+    build: .
+    command: ["almirah", "key"]
+    restart: "no"
+    environment:
+      TZ: ${TZ:-Asia/Kolkata}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ./data:/data
+      - ./keys:/keys
+
+  almirah:
+    image: ${ALMIRAH_IMAGE:-ghcr.io/joedomv/almirah:latest}
+    build: .
+    restart: unless-stopped
+    # On stop the server finishes the work in hand for up to 25 s, then closes the database (STOP_WAIT_MS).
+    stop_grace_period: 30s
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+    ports:
+      # This machine only, unless BIND_ADDRESS in .env says otherwise (see the README).
+      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"
+    environment:
+      # The host user and group that own data/ and keys/; the server runs as them, never as root.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      # Empty when .env has none: the server then makes a setup password and prints it in its logs (HH-2).
+      SETUP_PASSWORD: ${SETUP_PASSWORD:-}
+      # The address Members reach the Almirah on (OPS-6). Empty: taken from each request.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # The reverse proxy whose forwarded headers are believed (OPS-7). Empty: none are.
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-}
+      # The Almirah's time zone (OPS-6): periods such as "this month" are its own.
+      TZ: ${TZ:-Asia/Kolkata}
+      # A local model's address, for a job set to ollama:<model> (ASK-20). Empty: localhost.
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      # Whether Status asks GitHub, once a day, for a newer release (OPS-30). Off unless "on".
+      RELEASE_CHECK: ${RELEASE_CHECK:-}
+      # The daily market data fetch from public files (HLD-11); the README lists each host. On unless "off".
+      MARKET_DATA: ${MARKET_DATA:-}
+    volumes:
+      - ./data:/data
+      # The master key, kept apart from the data, and read-only: only the `keys` service above writes it (OPS-5).
+      - ./keys:/keys:ro
