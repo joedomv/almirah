@@ -5,7 +5,7 @@ services:
   # service that may write keys/, so the server can mount it read-only (OPS-5). Restore runs here too (OPS-24):
   # docker compose run --rm -i keys almirah restore --from <remote:folder> --config /data/rclone.conf
   keys:
-    image: ghcr.io/joedomv/almirah:latest
+    image: ${ALMIRAH_IMAGE:-ghcr.io/joedomv/almirah:latest}
     build: .
     command: ["almirah", "key"]
     restart: "no"
@@ -18,7 +18,7 @@ services:
       - ./keys:/keys
 
   almirah:
-    image: ghcr.io/joedomv/almirah:latest
+    image: ${ALMIRAH_IMAGE:-ghcr.io/joedomv/almirah:latest}
     build: .
     restart: unless-stopped
     # On stop the server finishes the work in hand for up to 25 s, then closes the database (STOP_WAIT_MS).
