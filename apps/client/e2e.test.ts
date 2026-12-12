@@ -1,7 +1,7 @@
 import { cdslCasPages, createFakeGoogle, createFakeIndmoney, createFakeMarket, fakeAsker, fakeModel, hdfcUpiDebit, iciciCardPayment, iciciOverdraft, jsonInit, madeUpHdfcStatement, madeUpPdf, startSignedIn, testRclone } from '@almirah/server/test-support'
 import { fireEvent, within } from '@testing-library/react'
 // @ts-expect-error jsdom ships no types, and this file uses three of its options
-import { JSDOM } from 'jsdom'
+import { CookieJar, JSDOM } from 'jsdom'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -57,7 +57,11 @@ function browser() {
   const opened: string[] = []
   /** Opens a page of the app and returns queries over it, as a screen-reader user would find things. */
   const open = async (path: string) => {
+    // A browser sends its cookies when it loads a page too (INDmoney's redirect must arrive signed in, #59 review finding 1).
+    const cookieJar = new CookieJar()
+    for (const [name, value] of cookies) cookieJar.setCookieSync(`${name}=${value}`, origin)
     const dom = await JSDOM.fromURL(origin + path, {
+      cookieJar,
       runScripts: 'dangerously',
       resources: 'usable',
       pretendToBeVisual: true,
