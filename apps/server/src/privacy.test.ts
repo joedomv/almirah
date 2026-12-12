@@ -420,7 +420,7 @@ async function world(privateIds?: Record<string, string>) {
       // A card is held for its Member alone, like a conversation: the open one is Ravi's (APP-25).
       if (table === 'onboarding' && !isPrivate) row.person_id = ravi.personId
       // An INDmoney connection and its findings are held for their Member alone: the open ones are Ravi's (spec, Data).
-      if ((table === 'indmoney_connection' || table === 'cross_check') && !isPrivate) row.person_id = ravi.personId
+      if ((table === 'indmoney_connection' || table === 'cross_check' || table === 'sender_found') && !isPrivate) row.person_id = ravi.personId
       // A pin is held for its Member alone: Ravi's on the open Document, Asha's on her Private one (APP-21).
       if (table === 'pinned_document') row.person_id = isPrivate ? asha.personId : ravi.personId
       // A say that statements go on an Account by themselves is held for its Person alone (TXN-25), as a pin is.

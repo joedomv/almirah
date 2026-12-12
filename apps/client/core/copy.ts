@@ -46,7 +46,7 @@ export const NEVER_KEPT: Readonly<Record<string, string>> = {
   '/api/members/me/archive.tar': "a leaving Member's archive",
   '/api/sources/gmail': 'Sources management',
   '/api/sources/gmail/callback': 'Sources management',
-  '/api/sources/gmail/found': 'Sources management: the inbox searched live, kept nowhere (APP-28)',
+  '/api/sources/gmail/found': 'Sources management: what a daily job found in the Member\'s own inbox, kept for them alone (APP-28)',
   '/api/sources/indmoney': 'Sources management: the Member\'s own INDmoney connection',
   '/api/sources/indmoney/callback': 'Sources management',
   '/api/finance/cross-checks': 'INDmoney\'s figures, held for the Member, and Review item details',

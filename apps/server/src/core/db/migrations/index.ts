@@ -20,6 +20,7 @@ import * as m0027 from './0027_onboarding.ts'
 import * as m0028 from './0028_pinned_document.ts'
 import * as m0035 from './0035_model_usage.ts'
 import * as m0036 from './0036_indmoney.ts'
+import * as m0043 from './0043_sender_found.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -50,4 +51,6 @@ export const migrations: Record<string, Migration> = {
   // 0029 to 0034 are not the core's.
   '0035_model_usage': m0035,
   '0036_indmoney': m0036,
+  // 0037 to 0042 are Finance's.
+  '0043_sender_found': m0043,
 }
