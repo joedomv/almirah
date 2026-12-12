@@ -41,7 +41,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### Manage
 
-- **APP-15** Manage lists: Get started, People, Accounts, Sources, Documents, Categories, Areas, AI models, Backups, Devices and sign-in, and Status. A Limited Member sees only the sections they can use: Get started, Accounts, Sources, Documents, and Devices and sign-in.
+- **APP-15** Manage lists: Get started, People, Accounts, Sources, Documents, Categories, AI models, Backups, Devices and sign-in, and Status. (Final review: there is no Areas section in v1; Finance is the only Area, compiled in, and has nothing to turn on or off. One arrives with a second Area.) A Limited Member sees only the sections they can use: Get started, Accounts, Sources, Documents, and Devices and sign-in.
 
 ### Private
 
@@ -110,7 +110,7 @@ Home; Ask; Notifications; Manage and its sections; the "Get started" card and ea
 6. Connecting Gmail before choosing a backup target or "later" is refused.
 7. After choosing "later", Home shows the backup warning until a target is set.
 8. A fresh Almirah shows no sample data anywhere.
-9. Every screen passes an automated accessibility check, and the whole flow can be done with VoiceOver.
+9. Every screen passes an automated accessibility check, and the whole flow can be done with VoiceOver. (Built as, final review: no general scan runs over every screen. What runs is smaller: the sign-in screens, Accounts, People, Devices and sign-in, and the AI provider keys are checked for a screen-reader label on every text box and button; the screen tests find each control by its role and name, so an unlabelled one there fails; and each screen's states are checked to be said in words (APP-23). A screen with none of these can hold an unlabelled control and still pass. VoiceOver has not been tried on a phone: see `docs/OWNER-DECISIONS.md`.)
 10. The web app, at a width of 1,200 px, shows the four items as a sidebar.
 
 ## Open questions

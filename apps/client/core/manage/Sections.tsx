@@ -4,7 +4,7 @@ import type { Me } from '../api'
 import { useMe } from '../shell/session'
 import { Body } from '../ui'
 
-// APP-15. Sections not built yet (Areas) join this list as they arrive.
+// APP-15. An Areas section joins this list with a second Area: v1 has nothing there to manage.
 const sections = [
   // APP-25: where a dismissed "Get started" card is reopened. Every Member has one.
   { href: '/manage/get-started', label: 'Get started', limited: true },
