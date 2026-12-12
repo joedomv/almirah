@@ -30,6 +30,8 @@ const LABELS = { processed: 'Almirah/Processed', failed: 'Almirah/Failed', inclu
 const searchLabel = (name: string) => `label:${name.toLowerCase().replace(/[/ ]/g, '-')}`
 /** How many messages one fetch job handles before it queues the rest, so other jobs run in between. */
 const BATCH = 50
+/** Health 4: the most one fetch spends before the rest of its messages wait behind other work, well below the runner's ten minutes. */
+const BATCH_MS = 5 * MINUTE
 /** How long a started consent, and a pending connection, wait for the Member. */
 const WAIT = 10 * MINUTE
 /** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
@@ -352,10 +354,13 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       const box = mailbox(connection.id, job.personId)
       const labels = await labelIds(box)
       const ids = job.ids ?? (await candidates(box, tracked, job.senders === undefined, labels, job.after))
-      for (const id of ids.slice(0, BATCH)) await handle(box, id, job, viewer, tracked, labels)
+      // Health 4: a batch also stops at its wall-clock budget, between messages; the rest wait behind other queued work.
+      const until = now() + BATCH_MS
+      let done = 0
+      while (done < Math.min(BATCH, ids.length) && (done === 0 || now() < until)) await handle(box, ids[done++]!, job, viewer, tracked, labels)
       // Once for the batch, not for each message, such as Finance's questions (CAT-13).
       for (const area of capturing.areas()) if (area.settled) await visibility.scoped<unknown>(viewer).transaction((write) => area.settled!(write))
-      const rest = ids.slice(BATCH)
+      const rest = ids.slice(done)
       if (rest.length) await jobs.enqueue('gmail-fetch', { ...job, ids: rest } satisfies Fetch)
       else if (job.senders === undefined) await scoped.update('gmail_connection', connection.id, { last_fetched_at: now() })
     } catch (e) {

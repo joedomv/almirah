@@ -688,3 +688,26 @@ test("after Gmail connects, the built-in senders found in the Member's own inbox
   await s.track('hdfcbank.bank.in')
   expect((await found()).found.map((f: { address: string }) => f.address)).toEqual(['cdslindia.com'])
 })
+
+test('a slow batch stops at its wall-clock budget between messages, and the rest are fetched behind other queued work (health 4)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  for (let i = 0; i < 3; i++) s.deliver(ASHA, { from: 'alerts@made-up-bank.example', messageId: `made-up-slow-${i}` })
+  let seen: number | undefined
+  s.jobs.define('made-up-queued-work', async () => {
+    seen = (await s.captures()).length
+  })
+  // The first body takes six minutes to come: other work is queued meanwhile.
+  let slow = true
+  s.google.intercept(async (call) => {
+    if (call.format !== 'full' || !slow) return undefined
+    slow = false
+    s.clock.now += 6 * MINUTE
+    await s.jobs.enqueue('made-up-queued-work', {})
+    return undefined
+  })
+  await s.track('made-up-bank.example')
+  await s.work()
+  expect(seen).toBe(1)
+  expect(await s.captures()).toHaveLength(3)
+})

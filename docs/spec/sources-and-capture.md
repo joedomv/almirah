@@ -29,7 +29,7 @@ Get a family's financial emails and files into the Almirah as Captures, with no 
 
 ### Fetching and labelling
 
-- **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen.
+- **CAP-9** Every 5 minutes, for each connected Member, the Almirah asks Gmail for messages from Tracked senders that it has not seen. (Final review, health 4.) A fetch handles at most 50 messages, and stops between messages once it has run five minutes; the rest are fetched by a job queued behind other work.
 - **CAP-10** The Almirah fetches only messages that match a Tracked sender, or carry the `Almirah/Include` label. It never fetches or stores any other message. Gmail's search only narrows: each message's sender and label ids are checked from its metadata before its body is downloaded, and again before it is stored. A Tracked sender is a plain address or domain (letters, digits and `. _ + -`).
 - **CAP-11** A message with the `Almirah/Skip` label is never fetched.
 - **CAP-12** A message is processed once. Its Message-ID header is recorded for the inbox's Person, and a second arrival of the same ID is dropped (and labelled again, so it is not asked for again).
