@@ -253,9 +253,12 @@ const capturesOf = (eb: ExpressionBuilder<Tables, 'account'>, fromDocuments: boo
       ]),
     )
 
-/** The newest Balance snapshot of the Account in the outer query; the caller picks its column. */
+/** The newest Balance snapshot of the Account in the outer query; on one day, a Member's own wins over an imported one (#59 review finding 8). */
 const newest = (eb: ExpressionBuilder<Tables, 'account'>) =>
-  eb.selectFrom('balance_snapshot').whereRef('balance_snapshot.account_id', '=', 'account.id').orderBy('balance_snapshot.on_date', 'desc').orderBy('balance_snapshot.id', 'desc').limit(1)
+  eb.selectFrom('balance_snapshot').whereRef('balance_snapshot.account_id', '=', 'account.id').orderBy('balance_snapshot.on_date', 'desc').orderBy(sql`balance_snapshot.source = 'member'`, 'desc').orderBy('balance_snapshot.id', 'desc').limit(1)
+/** The newest value INDmoney gave the Account, kept and shown even where a Member's value wins (HLD-26). */
+const newestImported = (eb: ExpressionBuilder<Tables, 'account'>) =>
+  eb.selectFrom('balance_snapshot').whereRef('balance_snapshot.account_id', '=', 'account.id').where('balance_snapshot.source', '=', 'indmoney').orderBy('balance_snapshot.on_date', 'desc').orderBy('balance_snapshot.id', 'desc').limit(1)
 
 /** The Accounts the Viewer can see, each with its newest Balance snapshot and its last alert email (APP-32). */
 async function accounts(scoped: Scoped<Tables>, today: string) {
@@ -265,6 +268,8 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     .select((eb) => [
       newest(eb).select('balance_snapshot.amount_minor').as('balance_minor'),
       newest(eb).select('balance_snapshot.on_date').as('balance_on'),
+      newestImported(eb).select('balance_snapshot.amount_minor').as('imported_minor'),
+      newestImported(eb).select('balance_snapshot.on_date').as('imported_on'),
       // The day the alert itself gave: a backfilled alert counts from when it was sent, not when it was fetched, and an
       // alert that joined an earlier Transaction keeps its own day (#55 review finding 9).
       capturesOf(eb, false)
@@ -291,6 +296,7 @@ async function accounts(scoped: Scoped<Tables>, today: string) {
     inTotals: row.in_totals === 1,
     balanceMinor: row.balance_minor,
     balanceOn: row.balance_on,
+    fromIndmoney: row.imported_minor !== null && row.imported_on !== null ? { amountMinor: row.imported_minor, onDate: row.imported_on } : null,
     identifiers: identifiers(row.id),
     statementsAlways: always.filter((said) => said.account_id === row.id).map((said) => ({ id: said.id, says: alwaysSays(said.reader) })),
     lastAlertOn: row.last_alert_on ?? null,

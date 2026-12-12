@@ -21,6 +21,7 @@ const partial = { ...base, id: 'h2', name: 'Made-up Flexi Cap Fund', units: '523
 const unsolved = { ...base, id: 'h3', name: 'MADE-UP FOODS LIMITED', units: '10', valueMinor: 1_000, returns: { units: 'statement', cost: { minor: 900, unknownUnits: null }, gain: { minor: 100 }, xirr: { not: 'Money went in and out more than once, so more than one rate can fit; none is shown.' }, opening: null, derived: false } }
 const emailed = { ...base, id: 'h4', name: 'MUPX', units: '0.112947', onDate: '2026-03-02', valueMinor: 19_653, currency: 'USD', returns: { units: 'unchecked', cost: { minor: 200_000, unknownUnits: null }, gain: { minor: -180_347 }, xirr: { not: 'Not shown until the units are confirmed.' }, opening: null, derived: true } }
 const confirmed = { ...emailed, id: 'h5', name: 'MUCF', returns: { ...emailed.returns, units: 'confirmed', xirr: { rate: -0.953, excluding: 'dividends kept on the Account' } } }
+const disputed = { ...emailed, id: 'h7', name: 'MUDS', returns: { ...emailed.returns, disagreesSince: '2026-03-04', xirr: { not: 'INDmoney disagrees with these units since 2026-03-04.' } } }
 const gap = { ...base, id: 'h6', name: 'MADE-UP GAP LIMITED', units: '5', valueMinor: 1_000, returns: { units: 'statement', cost: { not: 'No statement was read for 2026-11-01 to 2026-11-30, so its cost and return are not worked out.' }, gain: { not: 'No statement was read for 2026-11-01 to 2026-11-30, so its cost and return are not worked out.' }, xirr: { not: 'No statement was read for 2026-11-01 to 2026-11-30, so its cost and return are not worked out.' }, opening: null, derived: false } }
 
 function server(accounts: object[] = []) {
@@ -33,7 +34,7 @@ function server(accounts: object[] = []) {
       sent.push(`${request.method} ${url.pathname} ${await request.text()}`)
       return url.pathname.endsWith('/cost') || url.pathname.endsWith('/confirm') ? new Response(null, { status: 204 }) : url.pathname.endsWith('/opening') ? Response.json({ id: 'o1' }, { status: 201 }) : Response.json({ outcome: 'merged' })
     }
-    if (url.pathname === '/api/finance/holdings') return Response.json({ onDate: null, currency: 'INR', stale: 0, unvalued: 0, unchecked: 1, groups: [{ assetClass: 'equity', valueMinor: 1, holdings: [complete, partial, unsolved, emailed, confirmed, gap] }], asVisibleToYou: false })
+    if (url.pathname === '/api/finance/holdings') return Response.json({ onDate: null, currency: 'INR', stale: 0, unvalued: 0, unchecked: 1, groups: [{ assetClass: 'equity', valueMinor: 1, holdings: [complete, partial, unsolved, emailed, confirmed, gap, disputed] }], asVisibleToYou: false })
     if (url.pathname === '/api/finance/accounts') return Response.json({ accounts })
     if (url.pathname === '/api/finance/investments/review/r1') return Response.json({ id: 'r1', kind: 'finance.us-ticker', company: 'Made-up Robotics Inc', units: '0.134005', amountMinor: 2513, currency: 'USD', account: null })
     if (url.pathname === '/api/finance/investments/review/r3') return Response.json({ id: 'r3', kind: 'finance.us-shared', company: 'MUPX', units: '0.112947', amountMinor: 200_000, currency: 'INR', account: { id: 'a7', name: 'Made-up shared US account' } })
@@ -133,4 +134,15 @@ test('with no US stocks Account, no opening position is offered', async () => {
   render(<Investments />)
   await settled()
   expect(screen.queryByRole('button', { name: 'Add the opening position' })).toBeNull()
+})
+
+test('units INDmoney disagrees with say so, with the day, and show no XIRR (#59 review finding 10)', async () => {
+  server()
+  render(<Investments />)
+  await settled()
+  const rows = within(screen.getByRole('list', { name: 'Shares' })).getAllByRole('listitem').map((row) => row.textContent)
+  const row = rows.find((text) => text?.startsWith('MUDS'))!
+  expect(row).toContain('Worked out from emails; INDmoney disagrees since 2026-03-04.')
+  expect(row).toContain('XIRR: INDmoney disagrees with these units since 2026-03-04.')
+  expect(row).not.toContain('not checked.')
 })

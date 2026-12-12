@@ -26,6 +26,8 @@ interface Holding {
     xirr: { rate: number; excluding: string | null } | { not: string }
     opening: { units: string; before: string | null } | null
     derived: boolean
+    /** The day the INDmoney Cross-check began to disagree with these units (#59 review finding 10). */
+    disagreesSince?: string | null
   }
 }
 interface Loaded {
@@ -54,7 +56,7 @@ function valueOf(holding: Holding, currency: string) {
 /** HLD-17: its cost and return in words; never a return from part of its history. */
 function returnOf({ returns }: Holding, currency: string) {
   // Review finding 3: units worked out from emails are said to be so, before any figure built on them.
-  const unchecked = returns.units === 'unchecked' ? ['Worked out from emails; not checked.'] : []
+  const unchecked = returns.units !== 'unchecked' ? [] : returns.disagreesSince ? [`Worked out from emails; INDmoney disagrees since ${returns.disagreesSince}.`] : ['Worked out from emails; not checked.']
   if ('not' in returns.cost) return [...unchecked, returns.cost.not].join(' ')
   const cost = money(returns.cost.minor, currency)
   if (returns.cost.unknownUnits !== null) return [...unchecked, `Cost not known for ${returns.cost.unknownUnits} units${returns.cost.minor > 0 ? ` (${cost} for the rest)` : ''}, so no return is shown.`].join(' ')

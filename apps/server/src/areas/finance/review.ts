@@ -130,7 +130,7 @@ async function heldOf(write: Writer<Tables>, id: string) {
     .selectFrom('review_item')
     .innerJoin('capture', 'capture.id', 'review_item.capture_id')
     .leftJoin('document', 'document.id', 'capture.document_id')
-    .select(['review_item.id', 'review_item.kind', 'capture.fields', 'document.name as document_name'])
+    .select(['review_item.id', 'review_item.kind', 'capture.fields', 'capture.source', 'document.name as document_name'])
     .where('review_item.id', '=', id)
     .where('review_item.kind', 'in', [STATEMENT_UNREAD, STATEMENT_PRIVATE])
     .executeTakeFirst()
@@ -141,7 +141,7 @@ async function heldOf(write: Writer<Tables>, id: string) {
     return typeof value === 'string' ? value : null
   }
   const account = note('account') ? await write.selectFrom('account').select(['id', 'name']).where('id', '=', note('account')!).executeTakeFirst() : undefined
-  return { id: item.id, kind: item.kind, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: note('unread'), account: account ?? null, always: note('reader') ? alwaysSays(note('reader')!) : null, accounts: [], cycles: [], candidates: [] }
+  return { id: item.id, kind: item.kind, source: item.source, fields: null, document: item.document_name === null ? null : { name: item.document_name }, reason: note('unread'), account: account ?? null, always: note('reader') ? alwaysSays(note('reader')!) : null, accounts: [], cycles: [], candidates: [] }
 }
 
 /** CAT-13: an opened question item: each person paid that date, their payments and the likeliest Categories; and the list. */

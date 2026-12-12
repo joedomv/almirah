@@ -67,6 +67,7 @@ test('units held before the oldest statement have no known cost: the cost known 
     xirr: { not: 'Cost not known for 472.825 units, so no return is shown.', because: 'unknown-cost' },
     opening: { units: '472.825', before: '2026-10-05' },
     derived: false,
+    disagreesSince: null,
   })
   // A credit with no amount explains units but not their cost.
   expect((await s.holding(s.signedIn, 'MADE-UP FOODS')).returns).toMatchObject({ cost: { minor: 0, unknownUnits: '1200' }, opening: { units: '1000', before: '2026-10-14' } })

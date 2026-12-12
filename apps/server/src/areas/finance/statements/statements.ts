@@ -1,6 +1,7 @@
 import type { Core, DocumentTables, TextItem } from '../../../core/core.ts'
 import { newId } from '../../../core/db/id.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
+import { heldValueOf, keptValue } from '../cross-check.ts'
 import type { Tables } from '../schema/tables.ts'
 
 /** The tables a statement reader reads and writes: Finance's, and the Documents it reads from. */
@@ -206,7 +207,7 @@ export async function decided(core: Core, scoped: Scoped<StatementTables>, itemI
     const item = await write
       .selectFrom('review_item')
       .innerJoin('capture', 'capture.id', 'review_item.capture_id')
-      .select(['review_item.id', 'review_item.kind', 'review_item.capture_id', 'capture.fields'])
+      .select(['review_item.id', 'review_item.kind', 'review_item.capture_id', 'capture.fields', 'capture.source'])
       .where('review_item.id', '=', itemId)
       .where('review_item.person_id', '=', scoped.viewer.personId)
       .executeTakeFirst()
@@ -222,6 +223,13 @@ export async function decided(core: Core, scoped: Scoped<StatementTables>, itemI
       if (!had) await write.insert('statement_always', { id: newId(), account_id: accountId, person_id: scoped.viewer.personId, reader })
     }
     await write.delete('review_item', item.id)
+    // #59 review finding 3: an INDmoney value held for an Account others see is placed from its Capture, as the Member said.
+    const value = item.source === 'indmoney' ? heldValueOf(item.fields) : undefined
+    if (value) {
+      await keptValue(write, value.account, value.onDate, value.valueMinor)
+      await write.update('capture', item.capture_id, { status: 'merged' })
+      return 'placed' as const
+    }
     const allowed = [...allowedOf(item.fields), ...(allowance ? [allowance] : [])]
     // Loaded already, on a proposal (review finding 3): the answer is kept for its confirmation, and nothing is read again.
     if (await write.selectFrom('statement').select('id').where('capture_id', '=', item.capture_id).executeTakeFirst()) {

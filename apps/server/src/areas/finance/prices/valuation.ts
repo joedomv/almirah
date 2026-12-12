@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import type { Writer } from '../../../core/visibility/visibility.ts'
 import type { AccountKind, Tables } from '../schema/tables.ts'
 import type { FeedName } from './feeds.ts'
@@ -103,7 +104,7 @@ export async function valuer(read: Reader, accountIds: readonly string[], to: st
   const prices = instrumentIds.length ? await read.selectFrom('price').select(['instrument_id', 'on_date as day', 'price']).where('instrument_id', 'in', instrumentIds).where('on_date', '<=', to).orderBy('on_date').execute() : []
   const feeds = [...new Set(holdings.flatMap((holding) => (holding.feed ? [holding.feed] : [])))]
   const closed = feeds.length ? await read.selectFrom('price_day').select(['feed', 'on_date']).where('feed', 'in', feeds).where('open', '=', 0).where('on_date', '<=', to).execute() : []
-  const snapshots = await read.selectFrom('balance_snapshot').select(['account_id', 'on_date as day', 'amount_minor', 'id']).where('account_id', 'in', ids).where('on_date', '<=', to).orderBy('on_date').orderBy('id').execute()
+  const snapshots = await read.selectFrom('balance_snapshot').select(['account_id', 'on_date as day', 'amount_minor', 'id']).where('account_id', 'in', ids).where('on_date', '<=', to).orderBy('on_date').orderBy(sql`source = 'member'`).orderBy('id').execute()
   const overdrafts = accounts.filter((account) => account.kind === 'overdraft_loan').map((account) => account.id)
   const moves = overdrafts.length ? await read.selectFrom('transaction').select(['account_id', 'on_date as day', 'amount_minor', 'direction']).where('account_id', 'in', overdrafts).where('on_date', '<=', to).orderBy('on_date').execute() : []
   const rateOn = await ratiosOf(read, home, to)

@@ -49,7 +49,7 @@ export async function noted(write: Writer<StatementTables>, source: StatementSou
 }
 
 /** What each reader's statements are called, for where "always" is said (TXN-25). */
-const TITLES: Record<string, string> = { 'hdfc.savings-statement': 'HDFC Bank savings statements', 'hdfc.card-statement': 'HDFC Bank credit card statements', 'icici.savings-statement': 'ICICI Bank savings statements', 'icici.card-statement': 'ICICI Bank credit card statements', 'idfc.savings-statement': 'IDFC FIRST Bank savings statements', 'icici.overdraft-statement': 'ICICI Bank Money Saver (Overdraft loan) statements' }
+const TITLES: Record<string, string> = { 'hdfc.savings-statement': 'HDFC Bank savings statements', 'hdfc.card-statement': 'HDFC Bank credit card statements', 'icici.savings-statement': 'ICICI Bank savings statements', 'icici.card-statement': 'ICICI Bank credit card statements', 'idfc.savings-statement': 'IDFC FIRST Bank savings statements', 'icici.overdraft-statement': 'ICICI Bank Money Saver (Overdraft loan) statements', indmoney: 'INDmoney values' }
 
 /** TXN-25: "always for this Account", said in words where it is set and where it is turned off. */
 export const alwaysSays = (reader: string) => `Your Private ${TITLES[reader] ?? 'statements of this kind'} for this Account go on it by themselves, and everyone who sees it sees their rows.`

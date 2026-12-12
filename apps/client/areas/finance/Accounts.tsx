@@ -31,6 +31,8 @@ interface Account {
   private: boolean
   inTotals: boolean
   balanceMinor: number | null
+  /** HLD-26: the newest value INDmoney gave it, kept and shown even when a Member's own value wins (#59 review finding 8). */
+  fromIndmoney?: { amountMinor: number; onDate: string } | null
   /** APP-32: the date its last alert email gave, and whether statement rows arrive without alerts. */
   lastAlertOn?: string | null
   alertsMissing?: boolean
@@ -112,6 +114,7 @@ export function Accounts() {
                 {account.inTotals ? '' : '. Not in household totals'}
               </Text>
             </View>
+            {account.fromIndmoney && <Body>{`From INDmoney on ${account.fromIndmoney.onDate}: ${money(account.fromIndmoney.amountMinor, account.currency)}.`}</Body>}
             <Body>{account.lastAlertOn ? `Last alert email: ${account.lastAlertOn}.` : 'No alert email yet.'}</Body>
             {account.alertsMissing && <Body>{`Warning: ${account.name} has statement rows but no alert email for 30 days. Its alerts may not be reaching this inbox.`}</Body>}
             <Link href={{ pathname: '/manage/account', params: { id: account.id } }} accessibilityLabel={`Transactions of ${account.name}`}>

@@ -39,6 +39,8 @@ test('a Member adds an Account by hand, with a kind, an Owner and a balance (TXN
       inTotals: true,
       balanceMinor: 1_250_000,
       balanceOn: '2026-03-04',
+      // HLD-26: no value from INDmoney.
+      fromIndmoney: null,
       identifiers: [],
       // APP-32: added by hand, it has no alert email and no warning.
       lastAlertOn: null,

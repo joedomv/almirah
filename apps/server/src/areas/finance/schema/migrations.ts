@@ -556,7 +556,7 @@ const m0037: Migration = {
       code text not null,
       asset_type text not null,
       name text not null,
-      status text not null check (status in ('agrees', 'differs', 'unmatched', 'kept', 'not held')),
+      status text not null check (status in ('agrees', 'differs', 'unmatched', 'kept', 'held', 'not held', 'gone')),
       target_id text,
       chosen integer not null default 0 check (chosen in (0, 1)),
       their_units text,

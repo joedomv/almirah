@@ -307,3 +307,10 @@ test('each Account shows the date of its last alert email, and a warning in word
   expect(screen.getByText('Warning: Made-up savings has statement rows but no alert email for 30 days. Its alerts may not be reaching this inbox.')).toBeTruthy()
   expect(screen.getByText('No alert email yet.')).toBeTruthy()
 })
+
+test('an Account INDmoney gave a value for says so, beside its balance (HLD-26, #59 review finding 8)', async () => {
+  server({ accounts: [{ ...account, id: 'a3', name: 'Made-up EPF', kind: 'retirement', balanceMinor: 222_222, fromIndmoney: { amountMinor: 333_333, onDate: '2026-03-04' } }] })
+  show(<Accounts />)
+  await settled()
+  expect(screen.getByText(/From INDmoney on 2026-03-04: INR 3,333\.33\./)).toBeTruthy()
+})

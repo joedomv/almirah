@@ -29,6 +29,8 @@ export type HoldingReturns = Omit<Returns, 'xirr'> & {
   xirr: Stated<{ rate: number; excluding: string | null }>
   /** Some cost was stated in rupees and its dollar cost is worked out at the day's rate (an SIP instalment). */
   derived: boolean
+  /** The day the INDmoney Cross-check first disagreed with these units, with no trade since (#59 review finding 10). */
+  disagreesSince: string | null
 }
 
 /** A Holding as `holdingsOf` reads it: enough to find its Transactions, and where its set came from. */
@@ -101,6 +103,33 @@ export async function unitsFrom(read: Reader, held: Pick<Held, 'account_id' | 'i
 }
 
 /**
+ * #59 review finding 10: the day the Cross-check began to disagree with units worked out from emails: the earliest of the
+ * newest unbroken run of its disagreeing checks, with no trade and no agreeing check after it began. Null otherwise.
+ */
+export async function disagreesSince(read: Reader, held: Pick<Held, 'account_id' | 'instrument_id' | 'units' | 'content_hash'>, day: string) {
+  if (held.content_hash !== FROM_TRANSACTIONS) return null
+  const checks = await read.selectFrom('units_check').select(['on_date', 'units', 'source']).where('account_id', '=', held.account_id).where('instrument_id', '=', held.instrument_id).where('on_date', '<=', day).orderBy('on_date', 'desc').orderBy('id', 'desc').execute()
+  const moved = await read.selectFrom('investment_transaction').select('on_date').where('account_id', '=', held.account_id).where('instrument_id', '=', held.instrument_id).where('on_date', '<=', day).orderBy('on_date', 'desc').executeTakeFirst()
+  let since: string | null = null
+  for (const check of checks) {
+    if ((moved && check.on_date < moved.on_date) || check.source !== 'cross-check' || scaled(check.units) === scaled(held.units)) break
+    since = check.on_date
+  }
+  return since
+}
+
+/**
+ * #59 review finding 10: the Cross-check saw other units than the emails worked out, on `onDate`. Kept as a check of its
+ * own beside any earlier agreement (history), once a day; `unitsFrom` then reads the Holding as not checked.
+ */
+export async function disagreed(write: Writer<Tables>, { accountId, instrumentId, onDate, units }: { accountId: string; instrumentId: string; onDate: string; units: string }) {
+  const set = await write.selectFrom('holding_set').select('content_hash').where('account_id', '=', accountId).where('on_date', '<=', onDate).orderBy('on_date', 'desc').executeTakeFirst()
+  if (set?.content_hash !== FROM_TRANSACTIONS) return
+  const same = await write.selectFrom('units_check').select('id').where('account_id', '=', accountId).where('instrument_id', '=', instrumentId).where('on_date', '=', onDate).where('units', '=', units).where('source', '=', 'cross-check').executeTakeFirst()
+  if (!same) await write.insert('units_check', { id: newId(), account_id: accountId, instrument_id: instrumentId, on_date: onDate, units, source: 'cross-check' })
+}
+
+/**
  * Review findings 3, 14, and the function the INDmoney Cross-check (#59) calls when it agrees: the units of an Instrument an
  * Account's emails worked out were right on a day. Refused (false) unless they are exactly the units recorded that day.
  */
@@ -131,15 +160,16 @@ export async function returnsFor(read: Reader, rows: readonly Held[], values: Re
     const movements = await movementsOf(read, transactions, home, day)
     const worked = returnsOf(movements, row.units, values.get(row.id)?.valueMinor ?? null, day)
     const units = await unitsFrom(read, row, day)
+    const since = units === 'unchecked' ? await disagreesSince(read, row, day) : null
     const gap = await gapOf(read, row.account_id, day)
     const derived = transactions.some((t) => t.note !== null)
     if (gap) {
       const not = { not: `No statement was read for ${gap.from} to ${gap.to}, so its cost and return are not worked out.`, because: 'gap' as const }
-      all.set(row.id, { ...worked, cost: not, gain: not, xirr: not, units, derived })
+      all.set(row.id, { ...worked, cost: not, gain: not, xirr: not, units, derived, disagreesSince: since })
       continue
     }
-    const xirr = units === 'unchecked' ? { not: UNCHECKED_XIRR, because: 'unchecked' as const } : 'rate' in worked.xirr ? { rate: worked.xirr.rate, excluding: units === 'confirmed' ? EXCLUDING_DIVIDENDS : null } : worked.xirr
-    all.set(row.id, { ...worked, xirr, units, derived })
+    const xirr = units === 'unchecked' ? { not: since ? `INDmoney disagrees with these units since ${since}.` : UNCHECKED_XIRR, because: 'unchecked' as const } : 'rate' in worked.xirr ? { rate: worked.xirr.rate, excluding: units === 'confirmed' ? EXCLUDING_DIVIDENDS : null } : worked.xirr
+    all.set(row.id, { ...worked, xirr, units, derived, disagreesSince: since })
   }
   return all
 }

@@ -15,7 +15,8 @@ interface Check {
 }
 interface Found {
   checks: Check[]
-  choices: { id: string; name: string; for: 'holding' | 'balance' }[]
+  /** `for`: the asset type a Holding can be (`US_STOCK`, `IND_STOCK`, `MF`), or `balance` for a retirement Account. */
+  choices: { id: string; name: string; for: string }[]
 }
 
 const NOT_HELD = 'not held'
@@ -48,7 +49,8 @@ export const CrossCheckReview: ReviewView = ({ item, onDecided }) => {
   if (item.kind === 'finance.cross-check')
     return <Body>{`INDmoney and the Almirah differ on ${check.name}. INDmoney: ${figures(check.theirs)}. The Almirah: ${check.ours ? figures(check.ours) : 'nothing'}. Nothing was changed: check the statement or your trades.`}</Body>
 
-  const kind = BALANCES.includes(check.assetType) ? 'balance' : 'holding'
+  // Only what this code can be: an Account for EPF, NPS and PPF; else a Holding of the same kind and market (review finding 11).
+  const kind = BALANCES.includes(check.assetType) ? 'balance' : check.assetType
   const options = [...found.choices.filter((choice) => choice.for === kind).map((choice) => ({ value: choice.id, label: choice.name })), { value: NOT_HELD, label: 'Not in the Almirah: leave it unchecked' }]
   const save = () =>
     submit(async () => {

@@ -86,6 +86,8 @@ const statements: Record<string, { says: string; label: string; choice: 'place' 
 
 /** What the server adds to a statement item: its reader's words for why it was not read, and the Account a held one is for. */
 interface StatementView {
+  /** `indmoney`: a value INDmoney gave, held for an Account others see (#59 review finding 3). */
+  source?: string | null
   reason: string | null
   account: { id: string; name: string } | null
   always?: string | null
@@ -106,7 +108,7 @@ const StatementReview: ReviewView = ({ item, onDecided }) => {
         const account = field('account')
         const named = typeof account === 'object' && account !== null && 'id' in account && 'name' in account && typeof account.id === 'string' && typeof account.name === 'string' ? { id: account.id, name: account.name } : null
         const text = (key: string) => (typeof field(key) === 'string' ? String(field(key)) : null)
-        return { reason: text('reason'), account: named, always: text('always') }
+        return { source: text('source'), reason: text('reason'), account: named, always: text('always') }
       })
     // Without them, the item still says what it is and offers its choice.
     newest(answer, setView, () => setView(undefined))
@@ -120,23 +122,26 @@ const StatementReview: ReviewView = ({ item, onDecided }) => {
     })
   // TXN-25: a Private statement for an Account others see: just this one, or always for that Account, said in words.
   const held = item.kind === 'finance.statement-private' && view?.account ? view.account : undefined
+  const fromIndmoney = view?.source === 'indmoney'
   return (
     <>
-      <Body>{says}</Body>
+      <Body>{fromIndmoney ? 'INDmoney gave a value for an Account others see, so it was not kept. Keeping it shows it to everyone who sees that Account.' : says}</Body>
       {view?.reason && <Body>{view.reason}</Body>}
       {held ? (
         <>
           <Body>{`It is for ${held.name}.${view?.always ? ` Always: ${view.always} You can turn this off on the Account.` : ''}`}</Body>
-          <Button label="Just this statement" onPress={() => decide(false)} disabled={busy} />
+          <Button label={fromIndmoney ? 'Just this value' : 'Just this statement'} onPress={() => decide(false)} disabled={busy} />
           {view?.always && <Button label={`Always for ${held.name}`} onPress={() => decide(true)} disabled={busy} />}
         </>
       ) : (
         <Button label={label} onPress={() => decide(false)} disabled={busy} />
       )}
       <Problem>{problem}</Problem>
-      <Link href="/manage/documents" accessibilityLabel="Open Documents">
-        <Body>Open Documents</Body>
-      </Link>
+      {!fromIndmoney && (
+        <Link href="/manage/documents" accessibilityLabel="Open Documents">
+          <Body>Open Documents</Body>
+        </Link>
+      )}
     </>
   )
 }

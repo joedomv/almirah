@@ -187,7 +187,7 @@ export interface FinanceTables {
     code: string
     asset_type: string
     name: string
-    status: 'agrees' | 'differs' | 'unmatched' | 'kept' | 'not held'
+    status: 'agrees' | 'differs' | 'unmatched' | 'kept' | 'held' | 'not held' | 'gone'
     target_id: string | null
     chosen: Generated<number>
     their_units: string | null
