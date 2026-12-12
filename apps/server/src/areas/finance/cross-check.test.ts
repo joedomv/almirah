@@ -355,3 +355,22 @@ describe('review of #59', () => {
     expect((await s.checks(s.signedIn)).checks.map((check) => check.status)).toEqual(['gone'])
   })
 })
+
+test('finding 15: the table rule alone keeps INDmoney\'s connection, findings and items from every other Member, a Guardian included, read directly as they would be', async () => {
+  const s = await start()
+  const demat = await s.account(s.signedIn, s.asha, 'Made-up demat', 'investment', 'INR', true)
+  await s.held(s.asha, demat, '2026-01-31', [{ isin: 'INF9MU990112', name: 'MADE-UP GUARDED FUND', units: '3', valueMinor: 30_000 }])
+  s.indmoney.hold('asha', 'MF', [fund('Made-up Guarded Fund', 4, 400, 41), fund('Made-up Unknown Fund', 1, 100, 42)])
+  await s.connect(s.signedIn, 'asha')
+  await s.run()
+  // Ravi is Asha's Guardian: he sees her Private Account (ADR 0004), but nothing of her INDmoney.
+  await s.db.insertInto('guardian').values({ id: crypto.randomUUID(), person_id: s.asha, guardian_id: s.raviId }).execute()
+  const asRavi = s.visibility.scoped<Tables & { indmoney_connection: { id: string } }>(await viewerOf(s.db, { personId: s.raviId, role: 'full' }))
+  expect(await asRavi.selectFrom('account').select('id').where('id', '=', demat).execute()).toHaveLength(1)
+  expect(await asRavi.selectFrom('indmoney_connection').select('id').execute()).toEqual([])
+  expect(await asRavi.selectFrom('cross_check').select('id').execute()).toEqual([])
+  expect(await asRavi.selectFrom('review_item').select('kind').where('kind', 'like', 'finance.cross-check%').execute()).toEqual([])
+  // Asha sees her own.
+  const asAsha = await s.writer(s.asha)
+  expect((await asAsha.selectFrom('cross_check').select('id').execute()).length).toBe(2)
+})
