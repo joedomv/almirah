@@ -207,6 +207,14 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
         continue
       }
       const settle = held?.settle
+      // Final review, privacy 8: the setting may have changed during the awaits above; checked again just before it is sent.
+      if (!found.provider.local) {
+        const now = await settingOf(job)
+        if (now[which] !== name || !(await mayTry(job, found.provider, now, local))) {
+          await settle?.('unbilled')
+          continue
+        }
+      }
       if (budget) budget.calls--
       let result
       try {
