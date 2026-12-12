@@ -18,3 +18,9 @@ test('an amount is shown with its currency code and both decimal places', () => 
   expect(money(7, 'USD')).toBe('USD 0.07')
   expect(money(-113_999, 'INR')).toBe('-INR 1,139.99')
 })
+
+test('an amount is grouped the Indian way for INR only, the Western way for any other currency, exactly, as Ask writes it (final review, health 15)', () => {
+  expect(money(12_345_678_90, 'INR')).toBe('INR 1,23,45,678.90')
+  expect(money(12_345_678_90, 'USD')).toBe('USD 12,345,678.90')
+  expect(money(Number.MAX_SAFE_INTEGER, 'USD')).toBe('USD 90,071,992,547,409.91')
+})

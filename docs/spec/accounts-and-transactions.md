@@ -76,7 +76,7 @@ Turn Captures into one trustworthy list of Transactions per Account, without cou
 
 ### Money and totals
 
-- **TXN-29** Amounts are whole minor units with an ISO currency code. v1 is built and tested for INR and USD.
+- **TXN-29** Amounts are whole minor units with an ISO currency code. v1 is built and tested for INR and USD. (Final review, health 15.) An amount is written from its minor units as text, never through floating point: Indian grouping (12,50,000.00) for INR only, Western (1,250,000.00) for any other currency, the same in the app and in Ask's answers.
 - **TXN-30** A total is shown in the Home currency. A foreign amount is converted at the rate for its own date. (Built as, #44: a rate is an exact decimal, applied without floating point, halves rounding away from zero, so a purchase and its full refund cancel. Built as, #57: the rate is RBI's USD/INR reference rate kept for each day (HLD-11); on a day with none, a weekend or a holiday, the last one published before it. An amount in a currency with no rate kept is still listed apart, as not converted.)
 - **TXN-31** Spending for a period is debits minus refunds, excluding Transfers, over the Accounts the Viewer can see. A scope of Persons filters on Spender. (Built as, #44 and #50: grouped by Account, Spender, Category or Payee; a refund counts against its purchase's Category and Payee as they are now.)
 
