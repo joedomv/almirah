@@ -88,14 +88,15 @@ export const UNVERIFIED = 'sources.unverified'
 /**
  * ADR 0013, review finding 8: whether Gmail's own Authentication-Results header (the topmost, which Gmail adds on receipt, by
  * `mx.google.com`; one lower down, or another host's, may be the sender's own) says the From domain sent it: DMARC passing for
- * that domain, or DKIM passing with a signing domain aligned with it (the same, or a parent of it).
+ * that domain, or DKIM passing with a signing domain aligned with it (the same, or a parent of it; never a child, which could be
+ * a tenant of the bank's domain: final review, privacy 1).
  */
 export function authenticated(results: readonly string[], from: string) {
   const domain = from.split('@').at(-1)?.toLowerCase() ?? ''
   const top = results[0]?.replace(/\s+/g, ' ').trim().toLowerCase() ?? ''
   if (!domain || !top.startsWith('mx.google.com;')) return false
   const methods = top.slice('mx.google.com;'.length).split(';').map((method) => method.trim())
-  const aligned = (signer: string | undefined) => signer !== undefined && signer.includes('.') && (signer === domain || domain.endsWith(`.${signer}`) || signer.endsWith(`.${domain}`))
+  const aligned = (signer: string | undefined) => signer !== undefined && signer.includes('.') && (signer === domain || domain.endsWith(`.${signer}`))
   const dmarc = methods.some((method) => /^dmarc=pass\b/.test(method) && /\bheader\.from=([^\s;]+)/.exec(method)?.[1] === domain)
   const dkim = methods.some((method) => /^dkim=pass\b/.test(method) && aligned(/\bheader\.(?:i=[^@\s;]*@|d=)([^\s;]+)/.exec(method)?.[1]))
   return dmarc || dkim

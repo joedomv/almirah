@@ -30,9 +30,9 @@ test('a genuine alert, which Gmail says passed DMARC for its From domain, is rea
   expect(await s.captures()).toEqual([`${hdfcUpiDebit.kind} merged`])
 })
 
-test('DKIM passing for a domain aligned with the From domain is enough', async () => {
+test('DKIM passing for the From domain is enough, with no DMARC verdict', async () => {
   const s = await start()
-  await s.send([gmail(`dkim=pass header.i=@alerts.${domain} header.s=made-up; spf=softfail; dmarc=none header.from=${domain}`)], 1)
+  await s.send([gmail(`dkim=pass header.i=@${domain} header.s=made-up; spf=softfail; dmarc=none header.from=${domain}`)], 1)
   expect(await s.captures()).toEqual([`${hdfcUpiDebit.kind} merged`])
 })
 
