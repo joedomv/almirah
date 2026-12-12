@@ -29,7 +29,7 @@ Let someone run an Almirah on their own machine with one command, keep its data 
 - **OPS-9** On first start, if `keys/master.key` is missing, the server writes 32 random bytes there with mode `0400`.
 - **OPS-10** Secrets are encrypted with AES-256-GCM under the master key: Gmail refresh tokens, INDmoney tokens, PDF passwords, provider and Tiingo keys, the backup password, Web Push private keys, passkey and TOTP secrets.
 - **OPS-11** A secret is write-only. No endpoint returns one, and the app shows only that it is set.
-- **OPS-12** No log line contains a secret, a token, an account number or a message body.
+- **OPS-12** No log line contains a secret, a token, an account number or a message body. (One exception, by design, HH-2: with no `SETUP_PASSWORD` in `.env`, the server prints the setup password it generated in its logs, so the operator can read it. Anyone who can read the logs during first run, a log collector included, can open setup until the first Member exists. Setting `SETUP_PASSWORD` in `.env` avoids it: a set one is never logged. Final review finding 9.)
 - **OPS-13** If the server starts with a database but no master key, it refuses to start and says why. It never generates a new key over existing data.
 
 ### Backups
@@ -118,7 +118,7 @@ Commands: `almirah restore`, `almirah reset-password`, `almirah deactivate-membe
 2. The image runs on `amd64` and `arm64`.
 3. A leaked copy of `data/` alone cannot decrypt any secret. The test tries with the key absent.
 4. No endpoint returns a secret's value. The test calls every endpoint and scans the responses.
-5. A scan of the logs after the full test run finds no token, account number or message body.
+5. No log line holds a secret, a token, an account number or a message body. (Built as focused tests, not a scan of every log of the test run: setting a secret, or failing to, logs none of it (`core/secrets/routes.test.ts`); a failed job is logged by its kind unless its message is marked safe (`core/jobs/jobs.test.ts`); a Gmail answer that is not JSON fails without its text (`core/sources/sources.test.ts`); the hourly job's log lines hold no account number, PAN or token (`core/sources/hourly.test.ts`); INDmoney's logs hold no token (`core/sources/indmoney.test.ts`); a set setup password is never logged, and a generated one is (`setup/setup.test.ts`, HH-2, the one exception).)
 6. Deleting a Document's file from disk and then opening it restores it from a target.
 7. A restore onto an empty host, from last night's snapshot, yields an Almirah where a Member signs in and sees their data, with Gmail still connected.
 8. A failing migration leaves the pre-upgrade snapshot in place and the server stopped.

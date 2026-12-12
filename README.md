@@ -4,7 +4,7 @@ A private, self-hosted app where a family keeps the important parts of its life 
 
 It is built one Area at a time. **Money** is first: spending, bills, and what the family owns and owes, filled in from the emails banks already send. **Health** is next: reports, medical history, medicines and trends. A **Home** Area may follow.
 
-The first version, the money Area, is designed and being built.
+Finance v1 is implemented and in final review.
 
 - **New here?** Read [Almirah in plain words](docs/OVERVIEW.md).
 - **What it does, in detail:** the [specs](docs/spec/README.md).
@@ -31,7 +31,9 @@ curl -fsSL -o .env https://raw.githubusercontent.com/joedomv/almirah/main/.env.e
 docker compose up -d
 ```
 
-Open `http://localhost:8080/setup` on this machine (to open it from another one, see [Reach it](#reach-it)), enter the setup password, and create the Almirah and its first Member. On an iPhone with the app, scan the QR code the page shows instead. Once the first Member exists the setup password opens nothing; you may delete it from `.env`.
+Open `http://localhost:8080/setup` on this machine (to open it from another one, see [Reach it](#reach-it)), enter the setup password, and create the Almirah and its first Member. Setup is open for 30 minutes after the container starts; restart it to open it again. On an iPhone with the app, scan the QR code the page shows instead. Once the first Member exists the setup password opens nothing; you may delete it from `.env`.
+
+**If you leave `SETUP_PASSWORD` empty,** the server makes one up and prints it in its logs (`docker compose logs almirah`), by design: that is how you read it. Anyone who can read those logs until the first Member exists, a log collector you forward them to included, can open setup. Setting `SETUP_PASSWORD` in `.env` avoids this; a password you set is never logged.
 
 What it made beside `compose.yml`:
 

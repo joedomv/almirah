@@ -2,7 +2,7 @@
 
 A self-hosted app a family uses to keep track of its health and wealth together. v1 is the Finance Area.
 
-**State:** the design is decided and recorded; the walking skeleton exists (a server, a web page, CI), and no feature is built yet. The target layout is in ADR 0009. `pnpm check` runs what CI runs.
+**State:** Finance v1 is implemented and in final review. The layout is in ADR 0009. `pnpm check` runs what CI runs.
 
 Start with `docs/ARCHITECTURE.md`: the parts, how they connect, and how data moves.
 
