@@ -41,7 +41,8 @@ set_env() {
 
 echo "Building $image from $branch"
 rm -rf "$root/src"
-git clone --quiet --depth 1 --branch "$branch" "$repo" "$root/src"
+# Readable by all: COPY keeps each file's mode, and the image runs the server as PUID, not as the files' owner.
+(umask 022 && git clone --quiet --depth 1 --branch "$branch" "$repo" "$root/src")
 commit=$(git -C "$root/src" rev-parse --short HEAD)
 docker build --quiet --tag "$image" --label "org.opencontainers.image.revision=$commit" "$root/src" > /dev/null
 mkdir -p "$dir"
