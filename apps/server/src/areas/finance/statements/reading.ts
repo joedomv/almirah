@@ -138,19 +138,23 @@ async function loaded(write: Writer<Tables>, source: StatementSource, id: string
   await checked(write, id)
 }
 
-/** The Transaction on the Account a statement row with this identity is already behind, if any. */
-async function loadedRow(write: Writer<Tables>, accountId: string, identity: string, except: readonly string[]) {
-  const row = await write
+/**
+ * The Transactions on the Account that statement rows already loaded are behind, by each row's identity: read once for an
+ * import, not once a row (health 5).
+ */
+async function loadedRows(write: Writer<Tables>, accountId: string) {
+  const rows = await write
     .selectFrom('transaction_capture')
     .innerJoin('capture', 'capture.id', 'transaction_capture.capture_id')
     .innerJoin('transaction', 'transaction.id', 'transaction_capture.transaction_id')
-    .select('transaction.id')
+    .select(['transaction.id', sql<string | null>`json_extract(capture.fields, '$.statementRow')`.as('identity')])
     .where('transaction.account_id', '=', accountId)
     .where('capture.kind', 'like', 'finance.statement.%')
-    .where(sql<string>`json_extract(capture.fields, '$.statementRow')`, '=', identity)
-    .$if(except.length > 0, (query) => query.where('transaction.id', 'not in', except))
-    .executeTakeFirst()
-  return row?.id
+    .orderBy('transaction.id')
+    .execute()
+  const byIdentity = new Map<string, string[]>()
+  for (const { id, identity } of rows) if (identity) byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), id])
+  return byIdentity
 }
 
 /**
@@ -175,10 +179,10 @@ export async function siblingsTaken(write: Writer<Tables>, captureId: string): P
 const daysApart = (one: string, other: string) => Math.abs(Date.parse(one) - Date.parse(other)) / 86_400_000
 
 /** TXN-10, TXN-13: the Transactions on the Account that carry a row's reference, in its direction, within three days, whatever their amounts. */
-async function referenced(write: Writer<Tables>, accountId: string, { reference, direction, date }: Readable['fields'], except: readonly string[]) {
+async function referenced(write: Writer<Tables>, accountId: string, { reference, direction, date }: Readable['fields'], except: ReadonlySet<string>) {
   const ours = sameReference(reference)
   if (ours === null) return []
-  return write
+  const found = await write
     .selectFrom('transaction')
     .select('id')
     .where('account_id', '=', accountId)
@@ -186,8 +190,8 @@ async function referenced(write: Writer<Tables>, accountId: string, { reference,
     .where('reference', '=', ours)
     .where('on_date', '>=', shifted(date, -3))
     .where('on_date', '<=', shifted(date, 3))
-    .$if(except.length > 0, (query) => query.where('id', 'not in', except))
     .execute()
+  return found.filter((t) => !except.has(t.id))
 }
 
 /**
@@ -201,16 +205,17 @@ async function referenced(write: Writer<Tables>, accountId: string, { reference,
 async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly Readable[]) {
   const claims = new Map<string, number>()
   for (const row of rows) for (const t of (await candidates(write, account.id, row.fields)).all) claims.set(t.id, (claims.get(t.id) ?? 0) + 1)
-  const taken: string[] = []
+  const taken = new Set<string>()
+  const loaded = await loadedRows(write, account.id)
   const statuses: ('merged' | 'review')[] = []
   const fresh: { at: number; id: string; row: Readable }[] = []
   const joined = async (row: Readable, id: string) => {
-    taken.push(id)
+    taken.add(id)
     statuses.push(await join(write, row, account, id))
   }
   for (const row of rows) {
     // The same row of an overlapping statement, already loaded, is that Transaction (review finding 5).
-    const again = await loadedRow(write, account.id, row.fields.statementRow ?? '', taken)
+    const again = loaded.get(row.fields.statementRow ?? '')?.find((id) => !taken.has(id))
     if (again) {
       await joined(row, again)
       continue
@@ -220,13 +225,13 @@ async function placedRows(write: Writer<Tables>, account: Placed, rows: readonly
       await joined(row, byReference[0]!.id)
       continue
     }
-    const { all } = await candidates(write, account.id, row.fields, taken)
+    const { all } = await candidates(write, account.id, row.fields, [...taken])
     const [only] = all
     if (byReference.length === 0 && only && all.length === 1 && only.status === 'provisional' && claims.get(only.id) === 1 && daysApart(only.on_date, row.fields.date) <= 1) await joined(row, only.id)
     else if (byReference.length > 0 || all.length > 0) statuses.push(await raise(write, row, 'finance.duplicate', account))
     else {
       const id = await made(write, row, account)
-      taken.push(id)
+      taken.add(id)
       await link(write, row.id, id)
       fresh.push({ at: statuses.length, id, row })
       statuses.push('merged')
