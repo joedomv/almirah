@@ -251,9 +251,9 @@ test('a total that includes Holdings worked out from emails no one has checked s
 test('a net worth that leaves out a hidden Account is labelled "As visible to you" (APP-10)', async () => {
   server({ accounts: [account], worth: worthOf(100), asVisibleToYou: true })
   show(<FinanceCard />)
-  // Net worth and this month's spending each leave out the hidden Account.
+  // Net worth, this month's spending and the Bills-due count each leave out the hidden Account.
   await settled()
-  expect(screen.getAllByText('As visible to you')).toHaveLength(2)
+  expect(screen.getAllByText('As visible to you')).toHaveLength(3)
 })
 
 test("the card shows this month's spending, as visible to the Viewer, and opens Spending (APP-9, TXN-31)", async () => {
@@ -261,7 +261,7 @@ test("the card shows this month's spending, as visible to the Viewer, and opens 
   show(<FinanceCard />)
   await settled()
   expect(screen.getByText('Spent this month: INR 650.00')).toBeTruthy()
-  expect(screen.getAllByText('As visible to you')).toHaveLength(2)
+  expect(screen.getAllByText('As visible to you')).toHaveLength(3)
   expect(screen.getByRole('link', { name: 'Spending' }).getAttribute('href')).toBe('/spending')
 })
 
