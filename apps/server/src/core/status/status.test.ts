@@ -193,7 +193,7 @@ test("a failure of the Almirah's own work shows to every Full Member; one Member
   const ravi = await s.join()
   const asha = await personOf(s)
   await s.db.insertInto('job').values([failedJob('backup-snapshot', null), failedJob('gmail-fetch', { personId: asha })]).execute()
-  const snapshot = { job: 'Sending the nightly Snapshot', reason: 'It failed on each of its 5 tries.', tries: 5 }
+  const snapshot = { job: 'Sending the daily Snapshot', reason: 'It failed on each of its 5 tries.', tries: 5 }
   expect((await statusOf(s)).failedJobs).toEqual([{ job: 'Fetching mail from Gmail', reason: 'It failed on each of its 5 tries.', tries: 5 }, snapshot])
   expect((await statusOf(s, ravi())).failedJobs).toEqual([snapshot])
 

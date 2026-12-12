@@ -128,7 +128,7 @@ test('the weekly check finds a Document a target lacks, says so, and has it sent
 }, 30_000)
 
 test('snapshots are kept for 7 days, 4 weeks and 12 months: the newest of each (OPS-19)', () => {
-  // Every day from 2025-11-01 to 2026-12-06, twice a day, as "back up now" may add to the nightly one.
+  // Every day from 2025-11-01 to 2026-12-06, twice a day, as "back up now" may add to the daily one.
   const names: string[] = []
   for (let day = Date.parse('2025-11-01'); day <= Date.parse('2026-12-06'); day += 24 * 60 * 60_000) {
     const date = new Date(day).toISOString().slice(0, 10)

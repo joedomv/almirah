@@ -22,7 +22,7 @@ const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' | 'self' 
   ['hourly-mail', { words: 'Reading mail no rule read', of: 'almirah' }],
   ['sender-discovery', { words: 'Looking for senders to track', of: 'almirah' }],
   ['backup-documents', { words: 'Copying Documents to the backup targets', of: 'almirah' }],
-  ['backup-snapshot', { words: 'Sending the nightly Snapshot', of: 'almirah' }],
+  ['backup-snapshot', { words: 'Sending the daily Snapshot', of: 'almirah' }],
   ['backup-check', { words: 'Checking the backup targets', of: 'almirah' }],
   ['parse-fallback', { words: 'Reading mail no rule read', of: 'almirah' }],
   ['categorise', { words: 'Suggesting Payees and Categories', of: 'almirah' }],

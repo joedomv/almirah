@@ -120,7 +120,7 @@ export interface BackupsOptions {
 }
 
 /**
- * Backups (OPS-14 to OPS-23): Documents and nightly snapshots sent to every target through rclone crypt. The work runs
+ * Backups (OPS-14 to OPS-23): Documents and a Snapshot every 24 hours sent to every target through rclone crypt. The work runs
  * beside the job runner, never inside a job: a job only starts it, so a target that hangs holds up neither the runner nor
  * any other target. Each target does one piece of work at a time, and each rclone run is killed after `timeoutMs`.
  */
