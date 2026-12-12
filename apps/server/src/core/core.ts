@@ -11,6 +11,7 @@ import { viewerOf } from './people/viewer.ts'
 import { createCapturing, type Captures, type Capturing } from './sources/capturing.ts'
 import type { AggregatorHolding, CrossChecks } from './sources/indmoney.ts'
 import type { Declaration, Scoped, Viewer, Visibility, Writer } from './visibility/visibility.ts'
+import { dayIn } from './day.ts'
 
 /** What a route behind `core.signedIn()` finds on `c.var`. */
 export interface SignedIn<DB> {
@@ -92,10 +93,10 @@ export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
 export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [], prices = {}, crossChecks = {} }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[]; prices?: LatestPrices; crossChecks?: CrossChecks }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const day = dayIn(timeZone)
   const clock = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
   return {
-    today: () => day.format(now()),
+    today: () => day(now()),
     at: (date, hour) => {
       // The zone's offset at an instant, from how that instant reads there.
       const offset = (instant: number) => {

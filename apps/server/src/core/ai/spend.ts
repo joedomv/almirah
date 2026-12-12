@@ -1,6 +1,7 @@
 import type { Db } from '../db/open.ts'
 import { newId } from '../db/id.ts'
 import pricesFile from './prices.json' with { type: 'json' }
+import { dayIn } from '../day.ts'
 
 // ASK-24: the monthly spending cap for cloud models. Each call is priced from the usage its provider reports, at the rates
 // in `prices.json`; a count that is missing or not a whole number of tokens is taken at its worst case. Before a call is
@@ -61,7 +62,7 @@ const costOf = (price: Price, input: number, output: number) => Math.ceil(input 
 export function createSpend({ db, now, timeZone, prices = pricesFile }: { db: Db; now: () => number; timeZone: string; prices?: unknown }) {
   const table = checkedPrices(prices)
   const problem = typeof table === 'string' ? `The price table could not be used, so no cloud model is asked: ${table}` : null
-  const dayOf = (at: number) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+  const dayOf = dayIn(timeZone)
   const capOf = async (read: Pick<Db, 'selectFrom'>) => Number((await read.selectFrom('meta').select('value').where('key', '=', CAP_KEY).executeTakeFirst())?.value ?? DEFAULT_CAP_MICROS)
   const dearest = async (): Promise<string[]> => JSON.parse((await db.selectFrom('meta').select('value').where('key', '=', DEAREST_KEY).executeTakeFirst())?.value ?? '[]')
   /** What a month has cost, per job: every call counted, and every call held and not yet counted at its worst case. `before`: only days before it. */

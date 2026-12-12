@@ -116,7 +116,7 @@ export function leaveRoutes({ core, db, visibility, documents }: { core: Core; d
           next++
         },
       })
-      const day = new Date(core.now()).toISOString().slice(0, 10)
+      const day = core.today()
       return c.body(body, 200, {
         'content-type': 'application/x-tar',
         'content-disposition': `attachment; filename="almirah-private-records-${day}.tar"`,

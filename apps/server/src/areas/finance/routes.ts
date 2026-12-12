@@ -377,7 +377,7 @@ export function routes(core: Core) {
           c.var.scoped.transaction(async (write) => {
             await write.insert('account', { id, institution: null, private: 0, in_totals: 1, currency: input.currency, ...columns(input), name: input.name, kind: input.kind, owner_id: input.ownerId })
             if (balanceMinor !== null) {
-              const on_date = new Date(core.now()).toISOString().slice(0, 10)
+              const on_date = core.today()
               await write.insert('balance_snapshot', { id: newId(), account_id: id, on_date, amount_minor: balanceMinor, source: 'member' })
             }
           }),
