@@ -127,3 +127,10 @@ test('upgrading to 0038, what rules and the model read keeps any long number onl
   expect((await sql`select raw from payee_alias`.execute(db)).rows).toEqual([{ raw: `MADE-UP SHOP/${kept}` }])
   expect((await sql`select instruction from bill`.execute(db)).rows).toEqual([{ instruction: kept }])
 })
+
+test('a price written finds the Holdings of its Instrument, and a statement its sibling rows, by an index, not a scan (final review, health 6)', async () => {
+  const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: '1.1.0', migrations })
+  const plan = async (query: ReturnType<typeof sql>) => (await sql<{ detail: string }>`explain query plan ${query}`.execute(db)).rows.map((row) => row.detail).join('; ')
+  expect(await plan(sql`select set_id from holding where instrument_id = 'i1'`)).toMatch(/USING (COVERING )?INDEX/)
+  expect(await plan(sql`select id from capture where document_id = 'd1' and kind = 'finance.statement.made-up'`)).toMatch(/USING (COVERING )?INDEX/)
+})

@@ -628,6 +628,14 @@ const m0041: Migration = {
   },
 }
 
+const m0042: Migration = {
+  // Health 6: every price, feed day or rate written finds the Holdings of its Instruments; a statement row its siblings.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create index holding_instrument_idx on holding (instrument_id, set_id)`.execute(db)
+    await sql`create index capture_document_idx on capture (document_id, kind)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -648,4 +656,5 @@ export const migrations: Record<string, Migration> = {
   '0039_finance_transfer_waiting': m0039,
   '0040_finance_instrument_no_longer_held': m0040,
   '0041_finance_leaving_links': m0041,
+  '0042_finance_indexes': m0042,
 }
