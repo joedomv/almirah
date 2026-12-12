@@ -314,3 +314,16 @@ test('an Account INDmoney gave a value for says so, beside its balance (HLD-26, 
   await settled()
   expect(screen.getByText(/From INDmoney on 2026-03-04: INR 3,333\.33\./)).toBeTruthy()
 })
+
+test('a Bills-due count that leaves out a hidden Bill says "As visible to you", like every other total (APP-10, final review finding 10)', async () => {
+  fakeFetch(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test')
+    if (url.pathname === '/api/finance/net-worth') return Response.json({ ...worthOf(2_000), asVisibleToYou: false, hasAccounts: true })
+    if (url.pathname === '/api/finance/bills') return Response.json({ today: '2026-12-10', bills: [], asVisibleToYou: true })
+    return Response.json({ month: '2026-12', from: '2026-12-01', to: '2026-12-31', currency: 'INR', totalMinor: 45_000, groups: [], unconverted: [], asVisibleToYou: false })
+  })
+  show(<FinanceCard />)
+  await settled()
+  expect(screen.getByText('0 Bills due')).toBeTruthy()
+  expect(screen.getAllByText('As visible to you')).toHaveLength(1)
+})

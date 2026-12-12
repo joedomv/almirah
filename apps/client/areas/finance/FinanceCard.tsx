@@ -98,7 +98,8 @@ export function FinanceCard({ personId }: { personId?: string | undefined }) {
           <AsVisibleToYou when={worth?.asVisibleToYou === true} />
           {spent && <Body>{`Spent this month: ${money(spent.totalMinor, spent.currency)}`}</Body>}
           <AsVisibleToYou when={spent?.asVisibleToYou === true} />
-          {due !== undefined && <Body>{due === 1 ? '1 Bill due' : `${due} Bills due`}</Body>}
+          {due && <Body>{due.count === 1 ? '1 Bill due' : `${due.count} Bills due`}</Body>}
+          <AsVisibleToYou when={due?.asVisibleToYou === true} />
         </>
       )}
       <Problem>{problem}</Problem>

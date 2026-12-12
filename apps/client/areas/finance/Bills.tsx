@@ -32,13 +32,13 @@ const scheduleText = (bill: Bill) => (bill.every === 'days' ? `every ${bill.ever
 /** The Cycles that need the Member now (CAT-25). */
 const pressing = (bill: Bill) => bill.cycles.filter((cycle) => cycle.status === 'due' || cycle.status === 'overdue')
 
-/** APP-9: how many Bills have a Cycle due or overdue (review finding 15), for Home's Finance card, in its scope (APP-8). */
+/** APP-9: how many Bills have a Cycle due or overdue (review finding 15), for Home's Finance card, in its scope (APP-8), and whether a Bill is hidden from the Viewer (APP-10). */
 export function useBillsDue(personId: string | undefined) {
-  const [due, setDue] = useState<number>()
+  const [due, setDue] = useState<{ count: number; asVisibleToYou: boolean }>()
   const newest = useNewest()
   useEffect(() => {
     setDue(undefined)
-    const count = loadBills(personId).then(({ bills }) => bills.filter((bill) => bill.status === 'confirmed' && pressing(bill).length > 0).length)
+    const count = loadBills(personId).then(({ bills, asVisibleToYou }) => ({ count: bills.filter((bill) => bill.status === 'confirmed' && pressing(bill).length > 0).length, asVisibleToYou }))
     newest(count, setDue, () => setDue(undefined))
   }, [personId, newest])
   return due

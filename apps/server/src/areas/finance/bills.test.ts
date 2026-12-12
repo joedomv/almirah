@@ -656,3 +656,11 @@ test('a shared Cycle a visible payment paid stays paid when a Private leg pairs 
   await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor: 2_875_040, date: '2026-12-19', description: 'MADE-UP CARD PAYMENT' })
   expect(await cycleOf(s, billId, s.asRavi)).toEqual(paid)
 })
+
+test('the Bills answer says "As visible to you" to a Viewer from whom a Bill is hidden, a Limited Member included (APP-10, final review finding 10)', async () => {
+  const s = await startWithAlerts()
+  await added(s, await account(s), { name: 'Made-up family rent' })
+  const asKiran = await s.join('Kiran Example', 'kiran@example.test', 'limited')
+  expect((await s.get<{ asVisibleToYou: boolean }>('/api/finance/bills')).asVisibleToYou).toBe(false)
+  expect((await s.get<{ asVisibleToYou: boolean }>('/api/finance/bills', asKiran)).asVisibleToYou).toBe(true)
+})

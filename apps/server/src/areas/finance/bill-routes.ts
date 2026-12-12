@@ -196,7 +196,8 @@ export function billRoutes(core: Core) {
       const { persons } = c.req.valid('query')
       // `today`: the Almirah's, which the statuses are worked out from (OPS-6); the iOS app schedules its reminders from it (CAT-27).
       const bills = await billsOf(c.var.scoped, core.today(), persons?.split(',').filter(Boolean))
-      return c.json({ today: core.today(), bills, reminders: remindersOf(bills, core) }, 200)
+      // APP-10: a count of Bills that leaves one out says so.
+      return c.json({ today: core.today(), bills, reminders: remindersOf(bills, core), asVisibleToYou: await c.var.scoped.hidesAny('bill') }, 200)
     })
     // CAT-21: a Bill added by hand is confirmed, with its first Cycle.
     .post(
