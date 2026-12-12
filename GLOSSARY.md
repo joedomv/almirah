@@ -189,7 +189,7 @@ A Category the Categorise job's model chose, applied at once and marked as a sug
 _Avoid_: Guess, auto-category
 
 **Balance snapshot**:
-An Account's balance on a given date, taken from a statement, an alert or entered by hand. An other asset's value is only these: each holds from its date until the next. One a Member entered they can move, correct or delete; a statement's or an alert's stays.
+An Account's balance on a given date, taken from a statement, an alert or entered by hand. An other asset's value is only these: each holds from its date until the next. One a Member entered they can move, correct or delete; a statement's or an alert's stays. One from INDmoney is marked so; on one day a Member's own value wins over it, and it is kept and shown beside.
 _Avoid_: Statement balance, checkpoint
 
 **Instrument**:
@@ -275,7 +275,7 @@ The OAuth client a self-hoster makes once in their own Google Cloud project, so 
 _Avoid_: Google app, API key, credentials
 
 **Cross-check**:
-A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records.
+A comparison of the Almirah's own figures against an Aggregator's snapshot. Differences go to Review, and the Aggregator never writes records. Agreement confirms units worked out from emails as of the day it was seen; a later disagreement, with no trade between, makes them read "INDmoney disagrees since" that day, and no XIRR is shown until they agree again.
 _Avoid_: Sync, reconciliation, validation
 
 **Capture**:
