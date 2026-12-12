@@ -37,8 +37,8 @@ test('no fixture of any parsing rule leaves a run of nine or more digits anywher
     const rows = await sql<Record<string, unknown>>`select * from ${sql.table(name)}`.execute(s.db)
     for (const row of rows.rows) {
       for (const [column, value] of Object.entries(row)) {
-        // Ids (UUIDv7) and sign-in hashes are not what a rule read.
-        if (typeof value !== 'string' || column === 'id' || column.endsWith('_id') || column.endsWith('_hash') || (name === 'capture' && column === 'raw_text')) continue
+        // Ids (UUIDv7, `_id` or sign-in's `personId`) and sign-in hashes are not what a rule read; a random id may hold nine digits in a row.
+        if (typeof value !== 'string' || column === 'id' || column.endsWith('_id') || column.endsWith('Id') || column.endsWith('_hash') || (name === 'capture' && column === 'raw_text')) continue
         if (strings(value).some((text) => /\d{9,}/.test(text))) kept.push(`${name}.${column}: ${value.replace(/\d/g, '9').slice(0, 120)}`)
       }
     }
