@@ -129,7 +129,12 @@ Nothing about the family leaves the server unless a line below says so. Each is 
 - **`api.tiingo.com`**, only once a Full Member sets a Tiingo key in Manage → Sources: the one feed asked per Instrument, from 1 January of the year each was first held, so **Tiingo learns which US tickers the family holds, and those years**, with the key of the self-hoster's own free account. Without a key, US holdings are valued from their last statement.
 - **`mcp.indmoney.com`**, only for a Member who connects their own INDmoney in Manage → Sources (HLD-23): once a day, their holdings, with read-only access. INDmoney learns that this Almirah checks that account daily; it is sent nothing about the family. The Almirah registers itself with INDmoney once. Disconnecting is the switch: no request is made for that Member after it.
 - **`api.github.com`**, only with `RELEASE_CHECK=on`: once a day, whether a newer release exists (OPS-30).
-- **Google**, once a Member connects Gmail; **a model provider**, once one's key is set in Manage → AI models (what is sent is in the spec, *Ask and AI*); **your backup targets**, encrypted.
+- **Google**, once a Member connects Gmail: `oauth2.googleapis.com` and `gmail.googleapis.com`, every 5 minutes for each connected inbox. The consent page a Member opens to connect is `accounts.google.com`, in their own browser. Disconnecting Gmail in Manage → Sources stops that inbox's requests.
+- **Cloud models**: `api.anthropic.com` and `api.openai.com`, only once that provider's key is set in Manage → AI models (what is sent is in the spec, *Ask and AI*). Removing the key, or making a job local-only there, stops them.
+- **A local model**: the Ollama at `OLLAMA_URL` (default `http://localhost:11434/v1`), with no key, for any job whose model or fallback names `ollama:`. It must resolve to this machine or your private network, or it is never called; it may still be another machine on your network. Remove Ollama from every job's model and fallback in Manage → AI models to stop those requests.
+- **Your backup targets**: each target's own host, as its rclone config says, encrypted. Removing the target stops its scheduled requests.
+
+In one place, the switches: `MARKET_DATA=off` (the market hosts above, and Tiingo); removing the Tiingo key (`api.tiingo.com`); disconnecting Gmail or INDmoney (Google, `mcp.indmoney.com`); leaving `RELEASE_CHECK` off (`api.github.com`); removing a provider's key or choosing local-only (the cloud models); removing Ollama from the jobs' settings (`OLLAMA_URL`); removing a backup target (its host).
 
 ### iPhone app
 
