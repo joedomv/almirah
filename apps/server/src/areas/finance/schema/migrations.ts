@@ -570,6 +570,28 @@ const m0037: Migration = {
   },
 }
 
+const m0038: Migration = {
+  // Final review, privacy 5: what rules and the model read was stored with long numbers whole. Each run of nine or more digits
+  // keeps its last four, as it is stored from now on (the masking as it was when this shipped, written out, never imported).
+  up: async (db: Kysely<unknown>) => {
+    const mask = (text: string) => text.replace(/\d{9,}/g, (run) => 'X'.repeat(run.length - 4) + run.slice(-4))
+    const maskJson = (text: string) => JSON.stringify(JSON.parse(text), (_key, value: unknown) => (typeof value === 'string' ? mask(value) : value))
+    const columns = [
+      ['capture', 'fields', maskJson],
+      ['transaction', 'description', mask],
+      ['payee_alias', 'raw', mask],
+      ['bill', 'instruction', mask],
+    ] as const
+    for (const [table, column, masked] of columns) {
+      const rows = await sql<{ id: string; value: string }>`select id, ${sql.ref(column)} as value from ${sql.table(table)} where ${sql.ref(column)} glob '*[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*'`.execute(db)
+      for (const row of rows.rows) {
+        const value = masked(row.value)
+        if (value !== row.value) await sql`update ${sql.table(table)} set ${sql.ref(column)} = ${value} where id = ${row.id}`.execute(db)
+      }
+    }
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -586,4 +608,5 @@ export const migrations: Record<string, Migration> = {
   '0034_finance_investment_transactions': m0034,
   // 0035 is #62's (core), 0036 the INDmoney connection (core).
   '0037_finance_cross_check': m0037,
+  '0038_finance_masked_numbers': m0038,
 }

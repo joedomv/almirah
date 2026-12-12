@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { oneTimePasswords } from '../../core/sources/capturing.ts'
+import { maskedFields, oneTimePasswords } from '../../core/sources/capturing.ts'
 import { jsonInit as json, startWithAlerts } from '../../test-support.ts'
 import { hdfcCardNoOtp } from './parsers/hdfc-card-no-otp.ts'
 import { iciciAccountCredit } from './parsers/icici-account-credit.ts'
@@ -37,7 +37,7 @@ test("IDFC's \"your beneficiary has received\" alert names no account: its Captu
 
 test('every fixture of every rule, delivered as mail, makes the one Capture its rule says: its kind, its fields, and the rule that read it (acceptance 1, CAP-15 to CAP-17, CAP-20)', async () => {
   const s = await startWithAlerts()
-  const expected = rules.flatMap((rule) => rule.fixtures.map((fixture) => ({ kind: rule.kind, producedBy: `rule:${rule.id}`, fields: fixture.fields })))
+  const expected = rules.flatMap((rule) => rule.fixtures.map((fixture) => ({ kind: rule.kind, producedBy: `rule:${rule.id}`, fields: maskedFields(fixture.fields) })))
   for (const rule of rules) for (const fixture of rule.fixtures) await s.arrives(fixture)
   const captures = (await ashas(s, 'capture')).map((c) => ({ kind: c.kind, producedBy: c.produced_by, fields: JSON.parse(c.fields) }))
   const sorted = (list: unknown[]) => list.map((c) => JSON.stringify(c)).sort()

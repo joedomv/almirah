@@ -102,6 +102,15 @@ export function authenticated(results: readonly string[], from: string) {
   return dmarc || dkim
 }
 
+/**
+ * TXN-25: an account or card number is never kept whole. Any run of nine or more digits keeps its last four and the rest
+ * become X, as banks mask them; the last four are what matching uses (#49).
+ */
+export const maskedNumbers = (text: string) => text.replace(/\d{9,}/g, (run) => 'X'.repeat(run.length - 4) + run.slice(-4))
+
+/** Final review, privacy 5: what a rule or the model read, as it is stored and routed: every string in it through `maskedNumbers`. */
+export const maskedFields = <F>(fields: F): F => JSON.parse(JSON.stringify(fields, (_key, value: unknown) => (typeof value === 'string' ? maskedNumbers(value) : value)))
+
 /** The kind of a Capture no rule has read yet: the hourly job (CAP-21) takes these. */
 export const UNMATCHED = 'unmatched'
 /** The kind of a sender discovery suggests, its Capture's and its Review item's (CAP-27): answered, never just dismissed. */

@@ -6,7 +6,7 @@ import type { Database, Db } from '../db/open.ts'
 import type { Jobs } from '../jobs/jobs.ts'
 import { viewerOf } from '../people/viewer.ts'
 import type { Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, bodyOf, isFrom, UNMATCHED, type Captures } from './capturing.ts'
+import { addressOf, bodyOf, isFrom, maskedFields, UNMATCHED, type Captures } from './capturing.ts'
 
 // The hourly job for mail no rule read (CAP-21 to CAP-25, ADR 0013).
 
@@ -251,7 +251,7 @@ export async function hourlyJob({ db, visibility, capturing, models, jobs, log, 
       if (still?.claim !== run.id || still.kind !== UNMATCHED || (still.status !== 'new' && still.status !== 'ignored') || (current?.verdict !== 'read' && !included)) return
       // The Area's own tables, as the same Member, in the same transaction.
       const areaWrite = visibility.writerIn(viewer, trx)
-      const fields = await extraction.check(reply?.complete ? answerOf(reply.text, extraction.answers) : undefined, { text: mail.text, date: mail.date, personId: member.personId }, areaWrite)
+      const fields = maskedFields(await extraction.check(reply?.complete ? answerOf(reply.text, extraction.answers) : undefined, { text: mail.text, date: mail.date, personId: member.personId }, areaWrite))
       await write.update('capture', capture.id, { kind: extraction.kind, fields: JSON.stringify(fields), produced_by: reply ? `model:${reply.model}` : null, verdict_id: verdictId, claim: null, claimed_until: null })
       const status = await area.route({ id: capture.id, kind: extraction.kind, personId: member.personId, fields }, areaWrite)
       await write.update('capture', capture.id, { status })

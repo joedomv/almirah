@@ -15,7 +15,7 @@ import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, authenticated, isFrom, isOneTimePassword, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
+import { addressOf, authenticated, isFrom, isOneTimePassword, maskedFields, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
 import { discovery } from './discovery.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
@@ -251,7 +251,9 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database;
     // and before any attachment is fetched, so a rule can say its email's attachments are never fetched (review finding 10).
     // CAP-18, final review privacy 3: a one-time password is kept nowhere, whatever the sender check said.
-    const reading = body === undefined ? undefined : isOneTimePassword(mail) ? 'ignored' : verified ? capturing.read(mail) : undefined
+    const read = body === undefined ? undefined : isOneTimePassword(mail) ? 'ignored' : verified ? capturing.read(mail) : undefined
+    // Final review, privacy 5: stored, routed and matched with any long number cut to its last four.
+    const reading = read && read !== 'ignored' ? { ...read, fields: maskedFields(read.fields) } : read
     const keepsAttachments = verified && reading !== 'ignored' && reading?.rule.attachments !== 'ignore'
     // CAP-30: each attachment becomes a Document of the inbox's Person. Downloaded first; then checked and recorded under
     // the Person's lock, so a password they give meanwhile is not missed (review finding 10).
