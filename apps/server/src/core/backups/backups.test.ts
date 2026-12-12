@@ -274,7 +274,10 @@ test('the last backup target is removed only with "later" chosen in the same ste
   const s = await unchosen()
   const remote = mkdtempSync(join(tmpdir(), 'almirah-remote-'))
   await s.app.request('/api/backups/password', s.signedIn(jsonInit('POST', { password: 'made-up backup words', saved: true })))
-  const add = async (name: string) => ((await (await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name, config: 'type = local', folder: remote })))).json()) as { id: string }).id
+  const add = async (name: string) => {
+    const added: { id: string } = await (await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name, config: 'type = local', folder: remote })))).json()
+    return added.id
+  }
   const [usb, other] = [await add('Made-up USB disk'), await add('Made-up other disk')]
   expect((await s.app.request(`/api/backups/targets/${other}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
   const refused = await s.app.request(`/api/backups/targets/${usb}`, s.signedIn({ method: 'DELETE' }))
