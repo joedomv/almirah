@@ -158,6 +158,21 @@ pnpm eval anthropic:claude-sonnet-5-5   # Ask's eval against a real model (ANTHR
 docker compose up -d --build   # the image, from this checkout
 ```
 
+### Settings when the server runs outside Compose
+
+`.env` is read by Compose, which passes the server only the settings `compose.yml` names (each is explained in `.env.example`). A setting below that is not in `compose.yml`, such as `RCLONE`, does nothing in `.env`: the image keeps its own value. Run directly (`pnpm start`, `node apps/server/src/main.ts`), the server reads these from its environment, as well as every setting `compose.yml` passes:
+
+| Setting | What it is | Default run directly | In the image |
+|---|---|---|---|
+| `DATA_DIR` | The database and the Documents | `data` | `/data` |
+| `KEYS_DIR` | Where `master.key` is kept | `keys` | `/keys` |
+| `PORT` | The port the server listens on | `8080` | `8080` |
+| `CLIENT_DIR` | The web app's build to serve at `/`; unset, only the API and `/setup` are served | unset | the image's build |
+| `RCLONE` | The rclone binary backups run | `rclone` on the `PATH` | the image's own |
+| `STOP_WAIT_MS` | How long a stopping server finishes the work in hand before it closes the database | `25000` | `25000` |
+
+`pnpm eval` reads `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for the model named, `OLLAMA_URL` for a local one, and `EVAL_PRICE_IN` and `EVAL_PRICE_OUT` (dollars per million tokens) to work out the cost. The server reads `OLLAMA_URL` too, but never the two API keys or the prices: its provider keys are set in Manage → AI models.
+
 ### For maintainers: releases
 
 A tag such as `v1.2.3` should build the image for `amd64` and `arm64` and push it to GHCR as `latest`, `1.2` and `1.2.3` (OPS-4). The workflow that does it, `.github/workflows/release.yml`, is not on `main` yet: it was written on the local branch `local/ci-workflow` (with the CI workflow, `ci.yml`), because the token that wrote it cannot push workflow files. The owner pushes that branch's two workflow files to `main`, then makes the package public in GitHub → Packages → almirah → Package settings, so `docker compose pull` needs no login.
