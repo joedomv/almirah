@@ -28,7 +28,8 @@ It runs on a small computer at home, not on a company's servers. The family owns
 
 - **Bank emails.** From January 2027, Indian banks must email an alert for every transaction. Almirah reads those alerts from your Gmail. What it reads in a connected inbox:
   - **Mail from approved senders.** It opens in full only emails from the banks and billers the family has approved (the Tracked senders), and puts a label on each email it has read, so you can see exactly what it touched.
-  - **Anything you label `Almirah/Include`.** If you put that label on an email yourself, Almirah opens it in full and reads it, whoever sent it.
+  - **Anything you label `Almirah/Include`.** If you put that label on an email yourself, Almirah opens it in full and reads it, as long as Gmail confirms who sent it.
+  - **Mail whose sender Gmail cannot confirm** is opened only to check it is not a one-time password, and nothing of it is kept but who it claims to be from, its subject and its date; you are told about it.
   - **The sender and subject of other new mail, to suggest senders.** For an adult with a full sign-in, once a day it looks at who sent each new email and its subject line, never the email itself, to suggest banks and billers you may want to approve. You can turn this off for your inbox in Manage. It never runs on the inbox of a child or a parent with a limited sign-in.
 - **Statements.** Monthly bank, card and investment statements arrive by email as PDFs. Almirah opens them and uses them to confirm what the alerts said.
 - **Files you upload.** Anything that doesn't come by email can be uploaded.

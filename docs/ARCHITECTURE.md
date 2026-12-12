@@ -132,15 +132,19 @@ sequenceDiagram
   S->>G: every 5 minutes: search for Tracked senders' new mail and Almirah/Include
   G-->>S: message ids
   S->>G: each message's metadata: sender, labels, Gmail's Authentication-Results
-  alt not allowed, or the sender check fails
-    S->>S: nothing fetched; a failed check keeps its metadata and asks its Member in Review
-  else allowed and authenticated
+  alt not Tracked, not labelled Include, or labelled Skip
+    S->>S: nothing fetched
+  else allowed
     S->>G: the body
     S->>S: a one-time password: set aside, nothing kept
-    S->>S: run the registered rules (exact, no model)
-    S->>G: attachments, unless the rule says not to
-    S->>F: in one transaction: store the Capture, route a rule's read to Finance by kind
-    F->>F: merge into a Transaction, or Review when in doubt
+    alt the sender check fails
+      S->>S: keep From, Subject and Date only, no attachments; ask its Member in Review
+    else Gmail confirms the sender
+      S->>S: run the registered rules (exact, no model)
+      S->>G: attachments, unless the rule says not to
+      S->>F: in one transaction: store the Capture, its fields masked, and route a rule's read to Finance by kind
+      F->>F: merge into a Transaction, or Review when in doubt
+    end
   end
   S->>G: after the commit: label Almirah/Processed or Almirah/Failed
   Note over S,H: mail no rule read stays as a new Capture, already labelled
@@ -181,15 +185,16 @@ The Ask module runs a tool-calling loop of at most five steps. The tools are coa
 
 ## Background jobs
 
-Every schedule is a fixed interval counted from when the server started, the first run at its first tick: "every 24 hours" is not a set hour of the day.
+Every schedule is a fixed interval counted from when the server started, the first run at its first tick: "every 24 hours" is not a set hour of the day. The runner runs one job at a time, so each job stops itself well inside the ten-minute health limit: a Member job (`core.memberJob`) has five minutes a run and, with more to do, runs again behind other queued work, from the next Member. While backups are neither set up nor put off for later, the Gmail and INDmoney jobs import nothing (APP-26).
 
 | Job | When | ADR |
 |---|---|---|
-| `gmail-fetch-all`: ask each connected inbox for new mail; `gmail-fetch` checks, stores and routes each message | Every 5 minutes | [0005](adr/0005-v1-capture-sources.md), [0013](adr/0013-parsing-alert-emails.md) |
+| `gmail-fetch-all`: ask each connected inbox for new mail; `gmail-fetch` checks, stores and routes each message, at most 50 messages or five minutes a run, the rest queued | Every 5 minutes | [0005](adr/0005-v1-capture-sources.md), [0013](adr/0013-parsing-alert-emails.md) |
 | `hourly-mail`: the Parse fallback for mail no rule read | Every hour | [0013](adr/0013-parsing-alert-emails.md) |
 | `categorise`: Payee and Category suggestions from a model | Every hour | [0014](adr/0014-categorising-and-detecting-bills.md) |
-| `sender-discovery`: suggest senders to track | Every 24 hours | [0005](adr/0005-v1-capture-sources.md) |
-| `statements`: read new PDFs as bank, card and CAS statements, as their Owner | Every 5 minutes | [0002](adr/0002-own-finance-engine-agpl.md), [0003](adr/0003-finance-data-model.md) |
+| `sender-discovery`: suggest senders to track | Every 24 hours |
+| `sender-found-all`, then `sender-found`: which built-in senders each Full Member's inbox has mail from, kept for that Member | Every 24 hours, and when Gmail is connected | [0005](adr/0005-v1-capture-sources.md) | [0005](adr/0005-v1-capture-sources.md) |
+| `statements`: read new PDFs as bank, card and CAS statements, as their Owner, at most five Documents per Member a run | Every 5 minutes | [0002](adr/0002-own-finance-engine-agpl.md), [0003](adr/0003-finance-data-model.md) |
 | `statement-balances`: balance checks that waited on Review | Every 5 minutes | [0003](adr/0003-finance-data-model.md) |
 | `bills-daily`: suggest Bills, start next Cycles, retry upcoming notices | Every 24 hours, as each Member | [0014](adr/0014-categorising-and-detecting-bills.md) |
 | `market-prices`: NAVs, share prices and exchange rates from public files, and Tiingo with a key | Every 24 hours | [0005](adr/0005-v1-capture-sources.md) |
@@ -204,7 +209,7 @@ Every schedule is a fixed interval counted from when the server started, the fir
 
 - **Private is enforced by the app, not by encryption.** Whoever runs the server can read its data, and the app says so. A Private record is seen by its Owner and the Owner's Guardians; a Guardian sees everything of the Dependents and Limited Members they look after. [ADR 0004](adr/0004-sign-in-and-private-enforcement.md)
 - **Every read goes through `scoped(viewer)`,** and the privacy suite checks every declared table, every route and every role against it. [ADR 0004](adr/0004-sign-in-and-private-enforcement.md), [ADR 0009](adr/0009-areas-and-the-shared-core.md)
-- **Gmail:** a Tracked sender's mail is read only when Gmail's own Authentication-Results says that sender sent it; one-time passwords are never kept; Discovery reads only sender and subject, on a Full Member's inbox, and can be turned off. [ADR 0005](adr/0005-v1-capture-sources.md), [ADR 0013](adr/0013-parsing-alert-emails.md)
+- **Gmail:** a Tracked sender's mail, and mail labelled `Almirah/Include`, is read only when Gmail's own Authentication-Results says that sender sent it, and otherwise kept as its From, Subject and Date only; one-time passwords are never kept; every run of nine or more digits in a Capture's fields is cut to its last four; Discovery reads only sender and subject, on a Full Member's inbox, and can be turned off. [ADR 0005](adr/0005-v1-capture-sources.md), [ADR 0013](adr/0013-parsing-alert-emails.md)
 - **What a model is sent** is masked: no account numbers, PAN, raw emails or PDFs; People as stand-ins; a Payee that is or may be a person goes to no model. Discovery calls only local models. Every cloud model call counts against the monthly spend cap. [ADR 0006](adr/0006-asking-questions-with-ai.md), [ADR 0014](adr/0014-categorising-and-detecting-bills.md)
 - **Secrets are encrypted under a master key** kept in `keys/` on the host, apart from the data, and never returned by the API or logged. A lost key with a database already there is recovered only from a copy or a Snapshot: the server will not make a new one. Host disk encryption covers data at rest. [ADR 0007](adr/0007-secrets-and-encryption-at-rest.md)
 - **Logs** hold no secret, token, account number or message body, with one exception by design: with no `SETUP_PASSWORD` set, the generated setup password is printed so the operator can read it (OPS-12).
