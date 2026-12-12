@@ -26,6 +26,8 @@ export interface Statement {
   openingMinor: number
   closingMinor: number
   rows: StatementRow[]
+  /** A credit card's total due as printed, which its Bill's Cycle expects (CAT-20). */
+  dueMinor?: number
   /** An Overdraft loan's summary (TXN-36, TXN-38); its closing balance is what is owed, the limit less the surplus. */
   overdraft?: OverdraftSummary
 }

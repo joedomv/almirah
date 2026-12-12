@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import { settled } from '../../../core/core.ts'
 import type { Scoped, Writer } from '../../../core/visibility/visibility.ts'
 import { newId } from '../../../core/db/id.ts'
-import { estimated } from '../bills.ts'
+import { estimated, statedDue } from '../bills.ts'
 import { candidates, classify, join, link, made, raise, sameReference, type Placed, type Readable } from '../merging.ts'
 import { shifted } from '../parsers/alert.ts'
 import { named, propose } from '../proposed.ts'
@@ -131,6 +131,7 @@ async function loaded(write: Writer<Tables>, source: StatementSource, id: string
     await write.insert('account_limit', { id: newId(), account_id: account.id, on_date: statement.to, limit_minor: overdraft.limitMinor, surplus_minor: overdraft.surplusMinor, rate_bp: overdraft.rateBp, interest_minor: overdraft.interestMinor, interest_saved_minor: overdraft.interestSavedMinor, source: 'statement', snapshot_id: null })
     await estimated(write, account.id)
   }
+  if (statement.dueMinor !== undefined) await statedDue(write, account.id, statement.to, statement.dueMinor)
   await checked(write, id)
 }
 

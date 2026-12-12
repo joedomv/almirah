@@ -422,3 +422,21 @@ test('a PDF whose text could not be taken within the child\'s limits is said to 
   const [item] = await s.review()
   expect(await s.get(`/api/finance/review/${item!.id}`)).toMatchObject({ kind: 'finance.statement-unread', reason: 'Its text could not be read within the limits a PDF is given, so nothing was taken from it.' })
 })
+
+test('a card statement\'s printed total due sets the expected amount of its Bill\'s Cycle due after it, and of the Bill (CAT-20)', async () => {
+  const s = await start()
+  const res = await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up card', kind: 'credit_card', institution: 'HDFC Bank', ownerId: null, currency: 'INR' })))
+  const { id: cardId }: { id: string } = await res.json()
+  await s.db.insertInto('account_identifier' as never).values({ id: 'made-up-card-identifier', account_id: cardId, type: 'card', value: '4321', holder_id: null } as never).execute()
+  s.clock.now += 24 * 60 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  type Bill = { id: string; kind: string; status: string; expectedMinor: number; cycles: { dueOn: string; expectedMinor: number }[] }
+  const bills = async () => (await s.get<{ bills: Bill[] }>('/api/finance/bills')).bills.filter((bill) => bill.kind === 'card')
+  const [suggested] = await bills()
+  expect((await s.app.request(`/api/finance/bills/suggestions/${suggested!.id}/confirm`, s.signedIn(jsonInit('POST', { dueOn: '2026-12-03' })))).status).toBe(200)
+  // HDFC's made-up statement to 13 November: a total due of ₹6,260.00, printed rounded to the rupee.
+  await s.uploads(await madeUpPdf(statementRules.find((rule) => rule.id === 'hdfc.card-statement')!.fixtures[0]!.pages))
+  const [bill] = await bills()
+  expect(bill!.expectedMinor).toBe(626_000)
+  expect(bill!.cycles.map((cycle) => [cycle.dueOn, cycle.expectedMinor])).toEqual([['2026-12-03', 626_000]])
+})

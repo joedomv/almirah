@@ -135,7 +135,7 @@ export const hdfcCard: StatementRule = {
     const differs = (title: string, what: string, printed: number, read: number) => (printed === read ? undefined : `Page ${pageWith(pages, title)}: the printed ${what} does not match the rows read.`)
     const failed = differs('PAYMENTS/CREDITS', 'payments total', moved[0]!, totalOf(rows, 'credit')) ?? differs('PURCHASES/DEBIT', 'purchases total', moved[1]!, totalOf(rows, 'debit'))
     if (failed) return failed
-    return { institution: 'HDFC Bank', identifier: { type: 'card', value: identifier }, accountKind: 'credit_card', currency: 'INR', from, to, openingMinor: previous, closingMinor: closing, rows }
+    return { institution: 'HDFC Bank', identifier: { type: 'card', value: identifier }, accountKind: 'credit_card', currency: 'INR', from, to, openingMinor: previous, closingMinor: closing, rows, dueMinor: total }
   },
   fixtures: [
     {
@@ -157,6 +157,7 @@ export const hdfcCard: StatementRule = {
         to: '2026-11-13',
         openingMinor: 1_825_000,
         closingMinor: 626_005,
+        dueMinor: 626_000,
         rows: [
           { date: '2026-10-15', direction: 'debit', amountMinor: 234_560, description: 'MADE UP SUPERMARKET MADEUPNAGAR', reference: null },
           { date: '2026-10-20', direction: 'credit', amountMinor: 1_825_000, description: 'NETBANKING TRANSFER (Ref# ST263000000000000000001)', reference: null },

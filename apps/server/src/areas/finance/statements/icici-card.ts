@@ -107,7 +107,7 @@ export const iciciCard: StatementRule = {
     if (!moved) return `Page ${pageWith(pages, 'Previous Balance')}: its summary's totals could not be read.`
     const failed = differs('Previous Balance', 'purchases total', moved[0]! + moved[1]!, totalOf(rows, 'debit')) ?? differs('Previous Balance', 'payments total', moved[2]!, totalOf(rows, 'credit'))
     if (failed) return failed
-    return { institution: 'ICICI Bank', identifier: { type: 'card', value: identifier }, accountKind: 'credit_card', currency: 'INR', from, to, openingMinor: summary[0]!, closingMinor: summary[1]!, rows }
+    return { institution: 'ICICI Bank', identifier: { type: 'card', value: identifier }, accountKind: 'credit_card', currency: 'INR', from, to, openingMinor: summary[0]!, closingMinor: summary[1]!, rows, dueMinor: summary[1]! }
   },
   fixtures: [
     {
@@ -134,6 +134,7 @@ export const iciciCard: StatementRule = {
         to: '2026-12-05',
         openingMinor: 789_012,
         closingMinor: 174_675,
+        dueMinor: 174_675,
         rows: [
           { date: '2026-11-07', direction: 'debit', amountMinor: 124_900, description: 'MADEUP BAZAAR MADEUPNAGAR IN', reference: null },
           { date: '2026-11-12', direction: 'credit', amountMinor: 789_012, description: 'BBPS Payment received', reference: null },

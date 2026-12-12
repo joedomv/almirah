@@ -435,6 +435,27 @@ export async function estimated(write: Writer<Tables>, accountId: string) {
 }
 
 /**
+ * CAT-20: a card statement's printed total due is what its card's Bill expects, and what the first open Cycle code set
+ * within a month after the statement's last day expects. A Cycle a Member settled keeps its amount.
+ */
+export async function statedDue(write: Writer<Tables>, accountId: string, to: string, dueMinor: number) {
+  const bill = await write.selectFrom('bill').select('id').where('account_id', '=', accountId).where('kind', '=', 'card').where('status', '!=', 'dismissed').executeTakeFirst()
+  if (!bill) return
+  await write.update('bill', bill.id, { expected_minor: dueMinor })
+  const cycle = await write
+    .selectFrom('cycle')
+    .select('id')
+    .where('bill_id', '=', bill.id)
+    .where('status', '=', 'open')
+    .where('set_by', '=', 'code')
+    .where('due_on', '>', to)
+    .where('due_on', '<=', shifted(to, 31))
+    .orderBy('due_on')
+    .executeTakeFirst()
+  if (cycle) await write.update('cycle', cycle.id, { expected_minor: dueMinor })
+}
+
+/**
  * CAT-24, CAT-26: a Transaction absorbed into another (TXN-12) hands on what it paid. A Member's link goes to the survivor,
  * unless the survivor holds one already; code's opens, for the survivor to be matched again (review finding 6).
  */
