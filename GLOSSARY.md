@@ -80,6 +80,10 @@ _Avoid_: Demo data, fixture family, sample household
 An Almirah `almirah demo` filled with the Synthetic Almirah. It says so on every screen and on Status, refuses every real Source, and stays a demo: real data goes in a fresh Almirah.
 _Avoid_: Sandbox, trial, sample install
 
+**Test deployment**:
+Two Almirahs on a home server, a Demo Almirah and an empty one for real data, each built from a chosen branch by `scripts/deploy-test.sh` and reached only at its own https address on the tailnet.
+_Avoid_: Staging, preview, test instance
+
 **Model setting**:
 A job's model, written `provider:model`, whether it is local-only, and its fallback. Each AI job (Ask, Categorise, Discovery, Parse fallback) has one, and only a Full Member changes it, in Manage → AI models.
 _Avoid_: Model config, AI preference

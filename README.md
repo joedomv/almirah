@@ -113,7 +113,9 @@ Choose one. Each says what to set in `.env`; `docker compose up -d` applies it.
   PUBLIC_URL=https://almirah.<your tailnet>.ts.net
   ```
 
-  `docker compose up -d` then starts a Tailscale sidecar; the Almirah shares its network, publishes no port on this machine, and is at `https://almirah.<your tailnet>.ts.net` for every device on your tailnet. Turn on HTTPS certificates for the tailnet in Tailscale's admin console (DNS → HTTPS Certificates). The auth key is used for the first login only: the node's identity is then kept in `tailscale/`, and a one-off key may be removed from `.env`. `TS_HOSTNAME` changes the `almirah` in the address; `PUBLIC_URL` must match it. Instead of `COMPOSE_FILE`, you may pass both files every time: `docker compose -f compose.yml -f compose.tailscale.yml up -d`.
+  `docker compose up -d` then starts a Tailscale sidecar; the Almirah shares its network, publishes no port on this machine, and is at `https://almirah.<your tailnet>.ts.net` for every device on your tailnet. Turn on MagicDNS and HTTPS certificates for the tailnet in Tailscale's admin console (DNS → MagicDNS, DNS → HTTPS Certificates). The auth key is used for the first login only: the node's identity is then kept in `tailscale/`, and a one-off key may be removed from `.env`. A wrong or spent key makes the sidecar restart again and again, saying `invalid key` in `docker compose logs tailscale`. Once it has joined, choose **Disable key expiry** for the device in the admin console's Machines page, or it leaves the tailnet when its key expires (180 days by default).
+
+  `TS_HOSTNAME` changes the `almirah` in the address, and `PUBLIC_URL` must match the name the device really got: if the name was taken, Tailscale adds a suffix (`almirah-1`), and sign-in fails until `PUBLIC_URL` says so. `docker compose exec tailscale tailscale status --json --peers=false | grep DNSName` prints it. Instead of `COMPOSE_FILE`, you may pass both files every time: `docker compose -f compose.yml -f compose.tailscale.yml up -d`.
 
   **Headscale:** set `TS_LOGIN_SERVER=https://headscale.example.org`, and the sidecar registers with it. The HTTPS certificate is another matter: Tailscale issues it, and whether your Headscale can is for you to arrange and check ([Headscale's DNS and certificates](https://headscale.net/development/ref/dns/)). Until it can, the Almirah is not reachable over HTTPS that way.
 
@@ -163,6 +165,8 @@ pnpm check                # what CI runs: type checks, lint, tests, the import r
 pnpm eval anthropic:claude-sonnet-5-5   # Ask's eval against a real model (ANTHROPIC_API_KEY; EVAL_PRICE_IN/OUT for the cost); `pnpm eval scripted` needs no key
 docker compose up -d --build   # the image, from this checkout
 ```
+
+To try a branch on a phone: [the test deployment](docs/test-deployment.md), a Demo Almirah and an empty one on a home server, each at its own https address on the tailnet, built from a branch with one command.
 
 ### Settings when the server runs outside Compose
 
