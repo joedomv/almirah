@@ -90,8 +90,12 @@ async function recorded(write: Writer<StatementTables>, source: StatementSource,
 
 /** TXN-24, review finding 8: each run, a statement whose balance check waited on Review is checked once nothing holds it back. */
 export const BALANCE_CHECKS_EVERY_MS = 5 * 60_000
-export const balanceChecks = async (scoped: Scoped<Tables>) => {
-  for (const { id } of await scoped.selectFrom('statement').select('id').where('gap_minor', 'is', null).orderBy('id').execute()) await scoped.transaction((write) => checked(write, id))
+export const balanceChecks = async (scoped: Scoped<Tables>, late: () => boolean = () => false) => {
+  for (const { id } of await scoped.selectFrom('statement').select('id').where('gap_minor', 'is', null).orderBy('id').execute()) {
+    // Health 2: past the run's deadline, the rest go on behind other work.
+    if (late()) return 'more' as const
+    await scoped.transaction((write) => checked(write, id))
+  }
 }
 
 /** A statement's rows as Captures on its Account, placed; its closing balance kept; its balance checked (TXN-24, TXN-25). */

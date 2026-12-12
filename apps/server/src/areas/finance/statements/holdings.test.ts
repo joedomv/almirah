@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
@@ -280,4 +280,34 @@ test('placing a Private CAS is consent for the Accounts it was asked about: if i
   expect(await (await s.decide(s.signedIn, item!.id, 'place')).json()).toEqual({ outcome: 'review' })
   expect(onDates(await s.holdings(s.asRavi))).toEqual(Array(6).fill('2026-10-31'))
   expect((await s.review(s.signedIn)).items).toEqual([{ id: expect.any(String), kind: 'finance.statement-private' }])
+})
+
+test('a statement whose file could not be read for a while is read on a later run once it can be, not set aside until a restart (health 3)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  const { hash } = await s.db.selectFrom('document').select('hash').executeTakeFirstOrThrow()
+  const file = join(s.dataDir, 'documents', hash.slice(0, 2), hash)
+  const away = `${file}.away`
+  renameSync(file, away)
+  await s.read()
+  expect(await s.captures()).toEqual(['new'])
+  renameSync(away, file)
+  await s.read()
+  expect(await s.captures()).toEqual(['merged'])
+})
+
+test('a run reads a few statements per Member, then lets queued work run before it goes on with the rest (health 2)', async () => {
+  const s = await start()
+  for (let i = 0; i < 7; i++) await s.upload(s.signedIn, await madeUpPdf(`Made-up note ${i} no reader knows`))
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  // Work queued behind the run, such as another inbox's fetch, sees how far it got.
+  let seen: string[] = []
+  s.jobs.define('made-up-queued-work', async () => {
+    seen = await s.captures()
+  })
+  await s.jobs.enqueue('statements', {})
+  await s.jobs.enqueue('made-up-queued-work', {})
+  await s.jobs.tick()
+  expect(seen).toEqual(Array(8).fill('new'))
+  expect(await s.captures()).toEqual([...Array(7).fill('new'), 'merged'])
 })

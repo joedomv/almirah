@@ -36,6 +36,9 @@ export interface AlmirahRun<DB> {
   operatorKey(name: OperatorKey): Promise<string | undefined>
 }
 
+/** The longest a Member job's whole run takes before it lets other work run (health 2): half the runner's health threshold. */
+export const MEMBER_RUN_MS = 5 * 60_000
+
 /** A run has done what it may: the rest waits for the next one. */
 class RunOver extends Error {}
 
@@ -53,12 +56,28 @@ export function createModelJobs({ db, visibility, models, jobs, log, now, secret
      * A job of an Area's own that asks no model, such as Finance's daily Bills job: on the same jobs table, every `everyMs`,
      * `work` runs once for each Member who has not left, as them, so it reads and writes only what they may (HH-23).
      */
-    each<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>) {
+    each<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>, late: () => boolean) => Promise<'more' | void>) {
       plain.push([name, everyMs])
-      jobs.define(name, async () => {
-        for (const member of await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).orderBy('personId').execute()) {
-          await work(visibility.scoped<DB>(await viewerOf(db, member)))
+      // Health 2 to 5: a whole run has MEMBER_RUN_MS, well below the runner's ten-minute health threshold; `late` tells `work`
+      // when it is over. Work that stops early, or says `more` (it did its batch), runs again behind what is queued, from
+      // the Member after the last it reached, so no Member is always last.
+      jobs.define<{ after?: string } | null>(name, async (payload) => {
+        const until = now() + MEMBER_RUN_MS
+        const late = () => now() >= until
+        const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).orderBy('personId').execute()
+        const after = payload?.after
+        const rotated = after === undefined ? members : [...members.filter((m) => m.personId > after), ...members.filter((m) => m.personId <= after)]
+        let more = false
+        let reached: string | undefined
+        for (const member of rotated) {
+          if (late()) {
+            more = true
+            break
+          }
+          if ((await work(visibility.scoped<DB>(await viewerOf(db, member)), late)) === 'more') more = true
+          reached = member.personId
         }
+        if (more) await jobs.enqueue(name, { after: reached ?? after })
       })
     },
     /**

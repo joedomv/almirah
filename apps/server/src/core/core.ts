@@ -56,7 +56,7 @@ export interface Core {
    * A job of the Area's own that asks no model, on the one jobs table: every `everyMs` (first at the first tick after start),
    * `work` runs once for each Member, as them.
    */
-  memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>): void
+  memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>, late: () => boolean) => Promise<'more' | void>): void
   /**
    * A job about the Almirah's public data, not any Member's (the daily market prices, HLD-11): every `everyMs`, once (first at
    * the first tick after start). `work` has no Viewer: it reads and writes only `tables`, the ones it names here, asks the
