@@ -65,7 +65,7 @@ const heading = { fontSize: size(1.25), fontWeight: 'bold' } as const
  * A Full Member turns discovery of new senders in their own Gmail off or on (CAP-28); it never runs for a Limited Member (CAP-33).
  */
 export function Sources({ personId, full, open = Linking.openURL, outcome, indmoney }: { personId: string; full: boolean; open?: (url: string) => unknown; outcome?: string; indmoney?: string }) {
-  const [gmail, setGmail] = useState<{ connections: Connection[]; pending: string | null; clientSet: boolean; redirectUri: string }>()
+  const [gmail, setGmail] = useState<{ connections: Connection[]; stopped: string | null; pending: string | null; clientSet: boolean; redirectUri: string }>()
   const [senders, setSenders] = useState<{ senders: Sender[]; builtIn: BuiltIn[] }>()
   const [discovery, setDiscovery] = useState<boolean>()
   const [found, setFound] = useState<{ name: string; address: string; count: number; earliest: number }[]>()
@@ -291,8 +291,10 @@ export function Sources({ personId, full, open = Linking.openURL, outcome, indmo
       {/* HLD-14: a Full Member sets the key US prices are asked with. */}
       {full && <TiingoKey />}
       <Problem>{problem}</Problem>
+      {/* Final review, privacy 9: nothing is imported while backups are not set up, and the server says so. */}
+      {gmail?.stopped && <Problem>{gmail.stopped}</Problem>}
       {/* APP-26: refused until backups are set up, the Member is told where that is done, or whom to ask. */}
-      {backupsFirst &&
+      {(backupsFirst || !!gmail?.stopped) &&
         (full ? (
           <Link href="/manage/backups" accessibilityLabel="Set up backups">
             <Body>Set up backups</Body>

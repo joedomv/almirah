@@ -20,7 +20,7 @@ const hdfc = { name: 'HDFC Bank', address: 'hdfcbank.net', area: 'finance' }
 const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=made-up'
 
 /** A made-up server with Sources' endpoints. */
-function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true, found = [] as (typeof hdfc & { count: number; earliest: number })[], backupsFirst = false } = {}) {
+function server({ connections = [asha], clientSet = true, senders = [] as (Record<string, unknown> & { subjects?: { id: string }[] })[], builtIn = [hdfc], pending = null as string | null, discovery = true, found = [] as (typeof hdfc & { count: number; earliest: number })[], backupsFirst = false, stopped = null as string | null } = {}) {
   const calls: string[] = []
   fakeFetch(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input instanceof Request ? input.url : input), 'http://almirah.test'), init)
@@ -28,7 +28,7 @@ function server({ connections = [asha], clientSet = true, senders = [] as (Recor
     const body = ['POST', 'PUT', 'PATCH'].includes(request.method) ? await request.text() : ''
     calls.push(`${request.method} ${path}${body ? ' ' + body : ''}`)
     if (body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
-    if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
+    if (request.method === 'GET' && path === '/api/sources/gmail') return Response.json({ connections, stopped, pending, clientSet, redirectUri: 'https://almirah.example.ts.net/api/sources/gmail/callback' })
     if (request.method === 'GET' && path === '/api/sources/senders') return Response.json({ senders, builtIn })
     if (request.method === 'GET' && path === '/api/sources/indmoney') return Response.json({ connection: null, pending: null, shares: 'Made-up words.', redirectUri: 'https://almirah.example.ts.net/api/sources/indmoney/callback' })
     if (request.method === 'GET' && path === '/api/sources/gmail/found') return Response.json({ found: found.filter((f) => builtIn.some((b) => b.address === f.address)) })
@@ -340,4 +340,12 @@ test('a Full Member sets the Tiingo key here, told what Tiingo learns; a Limited
   render(<Sources personId="p2" full={false} />)
   await settled()
   expect(screen.queryByRole('group', { name: 'Tiingo key' })).toBeNull()
+})
+
+test('when nothing is being imported because backups are not set up, Sources says so and where to fix it (final review, privacy 9)', async () => {
+  server({ stopped: 'Nothing is being imported: backups are not set up. A Full Member must add a backup target in Manage → Backups, or choose "later" there.' })
+  render(<Sources personId="p1" full open={() => {}} />)
+  await settled()
+  expect(screen.getByText(/Nothing is being imported: backups are not set up/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Set up backups' }).getAttribute('href')).toBe('/manage/backups')
 })

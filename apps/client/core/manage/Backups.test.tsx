@@ -81,7 +81,7 @@ test('each target says in words how it is doing, never by colour alone, and can 
   expect(screen.getByRole('button', { name: 'Back up now' }).getAttribute('aria-disabled')).not.toBe('true')
   fireEvent.click(within(failing).getByRole('button', { name: 'Remove Made-up drive' }))
   await settled()
-  expect(c.removeTarget).toHaveBeenCalledWith('t2')
+  expect(c.removeTarget).toHaveBeenCalledWith('t2', false)
 })
 
 test('"later" is offered until backups are set up (APP-26)', async () => {
@@ -128,4 +128,13 @@ test('the password step and the restore instructions say a Snapshot holds everyo
   // Said before the Member confirms they saved it.
   const first = screen.getAllByText(new RegExp(said.replace(/[.:]/g, '\\$&')))[0]!
   expect(first.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+test('the last target is removed together with choosing "later", and the button says so (final review, privacy 9)', async () => {
+  const c = calls({ state: 'ready', passwordSet: true, targets: [disk], timeZone: 'Asia/Kolkata' })
+  render(<Backups calls={c} />)
+  await settled()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Made-up USB disk and set up backups later' }))
+  await settled()
+  expect(c.removeTarget).toHaveBeenCalledWith('t1', true)
 })

@@ -9,7 +9,7 @@ import { MAX_FILE, Unfit, type Checked, type Documents, type DocumentTables } fr
 import type { Database, Db } from '../db/open.ts'
 import type { Models } from '../ai/models.ts'
 import type { Jobs } from '../jobs/jobs.ts'
-import { backupsFirst } from '../backups/first.ts'
+import { backupsFirst, STOPPED } from '../backups/first.ts'
 import { anyone } from '../people/roles.ts'
 import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
@@ -318,6 +318,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
 
   // CAP-9: every 5 minutes, each connected inbox is asked for new mail. A fetch overlaps the last by a day; handled mail is left out by its label.
   jobs.define('gmail-fetch-all', async () => {
+    // Final review, privacy 9: with nothing backed up and no "later", nothing is imported; Sources says why.
+    if (!(await backupsChosen())) return
     const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).execute()
     for (const member of members) {
       const connection = await visibility
@@ -335,6 +337,12 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
   jobs.define<Fetch>('gmail-fetch', async (job) => {
     const member = await activeMember(job.personId)
     if (!member) return
+    // Final review, privacy 9: nothing is imported while backups are not set up. A backfill waits, retried, and says why;
+    // a regular fetch is simply skipped, as the next one overlaps it.
+    if (!(await backupsChosen())) {
+      if (job.senders) throw new SafeError(STOPPED)
+      return
+    }
     const viewer = await viewerOf(db, member)
     const scoped = visibility.scoped<SourcesTables>(viewer)
     const connection = await scoped.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
@@ -393,7 +401,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           return { personId: row.person_id, name: row.name, address: row.address, status: row.status, testingClient: row.status === 'rejected' && age >= 6 * DAY && age <= 8 * DAY }
         })
         const waiting = pendingFor(c.var.viewer.personId)?.address ?? null
-        return c.json({ connections, pending: waiting, clientSet: (await googleClient()) !== undefined, redirectUri: redirectUriFor(c.req.url) }, 200)
+        return c.json({ connections, stopped: (await backupsChosen()) ? null : STOPPED, pending: waiting, clientSet: (await googleClient()) !== undefined, redirectUri: redirectUriFor(c.req.url) }, 200)
       })
       // CAP-1: where to send the Member to agree. Google sends them back to the callback below.
       .post('/gmail/connect', core.signedIn<SourcesTables>(), async (c) => {

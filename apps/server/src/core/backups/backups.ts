@@ -416,15 +416,30 @@ export function backupsRoutes({ core, db, visibility, secrets, backups, timeZone
           return c.json({ id }, 201)
         },
       )
-      .delete('/targets/:id', async (c) => {
+      // Final review, privacy 9: the last target goes only with "later" chosen in the same step (`?later=true`), or after
+      // another is added: otherwise Sources would go on importing with nothing backed up.
+      .delete(
+        '/targets/:id',
+        validator('query', (query: Record<string, string | string[]>) => ({ later: query.later === 'true' ? 'true' : 'false' })),
+        async (c) => {
         const id = c.req.param('id')
-        await db.transaction().execute(async (trx) => {
-          await visibility.writerIn<BackupTables>(c.var.viewer, trx).delete('backup_target', id)
+        const later = c.req.valid('query').later === 'true'
+        const refused = await db.transaction().execute(async (trx) => {
+          const write = visibility.writerIn<BackupTables>(c.var.viewer, trx)
+          const others = await write.selectFrom('backup_target').select('id').where('id', '!=', id).executeTakeFirst()
+          const chosen = (await write.selectFrom('almirah').select('backups_later').executeTakeFirst())?.backups_later === 1
+          const last = !others && (await write.selectFrom('backup_target').select('id').where('id', '=', id).executeTakeFirst()) !== undefined
+          if (last && !chosen && !later) return true
+          if (last && later) await write.update('almirah', '1', { backups_later: 1 })
+          await write.delete('backup_target', id)
           await secrets.delete(`${CONFIG}${id}`, ALMIRAH, trx)
+          return false
         })
+        if (refused) return c.json({ error: 'This is the last backup target. Add another first, or remove it and choose to set up backups later.' }, 409)
         // One already gone is gone: a delete retried after a lost answer succeeds. Every Full Member sees every target.
         return c.body(null, 204)
-      })
+        },
+      )
       // "Back up now": a snapshot, with any new Documents, to every target. It runs in the background.
       .post('/run', async (c) => {
         if ((await backups.state()) !== 'ready') return c.json({ error: 'Add a backup target first.' }, 409)

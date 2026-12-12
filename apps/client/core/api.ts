@@ -442,7 +442,8 @@ export interface BackupCalls {
   later(): Promise<string | null>
   setPassword(password: string): Promise<string | null>
   addTarget(target: { name: string; folder: string; config: string }): Promise<string | null>
-  removeTarget(id: string): Promise<string | null>
+  /** `later`: the last target goes with "later" chosen in the same step (final review, privacy 9). */
+  removeTarget(id: string, later: boolean): Promise<string | null>
   runNow(): Promise<string | null>
 }
 
@@ -464,7 +465,7 @@ export const backupCalls: BackupCalls = {
   later: async () => done(await api().api.backups.later.$post(), 'Could not save the choice. Try again.'),
   setPassword: async (password) => done(await api().api.backups.password.$post({ json: { password, saved: true } }), 'Could not set the password. Try again.'),
   addTarget: async (target) => done(await api().api.backups.targets.$post({ json: target }), 'Could not add the target. Try again.'),
-  removeTarget: async (id) => done(await api().api.backups.targets[':id'].$delete({ param: { id } }), 'Could not remove the target. Try again.'),
+  removeTarget: async (id, later) => done(await api().api.backups.targets[':id'].$delete({ param: { id }, query: { later: String(later) } }), 'Could not remove the target. Try again.'),
   runNow: async () => done(await api().api.backups.run.$post(), 'Could not start a backup. Try again.'),
 }
 

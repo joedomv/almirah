@@ -349,6 +349,8 @@ export async function indmoneyRoutes({ db, core, visibility, secrets, jobs, fetc
 
   // HLD-24: once a day, each connected Member's check, as a job of their own (Status shows its failure to them alone).
   jobs.define('indmoney-check-all', async () => {
+    // Final review, privacy 9: with nothing backed up and no "later", no value is imported.
+    if (!(await backupsChosen())) return
     const connected = await db.selectFrom('indmoney_connection').select(['id', 'person_id']).where('status', '=', 'connected').execute()
     for (const connection of connected) await jobs.enqueue('indmoney-check', { personId: connection.person_id, connectionId: connection.id })
   })
