@@ -49,9 +49,6 @@ export function waitingOnTransfer(eb: ExpressionBuilder<Tables, 'transaction'>) 
  */
 export type Rates = (currency: string, date: string) => string | null
 
-// No rates at all: each foreign amount is listed as not converted. The route gives the stored rates (`ratesOf`, #57).
-export const noRates: Rates = () => null
-
 /** What a total can be grouped by (TXN-31). */
 export const groupings = ['account', 'spender', 'category', 'payee'] as const
 export type Grouping = (typeof groupings)[number]
@@ -172,7 +169,7 @@ export const groupOf = (by: Grouping, row: SpentRow, names: ReadonlyMap<string, 
 }
 
 /** TXN-31: the period's spending (`spentIn`), totalled by `by`, and whether the Viewer cannot see every Account. */
-export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates) {
   const rows = await spentIn(scoped, { from, to, persons })
   const names = new Map((await scoped.selectFrom('person').select(['id', 'name']).execute()).map((person) => [person.id, person.name]))
   const spent = rows.map((row) => ({ amountMinor: row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf(by, row, names) }))
