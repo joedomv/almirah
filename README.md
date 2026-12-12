@@ -10,6 +10,7 @@ Finance v1 is implemented and in final review.
 - **What it does, in detail:** the [specs](docs/spec/README.md).
 - **How it fits together:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - **Why each choice was made:** the decision records in [`docs/adr/`](docs/adr/).
+- **Waiting on the owner:** what the build decided and the owner has not confirmed, and what was never tried on the real thing, in [`docs/OWNER-DECISIONS.md`](docs/OWNER-DECISIONS.md).
 - **The words it uses:** [`GLOSSARY.md`](GLOSSARY.md).
 
 ## Run it at home
