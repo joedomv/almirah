@@ -3,7 +3,7 @@ import { SafeError } from '../safe-error.ts'
 import { STOPPED } from '../jobs/jobs.ts'
 import { startSignedIn } from '../../test-support.ts'
 import { newId } from '../db/id.ts'
-import { releaseCheck, releaseFrom } from './status.ts'
+import { releaseCheck, releaseFrom, statusJobs } from './status.ts'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -210,6 +210,8 @@ test('every job the server defines is classified for Status, and a job it does n
   const asha = await personOf(s)
   const names = s.jobs.names()
   expect(names.length).toBeGreaterThan(5)
+  // Exactly those: a name with no handler is a stale one that misleads whoever traces a failure (final review, health 13).
+  expect([...statusJobs].sort()).toEqual([...names].sort())
   await s.db.insertInto('job').values(names.map((name) => failedJob(name, { personId: asha }))).execute()
   const shown = (await statusOf(s)).failedJobs
   expect(shown).toHaveLength(names.length)
