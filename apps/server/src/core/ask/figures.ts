@@ -1,3 +1,4 @@
+import { grouped } from '../money.ts'
 // The figures an answer may hold (ASK-11, review findings 7 and 8). A tool declares each figure it puts in a result, by
 // kind, and the server writes it as the Member should read it. An answer is shown only when every figure in it is one of
 // those: an amount with the same sign, currency and value; a percentage a tool computed; a count; a date. Digits in a
@@ -32,12 +33,9 @@ function hundredths(written: string): number | undefined {
 
 const amountKey = (currency: string, minor: number) => `${currency}:${minor}`
 const formatted = (minor: number, currency: string) => {
-  const major = Math.abs(minor) / 100
   const sign = minor < 0 ? '-' : ''
-  // INR in Indian grouping with its sign, as the Member reads it; any other currency by its code.
-  return currency === 'INR'
-    ? `${sign}₹${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(major)}`
-    : `${sign}${currency} ${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(major)}`
+  // INR with its sign, as the Member reads it; any other currency by its code. Grouped and exact (health 15).
+  return `${sign}${currency === 'INR' ? '₹' : `${currency} `}${grouped(minor, currency)}`
 }
 
 /** The figures one question's tool results declared. Each method returns the figure as it is sent and shown. */

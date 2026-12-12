@@ -1,4 +1,4 @@
-import { sql } from 'kysely'
+import { sql, type ExpressionBuilder } from 'kysely'
 import type { Scoped } from '../../core/visibility/visibility.ts'
 import { categoryName } from './catalogue.ts'
 import type { Tables } from './schema/tables.ts'
@@ -6,13 +6,48 @@ import type { Tables } from './schema/tables.ts'
 // The spending total (TXN-29 to TXN-31).
 
 /**
+ * TXN-18, final review privacy 6 and 7: whether a Transaction waits on "Is this a Transfer?", so it is no spending and no
+ * Bill payment until a Member decides; dismissing the question counts it again. The one answer Spending, Bills, anomalies and
+ * the card-cycle tool use. Waiting shows on the Transaction itself (`transfer_waiting`) to all who see it, whoever the
+ * question is held for; where that would reveal a Private other side, only those who see the question or that side leave it out.
+ * A refund of one still waiting waits with it; so does a debit that may be the other side of a credit waiting, in another Account.
+ */
+export function waitingOnTransfer(eb: ExpressionBuilder<Tables, 'transaction'>) {
+  const asked = (transactionId: 'transaction.id' | 'transaction.refund_of') =>
+    eb.or([
+      eb.exists(eb.selectFrom('transaction as waiting').select('waiting.id').whereRef('waiting.id', '=', transactionId).where('waiting.transfer_waiting', '=', 1)),
+      eb.exists(eb.selectFrom('review_item').innerJoin('transaction_capture', 'transaction_capture.capture_id', 'review_item.capture_id').select('review_item.id').whereRef('transaction_capture.transaction_id', '=', transactionId).where('review_item.kind', '=', 'finance.transfer')),
+    ])
+  return eb.or([
+    asked('transaction.id'),
+    asked('transaction.refund_of'),
+    eb.and([
+      eb('transaction.direction', '=', 'debit'),
+      eb.exists(
+        eb
+          .selectFrom('transaction as other')
+          .select('other.id')
+          .where('other.direction', '=', 'credit')
+          .whereRef('other.account_id', '!=', 'transaction.account_id')
+          .whereRef('other.amount_minor', '=', 'transaction.amount_minor')
+          .whereRef('other.currency', '=', 'transaction.currency')
+          .where(sql<boolean>`${sql.ref('other.on_date')} between date(${sql.ref('transaction.on_date')}, '-3 days') and date(${sql.ref('transaction.on_date')}, '+3 days')`)
+          .where((w) =>
+            w.or([
+              w('other.transfer_waiting', '=', 1),
+              w.exists(w.selectFrom('transaction_capture as behind').innerJoin('review_item as asked', 'asked.capture_id', 'behind.capture_id').select('asked.id').whereRef('behind.transaction_id', '=', 'other.id').where('asked.kind', '=', 'finance.transfer')),
+            ]),
+          ),
+      ),
+    ]),
+  ])
+}
+
+/**
  * Home-currency units for one unit of `currency` on `date`, as an exact decimal (`'83.5'`), or null when no rate is known for
  * that day. A decimal string, so a rate is never rounded by floating point on its way in.
  */
 export type Rates = (currency: string, date: string) => string | null
-
-// No rates at all: each foreign amount is listed as not converted. The route gives the stored rates (`ratesOf`, #57).
-export const noRates: Rates = () => null
 
 /** What a total can be grouped by (TXN-31). */
 export const groupings = ['account', 'spender', 'category', 'payee'] as const
@@ -105,29 +140,7 @@ export async function spentIn(scoped: Pick<Scoped<Tables>, 'selectFrom'>, { from
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('debit_id'))
     .where('transaction.id', 'not in', scoped.selectFrom('transfer').select('credit_id').where('credit_id', 'is not', null))
     // TXN-18: one still waiting on "Is this a Transfer?" is not counted until a Member decides; dismissing it counts it again.
-    // A refund of one still waiting waits with it.
-    .where((eb) => eb.not(eb.exists(eb.selectFrom('review_item').innerJoin('transaction_capture', 'transaction_capture.capture_id', 'review_item.capture_id').select('review_item.id').where((w) => w.or([w('transaction_capture.transaction_id', '=', w.ref('transaction.id')), w('transaction_capture.transaction_id', '=', w.ref('transaction.refund_of'))])).where('review_item.kind', '=', 'finance.transfer'))))
-    // And a debit that may be the other side of a credit waiting on that question, in another Account (review finding 15).
-    .where((eb) =>
-      eb.or([
-        eb('transaction.direction', '=', 'credit'),
-        eb.not(
-          eb.exists(
-            eb
-              .selectFrom('transaction as other')
-              .innerJoin('transaction_capture as behind', 'behind.transaction_id', 'other.id')
-              .innerJoin('review_item as asked', 'asked.capture_id', 'behind.capture_id')
-              .select('other.id')
-              .where('asked.kind', '=', 'finance.transfer')
-              .where('other.direction', '=', 'credit')
-              .whereRef('other.account_id', '!=', 'transaction.account_id')
-              .whereRef('other.amount_minor', '=', 'transaction.amount_minor')
-              .whereRef('other.currency', '=', 'transaction.currency')
-              .where(sql<boolean>`${sql.ref('other.on_date')} between date(${sql.ref('transaction.on_date')}, '-3 days') and date(${sql.ref('transaction.on_date')}, '+3 days')`),
-          ),
-        ),
-      ]),
-    )
+    .where((eb) => eb.not(waitingOnTransfer(eb)))
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()
@@ -156,7 +169,7 @@ export const groupOf = (by: Grouping, row: SpentRow, names: ReadonlyMap<string, 
 }
 
 /** TXN-31: the period's spending (`spentIn`), totalled by `by`, and whether the Viewer cannot see every Account. */
-export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates = noRates) {
+export async function spendingOf(scoped: Scoped<Tables>, { from, to, by, persons }: Period, home: string, rateOn: Rates) {
   const rows = await spentIn(scoped, { from, to, persons })
   const names = new Map((await scoped.selectFrom('person').select(['id', 'name']).execute()).map((person) => [person.id, person.name]))
   const spent = rows.map((row) => ({ amountMinor: row.amount_minor, currency: row.currency, date: row.on_date, group: groupOf(by, row, names) }))

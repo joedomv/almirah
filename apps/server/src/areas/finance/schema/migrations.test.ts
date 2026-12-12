@@ -104,3 +104,33 @@ test('upgrading to Holdings, every Account identifier is kept, its card holder t
   await sql`insert into account_identifier (id, account_id, type, value) values ('i3', 'a1', 'folio', '1234567/89'), ('i5', 'a1', 'demat', '1200000000000002')`.execute(db)
   await expect(sql`insert into account_identifier (id, account_id, type, value) values ('i4', 'a1', 'made-up', 'x')`.execute(db)).rejects.toThrow(/CHECK/)
 })
+
+test('upgrading to 0038, what rules and the model read keeps any long number only to its last four, as it is now stored: Capture fields, Transaction words, Payee aliases and Bill mandates (final review, privacy 5)', async () => {
+  // Made up, built from pieces so no long digit run is written out.
+  const long = '6' + '0'.repeat(8) + '4321'
+  const dataDir = mkdtempSync(join(tmpdir(), 'almirah-'))
+  const old = await openDatabase({ dataDir, version: '1.0.0', migrations: Object.fromEntries(Object.entries(migrations).filter(([name]) => name < '0038')) })
+  await sql`insert into person (id, name) values ('p1', 'Asha Example')`.execute(old)
+  await sql`insert into account (id, name, kind, institution, currency, owner_id) values ('a1', 'Made-up savings', 'savings', 'HDFC Bank', 'INR', null)`.execute(old)
+  await sql`insert into capture (id, kind, person_id, private, source, raw_text, fields, status, produced_by) values ('c1', 'finance.alert.hdfc.upi-debit', 'p1', 1, 'gmail', ${`Made-up ${long}`}, ${alertFields({ description: `MADE-UP SHOP/${long}`, instruction: long })}, 'merged', 'rule:hdfc.upi-debit')`.execute(old)
+  await sql`insert into "transaction" (id, account_id, on_date, amount_minor, currency, direction, description) values ('t1', 'a1', '2026-12-05', 20000, 'INR', 'debit', ${`MADE-UP SHOP/${long}`})`.execute(old)
+  await sql`insert into payee (id, name, kind, named_by) values ('y1', 'Made-up shop', 'business', 'code')`.execute(old)
+  await sql`insert into payee_alias (id, raw, payee_id, decided_by) values ('pa1', ${`MADE-UP SHOP/${long}`}, 'y1', 'code')`.execute(old)
+  await sql`insert into bill (id, account_id, kind, name, instruction, every, expected_minor, status) values ('b1', 'a1', 'payee', 'Made-up bill', ${long}, 'month', 100, 'confirmed')`.execute(old)
+  await old.destroy()
+  const db = await openDatabase({ dataDir, version: '1.1.0', migrations })
+  const kept = 'XXXXXXXXX4321'
+  const fields = (await sql<{ fields: string; raw_text: string }>`select fields, raw_text from capture`.execute(db)).rows[0]!
+  expect(JSON.parse(fields.fields)).toMatchObject({ description: `MADE-UP SHOP/${kept}`, instruction: kept, amountMinor: 20_000 })
+  expect(fields.raw_text).toBe(`Made-up ${long}`)
+  expect((await sql`select description from "transaction"`.execute(db)).rows).toEqual([{ description: `MADE-UP SHOP/${kept}` }])
+  expect((await sql`select raw from payee_alias`.execute(db)).rows).toEqual([{ raw: `MADE-UP SHOP/${kept}` }])
+  expect((await sql`select instruction from bill`.execute(db)).rows).toEqual([{ instruction: kept }])
+})
+
+test('a price written finds the Holdings of its Instrument, and a statement its sibling rows, by an index, not a scan (final review, health 6)', async () => {
+  const db = await openDatabase({ dataDir: mkdtempSync(join(tmpdir(), 'almirah-')), version: '1.1.0', migrations })
+  const plan = async (query: ReturnType<typeof sql>) => (await sql<{ detail: string }>`explain query plan ${query}`.execute(db)).rows.map((row) => row.detail).join('; ')
+  expect(await plan(sql`select set_id from holding where instrument_id = 'i1'`)).toMatch(/USING (COVERING )?INDEX/)
+  expect(await plan(sql`select id from capture where document_id = 'd1' and kind = 'finance.statement.made-up'`)).toMatch(/USING (COVERING )?INDEX/)
+})

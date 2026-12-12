@@ -254,7 +254,7 @@ test.each(['ABC', 'ACB', 'BAC', 'BCA', 'CAB', 'CBA'])('A, B and C arriving in th
   const s = await startWithAlerts()
   const account = await shared(s)
   for (const name of order) await captured(s, { amountMinor: 55_500, reference: abc[name] ?? null })
-  const on = (await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))
+  const on = (await referencesOn(s, account)).filter((refs) => !refs.includes('XXXXXXXX0001'))
   // Nothing was merged automatically: every Transaction has one Capture. A, first, is a Transaction of its own; later, it waits.
   expect(on.every((refs) => refs.length === 1)).toBe(true)
   const { items } = await reviewOf(s)
@@ -271,7 +271,7 @@ test("a Transaction's reference is the one any of its Captures carries: once a M
   const [made] = (await transactionsOf(s, account)).filter((t) => t.amountMinor === 55_500)
   expect((await decide(s, item!.id, { transactionId: made!.id })).status).toBe(200)
   await captured(s, { amountMinor: 55_500, reference: '100000000032' })
-  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual(expect.arrayContaining([[null, '100000000031'], ['100000000032']]))
+  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('XXXXXXXX0001'))).toEqual(expect.arrayContaining([[null, '100000000031'], ['100000000032']]))
   expect((await reviewOf(s)).items).toEqual([])
 })
 
@@ -280,7 +280,7 @@ test('references written with other spacing, hyphens or case are the same refere
   const account = await shared(s)
   await captured(s, { amountMinor: 55_500, reference: 'ab-1234 5678' })
   await captured(s, { amountMinor: 55_500, reference: 'AB12345678' })
-  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual([['ab-1234 5678', 'AB12345678']])
+  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('XXXXXXXX0001'))).toEqual([['ab-1234 5678', 'AB12345678']])
 })
 
 const add = async (s: World, name: string, ownerId: string | null, institution: string | null = 'HDFC Bank', as = s.signedIn) => {
@@ -361,7 +361,7 @@ test('undoing a merge leaves the original Transaction as its remaining Captures 
   // B's copy matches the Transaction B now makes alone, by its reference; A's Transaction has none, so it no longer matches it.
   await captured(s, { amountMinor: 55_500, reference: '100000000031' })
   expect((await reviewOf(s)).items).toEqual([])
-  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('100000000001'))).toEqual(expect.arrayContaining([[null], ['100000000031', '100000000031']]))
+  expect((await referencesOn(s, account)).filter((refs) => !refs.includes('XXXXXXXX0001'))).toEqual(expect.arrayContaining([[null], ['100000000031', '100000000031']]))
 })
 
 test('a Capture split off by undoing a merge, or placed by a Review decision, has the Spender its identifier names, as one routed directly does (TXN-17)', async () => {

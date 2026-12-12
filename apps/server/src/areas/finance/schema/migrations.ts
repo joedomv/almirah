@@ -570,6 +570,72 @@ const m0037: Migration = {
   },
 }
 
+const m0038: Migration = {
+  // Final review, privacy 5: what rules and the model read was stored with long numbers whole. Each run of nine or more digits
+  // keeps its last four, as it is stored from now on (the masking as it was when this shipped, written out, never imported).
+  up: async (db: Kysely<unknown>) => {
+    const mask = (text: string) => text.replace(/\d{9,}/g, (run) => 'X'.repeat(run.length - 4) + run.slice(-4))
+    const maskJson = (text: string) => JSON.stringify(JSON.parse(text), (_key, value: unknown) => (typeof value === 'string' ? mask(value) : value))
+    const columns = [
+      ['capture', 'fields', maskJson],
+      ['transaction', 'description', mask],
+      ['payee_alias', 'raw', mask],
+      ['bill', 'instruction', mask],
+    ] as const
+    for (const [table, column, masked] of columns) {
+      const rows = await sql<{ id: string; value: string }>`select id, ${sql.ref(column)} as value from ${sql.table(table)} where ${sql.ref(column)} glob '*[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*'`.execute(db)
+      for (const row of rows.rows) {
+        const value = masked(row.value)
+        if (value !== row.value) await sql`update ${sql.table(table)} set ${sql.ref(column)} = ${value} where id = ${row.id}`.execute(db)
+      }
+    }
+  },
+}
+
+const m0039: Migration = {
+  // Final review, privacy 6 and 7: whether a Transaction waits on "Is this a Transfer?", on the Transaction, so every Member
+  // who sees it leaves it out of spending and Bills alike, whoever the question is held for. Cleared when the question goes.
+  up: async (db: Kysely<unknown>) => {
+    await sql`alter table "transaction" add column transfer_waiting integer not null default 0 check (transfer_waiting in (0, 1))`.execute(db)
+    await sql`create trigger transfer_answered after delete on review_item when old.kind = 'finance.transfer' begin
+      update "transaction" set transfer_waiting = 0 where transfer_waiting = 1 and id in (select transaction_id from transaction_capture where capture_id = old.capture_id);
+    end`.execute(db)
+  },
+}
+
+const m0040: Migration = {
+  // Final review, privacy 10: an Instrument no Holding holds any more is wanted from no day, so its ticker is sent to no feed.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create trigger instrument_no_longer_held after delete on holding when not exists (select 1 from holding where instrument_id = old.instrument_id) begin
+      update instrument set wanted_from = null where id = old.instrument_id;
+    end`.execute(db)
+    await sql`update instrument set wanted_from = null where not exists (select 1 from holding where holding.instrument_id = instrument.id)`.execute(db)
+  },
+}
+
+const m0041: Migration = {
+  // Health 1: a Member can always leave. Each foreign key the leave path can reach, decided:
+  // - transfer.to_account_id: the Transfer goes with the Account it went into (below). Its debit cascades (0018), its credit
+  //   is set null (0018); the shared side that stays is a plain Transaction again.
+  // - holding_set.snapshot_id: kept; a Holding set is deleted before the Balance snapshot it names (leave.test.ts checks it).
+  // - Every other one into a table leaving deletes (account, its children, payee) is from a child that goes first: kept, so a
+  //   Payee still named is never deleted by accident (`leftBehind`). Person and member rows are never deleted.
+  // SQLite cannot change a foreign key's action without rebuilding the table, so the first is a trigger that runs before it.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create trigger transfer_into_gone before delete on account begin
+      delete from transfer where to_account_id = old.id;
+    end`.execute(db)
+  },
+}
+
+const m0042: Migration = {
+  // Health 6: every price, feed day or rate written finds the Holdings of its Instruments; a statement row its siblings.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create index holding_instrument_idx on holding (instrument_id, set_id)`.execute(db)
+    await sql`create index capture_document_idx on capture (document_id, kind)`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -586,4 +652,9 @@ export const migrations: Record<string, Migration> = {
   '0034_finance_investment_transactions': m0034,
   // 0035 is #62's (core), 0036 the INDmoney connection (core).
   '0037_finance_cross_check': m0037,
+  '0038_finance_masked_numbers': m0038,
+  '0039_finance_transfer_waiting': m0039,
+  '0040_finance_instrument_no_longer_held': m0040,
+  '0041_finance_leaving_links': m0041,
+  '0042_finance_indexes': m0042,
 }

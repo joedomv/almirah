@@ -16,7 +16,8 @@ export type IdentifierType = (typeof identifierTypes)[number]
 export type InvestmentKind = 'buy' | 'sell' | 'in' | 'out' | 'dividend' | 'opening'
 
 export interface FinanceTables {
-  // shortcut: the loan fields (TXN-4) are not here yet; they arrive with the ticket that tracks loans.
+  // shortcut: TXN-4's interest rate, tenure and EMI for a loan Account are not stored yet (an Overdraft loan's rate is, in
+  // `account_limit`); add them when a family tracks a term loan.
   account: {
     id: string
     name: string
@@ -82,6 +83,8 @@ export interface FinanceTables {
     member_set: Generated<string>
     /** For a refund: the purchase on the same Account it gives money back for (TXN-22). */
     refund_of: string | null
+    /** 1 while it waits on "Is this a Transfer?" and everyone who sees it sees its other sides (`waitingOnTransfer`). */
+    transfer_waiting: Generated<number>
     /** The cleaned-up counterparty (CAT-1); its raw name stays in `description` and on the Capture. */
     payee_id: string | null
     /** The alias it was named by: an alias is seen only through the Transactions that carry its raw name. */

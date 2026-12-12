@@ -21,12 +21,12 @@ const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' | 'self' 
   ['gmail-fetch', { words: 'Fetching mail from Gmail', of: 'member' }],
   ['hourly-mail', { words: 'Reading mail no rule read', of: 'almirah' }],
   ['sender-discovery', { words: 'Looking for senders to track', of: 'almirah' }],
+  ['sender-found-all', { words: 'Looking for the built-in senders in every inbox', of: 'almirah' }],
+  ['sender-found', { words: 'Looking for the built-in senders in your inbox', of: 'self' }],
   ['backup-documents', { words: 'Copying Documents to the backup targets', of: 'almirah' }],
   ['backup-snapshot', { words: 'Sending the daily Snapshot', of: 'almirah' }],
   ['backup-check', { words: 'Checking the backup targets', of: 'almirah' }],
-  ['parse-fallback', { words: 'Reading mail no rule read', of: 'almirah' }],
   ['categorise', { words: 'Suggesting Payees and Categories', of: 'almirah' }],
-  ['discovery', { words: 'Looking for senders to track', of: 'almirah' }],
   ['bills-daily', { words: 'Rolling Bills over to their next Cycles', of: 'almirah' }],
   ['statement-balances', { words: 'Checking statements\' balances', of: 'almirah' }],
   ['statements', { words: 'Reading statements from Documents', of: 'almirah' }],
@@ -36,6 +36,8 @@ const JOBS = new Map<string, { words: string; of: 'almirah' | 'member' | 'self' 
   ['indmoney-check-all', { words: 'Starting the daily INDmoney checks', of: 'almirah' }],
   ['indmoney-check', { words: 'Checking your holdings against INDmoney', of: 'self' }],
 ])
+/** The jobs Status can name: exactly those the server defines (final review, health 13). */
+export const statusJobs = [...JOBS.keys()]
 const named = (of: 'almirah' | 'member' | 'self') => [...JOBS].filter(([, job]) => job.of === of).map(([name]) => name)
 
 const DAY = 24 * 60 * 60_000

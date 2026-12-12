@@ -1,3 +1,4 @@
+import { maskedFields } from '../../core/sources/capturing.ts'
 import type { Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { jsonInit as json, madeUpPdf, startWithAlerts } from '../../test-support.ts'
@@ -31,7 +32,7 @@ test("an HDFC UPI debit alert becomes a Capture of its kind, with the fields its
       raw_text: expect.stringContaining('is debited from your account ending 9914'),
     }),
   ])
-  expect(JSON.parse(captures[0].fields)).toEqual(upi!.fields)
+  expect(JSON.parse(captures[0].fields)).toEqual({ ...upi!.fields, reference: 'XXXXXXXX0001' })
 })
 
 test('an alert for an account the Almirah does not know proposes one, seen only by the Member whose inbox it came from (TXN-6, TXN-7)', async () => {
@@ -287,7 +288,7 @@ test('an alert sent as HTML only is read from its words, and its Capture keeps t
   expect((await s.get<Proposed>('/api/finance/accounts/proposed')).proposed).toEqual([expect.objectContaining({ transactions: 1 })])
   const [capture] = await s.seen(s.ashaPerson, 'capture')
   expect(capture).toMatchObject({ kind: 'finance.alert.hdfc.upi-debit', status: 'merged', raw_text: expect.stringContaining('Rs.<span style="font-weight:bold">350.00</span>') })
-  expect(JSON.parse(capture.fields)).toEqual(html.fields)
+  expect(JSON.parse(capture.fields)).toEqual(maskedFields(html.fields))
 })
 
 test('each proposed Account says how many emails it was proposed from: two alerts for one payment are one Transaction and two emails (APP-29)', async () => {

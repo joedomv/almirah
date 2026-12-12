@@ -12,11 +12,15 @@ export const VALUES_EVERY_MS = 60 * 60_000
 /** The days one run works out for one Account; the rest wait for the next run. */
 export const DAYS_PER_RUN = 400
 
-export const storedValues = (today: () => string, home: () => Promise<string>) => async (scoped: Scoped<Tables>) => {
+export const storedValues = (today: () => string, home: () => Promise<string>) => async (scoped: Scoped<Tables>, late: () => boolean = () => false) => {
   const day = today()
   const currency = await home()
   const accounts = await scoped.selectFrom('account').select('id').where('proposed_for', 'is', null).orderBy('id').execute()
-  for (const { id } of accounts) await scoped.transaction((write) => revalued(write, id, day, currency))
+  for (const { id } of accounts) {
+    // Health 2: past the run's deadline, the rest go on behind other work.
+    if (late()) return 'more' as const
+    await scoped.transaction((write) => revalued(write, id, day, currency))
+  }
 }
 
 /**

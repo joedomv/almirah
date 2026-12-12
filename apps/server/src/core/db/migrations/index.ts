@@ -20,6 +20,7 @@ import * as m0027 from './0027_onboarding.ts'
 import * as m0028 from './0028_pinned_document.ts'
 import * as m0035 from './0035_model_usage.ts'
 import * as m0036 from './0036_indmoney.ts'
+import * as m0043 from './0043_sender_found.ts'
 
 // Hand-written migrations (ADR 0001), run in name order. Never edit one that has shipped.
 export const migrations: Record<string, Migration> = {
@@ -44,10 +45,13 @@ export const migrations: Record<string, Migration> = {
   '0023_ask': m0023,
   // 0024 is Finance's.
   '0025_backup_prune': m0025,
-  // 0026 is left for #51.
+  // 0026 is retired: #51 needed no migration. Never fill it: databases already ran later ones.
   '0027_onboarding': m0027,
   '0028_pinned_document': m0028,
-  // 0029 to 0034 are not the core's.
+  // 0029 is retired (the statements migration moved to 0031); 0030 to 0034 are Finance's. Never fill a gap.
   '0035_model_usage': m0035,
   '0036_indmoney': m0036,
+  // 0037 to 0042 are Finance's.
+  '0043_sender_found': m0043,
+  // The next migration, core's or Finance's, takes the next number after the highest in either list.
 }

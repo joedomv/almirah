@@ -28,7 +28,7 @@ import { cdslCasPages, connectIndmoney, createFakeGoogle, createFakeIndmoney, fa
 const undeclaredOnPurpose: Record<string, string> = {
   kysely_migration: 'the migration tool\'s own',
   kysely_migration_lock: 'the migration tool\'s own',
-  meta: 'the server version, read once at start',
+  meta: 'Almirah-wide settings, no record of anyone\'s: the server version and demo flag (/api/version, Status), the last release check (Status, OPS-30), and the AI spend cap and models priced at the dearest rate (AI settings, ASK-24)',
   secret: 'encrypted secrets, reached only through the Secrets module (ADR 0007)',
   session: 'sign-in: better-auth and Devices, each Member their own',
   credential: 'sign-in: password hashes, better-auth only',
@@ -36,7 +36,7 @@ const undeclaredOnPurpose: Record<string, string> = {
   totp: 'sign-in: second factors, better-auth only',
   passkey: 'sign-in: second factors, better-auth only',
   invite: 'sign-in: invites, the People module only',
-  job: 'the job runner\'s queue: job names, payloads and errors, never shown to a Member as records',
+  job: 'the job runner\'s queue: names, payloads and errors. Status shows a Full Member which jobs failed and their tries, the Almirah\'s and those for them or their Dependants, never a payload or error (OPS-35); Sources shows a Member only whether their own history is still loading (APP-30)',
   job_schedule: 'the job runner\'s schedules',
   message_seen: 'the Gmail fetch job\'s bookkeeping: which Message-IDs it has handled',
   ai_job: 'the model each AI job uses (ASK-20): an Almirah-wide setting read by the server\'s jobs, not a record',
@@ -63,9 +63,9 @@ const exempt: Record<string, string> = {
 // each of Asha's Private records in turn, unless `path` names something else. `ignore` lists answer fields that are random.
 // `last` sends it after everything else, the second round of reads included: for a request that ends the session.
 // `path` and `body` may be functions of `Here`, for what differs between the two servers: Asha's Person, and the id of
-// each table's open example record.
-type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[]; trial: string[]; untried: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; usAccount: string | undefined; crossCheck: string | undefined }
-const fixtures: Record<string, { path?: string | ((here: Here) => string); body: unknown; ignore?: string[]; last?: true }> = {
+// each table's open example record. A list of `path`s sends each of them.
+type Here = { seen: string | undefined; suggested: string | undefined; asked: string | undefined; asha: Viewer; meera: string; ids: Record<string, string>; proposed: string | undefined; reviews: string[]; held: string[]; almirahs: string[]; named: string | undefined; merged: { transaction: string; capture: string } | undefined; unpaired: { debit: string; credit: string } | undefined; spares: { category: string[]; payee: string[]; bill: string[]; suggestion: string[]; snapshot: string[]; trial: string[]; untried: string[] }; billed: string | undefined; statement: string | undefined; unread: string | undefined; always: { account: string; id: string }; usTicker: string | undefined; privateTicker: string | undefined; usAccount: string | undefined; crossCheck: string | undefined }
+const fixtures: Record<string, { path?: string | ((here: Here) => string) | ((here: Here) => string)[]; body: unknown; ignore?: string[]; last?: true }> = {
   // Ravi leaves on both servers, and Asha too on hers: Meera stays a Full Member, so neither is the last one.
   // The digest of the archive as it stands, and every shared record handed to the Almirah (HH-27, HH-28).
   'POST /api/members/me/leave': {
@@ -83,12 +83,16 @@ const fixtures: Record<string, { path?: string | ((here: Here) => string); body:
   // TXN-39: a value by hand for the open example Account, dated before today.
   // HLD-17: a cost for the example Holding's units its example Transaction does not explain.
   // HLD-7: Asha's buy email naming a company, on both servers, waits for her to say its ticker; an opening position on her
-  // Private US stocks Account it made.
-  'GET /api/finance/investments/review/:id': { path: (here: Here) => `/api/finance/investments/review/${here.usTicker}`, body: undefined },
+  // Private US stocks Account it made. On the second server only, a second such question of hers: Ravi asks for both, so an
+  // answer that told an item he may not read from one that does not exist would show (final review, privacy 11).
+  'GET /api/finance/investments/review/:id': { path: [(here: Here) => `/api/finance/investments/review/${here.usTicker}`, (here: Here) => `/api/finance/investments/review/${here.privateTicker}`], body: undefined },
   'POST /api/finance/investments/review/:id': { path: (here: Here) => `/api/finance/investments/review/${here.usTicker}`, body: { ticker: 'MURB' } },
   'POST /api/finance/holdings/opening': { body: (here: Here) => ({ accountId: here.usAccount, ticker: 'MUPX', units: '1.5', onDate: '2026-01-15' }), ignore: ['id'] },
   // Review findings 3, 14: units of the example Holding, which is a statement's: refused (409), but the handler is reached.
   'POST /api/finance/holdings/:id/confirm': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/confirm`, body: { units: '150.000', onDate: '2026-01-01' } },
+  // HLD-6: the open example Holding's history, which Ravi sees, beside Asha's Private Transaction of the same Instrument on
+  // her Private example Account (second server only): a history that lost its Account filter would differ. And her Private one.
+  'GET /api/finance/holdings/:id/transactions': { path: [(here: Here) => `/api/finance/holdings/${here.ids.holding}/transactions`, () => `/api/finance/holdings/${privateIds.holding}/transactions`], body: undefined },
   'PUT /api/finance/holdings/:id/cost': { path: (here: Here) => `/api/finance/holdings/${here.ids.holding}/cost`, body: { units: '146.858407', onDate: '2026-01-01', amountMinor: 1_234_567 } },
   'POST /api/finance/accounts/:id/snapshots': { body: { onDate: '2026-01-02', amountMinor: 12_345 }, ignore: ['id'] },
   // Review finding 13: the open example value, entered by hand, corrected to what it was; a spare one deleted.
@@ -264,6 +268,9 @@ async function world(privateIds?: Record<string, string>) {
   // On both servers, a US buy in Asha's inbox: her Private US stocks Account, and her question which ticker it is (HLD-7).
   const buy = indmoneyUsBuy.fixtures[0]!
   google.deliver('asha@example.test', { from: addressOf(buy.from), subject: buy.subject, text: buy.text, date: Date.parse('2026-03-04T09:59:00Z') })
+  // On the second only, another, naming another company: a second question, which only she may read (final review, privacy 11).
+  const another = indmoneyUsBuy.fixtures[1]!
+  if (privateIds) google.deliver('asha@example.test', { from: addressOf(another.from), subject: another.subject, text: another.text, date: Date.parse('2026-03-04T09:59:30Z') })
   if (privateIds) {
     // Twice, as two emails: they make one Transaction with two Captures (TXN-11).
     for (let i = 0; i < 2; i++) google.deliver('asha@example.test', { from: addressOf(alert.from), subject: alert.subject, text: alert.text, date: Date.parse('2026-03-04T09:59:00Z') })
@@ -413,7 +420,7 @@ async function world(privateIds?: Record<string, string>) {
       // A card is held for its Member alone, like a conversation: the open one is Ravi's (APP-25).
       if (table === 'onboarding' && !isPrivate) row.person_id = ravi.personId
       // An INDmoney connection and its findings are held for their Member alone: the open ones are Ravi's (spec, Data).
-      if ((table === 'indmoney_connection' || table === 'cross_check') && !isPrivate) row.person_id = ravi.personId
+      if ((table === 'indmoney_connection' || table === 'cross_check' || table === 'sender_found') && !isPrivate) row.person_id = ravi.personId
       // A pin is held for its Member alone: Ravi's on the open Document, Asha's on her Private one (APP-21).
       if (table === 'pinned_document') row.person_id = isPrivate ? asha.personId : ravi.personId
       // A say that statements go on an Account by themselves is held for its Person alone (TXN-25), as a pin is.
@@ -436,6 +443,12 @@ async function world(privateIds?: Record<string, string>) {
   const ids = Object.fromEntries(Object.keys(declared).map((table) => [table, newId()]))
   await seed(ids, false)
   if (privateIds) await seed(privateIds, true)
+  // On both: Tiingo has failed on three days. On the second only, Asha's Private example Account also holds a US stock, so
+  // she is told of the failure and Ravi, who sees no Holding Tiingo prices, is not (review finding 3; final review, privacy 11).
+  await db.insertInto('price_feed').values({ id: newId(), feed: 'tiingo', newest_day: '2026-02-27', tried_on: '2026-03-04', failed_on: '2026-03-04', failing_since: '2026-03-02', failed_days: 3 }).execute()
+  const usStock = newId()
+  await db.insertInto('instrument').values({ id: usStock, isin: null, ticker: 'MUPV', exchange: 'NASDAQ', name: 'MADE-UP PRIVATE VENTURES INC', asset_class: 'equity', currency: 'USD' }).execute()
+  if (privateIds) await db.insertInto('holding').values({ id: newId(), set_id: privateIds.holding_set, instrument_id: usStock, label: 'MADE-UP PRIVATE VENTURES INC', units: '2.000', value_minor: null }).execute()
   // A credit on Asha's open example Account and, on the second only, a debit on her Private Account, which no rule paired.
   // She speaks for both, so she links them as a Transfer (TXN-20); Ravi, who cannot see the debit, is told there is no such Transaction.
   const transaction = (id: string, account_id: string, direction: string) =>
@@ -541,9 +554,10 @@ async function world(privateIds?: Record<string, string>) {
   const statement = items.find((item) => item.kind === 'finance.statement-private' && item.person_id === asha.personId)?.id
   const unread = items.find((item) => item.kind === 'finance.statement-unread' && item.person_id === asha.personId)?.id
   const usTicker = items.find((item) => item.kind === 'finance.us-ticker' && item.person_id === asha.personId)?.id
+  const privateTicker = items.find((item) => item.kind === 'finance.us-ticker' && item.person_id === asha.personId && item.id !== usTicker)?.id
   const usAccount = (await db.selectFrom('account').select('id').where('name', '=', 'INDmoney US stocks').executeTakeFirst())?.id
   const crossCheck = (await db.selectFrom('cross_check').select('id').where('person_id', '=', asha.personId).where('code', '=', '4101').executeTakeFirst())?.id
-  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { always, asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread, usTicker, usAccount, crossCheck }, apart, clinic, bills, neighbour }
+  return { ...s, asker, asRavi, asKavi, kavi, declared, asha, ravi, here: { always, asha, meera, ids, proposed, reviews, named, merged, held, almirahs, unpaired, seen, spares, suggested, billed, asked, statement, unread, usTicker, privateTicker, usAccount, crossCheck }, apart, clinic, bills, neighbour }
 }
 
 /** The declaration that holds the Owner and Private columns a table's visibility comes from. */
@@ -582,8 +596,8 @@ const requests = mounted
   .flatMap((route) => {
     const [method = '', path = ''] = route.split(' ')
     const fixture = fixtures[route]
-    const paths = fixture?.path ? [fixture.path] : path.includes(':') ? Object.values(privateIds).map((id) => path.replace(/:\w+/g, id)) : [path]
-    return paths.map((sent) => ({ route, method, path: sent, shown: typeof sent === 'string' ? sent : path, fixture }))
+    const paths = fixture?.path ? [fixture.path].flat() : path.includes(':') ? Object.values(privateIds).map((id) => path.replace(/:\w+/g, id)) : [path]
+    return paths.map((sent, i) => ({ route, method, path: sent, shown: typeof sent === 'string' ? sent : i ? `${path} (${i + 1})` : path, fixture }))
   })
 // Reads, then everything that changes something, then the reads again, so a change that got through would show.
 const reads = requests.filter((request) => request.method === 'GET')
@@ -811,16 +825,30 @@ test("the records are real: Asha's own answers and totals hold them, and Ravi's 
   const last = 'GET /api/finance/net-worth (again, after the changes)'
   // Kavi's Private pocket money is on both servers, hidden from Asha and Ravi alike, so every total is "As visible to you".
   // How many of the example Holdings are still unchecked depends on whether a confirmation came first: counted elsewhere.
-  const total = (minor: number, stored: number) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued: 0, unchecked: expect.any(Number), trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
-  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual(total(2 * 18_517_500 + 100, 2 * 987_654))
+  const total = (minor: number, stored: number, unvalued = 0) => ({ onDate: '2026-03-04', currency: 'INR', totalMinor: minor, stale: 0, fromStatement: 0, unvalued, unchecked: expect.any(Number), trend: [{ day: '2026-01-01', valueMinor: stored }, { day: '2026-03-04', valueMinor: minor }], asVisibleToYou: true, hasAccounts: true })
+  // Her Private US stock has no price: it is unvalued, and a third Holding of hers (final review, privacy 11).
+  expect(netWorth(ashas['GET /api/finance/net-worth']!)).toEqual(total(2 * 18_517_500 + 100, 2 * 987_654, 1))
   expect(netWorth(ravis.with[last]!)).toEqual(total(18_517_500 + 100, 987_654))
   expect(netWorth(ravis.without[last]!)).toEqual(total(18_517_500 + 100, 987_654))
-  // The example Holding is in each example Account's statement set: Asha has both, Ravi only the open one (HLD-2, HLD-4).
+  // The example Holding is in each example Account's statement set: Asha has both, and her US stock; Ravi only the open one (HLD-2, HLD-4).
   const holdings = (answer: { raw: string }): number => JSON.parse(answer.raw).groups.flatMap((group: { holdings: unknown[] }) => group.holdings).length
-  expect([holdings(ashas['GET /api/finance/holdings']!), holdings(ravis.with['GET /api/finance/holdings']!), holdings(ravis.without['GET /api/finance/holdings']!)]).toEqual([2, 1, 1])
+  expect([holdings(ashas['GET /api/finance/holdings']!), holdings(ravis.with['GET /api/finance/holdings']!), holdings(ravis.without['GET /api/finance/holdings']!)]).toEqual([3, 1, 1])
   // Her Private CAS for her shared demat Account waited for her, and put nothing on it, until her decision came last (#56 review finding 1).
   expect(withPrivate.here.statement).toEqual(expect.any(String))
   expect(without.here.statement).toBeUndefined()
+})
+
+test("the cases the two servers are compared on are real: Asha's second US question, her history, and Tiingo's failure (final review, privacy 11)", () => {
+  // Her second question exists only on the second server, and she reads both.
+  expect([without.here.privateTicker, withPrivate.here.privateTicker]).toEqual([undefined, expect.any(String)])
+  expect(Object.values(ashas).filter((answer) => answer.route === 'GET /api/finance/investments/review/:id').map((answer) => answer.status).slice(0, 2)).toEqual([200, 200])
+  // Ravi reads the open Holding's history alone; Asha's Private Transaction of its Instrument, on another Account, is real.
+  expect(JSON.parse(ravis.with['GET /api/finance/holdings/:id/transactions']!.raw).transactions).toHaveLength(1)
+  expect(ashas['GET /api/finance/holdings/:id/transactions (2)']!.raw).toContain(privateIds.investment_transaction)
+  // Tiingo's failure: shown to Asha, who sees a Holding it prices; not to Ravi, who sees none, on either server.
+  const failing = (answer: { raw: string }) => JSON.parse(answer.raw).failing.map((feed: { feed: string }) => feed.feed)
+  expect(failing(ashas['GET /api/finance/prices/feeds']!)).toEqual(['tiingo'])
+  expect(failing(ravis.with['GET /api/finance/prices/feeds']!)).toEqual([])
 })
 
 test("a Private payment's Payee, alias and rule reach nobody else, by any route, list, search or count, though the shared side has a Payee of the same name; the two never merge (CAT-1, open question 3)", async () => {

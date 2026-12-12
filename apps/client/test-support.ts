@@ -8,6 +8,29 @@ afterEach(() => {
   unanswered = new Map()
 })
 
+// Health 9: the requests a made-up server did not know, since they were last read. A test that sent one fails after it.
+let strays: string[] = []
+afterEach(() => {
+  const sent = strayRequests()
+  if (sent.length) throw new Error(`The made-up server was sent requests it does not know: ${sent.join(', ')}`)
+})
+
+/** The requests a made-up server did not know, since last asked; then none. */
+export function strayRequests(): string[] {
+  const sent = strays
+  strays = []
+  return sent
+}
+
+/**
+ * A made-up server's answer to a request it does not know, as the real server would refuse a renamed endpoint or a wrong
+ * method: 404, and the test fails once it has run. End every fake with it rather than a catch-all success.
+ */
+export function unknownRequest(request: Request): Response {
+  strays.push(`${request.method} ${new URL(request.url).pathname}`)
+  return Response.json({ error: 'The made-up server does not know this request.' }, { status: 404 })
+}
+
 // A stuck wait fails with this long left of Vitest's 5 s test timeout, naming what is unanswered.
 const STUCK_MS = 3000
 

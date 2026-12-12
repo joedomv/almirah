@@ -1,3 +1,4 @@
+import { grouped } from '../core/money.ts'
 import { minorOf, seed, type Seed } from './synthetic.ts'
 
 // The eval's expected figures, worked out from the seed by plain code of its own (review finding 12): an oracle that shares
@@ -26,7 +27,7 @@ const lastDay = (month: string) => new Date(Date.parse(`${monthAfter(month, 1)}-
 const roundedHalf = (n: number) => Math.sign(n) * Math.round(Math.abs(n))
 
 /** Rupees in Indian grouping, as Ask writes them. */
-export const rupees = (minor: number) => `${minor < 0 ? '-' : ''}₹${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(minor) / 100)}`
+export const rupees = (minor: number) => `${minor < 0 ? '-' : ''}₹${grouped(minor, 'INR')}`
 
 export function oracle(data: Seed = seed) {
   const rows: Row[] = [

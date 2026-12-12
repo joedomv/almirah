@@ -354,3 +354,14 @@ test('a cloud model not in the price table is asked only once a Full Member has 
   // $10 in and $50 out a million tokens.
   expect((await s.models.spend()).spentMicros).toBe(1000 * 10 + 200 * 50)
 })
+
+test('a job made local-only while a cloud attempt waits to be sent sends nothing, and its hold is released as unbilled (final review, privacy 8)', async () => {
+  const s = await start()
+  await s.secrets.set('anthropic-api-key', ALMIRAH, 'made-up-key')
+  await s.models.set('ask', { model: 'anthropic:claude-haiku-5-5', localOnly: false, fallback: null })
+  // The caller's hook runs after the setting was checked; meanwhile a Full Member makes the job local-only.
+  const before = () => s.models.set('ask', { model: 'anthropic:claude-haiku-5-5', localOnly: true, fallback: null })
+  await expect(s.models.step('ask', { system: 'Made-up', messages: [{ role: 'user', content: 'Made-up question' }], tools: [] }, { before })).rejects.toThrow(Unavailable)
+  expect(s.hosts).toEqual([])
+  expect((await s.models.spend()).spentMicros).toBe(0)
+})

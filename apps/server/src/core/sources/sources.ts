@@ -9,13 +9,13 @@ import { MAX_FILE, Unfit, type Checked, type Documents, type DocumentTables } fr
 import type { Database, Db } from '../db/open.ts'
 import type { Models } from '../ai/models.ts'
 import type { Jobs } from '../jobs/jobs.ts'
-import { backupsFirst } from '../backups/first.ts'
+import { backupsFirst, STOPPED } from '../backups/first.ts'
 import { anyone } from '../people/roles.ts'
 import { viewerOf } from '../people/viewer.ts'
 import { SafeError, safeMessage } from '../safe-error.ts'
 import { ALMIRAH, type Secrets } from '../secrets/secrets.ts'
 import type { Declaration, Viewer, Visibility } from '../visibility/visibility.ts'
-import { addressOf, authenticated, isFrom, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
+import { addressOf, authenticated, isFrom, isOneTimePassword, maskedFields, UNMATCHED, UNVERIFIED, validSender, type Captures } from './capturing.ts'
 import { discovery } from './discovery.ts'
 import { normalised, ruleRead } from './hourly.ts'
 import { attachmentsOf, consentUrl, exchangeCode, gmail, header, refreshAccess, Rejected, textOf, type GoogleClient, type Message } from './gmail.ts'
@@ -30,12 +30,14 @@ const LABELS = { processed: 'Almirah/Processed', failed: 'Almirah/Failed', inclu
 const searchLabel = (name: string) => `label:${name.toLowerCase().replace(/[/ ]/g, '-')}`
 /** How many messages one fetch job handles before it queues the rest, so other jobs run in between. */
 const BATCH = 50
+/** Health 4: the most one fetch spends before the rest of its messages wait behind other work, well below the runner's ten minutes. */
+const BATCH_MS = 5 * MINUTE
 /** How long a started consent, and a pending connection, wait for the Member. */
 const WAIT = 10 * MINUTE
 /** CAP-24: a sender and subject the model has read this many bodies under is flagged "needs a rule". */
 const NEEDS_RULE = 5
 
-type SourcesTables = Pick<Database, 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen' | 'review_item'>
+type SourcesTables = Pick<Database, 'sender_found' | 'gmail_connection' | 'tracked_sender' | 'capture' | 'person' | 'member' | 'subject_verdict' | 'subject_seen' | 'review_item'>
 
 /** How Sources' records are seen (HH-24). `message_seen` is left undeclared: it is the fetch job's own bookkeeping. */
 export const sourcesTables: Record<string, Declaration> = {
@@ -58,6 +60,8 @@ export const sourcesTables: Record<string, Declaration> = {
   },
   // Which Full Member's inbox had which shared subject: seen by that Member alone (review finding 4).
   subject_seen: { inherits: 'subject_verdict', via: 'verdict_id', heldFor: 'person_id', example: {} },
+  // APP-28, health 8: the built-in senders a Full Member's own inbox has mail from, kept for them alone; it goes when they leave.
+  sender_found: { owner: 'person_id', heldFor: 'person_id', goesWithOwner: true, example: { address: 'made-up-bank.example', count: 1, earliest: 0 } },
 }
 
 /** The senders the Almirah ships with (CAP-6): the v1 banks, the depositories and the registrars. Each becomes Tracked once a Full Member confirms it. */
@@ -242,14 +246,19 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
     const html = textOf(message.payload, 'text/html')
     // The Capture keeps the body as it came: the text part, else the HTML one.
     const body = text ?? html
-    // ADR 0013, review finding 8: a Tracked sender's email is read only when Gmail's own header says that sender sent it.
+    // ADR 0013, review finding 8, final review privacy 2: an email is read only when Gmail's own header says its From domain
+    // sent it, whether a Tracked sender's or one the Member labelled Include.
     const from = addressOf(header(metadata.payload, 'From') ?? '')
     const results = (metadata.payload?.headers ?? []).filter((h) => h.name.toLowerCase() === 'authentication-results').map((h) => h.value)
-    const verified = !tracked.some((sender) => isFrom(from, sender)) || authenticated(results, from)
+    const verified = authenticated(results, from)
+    const mail = { from: header(message.payload, 'From') ?? '', text, html }
     // CAP-16: the rules run as the message arrives, before the transaction opens, so a long mail never holds the database;
     // and before any attachment is fetched, so a rule can say its email's attachments are never fetched (review finding 10).
-    const reading = body === undefined || !verified ? undefined : capturing.read({ from: header(message.payload, 'From') ?? '', text, html })
-    const keepsAttachments = verified && !(reading && reading !== 'ignored' && reading.rule.attachments === 'ignore')
+    // CAP-18, final review privacy 3: a one-time password is kept nowhere, whatever the sender check said.
+    const read = body === undefined ? undefined : isOneTimePassword(mail) ? 'ignored' : verified ? capturing.read(mail) : undefined
+    // Final review, privacy 5: stored, routed and matched with any long number cut to its last four.
+    const reading = read && read !== 'ignored' ? { ...read, fields: maskedFields(read.fields) } : read
+    const keepsAttachments = verified && reading !== 'ignored' && reading?.rule.attachments !== 'ignore'
     // CAP-30: each attachment becomes a Document of the inbox's Person. Downloaded first; then checked and recorded under
     // the Person's lock, so a password they give meanwhile is not missed (review finding 10).
     const attached: { bytes: Uint8Array; name: string; type: string }[] = []
@@ -279,7 +288,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         for (const file of files) await documents.record(visibility.writerIn<DocumentTables>(viewer, trx), file, { ownerId: job.personId, isPrivate: true, source: 'gmail' }, now())
         // CAP-18: a one-time password is seen, so it is not fetched again, and kept nowhere.
         if (body === undefined || reading === 'ignored') return
-        const heading = ['From', 'To', 'Subject', 'Date'].map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
+        const heading = (names: string[]) => names.map((name) => `${name}: ${header(message.payload, name) ?? ''}`).join('\n')
         // A match is routed to its Area in this same transaction.
         const captureId = newId()
         // CAP-14: the Person is the inbox's. CAP-17: the kind, the fields, and the rule that read them.
@@ -289,7 +298,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           person_id: job.personId,
           private: 1,
           source: 'gmail',
-          raw_text: `${heading}\n\n${body}`,
+          // Final review, privacy 3: an unconfirmed mail keeps only what its Review item shows.
+          raw_text: verified ? `${heading(['From', 'To', 'Subject', 'Date'])}\n\n${body}` : heading(['From', 'Subject', 'Date']),
           fields: reading ? JSON.stringify(reading.fields) : null,
           produced_by: reading ? `rule:${reading.rule.id}` : null,
           // The Include label overrides an "ignore" verdict in the hourly job (ADR 0013).
@@ -312,6 +322,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
 
   // CAP-9: every 5 minutes, each connected inbox is asked for new mail. A fetch overlaps the last by a day; handled mail is left out by its label.
   jobs.define('gmail-fetch-all', async () => {
+    // Final review, privacy 9: with nothing backed up and no "later", nothing is imported; Sources says why.
+    if (!(await backupsChosen())) return
     const members = await db.selectFrom('member').select(['personId', 'role']).where('left_at', 'is', null).execute()
     for (const member of members) {
       const connection = await visibility
@@ -326,9 +338,60 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
   })
   await jobs.every('gmail-fetch-all', 5 * MINUTE)
 
+  // APP-28, health 8: once a day, and when Gmail is connected, each Full Member's inbox is searched for the built-in senders
+  // not yet Tracked: ids, then each hit's From and date, never a body. Kept for that Member, so opening Sources asks Gmail
+  // nothing. A run stops between senders at its budget; the rest are counted next time.
+  jobs.define('sender-found-all', async () => {
+    const connections = await db.selectFrom('gmail_connection').innerJoin('member', 'member.personId', 'gmail_connection.person_id').select(['gmail_connection.id', 'gmail_connection.person_id']).where('gmail_connection.status', '=', 'connected').where('member.role', '=', 'full').where('member.left_at', 'is', null).execute()
+    for (const connection of connections) await jobs.enqueue('sender-found', { personId: connection.person_id, connectionId: connection.id })
+  })
+  await jobs.every('sender-found-all', DAY)
+  jobs.define<{ personId: string; connectionId: string }>('sender-found', async ({ personId, connectionId }) => {
+    const member = await activeMember(personId)
+    if (member?.role !== 'full') return
+    const viewer = await viewerOf(db, member)
+    const scoped = visibility.scoped<SourcesTables>(viewer)
+    if (!(await scoped.selectFrom('gmail_connection').select('id').where('id', '=', connectionId).where('status', '=', 'connected').executeTakeFirst())) return
+    const tracked = (await scoped.selectFrom('tracked_sender').select('address').execute()).map((t) => t.address)
+    const box = mailbox(connectionId, personId)
+    const until = now() + BATCH_MS
+    const counted: { address: string; count: number; earliest: number }[] = []
+    try {
+      for (const sender of builtInSenders.filter((b) => !tracked.includes(b.address))) {
+        if (now() >= until) break
+        // The search only narrows: each hit's From is checked as the fetch job checks it, and the earliest is taken over every
+        // match, whatever order Gmail lists them in (#55 review finding 7).
+        const ids = await box.search(`from:${sender.address}`)
+        const dates: number[] = []
+        for (let i = 0; i < ids.length; i += 10) {
+          const heads = await Promise.all(ids.slice(i, i + 10).map((id) => box.headers(id)))
+          for (const head of heads) if (isFrom(addressOf(header(head.payload, 'From') ?? ''), sender.address)) dates.push(Number(head.internalDate))
+        }
+        counted.push({ address: sender.address, count: dates.length, earliest: dates.length ? dates.reduce((a, b) => Math.min(a, b)) : 0 })
+      }
+    } catch (e) {
+      if (e instanceof Rejected) return
+      throw e
+    }
+    await db.transaction().execute(async (trx) => {
+      const write = visibility.writerIn<SourcesTables>(viewer, trx)
+      for (const { address, count, earliest } of counted) {
+        const had = await write.selectFrom('sender_found').select('id').where('person_id', '=', personId).where('address', '=', address).executeTakeFirst()
+        if (had) await write.delete('sender_found', had.id)
+        if (count) await write.insert('sender_found', { id: newId(), person_id: personId, address, count, earliest })
+      }
+    })
+  })
+
   jobs.define<Fetch>('gmail-fetch', async (job) => {
     const member = await activeMember(job.personId)
     if (!member) return
+    // Final review, privacy 9: nothing is imported while backups are not set up. A backfill waits, retried, and says why;
+    // a regular fetch is simply skipped, as the next one overlaps it.
+    if (!(await backupsChosen())) {
+      if (job.senders) throw new SafeError(STOPPED)
+      return
+    }
     const viewer = await viewerOf(db, member)
     const scoped = visibility.scoped<SourcesTables>(viewer)
     const connection = await scoped.selectFrom('gmail_connection').select('id').where('id', '=', job.connectionId).where('status', '=', 'connected').executeTakeFirst()
@@ -338,10 +401,13 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
       const box = mailbox(connection.id, job.personId)
       const labels = await labelIds(box)
       const ids = job.ids ?? (await candidates(box, tracked, job.senders === undefined, labels, job.after))
-      for (const id of ids.slice(0, BATCH)) await handle(box, id, job, viewer, tracked, labels)
+      // Health 4: a batch also stops at its wall-clock budget, between messages; the rest wait behind other queued work.
+      const until = now() + BATCH_MS
+      let done = 0
+      while (done < Math.min(BATCH, ids.length) && (done === 0 || now() < until)) await handle(box, ids[done++]!, job, viewer, tracked, labels)
       // Once for the batch, not for each message, such as Finance's questions (CAT-13).
       for (const area of capturing.areas()) if (area.settled) await visibility.scoped<unknown>(viewer).transaction((write) => area.settled!(write))
-      const rest = ids.slice(BATCH)
+      const rest = ids.slice(done)
       if (rest.length) await jobs.enqueue('gmail-fetch', { ...job, ids: rest } satisfies Fetch)
       else if (job.senders === undefined) await scoped.update('gmail_connection', connection.id, { last_fetched_at: now() })
     } catch (e) {
@@ -387,7 +453,7 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           return { personId: row.person_id, name: row.name, address: row.address, status: row.status, testingClient: row.status === 'rejected' && age >= 6 * DAY && age <= 8 * DAY }
         })
         const waiting = pendingFor(c.var.viewer.personId)?.address ?? null
-        return c.json({ connections, pending: waiting, clientSet: (await googleClient()) !== undefined, redirectUri: redirectUriFor(c.req.url) }, 200)
+        return c.json({ connections, stopped: (await backupsChosen()) ? null : STOPPED, pending: waiting, clientSet: (await googleClient()) !== undefined, redirectUri: redirectUriFor(c.req.url) }, 200)
       })
       // CAP-1: where to send the Member to agree. Google sends them back to the callback below.
       .post('/gmail/connect', core.signedIn<SourcesTables>(), async (c) => {
@@ -448,6 +514,8 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
           await secrets.set(REFRESH_TOKEN, viewer.personId, waiting.refreshToken, trx)
           // The Tracked senders' mail of the default depth (CAP-8).
           if (senders.length) await jobs.enqueue('gmail-fetch', { personId: viewer.personId, connectionId: id, senders, after: monthsBack(24) } satisfies Fetch, trx)
+          // APP-28: which built-in senders the inbox has mail from, for the Sources screen (health 8).
+          if (viewer.role === 'full') await jobs.enqueue('sender-found', { personId: viewer.personId, connectionId: id }, trx)
           return replaced?.id
         })
         if (old) accessTokens.delete(old)
@@ -474,33 +542,19 @@ export async function sourcesRoutes({ db, core, capturing, visibility, secrets, 
         return c.body(null, 204)
       })
       // APP-28: the built-in senders not yet Tracked that the Member's own inbox has mail from, for a Full Member to confirm
-      // (CAP-6, CAP-33). Asked of Gmail on each read, nothing kept: ids, then each message's From and date, never a body.
+      // (CAP-6, CAP-33), as the `sender-found` job last worked them out (health 8): Gmail is asked nothing here.
       .get('/gmail/found', core.signedIn<SourcesTables>('full'), async (c) => {
         const { personId } = c.var.viewer
         const connection = await c.var.scoped.selectFrom('gmail_connection').select('id').where('person_id', '=', personId).where('status', '=', 'connected').executeTakeFirst()
         if (!connection) return c.json({ found: [] }, 200)
         // Read as this Full Member sees the list, not under its internal use (#55 review finding 1).
         const tracked = (await c.var.scoped.selectFrom('tracked_sender').select('address').execute()).map((s) => s.address)
-        const box = mailbox(connection.id, personId)
-        try {
-          const found = []
-          for (const sender of builtInSenders.filter((b) => !tracked.includes(b.address)).sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))) {
-            // The search only narrows: each hit's From is checked as the fetch job checks it, and the earliest is taken
-            // over every match, whatever order Gmail lists them in (#55 review finding 7).
-            // shortcut: one headers request per hit, ten at a time, on every read; for an inbox with years of alerts, keep the result from a job instead.
-            const ids = await box.search(`from:${sender.address}`)
-            const dates: number[] = []
-            for (let i = 0; i < ids.length; i += 10) {
-              const heads = await Promise.all(ids.slice(i, i + 10).map((id) => box.headers(id)))
-              for (const head of heads) if (isFrom(addressOf(header(head.payload, 'From') ?? ''), sender.address)) dates.push(Number(head.internalDate))
-            }
-            if (dates.length) found.push({ ...sender, count: dates.length, earliest: dates.reduce((a, b) => Math.min(a, b)) })
-          }
-          return c.json({ found }, 200)
-        } catch (e) {
-          log(`Searching Gmail for built-in senders failed: ${safeMessage(e)}`)
-          return c.json({ error: 'Gmail could not be searched just now. Try again later.' }, 502)
-        }
+        const kept = await c.var.scoped.selectFrom('sender_found').select(['address', 'count', 'earliest']).where('person_id', '=', personId).execute()
+        const found = builtInSenders
+          .filter((b) => !tracked.includes(b.address))
+          .sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))
+          .flatMap((sender) => kept.filter((k) => k.address === sender.address).map((k) => ({ ...sender, count: k.count, earliest: k.earliest })))
+        return c.json({ found }, 200)
       })
       .get('/senders', core.signedIn<SourcesTables>(), async (c) => {
         const rows = await c.var.scoped

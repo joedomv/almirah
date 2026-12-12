@@ -75,7 +75,12 @@ export function Backups({ calls }: { calls: BackupCalls }) {
             {t.name}: {t.folder}
           </Body>
           <TargetState target={t} timeZone={status.timeZone} />
-          <Button label={`Remove ${t.name}`} disabled={action.busy} onPress={() => change(() => calls.removeTarget(t.id))} />
+          {/* Final review, privacy 9: the last target goes only with "later" chosen, unless it is already. */}
+          {status.targets.length === 1 && status.state === 'ready' ? (
+            <Button label={`Remove ${t.name} and set up backups later`} disabled={action.busy} onPress={() => change(() => calls.removeTarget(t.id, true))} />
+          ) : (
+            <Button label={`Remove ${t.name}`} disabled={action.busy} onPress={() => change(() => calls.removeTarget(t.id, false))} />
+          )}
         </View>
       ))}
 

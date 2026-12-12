@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { addressOf } from '../../core/sources/capturing.ts'
+import { addressOf, oneTimePasswords } from '../../core/sources/capturing.ts'
 import { indmoneyUsDeposit } from './parsers/indmoney-us-deposit.ts'
 import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { jsonInit, madeUpPdf, startWithAlerts } from '../../test-support.ts'
@@ -30,9 +30,9 @@ test('a genuine alert, which Gmail says passed DMARC for its From domain, is rea
   expect(await s.captures()).toEqual([`${hdfcUpiDebit.kind} merged`])
 })
 
-test('DKIM passing for a domain aligned with the From domain is enough', async () => {
+test('DKIM passing for the From domain is enough, with no DMARC verdict', async () => {
   const s = await start()
-  await s.send([gmail(`dkim=pass header.i=@alerts.${domain} header.s=made-up; spf=softfail; dmarc=none header.from=${domain}`)], 1)
+  await s.send([gmail(`dkim=pass header.i=@${domain} header.s=made-up; spf=softfail; dmarc=none header.from=${domain}`)], 1)
   expect(await s.captures()).toEqual([`${hdfcUpiDebit.kind} merged`])
 })
 
@@ -66,4 +66,25 @@ test('an email is read before any attachment is fetched: the deposit\'s remittan
   expect(s.google.calls.filter((call) => call.includes('/attachments/'))).toEqual([])
   expect(await s.db.selectFrom('document').select('id').execute()).toEqual([])
   expect(await s.captures()).toContain(`${indmoneyUsDeposit.kind} review`)
+})
+
+test('mail brought in by the Include label needs the same sender check: a spoofed one is read by no rule, model or statement reader (final review, privacy 2)', async () => {
+  const s = await startWithAlerts()
+  // A sender nobody Tracks: the Member labelled the mail Include.
+  s.google.deliver('asha@example.test', { from: 'alerts@made-up-bank.example', subject: alert.subject, text: alert.text, labels: ['Almirah/Include'], messageId: 'made-up-1', date: s.clock.now - 60_000, authentication: [gmail('dkim=none; spf=fail; dmarc=fail header.from=made-up-bank.example')], attachments: [{ name: 'statement.pdf', type: 'application/pdf', bytes: await madeUpPdf('Made-up statement') }] })
+  s.clock.now += 5 * 60_000
+  for (let i = 0; i < 5; i++) await s.jobs.tick()
+  expect((await s.db.selectFrom('capture').select(['kind', 'status']).where('kind', '!=', 'sources.new-sender').execute()).map((c) => `${c.kind} ${c.status}`)).toEqual(['sources.unverified review'])
+  expect(s.google.calls.filter((call) => call.includes('/attachments/'))).toEqual([])
+  expect(await s.db.selectFrom('document').select('id').execute()).toEqual([])
+})
+
+test('a one-time password is kept nowhere even when its sender could not be confirmed; an unconfirmed mail keeps no body, only its sender, subject and date (final review, privacy 3)', async () => {
+  const s = await start()
+  await s.send([gmail(`dkim=none; spf=fail; dmarc=fail header.from=${domain}`)], 1, { from: alert.from, subject: 'Made-up OTP', text: oneTimePasswords[0] })
+  expect(await s.captures()).toEqual([])
+  await s.send([gmail(`dkim=none; spf=fail; dmarc=fail header.from=${domain}`)], 2)
+  const [kept] = await s.db.selectFrom('capture').select('raw_text').execute()
+  expect(kept!.raw_text).toMatch(/^From: .*\nSubject: .*\nDate: .*$/)
+  expect(kept!.raw_text).not.toContain(alert.text!.slice(0, 40))
 })

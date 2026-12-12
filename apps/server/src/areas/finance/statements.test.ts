@@ -9,6 +9,7 @@ import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { idfcAccountCredit } from './parsers/idfc-account-credit.ts'
 import { madeUpHdfcStatement } from './statements/hdfc-savings.ts'
 import { statementRules } from './statements/index.ts'
+import type { FinanceTables } from './schema/tables.ts'
 
 // Bank and card statements (TXN-23 to TXN-28): a Document read by its rule, row by row, into confirmed Transactions, its
 // closing balance kept and checked.
@@ -440,4 +441,19 @@ test('a card statement\'s printed total due sets the expected amount of its Bill
   const [bill] = await bills()
   expect(bill!.expectedMinor).toBe(626_000)
   expect(bill!.cycles.map((cycle) => [cycle.dueOn, cycle.expectedMinor])).toEqual([['2026-12-03', 626_000]])
+})
+
+test('placing a Private statement is consent for the Account it was asked about: if another Account is named by then, its Owner is asked again (final review, privacy 4)', async () => {
+  const s = await start()
+  await s.arrives(hdfcUpiDebit.fixtures[0])
+  const accountId = await s.confirm(null)
+  await s.uploads(await hdfc(10_000_00, [{ date: '09/12/2026', narration: ['MADE-UP PRIVATE SHOP'], minor: 777_00, out: true }]), s.signedIn, 'private.pdf', true)
+  const [item] = await s.review()
+  // Meanwhile the statement's account number comes to name another Account others see.
+  const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up other savings', kind: 'savings', ownerId: null, currency: 'INR', institution: 'HDFC Bank' })))).json()
+  await s.db.withTables<Pick<FinanceTables, 'account_identifier'>>().updateTable('account_identifier').set({ account_id: added.id }).where('account_id', '=', accountId).execute()
+  expect((await s.app.request(`/api/finance/statements/review/${item!.id}`, s.signedIn(jsonInit('POST', { choice: 'place' })))).status).toBe(200)
+  expect(await s.transactions(added.id)).toEqual([])
+  const [again] = await s.review()
+  expect(await s.get(`/api/finance/review/${again!.id}`)).toMatchObject({ kind: 'finance.statement-private', account: { id: added.id } })
 })

@@ -64,10 +64,6 @@ export function moneyOf(text: string): { minor: number; mark: 'CR' | 'DR' | unde
   return { minor, mark }
 }
 
-/** The line that holds every one of `titles` as a word of its own, if any. */
-export const lineWith = (lines: readonly Line[], titles: readonly string[]) =>
-  lines.find((line) => titles.every((title) => line.words.some((word) => word.text === title)))
-
 /** The word in `line` that is exactly `title`. */
 export const wordIn = (line: Line, title: string) => line.words.find((word) => word.text === title)
 

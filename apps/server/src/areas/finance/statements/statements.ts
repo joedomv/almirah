@@ -46,6 +46,8 @@ export interface StatementSource {
   /** The file's SHA-256: the same file is never read twice. */
   hash: string
   allowed: readonly Allowance[]
+  /** The Accounts others see that its Owner said to place this Private statement on (TXN-25): consent for those, no other (final review, privacy 4). */
+  placeOn: readonly string[]
 }
 
 /** What became of a statement: its records written, nothing to write (read before), or a Review item for its Owner. */
@@ -83,6 +85,21 @@ const allowedOf = (fields: string | null): Allowance[] => {
   return allowed.filter((allowance): allowance is Allowance => allowance === 'private' || allowance === 'holder' || allowance === 'conflict')
 }
 
+/** The Accounts a Private statement's Owner said to place it on, kept on its Capture. */
+const placeOnOf = (fields: string | null): string[] => {
+  const saved: unknown = fields ? JSON.parse(fields) : null
+  const placeOn: unknown = typeof saved === 'object' && saved !== null ? Reflect.get(saved, 'placeOn') : undefined
+  return Array.isArray(placeOn) ? placeOn.filter((id): id is string => typeof id === 'string') : []
+}
+
+/** The Accounts a `finance.statement-private` item asked about: a bank statement's one, or a CAS's several. */
+const askedAbout = (fields: string | null): string[] => {
+  const saved: unknown = fields ? JSON.parse(fields) : null
+  if (typeof saved !== 'object' || saved === null) return []
+  const [account, accounts]: unknown[] = [Reflect.get(saved, 'account'), Reflect.get(saved, 'accounts')]
+  return [...(typeof account === 'string' ? [account] : []), ...(Array.isArray(accounts) ? accounts.filter((id): id is string => typeof id === 'string') : [])]
+}
+
 const stillNew = async (write: Writer<StatementTables>, captureId: string) => (await write.selectFrom('capture').select('status').where('id', '=', captureId).executeTakeFirst())?.status === 'new'
 
 /** Writes what became of the statement on its Capture, and raises its Review item, held for the Document's Owner. */
@@ -104,9 +121,9 @@ async function settle(write: Writer<StatementTables>, captureId: string, ownerId
 
 /**
  * Reads one Document's statement, as its Owner: one extraction, then each reader in turn is asked whether it knows it; the
- * first that does reads it. 'waiting': no reader knows it, or its file could not be read now, and it is left as it was.
+ * first that does reads it. 'unknown': it was read whole and no reader knows it. 'waiting': its file could not be read now, and it is left as it was.
  */
-export async function readOne(core: Pick<Core, 'document'>, scoped: Scoped<StatementTables>, captureId: string): Promise<'merged' | 'ignored' | 'review' | 'waiting'> {
+export async function readOne(core: Pick<Core, 'document'>, scoped: Scoped<StatementTables>, captureId: string): Promise<'merged' | 'ignored' | 'review' | 'waiting' | 'unknown'> {
   const capture = await scoped
     .selectFrom('capture')
     .innerJoin('document', 'document.id', 'capture.document_id')
@@ -125,9 +142,10 @@ export async function readOne(core: Pick<Core, 'document'>, scoped: Scoped<State
   if (file?.state !== 'open' || !file.pages) return 'waiting'
   const extracted: Extracted = { pages: file.pages, text: file.text ?? '' }
   const reader = [...readers.values()].find((known) => attempt(() => known.recognises(extracted)) === true)
-  if (!reader) return 'waiting'
+  // Read whole, and no reader knows it: only this may be remembered (health 3); anything above can pass and is tried again.
+  if (!reader) return 'unknown'
   const reading = attempt(() => reader.read(extracted)) ?? { unread: 'The reader failed on it.' }
-  const source: StatementSource = { captureId, documentId: capture.documentId, ownerId, isPrivate: capture.private === 1, origin: capture.source, hash: capture.hash, allowed: allowedOf(capture.fields) }
+  const source: StatementSource = { captureId, documentId: capture.documentId, ownerId, isPrivate: capture.private === 1, origin: capture.source, hash: capture.hash, allowed: allowedOf(capture.fields), placeOn: placeOnOf(capture.fields) }
   try {
     return await scoped.transaction(async (write) => {
       if (!(await stillNew(write, captureId))) return 'waiting'
@@ -139,8 +157,6 @@ export async function readOne(core: Pick<Core, 'document'>, scoped: Scoped<State
   }
 }
 
-// shortcut: which Captures no reader knew, in memory, so each is extracted once per start and per set of readers; a restart
-// looks at them all again. Store it if restarts get frequent or the waiting pile large.
 /**
  * TXN-25, review finding 3: the Private statements already loaded on a proposal that a confirmation would put where Members
  * who do not see them would see them (`widens`), and that their Owner has not placed on `targetId`, once or always. Each
@@ -161,7 +177,7 @@ export async function unplaced(write: Writer<StatementTables>, proposalId: strin
   for (const statement of behind) {
     if (!(await widens(statement.documentId))) continue
     const saved: unknown = statement.fields ? JSON.parse(statement.fields) : null
-    const placedThere = typeof saved === 'object' && saved !== null && Reflect.get(saved, 'account') === targetId && allowedOf(statement.fields).includes('private')
+    const placedThere = typeof saved === 'object' && saved !== null && placeOnOf(statement.fields).includes(targetId)
     const always = await write.selectFrom('statement_always').select('id').where('account_id', '=', targetId).where('person_id', '=', personId).where('reader', '=', statement.rule).executeTakeFirst()
     if (placedThere || always) continue
     waiting++
@@ -172,14 +188,19 @@ export async function unplaced(write: Writer<StatementTables>, proposalId: strin
   return waiting
 }
 
+// shortcut: which Captures no reader knew, in memory, so each is extracted once per start and per set of readers; a restart
+// looks at them all again. Store it if restarts get frequent or the waiting pile large.
 const declined = new Map<string, string>()
+
+/** Health 2: the most Documents one run reads for one Member before other work runs; the rest go on behind it. */
+export const STATEMENTS_BATCH = 5
 
 /**
  * The one statements job (HLD-8, HLD-10), run for each Member as them (`core.memberJob`): each of their open PDF Documents
  * not yet read is offered to the readers. One no reader knows stays as it was, for a reader added later. One that fails
  * fails alone: the queue goes on.
  */
-export const readStatements = (core: Core) => async (scoped: Scoped<StatementTables>) => {
+export const readStatements = (core: Core) => async (scoped: Scoped<StatementTables>, late: () => boolean = () => false) => {
   const waiting = await scoped
     .selectFrom('capture')
     .innerJoin('document', 'document.id', 'capture.document_id')
@@ -191,9 +212,13 @@ export const readStatements = (core: Core) => async (scoped: Scoped<StatementTab
     .orderBy('capture.id')
     .execute()
   const known = [...readers.keys()].join('\n')
+  let read = 0
   for (const { id } of waiting) {
     if (declined.get(id) === known) continue
-    if ((await readOne(core, scoped, id).catch(() => 'waiting' as const)) === 'waiting') declined.set(id, known)
+    if (read >= STATEMENTS_BATCH || late()) return 'more' as const
+    read++
+    // Health 3: only a Document read whole that no reader knows is set aside; one that failed for now is tried next run.
+    if ((await readOne(core, scoped, id).catch(() => 'waiting' as const)) === 'unknown') declined.set(id, known)
     else declined.delete(id)
   }
 }
@@ -231,15 +256,19 @@ export async function decided(core: Core, scoped: Scoped<StatementTables>, itemI
       return 'placed' as const
     }
     const allowed = [...allowedOf(item.fields), ...(allowance ? [allowance] : [])]
+    // Final review, privacy 4: placing it is consent for the Accounts the item named; another one asks again.
+    const placeOn = [...placeOnOf(item.fields), ...(allowance === 'private' ? askedAbout(item.fields) : [])]
     // Loaded already, on a proposal (review finding 3): the answer is kept for its confirmation, and nothing is read again.
     if (await write.selectFrom('statement').select('id').where('capture_id', '=', item.capture_id).executeTakeFirst()) {
       const saved: unknown = item.fields ? JSON.parse(item.fields) : null
-      await write.update('capture', item.capture_id, { status: 'merged', fields: JSON.stringify({ ...(typeof saved === 'object' && saved), allowed }) })
+      await write.update('capture', item.capture_id, { status: 'merged', fields: JSON.stringify({ ...(typeof saved === 'object' && saved), allowed, placeOn }) })
       return 'placed' as const
     }
-    await write.update('capture', item.capture_id, { status: 'new', fields: JSON.stringify({ allowed }) })
+    await write.update('capture', item.capture_id, { status: 'new', fields: JSON.stringify({ allowed, placeOn }) })
     return item.capture_id
   })
   if (captureId === 'placed') return 'merged' as const
-  return captureId === undefined || captureId === 'refused' ? captureId : readOne(core, scoped, captureId)
+  if (captureId === undefined || captureId === 'refused') return captureId
+  const outcome = await readOne(core, scoped, captureId)
+  return outcome === 'unknown' ? ('waiting' as const) : outcome
 }

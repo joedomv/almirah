@@ -57,3 +57,12 @@ test('digits in a label, a Payee name or a masked Account ending are no figure, 
   expect(unshown('Made-up savings XXXX9914 paid ₹9,914.', figures, labels).length).toBeGreaterThan(0)
   expect(unshown('Shop 2500 got ₹2,500.', figures, labels).length).toBeGreaterThan(0)
 })
+
+test('an amount is written exactly, in Indian grouping for INR only and Western for any other currency, as the app writes it (final review, health 15)', () => {
+  const figures = createFigures()
+  expect(figures.amount(12_345_678_90, 'INR')).toBe('₹1,23,45,678.90')
+  expect(figures.amount(12_345_678_90, 'USD')).toBe('USD 12,345,678.90')
+  expect(figures.amount(-7, 'USD')).toBe('-USD 0.07')
+  // Near the largest safe integer, no cent is lost to floating point.
+  expect(figures.amount(Number.MAX_SAFE_INTEGER, 'USD')).toBe('USD 90,071,992,547,409.91')
+})

@@ -11,6 +11,7 @@ import { viewerOf } from './people/viewer.ts'
 import { createCapturing, type Captures, type Capturing } from './sources/capturing.ts'
 import type { AggregatorHolding, CrossChecks } from './sources/indmoney.ts'
 import type { Declaration, Scoped, Viewer, Visibility, Writer } from './visibility/visibility.ts'
+import { dayIn } from './day.ts'
 
 /** What a route behind `core.signedIn()` finds on `c.var`. */
 export interface SignedIn<DB> {
@@ -56,7 +57,7 @@ export interface Core {
    * A job of the Area's own that asks no model, on the one jobs table: every `everyMs` (first at the first tick after start),
    * `work` runs once for each Member, as them.
    */
-  memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>) => Promise<void>): void
+  memberJob<DB>(name: string, everyMs: number, work: (scoped: Scoped<DB>, late: () => boolean) => Promise<'more' | void>): void
   /**
    * A job about the Almirah's public data, not any Member's (the daily market prices, HLD-11): every `everyMs`, once (first at
    * the first tick after start). `work` has no Viewer: it reads and writes only `tables`, the ones it names here, asks the
@@ -92,10 +93,10 @@ export const ALMIRAH_TIME_ZONE = 'Asia/Kolkata'
 /** `db` only builds each request's Viewer (`viewerOf`) and reads the Home currency: nothing handed out leads to it. */
 export function createCore({ db, auth, visibility, now, capturing = createCapturing(), documents, timeZone = ALMIRAH_TIME_ZONE, modelJobs, asking, steps = [], prices = {}, crossChecks = {} }: { db: Db; auth: Auth; visibility: Visibility; now: () => number; capturing?: Captures; documents?: Documents; timeZone?: string; modelJobs?: ModelJobs; asking?: AskRegistry; steps?: Step<any>[]; prices?: LatestPrices; crossChecks?: CrossChecks }): Core {
   // An unknown zone throws here, at start, rather than on the first total.
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const day = dayIn(timeZone)
   const clock = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
   return {
-    today: () => day.format(now()),
+    today: () => day(now()),
     at: (date, hour) => {
       // The zone's offset at an instant, from how that instant reads there.
       const offset = (instant: number) => {
@@ -159,6 +160,8 @@ export type { TextItem } from './documents/pdf.ts'
 export type { Placed } from './documents/made-up-pdf.ts'
 export { settled, type ReviewTables } from './review/review.ts'
 export { answerOf, holdsSecret, masked } from './sources/hourly.ts'
+export { maskedNumbers } from './sources/capturing.ts'
+export { grouped } from './money.ts'
 export type { AlmirahRun, ModelRun, OperatorKey } from './ai/model-job.ts'
 export type { Asking, Link, Tool, ToolResult, ToolRun, About, Reader, Used } from './ask/ask.ts'
 export type { Step } from './onboarding/onboarding.ts'

@@ -242,6 +242,25 @@ export async function pair(write: Writer<Tables>, transactionId: string): Promis
   return 'paired'
 }
 
+/**
+ * Final review, privacy 6: whether everyone who sees `t` sees everything that may be its other side (the Transactions and
+ * one-sided Transfers it may pair with, theirs in turn, and the Accounts its words may name). Only then may its waiting on
+ * "Is this a Transfer?" show to them all: otherwise it would tell them something Private is there.
+ */
+export async function seenAlike(write: Writer<Tables>, transactionId: string) {
+  const t = await sideOf(write, transactionId)
+  if (!t) return false
+  const sides = await otherSides(write, t)
+  const further = []
+  for (const side of sides) further.push(...(await otherSides(write, side)))
+  const others = [
+    ...[...sides, ...further].filter((side) => side.id !== t.id).map((side) => ({ table: 'transaction' as const, id: side.id })),
+    ...(t.direction === 'credit' ? (await waitingFor(write, t)).map((transfer) => ({ table: 'transfer' as const, id: transfer.id })) : []),
+    ...(await intoAccounts(write, t)).map((account) => ({ table: 'account' as const, id: account.id })),
+  ]
+  return write.alsoSeen('transaction', t.id, others)
+}
+
 /** Who is linking, as `mayLink` needs it: the Viewer, and whether they see every Account (`hidesAny` is false). */
 export interface Linker {
   viewer: Viewer

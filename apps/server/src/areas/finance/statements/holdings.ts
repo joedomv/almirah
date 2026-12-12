@@ -78,8 +78,14 @@ async function recorded(write: Writer<StatementTables>, cas: Cas, source: Statem
     planned.push({ accountId: funds, name: MUTUAL_FUNDS, institution: null, identifiers: ['folio', folios], onDate: cas.folios?.asOf ?? cas.to, valueMinor: cas.folios?.valueMinor ?? 0, holdings: cas.folios?.holdings ?? [], transactions: cas.folios?.transactions ?? [], from: cas.from })
   }
 
+  // Final review, privacy 4: placed only on the Accounts its Owner said to; any other others see asks again, naming them all.
+  const widened: string[] = []
   for (const { accountId } of planned) {
-    if (accountId && !source.allowed.includes('private') && !(await write.alsoSeen('account', accountId, [{ table: 'document', id: source.documentId }]))) return { review: STATEMENT_PRIVATE }
+    if (accountId && !source.placeOn.includes(accountId) && !(await write.alsoSeen('account', accountId, [{ table: 'document', id: source.documentId }]))) widened.push(accountId)
+  }
+  if (widened.length) {
+    await noted(write, source, { accounts: widened })
+    return { review: STATEMENT_PRIVATE }
   }
   // Review finding 6: a fund sold in full has no folio in this statement: the one folio that held it before, or its Owner is asked.
   for (const plan of planned) {

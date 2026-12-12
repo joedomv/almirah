@@ -3,6 +3,7 @@ import type { Writer } from '../../core/visibility/visibility.ts'
 import { payeeFor, sideOf } from './categorising.ts'
 import { shifted, type AlertFields } from './parsers/alert.ts'
 import { owedOn } from './overdraft.ts'
+import { waitingOnTransfer } from './spending.ts'
 import { transferOf } from './transfers.ts'
 import type { AccountKind, BillKind, Every, Tables } from './schema/tables.ts'
 
@@ -349,6 +350,8 @@ export async function suggestRepeated(write: Writer<Tables>, today: string) {
     .where('transaction.direction', '=', 'debit')
     .where('transaction.on_date', '>=', shifted(today, -LOOK_BACK_DAYS))
     .where('transaction.id', 'not in', write.selectFrom('transfer').select('debit_id'))
+    // Final review, privacy 7: nor one still waiting on "Is this a Transfer?", as in spending.
+    .where((eb) => eb.not(waitingOnTransfer(eb)))
     .orderBy('transaction.on_date')
     .orderBy('transaction.id')
     .execute()

@@ -1,4 +1,4 @@
-import type { Asking, ToolRun } from '../../core/core.ts'
+import { grouped, type Asking, type ToolRun } from '../../core/core.ts'
 import type { Tables } from './schema/tables.ts'
 
 // What Finance's Ask tools share: limits, checks of their inputs, and how a record is named and linked (ASK-8, ASK-9, ASK-12).
@@ -24,7 +24,7 @@ export const payeeOf = (row: { payee_id: string | null; payee_name: string | nul
   row.payee_id === null || row.payee_name === null ? null : row.payee_kind === 'business' ? run.label(row.payee_name) : run.payee(row.payee_id)
 
 /** A Transaction as a link names it, for the Member only. */
-export const transactionTitle = (row: { on_date: string; payee_name: string | null; amount_minor: number; currency: string }) => `${row.on_date} · ${row.payee_name ?? 'No Payee'} · ${(row.amount_minor / 100).toFixed(2)} ${row.currency}`
+export const transactionTitle = (row: { on_date: string; payee_name: string | null; amount_minor: number; currency: string }) => `${row.on_date} · ${row.payee_name ?? 'No Payee'} · ${grouped(row.amount_minor, row.currency)} ${row.currency}`
 
 /** HLD-29: what a total that includes Holdings without a current price says, in the result and in every answer. */
 export const staleNote = (stale: number, run: ToolRun<Tables>) => (stale ? [`It includes ${run.count(stale)} holding${stale === 1 ? '' : 's'} without a current price.`] : [])

@@ -138,7 +138,7 @@ export interface ModelsOptions {
  * A model per job (ADR 0006, ASK-20 to ASK-22). Anthropic and OpenAI are cloud providers, reached with the Almirah's keys
  * (`anthropic-api-key`, `openai-api-key`, ADR 0007); Ollama is local. A local-only job never calls a cloud provider, and a
  * job falls back to its second model only when one is set.
- * shortcut: no other OpenAI-compatible service yet (it needs an address and key setting); add it with #62's settings screen.
+ * shortcut: no other OpenAI-compatible service yet (it needs an address and a key setting); add both to Manage → AI models when one is asked for.
  */
 export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ollamaUrl = 'http://localhost:11434/v1', providers: extra = {}, alsoLocalOnly, answered, now = Date.now, timeZone = 'Asia/Kolkata' /* ALMIRAH_TIME_ZONE: core.ts imports this module */, prices, spend = createSpend({ db, now, timeZone, prices }) }: ModelsOptions) {
   /**
@@ -207,6 +207,14 @@ export function createModels({ db, secrets, fetch = globalThis.fetch, lookup, ol
         continue
       }
       const settle = held?.settle
+      // Final review, privacy 8: the setting may have changed during the awaits above; checked again just before it is sent.
+      if (!found.provider.local) {
+        const now = await settingOf(job)
+        if (now[which] !== name || !(await mayTry(job, found.provider, now, local))) {
+          await settle?.('unbilled')
+          continue
+        }
+      }
       if (budget) budget.calls--
       let result
       try {

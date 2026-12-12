@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { flatten, htmlToText, isOneTimePassword, MAX_BODY, oneTimePasswords, read, type Rule } from './capturing.ts'
+import { authenticated, flatten, htmlToText, isOneTimePassword, MAX_BODY, oneTimePasswords, read, type Rule } from './capturing.ts'
 
 test('HTML becomes its words: inline tags join, block tags part, head, style and script go, entities are decoded (CAP-16)', () => {
   const html = `<html><head><title>Made-up title</title><style>td { color: red }</style></head><body><script>var x = 1</script>
@@ -39,4 +39,11 @@ test('an alert that only mentions an OTP is not one: a charge "without OTP", a w
     'Never share your OTP with anyone. Rs. 1234 was debited from account 9914.',
   ])
     expect(isOneTimePassword({ from: 'alerts@bank.example', text }), text).toBe(false)
+})
+
+test('DKIM aligns for the From domain or a parent of it, never a child of it: a subdomain cannot sign for its parent (final review, privacy 1)', () => {
+  const dkim = (signer: string) => [`mx.google.com; dkim=pass header.i=@${signer} header.s=made-up; spf=softfail; dmarc=fail header.from=alerts.bank.example`]
+  expect(authenticated(dkim('alerts.bank.example'), 'x@alerts.bank.example')).toBe(true)
+  expect(authenticated(dkim('bank.example'), 'x@alerts.bank.example')).toBe(true)
+  expect(authenticated(dkim('tenant.alerts.bank.example'), 'x@alerts.bank.example')).toBe(false)
 })

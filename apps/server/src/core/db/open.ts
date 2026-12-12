@@ -74,6 +74,7 @@ export interface Database {
   subject_verdict: { id: string; sender: string; subject: string; verdict: 'read' | 'ignore'; decided_by: 'rule' | 'keyword' | 'model' | 'member'; extracted: Generated<number>; limited_to: Generated<string> }
   /** A Full Member's inbox had this shared subject (review finding 4). */
   subject_seen: { id: string; verdict_id: string; person_id: string | null }
+  sender_found: { id: string; person_id: string; address: string; count: number; earliest: number }
   /** The model an AI job uses, by the job's name (ASK-20 to ASK-22). */
   ai_job: { id: string; model: string; local_only: number; fallback: string | null }
   model_trial: { id: string; run: string; model: string; local_only: number; fallback: string | null; against: string; state: string; results: Generated<string>; allowance_micros: number; cost_micros: Generated<number>; attempted: Generated<number>; message: string | null; started_at: number }

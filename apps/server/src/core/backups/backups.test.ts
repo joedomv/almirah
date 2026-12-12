@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { createFakeGoogle, jsonInit, madeUpPdf, startSignedIn, testRclone } from '../../test-support.ts'
+import { createFakeGoogle, jsonInit, madeUpPdf, startSignedIn, startWithAlerts, testRclone } from '../../test-support.ts'
 import { ALMIRAH } from '../secrets/secrets.ts'
 import { createBackups, snapshotsToKeep } from './backups.ts'
 
@@ -42,8 +42,8 @@ test('confirming a Gmail account is refused too once backups stop being set up, 
   const started: { url: string } = await (await s.app.request('/api/sources/gmail/connect', s.signedIn(jsonInit('POST')))).json()
   const state = new URL(started.url).searchParams.get('state') ?? ''
   await s.app.request(`/api/sources/gmail/callback?${new URLSearchParams({ state, code: s.google.consent('asha@example.test', started.url) })}`)
-  // The last target goes before the Member confirms.
-  await s.app.request(`/api/backups/targets/${id}`, s.signedIn({ method: 'DELETE' }))
+  // The last target goes before the Member confirms, as it could before "later" was asked for with it (final review, privacy 9).
+  await s.db.deleteFrom('backup_target').where('id', '=', id).execute()
   expect(await s.state()).toBe('none')
   const confirm = await s.app.request('/api/sources/gmail/confirm', s.signedIn(jsonInit('POST')))
   expect(confirm.status).toBe(409)
@@ -269,3 +269,35 @@ test('a Document a Snapshot sends first counts as the last Document copied (revi
   await s.backups.idle()
   expect((await s.targets())[0]!.lastCopyAt).toBe(s.clock.now)
 }, 30_000)
+
+test('the last backup target is removed only with "later" chosen in the same step; one of several is removed as it is (final review, privacy 9)', async () => {
+  const s = await unchosen()
+  const remote = mkdtempSync(join(tmpdir(), 'almirah-remote-'))
+  await s.app.request('/api/backups/password', s.signedIn(jsonInit('POST', { password: 'made-up backup words', saved: true })))
+  const add = async (name: string) => {
+    const added: { id: string } = await (await s.app.request('/api/backups/targets', s.signedIn(jsonInit('POST', { name, config: 'type = local', folder: remote })))).json()
+    return added.id
+  }
+  const [usb, other] = [await add('Made-up USB disk'), await add('Made-up other disk')]
+  expect((await s.app.request(`/api/backups/targets/${other}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  const refused = await s.app.request(`/api/backups/targets/${usb}`, s.signedIn({ method: 'DELETE' }))
+  expect(refused.status).toBe(409)
+  expect(await refused.json()).toEqual({ error: expect.stringContaining('later') })
+  expect(await s.state()).toBe('ready')
+  expect((await s.app.request(`/api/backups/targets/${usb}?later=true`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect(await s.state()).toBe('later')
+})
+
+test('with no backup target and no "later", connected Sources import nothing, and Sources says why (final review, privacy 9)', async () => {
+  const s = await startWithAlerts()
+  await s.db.updateTable('almirah').set({ backups_later: 0 }).execute()
+  await s.arrives()
+  expect(await s.db.selectFrom('capture').select('id').execute()).toEqual([])
+  expect(s.google.fetched()).toEqual([])
+  const gmail: { stopped: string | null } = await (await s.app.request('/api/sources/gmail', s.signedIn())).json()
+  expect(gmail.stopped).toContain('Manage → Backups')
+  // Backups chosen again, the next fetch imports what waited.
+  await s.app.request('/api/backups/later', s.signedIn(jsonInit('POST')))
+  await s.arrives(undefined)
+  expect(await s.db.selectFrom('capture').select('id').execute()).not.toEqual([])
+})

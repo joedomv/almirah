@@ -1,4 +1,4 @@
-import { sql } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import { expect, test } from 'vitest'
 import { startSignedIn } from '../../test-support.ts'
 
@@ -210,4 +210,13 @@ test('changing an Account to an Owner who is not a Person is refused as a mistak
   const { asha } = await start()
   const { body } = await asha.add({ ...savings, ownerId: null })
   expect((await asha.call(`/api/finance/accounts/${body.id}`, send('PATCH', { ownerId: 'nobody' }))).status).toBe(400)
+})
+
+test("an Account's first balance is dated the Almirah's day, not UTC's: added at 00:15 in Kolkata, it is that day's (final review, health 7)", async () => {
+  const s = await startSignedIn(() => Date.parse('2026-12-11T18:45:00Z'))
+  const me: { member: { personId: string } } = await (await s.app.request('/api/me', s.signedIn())).json()
+  const res = await s.app.request('/api/finance/accounts', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up cash', kind: 'cash', currency: 'INR', ownerId: me.member.personId, balanceMinor: 100 }) }))
+  expect(res.status).toBe(201)
+  const finance: Kysely<any> = s.db
+  expect(await finance.selectFrom('balance_snapshot').select('on_date').execute()).toEqual([{ on_date: '2026-12-12' }])
 })

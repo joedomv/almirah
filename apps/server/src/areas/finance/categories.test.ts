@@ -272,7 +272,8 @@ test("a Private payment and a shared one to the same shop get a Payee each: a Pr
   const own = await accountEnding(s, '2201', true)
   const family = await accountEnding(s, '2202', false)
   await s.arrives(paidFrom('2201', 'MADE-UP CLINIC 123456789012', '100000000701'))
-  const mine = await to(s, own, 'MADE-UP CLINIC 123456789012')
+  // Stored with the long number cut to its last four (final review, privacy 5).
+  const mine = await to(s, own, 'MADE-UP CLINIC XXXXXXXX9012')
   await s.app.request(`/api/finance/transactions/${mine.id}`, s.signedIn(json('PATCH', { categoryId: await categoryId(s, 'Health › Doctors & hospitals'), always: true })))
   await s.arrives(paidFrom('2202', 'MADE-UP CLINIC', '100000000702'))
   const shared = await to(s, family, 'MADE-UP CLINIC')

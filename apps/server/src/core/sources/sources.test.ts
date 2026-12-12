@@ -676,6 +676,8 @@ test("after Gmail connects, the built-in senders found in the Member's own inbox
   s.deliver(ASHA, { from: 'statements@cdslindia.com' })
   // Gmail's search only narrows: a friend's mail it returns for every search is no bank's.
   s.google.alsoFind(ASHA, s.deliver(ASHA, { from: 'a-friend@example.test' }))
+  // Worked out by a job, once Gmail is connected (health 8).
+  await s.work()
   const found = async (as = s.signedIn) => (await s.app.request('/api/sources/gmail/found', as())).json()
   expect(await found()).toEqual({
     found: [
@@ -687,4 +689,44 @@ test("after Gmail connects, the built-in senders found in the Member's own inbox
   expect(await found(asRavi)).toEqual({ found: [] })
   await s.track('hdfcbank.bank.in')
   expect((await found()).found.map((f: { address: string }) => f.address)).toEqual(['cdslindia.com'])
+})
+
+test('a slow batch stops at its wall-clock budget between messages, and the rest are fetched behind other queued work (health 4)', async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  for (let i = 0; i < 3; i++) s.deliver(ASHA, { from: 'alerts@made-up-bank.example', messageId: `made-up-slow-${i}` })
+  let seen: number | undefined
+  s.jobs.define('made-up-queued-work', async () => {
+    seen = (await s.captures()).length
+  })
+  // The first body takes six minutes to come: other work is queued meanwhile.
+  let slow = true
+  s.google.intercept(async (call) => {
+    if (call.format !== 'full' || !slow) return undefined
+    slow = false
+    s.clock.now += 6 * MINUTE
+    await s.jobs.enqueue('made-up-queued-work', {})
+    return undefined
+  })
+  await s.track('made-up-bank.example')
+  await s.work()
+  expect(seen).toBe(1)
+  expect(await s.captures()).toHaveLength(3)
+})
+
+test("the inbox's sender history is worked out by a job and kept for its Member: opening Sources asks Gmail nothing, and the daily run refreshes it (health 8)", async () => {
+  const s = await start()
+  await s.connect(s.signedIn, ASHA)
+  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in' })
+  await s.work()
+  const found = async () => ((await (await s.app.request('/api/sources/gmail/found', s.signedIn())).json()) satisfies { found: unknown[] }).found
+  const asked = s.google.calls.length
+  expect(await found()).toEqual([expect.objectContaining({ address: 'hdfcbank.bank.in', count: 1 })])
+  expect(await found()).toHaveLength(1)
+  expect(s.google.calls.length).toBe(asked)
+  // A day on, the daily run counts what came since.
+  s.deliver(ASHA, { from: 'alerts@hdfcbank.bank.in' })
+  s.clock.now += 24 * 60 * MINUTE
+  await s.work()
+  expect(await found()).toEqual([expect.objectContaining({ address: 'hdfcbank.bank.in', count: 2 })])
 })
