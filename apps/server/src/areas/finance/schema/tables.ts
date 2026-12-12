@@ -16,7 +16,8 @@ export type IdentifierType = (typeof identifierTypes)[number]
 export type InvestmentKind = 'buy' | 'sell' | 'in' | 'out' | 'dividend' | 'opening'
 
 export interface FinanceTables {
-  // shortcut: the loan fields (TXN-4) are not here yet; they arrive with the ticket that tracks loans.
+  // shortcut: TXN-4's interest rate, tenure and EMI for a loan Account are not stored yet (an Overdraft loan's rate is, in
+  // `account_limit`); add them when a family tracks a term loan.
   account: {
     id: string
     name: string
