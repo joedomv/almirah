@@ -50,7 +50,7 @@ Give the family one app, on iOS and the web, that stays the same shape as Areas 
 
 ### What an Area gives the shell
 
-- **APP-18** An Area registers: a summary card; its "needs you" items; its rows for a Person; a view for each kind of Review item it raises; its screens.
+- **APP-18** An Area registers: a summary card; its "needs you" items; its rows for a Person; a view for each kind of Review item it raises; its screens. (Built as, final review: Home shows one card for each Area in `apps/client/areas/index.ts`, the list of compiled-in Areas, so a second Area adds its card there and Home is not edited. Its "needs you" items, Review views and screens are its own components, wired into the route files under `apps/client/app/`; nothing under `core/` names an Area. No screen in v1 shows an Area's rows for a Person, so Finance gives none.)
 
 ### Offline
 
@@ -102,7 +102,7 @@ Home; Ask; Notifications; Manage and its sections; the "Get started" card and ea
 
 ## Acceptance
 
-1. With Finance as the only Area, the bar has four items and Home has one card. Registering a second Area in a test adds a card and leaves the bar unchanged.
+1. With Finance as the only Area, the bar has four items and Home has one card. Registering a second Area in a test adds a card and leaves the bar unchanged. (Checked by `core/shell/home.test.tsx`: Home given two made-up Areas shows both cards, each for the chosen Person. The bar is fixed in `core/shell/Bar.tsx` and names no Area.)
 2. Choosing a Person chip changes every card on Home to that Person's scope.
 3. A Review item about Member A's proposed Account is absent from Member B's Notifications.
 4. With the server unreachable, the last loaded Home and a pinned Document open, and every editing control is disabled.
