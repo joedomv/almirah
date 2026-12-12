@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p scripts && pnpm -r typecheck",
-    "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js .",
+    "lint": "git diff --check $(git hash-object -t tree /dev/null) && node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js .",
     "test": "vitest run",
     "import-rule": "depcruise apps",
     "secrets-scan": "node scripts/secrets-scan.ts",

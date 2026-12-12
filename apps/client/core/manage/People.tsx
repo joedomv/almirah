@@ -175,7 +175,7 @@ export function People({ me, onLowered = () => {} }: { me: string; onLowered?: (
               <Button key={person.id} label="Make me a Limited Member" onPress={lowerMine} disabled={busy} />
             ),
           )}
-  
+
         <Heading>Dependents</Heading>
         {dependents.length === 0 && <Body>No Dependents.</Body>}
         <View role="list" aria-label="Dependents" style={{ gap: 8 }}>
@@ -195,7 +195,7 @@ export function People({ me, onLowered = () => {} }: { me: string; onLowered?: (
           <GuardianToggles of="the new Dependent" full={full} chosen={dependent.guardians} onChange={(guardians) => setDependent((d) => ({ ...d, guardians }))} disabled={busy} />
           <Button label="Add the Dependent" onPress={addDependent} disabled={busy || !dependent.name.trim()} />
         </View>
-  
+
         <Heading>Invites</Heading>
         <Choice label="Joins as" options={roles} value={role} onChange={setRole} />
         {dependents.length > 0 && (

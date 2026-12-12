@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "allowJs": true },
-  "include": ["vitest.config.ts", "eslint.config.js", ".dependency-cruiser.cjs"]
+  "include": ["vitest.config.ts", "eslint.config.js", ".dependency-cruiser.cjs", "docker/*.mjs"]
 }

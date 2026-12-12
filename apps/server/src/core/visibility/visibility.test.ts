@@ -282,4 +282,3 @@ test('the server reads a table for its own work only where the declaration names
   expect(() => visibility.internal<Tables>().selectFrom('note')).toThrow(/no internal use/)
   expect(() => visibility.internal<Tables>().selectFrom('diary')).toThrow(/no visibility declaration/)
 })
-

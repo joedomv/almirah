@@ -427,7 +427,8 @@ test('a card statement\'s printed total due sets the expected amount of its Bill
   const s = await start()
   const res = await s.app.request('/api/finance/accounts', s.signedIn(jsonInit('POST', { name: 'Made-up card', kind: 'credit_card', institution: 'HDFC Bank', ownerId: null, currency: 'INR' })))
   const { id: cardId }: { id: string } = await res.json()
-  await s.db.insertInto('account_identifier' as never).values({ id: 'made-up-card-identifier', account_id: cardId, type: 'card', value: '4321', holder_id: null } as never).execute()
+  const finance: import('kysely').Kysely<any> = s.db // Finance's tables are not in the core's type
+  await finance.insertInto('account_identifier').values({ id: 'made-up-card-identifier', account_id: cardId, type: 'card', value: '4321', holder_id: null }).execute()
   s.clock.now += 24 * 60 * 60_000
   for (let i = 0; i < 5; i++) await s.jobs.tick()
   type Bill = { id: string; kind: string; status: string; expectedMinor: number; cycles: { dueOn: string; expectedMinor: number }[] }
