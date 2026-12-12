@@ -89,7 +89,11 @@ if ! grep -q '^PUBLIC_URL=https://' .env; then
     sleep 2
   done
   if [ -z "$name" ]; then
-    echo "The Tailscale sidecar has not joined the tailnet. Read: cd $dir && docker compose logs tailscale" >&2
+    # A refused key restarts the sidecar forever; the next run asks for a key again.
+    docker compose stop tailscale
+    set_env TS_AUTHKEY ''
+    echo "The Tailscale sidecar did not join the tailnet; \"invalid key\" in its log means the key was wrong or spent." >&2
+    echo "Read: cd $dir && docker compose logs tailscale. Then run this again with a new key." >&2
     exit 1
   fi
   set_env PUBLIC_URL "https://$name"
