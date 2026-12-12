@@ -613,6 +613,21 @@ const m0040: Migration = {
   },
 }
 
+const m0041: Migration = {
+  // Health 1: a Member can always leave. Each foreign key the leave path can reach, decided:
+  // - transfer.to_account_id: the Transfer goes with the Account it went into (below). Its debit cascades (0018), its credit
+  //   is set null (0018); the shared side that stays is a plain Transaction again.
+  // - holding_set.snapshot_id: kept; a Holding set is deleted before the Balance snapshot it names (leave.test.ts checks it).
+  // - Every other one into a table leaving deletes (account, its children, payee) is from a child that goes first: kept, so a
+  //   Payee still named is never deleted by accident (`leftBehind`). Person and member rows are never deleted.
+  // SQLite cannot change a foreign key's action without rebuilding the table, so the first is a trigger that runs before it.
+  up: async (db: Kysely<unknown>) => {
+    await sql`create trigger transfer_into_gone before delete on account begin
+      delete from transfer where to_account_id = old.id;
+    end`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -632,4 +647,5 @@ export const migrations: Record<string, Migration> = {
   '0038_finance_masked_numbers': m0038,
   '0039_finance_transfer_waiting': m0039,
   '0040_finance_instrument_no_longer_held': m0040,
+  '0041_finance_leaving_links': m0041,
 }

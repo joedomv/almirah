@@ -218,3 +218,33 @@ test('the archive file is streamed, and only for the records as they stand: a st
   await f.account(f.asRavi, f.ids.ravi, 'Made-up later jar', true)
   expect((await f.saved(f.asRavi, digest)).status).toBe(409)
 })
+
+test('a Member can leave whatever links their Private records to shared ones: both ends of a Transfer, the Account it went into, either way (health 1)', async () => {
+  const f = await family()
+  const transaction = async (accountId: string, direction: 'debit' | 'credit', onDate: string) => {
+    const id = newId()
+    await f.db.insertInto('transaction').values({ id, account_id: accountId, on_date: onDate, amount_minor: 50_000, currency: 'INR', direction, status: 'confirmed' }).execute()
+    return id
+  }
+  // From the shared wallet into his Private jar, linked by the Account it went into, and by both sides.
+  const intoJar = await transaction(f.wallet, 'debit', '2026-11-02')
+  expect((await f.call(f.asRavi, '/api/finance/transfers', send('POST', { debitId: intoJar, accountId: f.jar }))).status).toBe(201)
+  const paired = await transaction(f.wallet, 'debit', '2026-11-03')
+  const jarCredit = await transaction(f.jar, 'credit', '2026-11-03')
+  expect((await f.call(f.asRavi, '/api/finance/transfers', send('POST', { debitId: paired, creditId: jarCredit }))).status).toBe(201)
+  // And out of the jar into the shared wallet.
+  const fromJar = await transaction(f.jar, 'debit', '2026-11-04')
+  const walletCredit = await transaction(f.wallet, 'credit', '2026-11-04')
+  expect((await f.call(f.asRavi, '/api/finance/transfers', send('POST', { debitId: fromJar, creditId: walletCredit }))).status).toBe(201)
+
+  // A set of Holdings in the jar, made with the Balance snapshot it gave (HLD-5).
+  const [snapshot] = await f.db.selectFrom('balance_snapshot').select('id').where('account_id', '=', f.jar).execute()
+  await f.db.insertInto('holding_set').values({ id: newId(), account_id: f.jar, on_date: '2026-11-05', value_minor: 100, snapshot_id: snapshot.id, content_hash: 'made-up' }).execute()
+
+  const { digest } = (await f.archive(f.asRavi)).body
+  const left = await f.leave(f.asRavi, { digest, owners: { [f.wallet]: f.ids.asha } })
+  expect(left.status).toBe(200)
+  // The shared side stays, and what it was linked to in the jar is gone with the jar.
+  expect((await f.rows('transaction')).map((t: any) => t.id).sort()).toEqual([intoJar, paired, walletCredit].sort())
+  expect(await f.rows('transfer')).toEqual([])
+})
