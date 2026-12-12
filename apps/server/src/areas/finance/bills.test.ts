@@ -656,3 +656,16 @@ test('a shared Cycle a visible payment paid stays paid when a Private leg pairs 
   await captured(s, { identifier: { type: 'account', value: '9917' }, amountMinor: 2_875_040, date: '2026-12-19', description: 'MADE-UP CARD PAYMENT' })
   expect(await cycleOf(s, billId, s.asRavi)).toEqual(paid)
 })
+
+test('payments still waiting on "Is this a Transfer?" are no repeated payment until a Member says (CAT-18, final review privacy 7)', async () => {
+  const s = await startWithAlerts()
+  await shared(s)
+  await identified(s, 'wallet', '7701', { ownerId: s.ashaPerson })
+  // Three monthly debits, each matched only by amount and date by a credit into the wallet: each asks.
+  for (const [date, next] of [['2026-09-07', '2026-09-08'], ['2026-10-07', '2026-10-08'], ['2026-11-07', '2026-11-08']] as const) {
+    await captured(s, { description: 'MADE-UP GADGETS STORE', date, amountMinor: 300_000 })
+    await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', description: 'MADE-UP SENDER', date: next, amountMinor: 300_000 })
+  }
+  await daily(s)
+  expect((await suggestions(s)).filter((b) => b.kind === 'payee')).toEqual([])
+})

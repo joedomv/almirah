@@ -7,6 +7,7 @@ import { hdfcUpiDebit } from './parsers/hdfc-upi-debit.ts'
 import { hdfcNachDebit } from './parsers/hdfc-nach-debit.ts'
 import { absorb } from './merging.ts'
 import { capturing } from './proposed.ts'
+import type { FinanceTables } from './schema/tables.ts'
 import { iciciCardPayment } from './parsers/icici-card-payment.ts'
 
 // Transfers between the Almirah's own Accounts, refunds, and the spending total: TXN-18 to TXN-22, TXN-29 to TXN-31.
@@ -641,4 +642,36 @@ test('a statement that moves a refund before the purchase it refunded undoes the
     { date: '13/11/2026', narration: ['MADE-UP STORE', 'Value Dt 13/11/2026 Ref 100000000302'], minor: 450_00, out: true },
   ])
   expect((await transactionsOf(s, savings)).find((t) => t.amountMinor === 15_000)).toMatchObject({ date: '2026-11-12', status: 'confirmed', refundOf: null })
+})
+
+test('a debit waiting on "Is this a Transfer?" is out of every Member\'s spending, not only of the one the question is held for, when both sides are seen alike (final review, privacy 6)', async () => {
+  const s = await startWithAlerts()
+  const savings = await confirmed(s, upi!, 'Made-up savings')
+  await another(s, 'Made-up wallet', 'wallet', '7701')
+  await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'MADE-UP SHOP' }))
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  expect((await reviewOf(s)).items.map((item) => item.kind)).toEqual(['finance.transfer'])
+  // The question is Asha's; Ravi sees both Accounts but not it.
+  expect((await reviewOf(s, s.asRavi)).items).toEqual([])
+  const november = 'month=2026-11'
+  expect((await spending(s, november)).groups).toEqual([])
+  expect((await spending(s, november, s.asRavi)).groups).toEqual([])
+  expect((await transactionsOf(s, savings, s.asRavi)).filter((t) => t.amountMinor === 500_000)).toHaveLength(1)
+  // Asha dismisses the question: it is spending again, for both.
+  const [item] = (await reviewOf(s)).items
+  expect((await s.app.request(`/api/review/${item!.id}`, s.signedIn({ method: 'DELETE' }))).status).toBe(204)
+  expect((await spending(s, november, s.asRavi)).totalMinor).toBe(500_000)
+  expect((await spending(s, november)).totalMinor).toBe(500_000)
+})
+
+test('a debit is kept out of spending for a question about a Private other side only for those who see that side: to anyone else it is spending, so nothing Private shows (final review, privacy 6)', async () => {
+  const s = await startWithAlerts()
+  await confirmed(s, upi!, 'Made-up savings')
+  await another(s, 'Made-up wallet', 'wallet', '7701')
+  await s.db.withTables<Pick<FinanceTables, 'account'>>().updateTable('account').set({ private: 1 }).where('name', '=', 'Made-up wallet').execute()
+  await s.arrives(paid({ amount: '5,000.00', date: '10-11-26', reference: '100000000309', to: 'MADE-UP SHOP' }))
+  await captured(s, { identifier: { type: 'account', value: '7701' }, direction: 'credit', amountMinor: 500_000, date: '2026-11-11', description: 'MADE-UP SENDER', reference: '100000000310' })
+  const november = 'month=2026-11'
+  expect((await spending(s, november)).groups).toEqual([])
+  expect((await spending(s, november, s.asRavi)).totalMinor).toBe(500_000)
 })

@@ -592,6 +592,17 @@ const m0038: Migration = {
   },
 }
 
+const m0039: Migration = {
+  // Final review, privacy 6 and 7: whether a Transaction waits on "Is this a Transfer?", on the Transaction, so every Member
+  // who sees it leaves it out of spending and Bills alike, whoever the question is held for. Cleared when the question goes.
+  up: async (db: Kysely<unknown>) => {
+    await sql`alter table "transaction" add column transfer_waiting integer not null default 0 check (transfer_waiting in (0, 1))`.execute(db)
+    await sql`create trigger transfer_answered after delete on review_item when old.kind = 'finance.transfer' begin
+      update "transaction" set transfer_waiting = 0 where transfer_waiting = 1 and id in (select transaction_id from transaction_capture where capture_id = old.capture_id);
+    end`.execute(db)
+  },
+}
+
 export const migrations: Record<string, Migration> = {
   '0007_finance_account': m0007,
   '0012_finance_transactions': m0012,
@@ -609,4 +620,5 @@ export const migrations: Record<string, Migration> = {
   // 0035 is #62's (core), 0036 the INDmoney connection (core).
   '0037_finance_cross_check': m0037,
   '0038_finance_masked_numbers': m0038,
+  '0039_finance_transfer_waiting': m0039,
 }

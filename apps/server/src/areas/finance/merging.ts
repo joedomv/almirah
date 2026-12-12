@@ -5,7 +5,7 @@ import type { Tables } from './schema/tables.ts'
 import { estimated, handedOn, paying, suggestedBy } from './bills.ts'
 import { categorise, named } from './categorising.ts'
 import { refund } from './refunds.ts'
-import { pair, reopened, transferOf } from './transfers.ts'
+import { pair, reopened, seenAlike, transferOf } from './transfers.ts'
 import { masked } from './statements/statement.ts'
 
 // Captures into Transactions (TXN-10 to TXN-17): matching, merging, undoing a merge, and the Review items they raise.
@@ -166,6 +166,11 @@ export async function classify(write: Writer<Tables>, transactionId: string, cap
   // Its Payee first: a refund is from the Payee a purchase went to (CAT-1, TXN-22).
   await named(write, transactionId)
   const paired = await pair(write, transactionId)
+  // Final review, privacy 6: waiting on the question shows on the Transaction to all who see it, when that reveals nothing
+  // Private; the trigger `transfer_answered` clears it when the question goes.
+  const waiting = paired === 'ambiguous' && (await seenAlike(write, transactionId)) ? 1 : 0
+  const was = await write.selectFrom('transaction').select('transfer_waiting').where('id', '=', transactionId).executeTakeFirst()
+  if (was && was.transfer_waiting !== waiting) await write.update('transaction', transactionId, { transfer_waiting: waiting })
   // Until a Member says whether it is a Transfer, it gets no Category, nor a suggestion (acceptance 11).
   if (paired === 'ambiguous') {
     // What is owed on a loan changed whatever the answer will be: its interest is estimated again (CAT-29).

@@ -82,6 +82,8 @@ export interface FinanceTables {
     member_set: Generated<string>
     /** For a refund: the purchase on the same Account it gives money back for (TXN-22). */
     refund_of: string | null
+    /** 1 while it waits on "Is this a Transfer?" and everyone who sees it sees its other sides (`waitingOnTransfer`). */
+    transfer_waiting: Generated<number>
     /** The cleaned-up counterparty (CAT-1); its raw name stays in `description` and on the Capture. */
     payee_id: string | null
     /** The alias it was named by: an alias is seen only through the Transactions that carry its raw name. */
