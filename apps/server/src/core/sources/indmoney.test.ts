@@ -316,8 +316,8 @@ describe('review of #59: the connection is exactly one Member\'s, to exactly one
   test('finding 13: an answer listing one code twice, or a value past what is exact, is unreadable, not a crash', async () => {
     for (const holdings of [
       [{ investment_code: 7, investment: 'Made-up Fund', asset_type: 'MF', total_units: 1, market_value: 1 }, { investment_code: 7, investment: 'Made-up Fund again', asset_type: 'MF', total_units: 2, market_value: 2 }],
-      [{ investment_code: 8, investment: 'Made-up Huge Fund', asset_type: 'MF', total_units: 1, market_value: '99999999999999.99' }],
-      [{ investment_code: 9, investment: 'Made-up Half', asset_type: 'MF', total_units: 1, market_value: '60000000000000' }, { investment_code: 10, investment: 'Made-up Other Half', asset_type: 'MF', total_units: 1, market_value: '60000000000000' }],
+      [{ investment_code: 8, investment: 'Made-up Huge Fund', asset_type: 'MF', total_units: 1, market_value: String(Math.floor(Number.MAX_SAFE_INTEGER / 10)) }],
+      [{ investment_code: 9, investment: 'Made-up Half', asset_type: 'MF', total_units: 1, market_value: String(Math.floor(Number.MAX_SAFE_INTEGER / 150)) }, { investment_code: 10, investment: 'Made-up Other Half', asset_type: 'MF', total_units: 1, market_value: String(Math.floor(Number.MAX_SAFE_INTEGER / 150)) }],
     ]) {
       const s = await start()
       s.indmoney.hold('asha', 'MF', holdings)
