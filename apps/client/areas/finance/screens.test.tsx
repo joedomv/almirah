@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { fakeFetch, settled } from '../../test-support'
+import { fakeFetch, settled, unknownRequest } from '../../test-support'
 import { SessionProvider } from '../../core/shell/session'
 import { Accounts } from './Accounts'
 import { FinanceCard } from './FinanceCard'
@@ -32,19 +32,25 @@ function server({ accounts = [] as (typeof account | object)[], asVisibleToYou =
     calls.push(`${request.method} ${path}${body && ' ' + body}`)
     if (request.method !== 'GET' && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'not JSON' }, { status: 400 })
     if (request.method !== 'GET' && refuse) return Response.json({ error: refuse }, { status: 403 })
-    if (path === '/api/people') return Response.json({ people: [asha, ravi] })
-    if (path === '/api/finance/net-worth') return Response.json({ ...worth, asVisibleToYou, hasAccounts: accounts.length > 0 })
-    if (path === '/api/finance/spending') return Response.json({ currency: 'INR', totalMinor: 65_000, groups: [], unconverted: [], asVisibleToYou })
-    if (request.method === 'POST') {
-      const sent = JSON.parse(body)
-      accounts = [...accounts, { ...account, ...sent, id: 'a9', balanceMinor: sent.balanceMinor ?? null }]
+    const route = `${request.method} ${path}`
+    // What the screen sends is checked before it is used, as the server checks it (health 9).
+    const sent: unknown = body ? JSON.parse(body) : undefined
+    const fields: Record<string, unknown> = typeof sent === 'object' && sent !== null ? { ...sent } : {}
+    if (route === 'GET /api/people') return Response.json({ people: [asha, ravi] })
+    if (route === 'GET /api/finance/net-worth') return Response.json({ ...worth, asVisibleToYou, hasAccounts: accounts.length > 0 })
+    if (route === 'GET /api/finance/spending') return Response.json({ currency: 'INR', totalMinor: 65_000, groups: [], unconverted: [], asVisibleToYou })
+    if (route === 'GET /api/finance/accounts') return Response.json({ accounts, asVisibleToYou })
+    if (route === 'GET /api/finance/bills') return Response.json({ bills: [], today: '2026-12-10', asVisibleToYou })
+    if (route === 'POST /api/finance/accounts' && typeof fields.name === 'string' && typeof fields.kind === 'string') {
+      accounts = [...accounts, { ...account, ...fields, id: 'a9', balanceMinor: typeof fields.balanceMinor === 'number' ? fields.balanceMinor : null }]
       return Response.json({ id: 'a9' }, { status: 201 })
     }
-    if (request.method === 'PATCH') {
-      accounts = accounts.map((a: any) => (path.endsWith(a.id) ? { ...a, ...JSON.parse(body) } : a))
+    const patched = /^PATCH \/api\/finance\/accounts\/([^/]+)$/.exec(route)?.[1]
+    if (patched && accounts.some((a) => 'id' in a && a.id === patched)) {
+      accounts = accounts.map((a) => ('id' in a && a.id === patched ? { ...a, ...fields } : a))
       return Response.json({ ok: true })
     }
-    return Response.json({ accounts, asVisibleToYou })
+    return unknownRequest(request)
   })
   return calls
 }
