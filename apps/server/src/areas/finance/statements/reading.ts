@@ -42,7 +42,7 @@ const readerOf = (today: () => string) => (rule: StatementRule): StatementReader
 export const bankStatementReaders = (today: () => string): readonly StatementReader[] => statementRules.map(readerOf(today))
 
 /** A statement held back says why on its Capture, so its Review item can show it. Kept beside what the Owner has allowed. */
-export async function noted(write: Writer<StatementTables>, source: StatementSource, note: Record<string, string>) {
+export async function noted(write: Writer<StatementTables>, source: StatementSource, note: Record<string, unknown>) {
   const capture = await write.selectFrom('capture').select('fields').where('id', '=', source.captureId).executeTakeFirst()
   const saved: Record<string, unknown> = capture?.fields ? JSON.parse(capture.fields) : {}
   await write.update('capture', source.captureId, { fields: JSON.stringify({ ...saved, ...note }) })
@@ -76,7 +76,7 @@ async function recorded(write: Writer<StatementTables>, source: StatementSource,
   // Placed by itself only when everyone who sees the Account sees the Document too; otherwise its Owner says (TXN-25): once,
   // or always for this Account and this kind of statement.
   const alike = await write.alsoSeen('account', account.id, [{ table: 'document', id: source.documentId }])
-  if (!alike && !source.allowed.includes('private') && !(await always(write, account.id, source.ownerId, rule.id))) {
+  if (!alike && !source.placeOn.includes(account.id) && !(await always(write, account.id, source.ownerId, rule.id))) {
     await noted(write, source, { account: account.id, reader: rule.id })
     return { review: STATEMENT_PRIVATE }
   }

@@ -46,6 +46,8 @@ export interface StatementSource {
   /** The file's SHA-256: the same file is never read twice. */
   hash: string
   allowed: readonly Allowance[]
+  /** The Accounts others see that its Owner said to place this Private statement on (TXN-25): consent for those, no other (final review, privacy 4). */
+  placeOn: readonly string[]
 }
 
 /** What became of a statement: its records written, nothing to write (read before), or a Review item for its Owner. */
@@ -81,6 +83,21 @@ const allowedOf = (fields: string | null): Allowance[] => {
   const saved: unknown = fields ? JSON.parse(fields) : null
   const allowed = typeof saved === 'object' && saved !== null && 'allowed' in saved && Array.isArray(saved.allowed) ? saved.allowed : []
   return allowed.filter((allowance): allowance is Allowance => allowance === 'private' || allowance === 'holder' || allowance === 'conflict')
+}
+
+/** The Accounts a Private statement's Owner said to place it on, kept on its Capture. */
+const placeOnOf = (fields: string | null): string[] => {
+  const saved: unknown = fields ? JSON.parse(fields) : null
+  const placeOn: unknown = typeof saved === 'object' && saved !== null ? Reflect.get(saved, 'placeOn') : undefined
+  return Array.isArray(placeOn) ? placeOn.filter((id): id is string => typeof id === 'string') : []
+}
+
+/** The Accounts a `finance.statement-private` item asked about: a bank statement's one, or a CAS's several. */
+const askedAbout = (fields: string | null): string[] => {
+  const saved: unknown = fields ? JSON.parse(fields) : null
+  if (typeof saved !== 'object' || saved === null) return []
+  const [account, accounts]: unknown[] = [Reflect.get(saved, 'account'), Reflect.get(saved, 'accounts')]
+  return [...(typeof account === 'string' ? [account] : []), ...(Array.isArray(accounts) ? accounts.filter((id): id is string => typeof id === 'string') : [])]
 }
 
 const stillNew = async (write: Writer<StatementTables>, captureId: string) => (await write.selectFrom('capture').select('status').where('id', '=', captureId).executeTakeFirst())?.status === 'new'
@@ -127,7 +144,7 @@ export async function readOne(core: Pick<Core, 'document'>, scoped: Scoped<State
   const reader = [...readers.values()].find((known) => attempt(() => known.recognises(extracted)) === true)
   if (!reader) return 'waiting'
   const reading = attempt(() => reader.read(extracted)) ?? { unread: 'The reader failed on it.' }
-  const source: StatementSource = { captureId, documentId: capture.documentId, ownerId, isPrivate: capture.private === 1, origin: capture.source, hash: capture.hash, allowed: allowedOf(capture.fields) }
+  const source: StatementSource = { captureId, documentId: capture.documentId, ownerId, isPrivate: capture.private === 1, origin: capture.source, hash: capture.hash, allowed: allowedOf(capture.fields), placeOn: placeOnOf(capture.fields) }
   try {
     return await scoped.transaction(async (write) => {
       if (!(await stillNew(write, captureId))) return 'waiting'
@@ -161,7 +178,7 @@ export async function unplaced(write: Writer<StatementTables>, proposalId: strin
   for (const statement of behind) {
     if (!(await widens(statement.documentId))) continue
     const saved: unknown = statement.fields ? JSON.parse(statement.fields) : null
-    const placedThere = typeof saved === 'object' && saved !== null && Reflect.get(saved, 'account') === targetId && allowedOf(statement.fields).includes('private')
+    const placedThere = typeof saved === 'object' && saved !== null && placeOnOf(statement.fields).includes(targetId)
     const always = await write.selectFrom('statement_always').select('id').where('account_id', '=', targetId).where('person_id', '=', personId).where('reader', '=', statement.rule).executeTakeFirst()
     if (placedThere || always) continue
     waiting++
@@ -231,13 +248,15 @@ export async function decided(core: Core, scoped: Scoped<StatementTables>, itemI
       return 'placed' as const
     }
     const allowed = [...allowedOf(item.fields), ...(allowance ? [allowance] : [])]
+    // Final review, privacy 4: placing it is consent for the Accounts the item named; another one asks again.
+    const placeOn = [...placeOnOf(item.fields), ...(allowance === 'private' ? askedAbout(item.fields) : [])]
     // Loaded already, on a proposal (review finding 3): the answer is kept for its confirmation, and nothing is read again.
     if (await write.selectFrom('statement').select('id').where('capture_id', '=', item.capture_id).executeTakeFirst()) {
       const saved: unknown = item.fields ? JSON.parse(item.fields) : null
-      await write.update('capture', item.capture_id, { status: 'merged', fields: JSON.stringify({ ...(typeof saved === 'object' && saved), allowed }) })
+      await write.update('capture', item.capture_id, { status: 'merged', fields: JSON.stringify({ ...(typeof saved === 'object' && saved), allowed, placeOn }) })
       return 'placed' as const
     }
-    await write.update('capture', item.capture_id, { status: 'new', fields: JSON.stringify({ allowed }) })
+    await write.update('capture', item.capture_id, { status: 'new', fields: JSON.stringify({ allowed, placeOn }) })
     return item.capture_id
   })
   if (captureId === 'placed') return 'merged' as const

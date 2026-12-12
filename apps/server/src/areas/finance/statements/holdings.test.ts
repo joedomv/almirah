@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 import type { TextItem } from '../../../core/core.ts'
 import { inflatingPdf, madeUpPdf, startSignedIn, type Cipher } from '../../../test-support.ts'
 import { cdslCasPages, withoutTransactions } from './cdsl-cas.fixture.ts'
+import type { FinanceTables } from '../schema/tables.ts'
 
 type As = Awaited<ReturnType<typeof startSignedIn>>['signedIn']
 interface Holdings {
@@ -263,4 +264,20 @@ test('a Document whose file is gone does not stop the others being read (#56 rev
   await s.read()
   expect(onDates(await s.holdings(s.signedIn))).toEqual(Array(6).fill('2026-10-31'))
   expect(await s.captures()).toEqual(['new', 'merged'])
+})
+
+test('placing a Private CAS is consent for the Accounts it was asked about: if it would go on another by then, its Owner is asked again (final review, privacy 4)', async () => {
+  const s = await start()
+  await s.upload(s.signedIn, await madeUpPdf(cdslCasPages))
+  await s.read()
+  await s.upload(s.signedIn, await madeUpPdf(november), true)
+  await s.read()
+  const [item] = (await s.review(s.signedIn)).items
+  // Meanwhile the demat account's BO id comes to name another of Asha's Accounts, which Ravi sees too.
+  const me: { member: { personId: string } } = await (await s.app.request('/api/me', s.signedIn())).json()
+  const added: { id: string } = await (await s.app.request('/api/finance/accounts', s.signedIn({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Made-up other demat', kind: 'investment', ownerId: me.member.personId, currency: 'INR' }) }))).json()
+  await s.db.withTables<Pick<FinanceTables, 'account_identifier'>>().updateTable('account_identifier').set({ account_id: added.id }).where('type', '=', 'demat').execute()
+  expect(await (await s.decide(s.signedIn, item!.id, 'place')).json()).toEqual({ outcome: 'review' })
+  expect(onDates(await s.holdings(s.asRavi))).toEqual(Array(6).fill('2026-10-31'))
+  expect((await s.review(s.signedIn)).items).toEqual([{ id: expect.any(String), kind: 'finance.statement-private' }])
 })
